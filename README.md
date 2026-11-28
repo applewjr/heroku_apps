@@ -65,6 +65,7 @@ These are the hobby part of the hobby.
 | [4x3](https://www.jamesapplewhite.com/4x3) | Scores all 945 ways to pick the hub and pair the other eight words, from Numberbatch word vectors, WordNet and Wikipedia word pairs, with hints first and how sure it is of each group; tunes itself on the answers entered by hand |
 | [4x6](https://www.jamesapplewhite.com/4x6) | Sorts the board in the fewest possible moves, found exactly with an A* search, with hints first and what each choice does to the score |
 | [Firsts](https://www.jamesapplewhite.com/firsts) | Traces every word that fits each clue's length on the hex board from its green tiles, ranks them by the clue with WordNet definitions and Numberbatch word vectors, and narrows the last clues to the tiles left, with hints first |
+| [Cube Clear](https://www.jamesapplewhite.com/cube_clear) | The fewest words that clear the whole grid, found with a beam search and then an exact search that proves no shorter route exists when it can, with hints for the next word first |
 | [Wordiply](https://www.jamesapplewhite.com/wordiply) | The longest words containing a given starter |
 | [Last Letter Helper](https://www.jamesapplewhite.com/fixer) | Words that contain specific letters |
 
