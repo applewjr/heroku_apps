@@ -202,8 +202,14 @@ def test_lower_bound():
     assert cc.lower_bound(board('ab.ab', 'aj.ab')[1]) == 1
     # A lone tile with nothing to clear it never goes.
     assert cc.lower_bound(board('abc..', 'abc.a')[1]) == cc.MAX_WORDS + 1
-    # No vowel in a group: stranded too.
-    assert cc.lower_bound(board('abc.st', 'abc.st')[1]) == cc.MAX_WORDS + 1
+    # No vowel in a group, and no vowel-free word in the list: stranded too.
+    assert cc.lower_bound(board('abc.st', 'abc.st')[1], LEX) == cc.MAX_WORDS + 1
+    # But a list's vowel-free word can clear one (HMM), and without the list
+    # nothing is ruled out on vowels alone.
+    hmm = board('abc.hm', 'abc.hm')[1]
+    assert cc.lower_bound(hmm, cc.Lexicon.build(WORDS | {'hmm'})) == 2
+    assert cc.lower_bound(hmm, LEX) == cc.MAX_WORDS + 1
+    assert cc.lower_bound(board('abc.st', 'abc.st')[1]) == 2
 
 
 ##### the search, against a plain breadth-first search #####

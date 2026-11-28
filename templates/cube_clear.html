@@ -563,6 +563,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let askAdd = null;                   // {word, at}: a word they played that our list lacks
     let solveTimer = null, solveSeq = 0, logTimer = null, retryTimer = null;
     let retriedSig = '';
+    let retrying = false;                // a quick answer's second ask is waiting or on its way
     let firstSolve = true;
     let sharedBoards = [], sharedYesterday = [], sharedDay = '', sharedYesterdayDay = '';
     let sharedFetchedOn = '';
@@ -800,6 +801,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (tracing && e.key === 'Escape') { tracing = null; renderBoard(); }
             return;
         }
+        // Enter and Space on a button or link away from the board and its
+        // keys press it, as anywhere else (Load this board, Clear board).
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.closest
+            && e.target.closest('a, button, summary, [role="button"]') && !e.target.closest('#cbc-board, #cbc-keys')) return;
         if (/^[a-z]$/i.test(e.key)) { type(e.key.toUpperCase()); e.preventDefault(); }
         else if (e.key === '.' || e.key === ' ') { type('.'); e.preventDefault(); }
         else if (e.key === 'Backspace') { type('back'); e.preventDefault(); }
@@ -847,6 +852,21 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         // Tracing a word of the player's own, on the board as it is now.
+        if (!tracing && played.length && !fresh()) {
+            // The board after their last word comes with the solver's reply:
+            // until then the board drawn is the one before it.
+            toast('Working out the board after your last word. Tap your tiles once it shows.');
+            return;
+        }
+        if (!tracing && viewStep > 0 && fresh() && mode === 'solve') {
+            // A later step's board is drawn, so the tile tapped isn't the one
+            // there now: back to the board as it is, and the next tap traces.
+            viewStep = null;
+            renderBoard();
+            renderResults();
+            toast("Back to the board as it is now. Tap your word's tiles.");
+            return;
+        }
         const rows = rowsNow();
         const rc = [Math.floor(i / W), i % W];
         if (rows[rc[0]][rc[1]] === '.') return;
@@ -881,7 +901,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function playPath(path, step) {
         undoStack.push({last, lastSig});
         played.push(path);
-        hintStep = 0; viewStep = null; askAdd = null;
+        // A word half traced was on the board before this one.
+        hintStep = 0; viewStep = null; askAdd = null; tracing = null;
         if (step && last && last.plan) {
             const rest = route().slice(1);
             const plan = Object.assign({}, last.plan, {
@@ -952,41 +973,54 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await resp.json();
             if (seq !== solveSeq || sig !== sigOf()) return;
             if (!resp.ok) {
-                // Words saved from an older visit that no longer fit: start
-                // from the board as typed.
-                if (played.length && /^played word/.test(data.error || '')) {
-                    played = []; undoStack = [];
+                // A word played here that no longer fits (saved from an older
+                // visit): keep the words before it, and drop it and the rest.
+                const bad = /^played word (\d+)/.exec(data.error || '');
+                if (played.length && bad) {
+                    const keep = Math.max(0, Math.min(played.length, Number(bad[1]) - 1));
+                    played = played.slice(0, keep); undoStack = undoStack.slice(0, keep);
+                    retrying = false;
                     persist();
                     renderBoard();
                     scheduleSolve(0);
                     return;
                 }
+                retrying = false;
                 renderHint((data.error || 'Something went wrong.') + ' Tap Hints or Answers to try again.', true);
                 renderResults();
                 return;
             }
+            const keepAsk = askAdd && askAdd.sending ? askAdd : null;
             last = data;
             lastSig = sig;
             undoStack = undoStack.filter(u => u.last);
             // A word of their own that our list lacks: ask whether the game
             // took it (it did, or they wouldn't have played it, but players
-            // try words out).
+            // try words out). A Yes still on its way stays.
             const mine = Array.isArray(data.played) ? data.played[data.played.length - 1] : null;
-            if (mine && !mine.listed && VOTES) askAdd = {word: mine.word, at: played.length - 1};
+            if (keepAsk) askAdd = keepAsk;
+            else if (mine && !mine.listed && VOTES) askAdd = {word: mine.word, at: played.length - 1};
+            // The solver was busy and sent a quick answer: ask once more,
+            // keeping the quick one until the better one comes.
+            clearTimeout(retryTimer);
+            retrying = false;
+            if (data.plan && data.plan.quick && retriedSig !== sig) {
+                retriedSig = sig;
+                retrying = true;
+                retryTimer = setTimeout(() => {
+                    if (sig === sigOf()) solve();
+                    else { retrying = false; renderResults(); }
+                }, RETRY_QUICK_MS);
+            }
             renderHint('');
             renderBoard();
             renderResults();
             gaOnce(mode === 'help' ? 'cube_clear_help' : 'cube_clear_solve');
             clearTimeout(logTimer);
             logTimer = setTimeout(maybeLog, LOG_AFTER_MS);
-            // The solver was busy and sent a quick answer: ask once more.
-            clearTimeout(retryTimer);
-            if (data.plan && data.plan.quick && retriedSig !== sig) {
-                retriedSig = sig;
-                retryTimer = setTimeout(() => { if (sig === sigOf()) { last = null; lastSig = ''; scheduleSolve(0); } }, RETRY_QUICK_MS);
-            }
         } catch (_) {
             if (seq === solveSeq) {
+                retrying = false;
                 toast('Could not reach the solver. Check your connection, then tap Hints or Answers.', true);
                 renderResults();
             }
@@ -1025,13 +1059,14 @@ document.addEventListener('DOMContentLoaded', () => {
         resultsEl.hidden = false;
         resultsEl.classList.toggle('stale', !fresh());
         let html = '<p class="cbc-summary">' + esc(summaryText(p)) + '</p>';
-        if (p.quick) html += '<p class="cbc-note">The solver was busy, so this is a quick answer. A better one is on its way.</p>';
+        if (p.quick) html += '<p class="cbc-note">The solver was busy, so this is a quick answer.' + (retrying ? ' A better one is on its way.' : '') + '</p>';
         html += playedHtml();
         if (askAdd) {
+            const off = askAdd.sending ? ' disabled' : '';
             html += '<div class="cbc-card"><p class="cbc-card-title">' + esc(askAdd.word.toUpperCase()) + " isn't in our word list.</p>" +
                 '<p class="cbc-card-text">Did Cube Clear take it?</p><div class="cbc-actions">' +
-                '<button type="button" class="cbc-btn primary" data-act="add-yes">Yes, add it</button>' +
-                '<button type="button" class="cbc-btn" data-act="add-no">No, take it back</button></div></div>';
+                '<button type="button" class="cbc-btn primary" data-act="add-yes"' + off + '>' + (askAdd.sending ? 'Sending...' : 'Yes, add it') + '</button>' +
+                '<button type="button" class="cbc-btn" data-act="add-no"' + off + '>No, take it back</button></div></div>';
         }
         if (route().length) html += mode === 'help' ? helpHtml() : answersHtml(p);
         html += hiddenHtml();
@@ -1205,14 +1240,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function answerAdd(yes) {
         const ask = askAdd;
-        askAdd = null;
-        if (!ask) return;
+        if (!ask || ask.sending) return;
         if (yes) {
-            postVote({action: 'suggest_missing', played: played.slice(0, ask.at), path: played[ask.at]})
-                .then(() => toast("Thanks! We'll take your word into account."))
-                .catch(() => toast('Could not send that. Please try again.', true));
+            // The question stays, its buttons off, until the server answers:
+            // gone once it's sent, back to tap again if it wasn't (unless the
+            // board has moved on, which drops it).
+            const path = played[ask.at];
+            const sending = askAdd = Object.assign({}, ask, {sending: true});
+            const settle = sent => {
+                if (askAdd !== sending || played[ask.at] !== path) return;
+                askAdd = sent ? null : ask;
+                renderResults();
+            };
+            postVote({action: 'suggest_missing', played: played.slice(0, ask.at), path: path})
+                .then(() => { settle(true); toast("Thanks! We'll take your word into account."); })
+                .catch(() => { settle(false); toast('Could not send that. Please try again.', true); });
             renderResults();
-        } else if (ask.at === played.length - 1) {
+            return;
+        }
+        askAdd = null;
+        if (ask.at === played.length - 1) {
             undoBtn.click();
         } else {
             renderResults();
@@ -1281,12 +1328,18 @@ document.addEventListener('DOMContentLoaded', () => {
         sharedFetchedOn = sharedDay;
     }
 
+    // Only the newest ask's reply is drawn (an older one may be from before
+    // Puzzmo's day changed), and sharedFetchedOn is the day of the reply
+    // drawn, so a failed ask leaves it as it was.
+    let sharedSeq = 0;
     function fetchShared() {
         if (!BOARDS_ON) return;
-        sharedFetchedOn = gameDay();
+        const seq = ++sharedSeq, asked = gameDay();
         postJSON({action: 'todays_boards'})
             .then(data => {
+                if (seq !== sharedSeq) return;
                 takeReply(data);
+                sharedFetchedOn = asked;
                 renderShared();
             })
             .catch(() => {});
@@ -1312,6 +1365,15 @@ document.addEventListener('DOMContentLoaded', () => {
             renderShared();
             fetchShared();
             renderHint("Puzzmo's day changed at midnight Central. The list now shows the new day's boards, and yesterday's for a few hours.");
+            return;
+        }
+        // Yesterday's boards are on offer only in the first hours of the day.
+        if (p.yesterday && gameHour() >= YESTERDAY_HOURS) {
+            sharedYesterday = [];
+            const todays = sharedPicks._picks.filter(x => !x.yesterday);
+            if (todays.length) cbcShowOffer(todays);
+            else sharedEl.hidden = true;
+            renderHint("Yesterday's boards are off the list now: today's puzzle started at midnight Central.");
             return;
         }
         loadBoard(p.b.rows, 'shared', p.day);

@@ -84,10 +84,19 @@ _lexicon = {'value': None, 'expires': 0.0}
 # one lands can store a list from before it: if this moved while
 # get_lexicon ran, the next request builds again.
 _words_gen = {'n': 0}
-# Bumped by every build, so the plan memo never serves a route from an older
-# list.
+# Every build gets a number of its own, so the plan memo never serves a route
+# from an older list.
 _builds = itertools.count(1)
-_lexicon_build = {'n': 0}
+
+
+class _Built(cc.Lexicon):
+    """A built list carrying its build number, so a plan's memo key always
+    names the list the plan was worked out on. A module-wide counter could
+    name another request's build: two can build at once, and corrected()
+    hands a caller a list it doesn't keep when a change overtakes the read.
+    A plain cc.Lexicon (tests put one in place) counts as build 0."""
+
+    __slots__ = ('serial',)
 
 
 def _forget_words():
@@ -106,8 +115,8 @@ def _build_lexicon(invalid, added):
     """data.words minus the removed words plus the added ones. It filters as
     it goes, so no corrected copy of the whole set is held."""
     source = (w for w in words if w not in invalid) if invalid else words
-    lexicon = cc.Lexicon.build(itertools.chain(source, added))
-    _lexicon_build['n'] = next(_builds)
+    lexicon = _Built.build(itertools.chain(source, added))
+    lexicon.serial = next(_builds)
     release_memory()
     return lexicon
 
@@ -222,9 +231,12 @@ def _forget_plans():
         _plans.clear()
 
 
-def _plan_key(height, columns, played, exclude):
+def _plan_key(height, columns, played, exclude, lexicon=None):
+    """The memo key, for plans worked out on `lexicon` (get_lexicon() if
+    None)."""
+    lexicon = get_lexicon() if lexicon is None else lexicon
     return (cc.board_text(height, columns), json.dumps(played, separators=(',', ':')),
-            tuple(sorted(exclude)), _lexicon_build['n'])
+            tuple(sorted(exclude)), getattr(lexicon, 'serial', 0))
 
 
 def _remembered(key):
@@ -243,18 +255,19 @@ def _remember(key, plan):
             _plans.popitem(last=False)
 
 
-def plan_for(height, start, played, exclude, seconds=None, wait=None, deeper=False):
+def plan_for(height, start, played, exclude, seconds=None, wait=None, deeper=False, lexicon=None):
     """The plan for the board after the played words: (plan, played words,
     columns now). From the memo, else worked out under the search lock
     (SOLVE_SECONDS, unless `seconds`); a request that can't get the lock
     within `wait` (WAIT_SECONDS) gets a quick plan, not kept. `deeper`
     (James's approval) works it out again unless the memo's plan is
-    already proven the fewest words."""
+    already proven the fewest words. `lexicon`: the list to plan on
+    (get_lexicon() if None)."""
     seconds = SOLVE_SECONDS if seconds is None else seconds
     wait = WAIT_SECONDS if wait is None else wait
-    lexicon = get_lexicon()
+    lexicon = get_lexicon() if lexicon is None else lexicon
     columns, played_words = _after_played(height, start, played)
-    key = _plan_key(height, start, played, exclude)
+    key = _plan_key(height, start, played, exclude, lexicon)
 
     def usable(plan):
         return plan is not None and not (deeper and plan['status'] != 'fewest')
@@ -288,8 +301,9 @@ def solve_request(data):
     height, start = _board_from(data)
     played = _played_from(data)
     exclude = _exclude_from(data)
-    plan, played_words, columns = plan_for(height, start, played, exclude)
+    # One list for the plan and the listed marks.
     lexicon = get_lexicon()
+    plan, played_words, columns = plan_for(height, start, played, exclude, lexicon=lexicon)
     return jsonify(board=cc.board_rows(height, columns),
                    played=[{'word': w, 'listed': w in lexicon} for w in played_words],
                    plan=plan)
@@ -569,24 +583,29 @@ def _boards_for(day):
     while fresh, else read again; never raises. When an entry goes stale,
     the first request pushes it out 15 seconds before reading and the others
     keep the stale boards meanwhile; a failed read keeps them too, and waits
-    READ_RETRY_SECONDS to try again (routes/typeshift.py)."""
+    READ_RETRY_SECONDS to try again (routes/typeshift.py). A failed read
+    is kept only if no other request stored a read meanwhile: two can read
+    at once (the first lookup of a day, or a read slower than 15 seconds),
+    and one's failure must not hide the other's boards."""
     with _boards_lock:
         now = time.monotonic()
         entry = _boards_cache.get(day)
         if entry is not None and now < entry[0]:
             return entry[1]
         if entry is not None:
-            _boards_cache[day] = (now + 15, entry[1])
+            entry = _boards_cache[day] = (now + 15, entry[1])
         gen = _boards_gen['n']
+    ok = False
     try:
         boards = todays_boards(rows_logged_between(day, day), day)[0]
         expires = time.monotonic() + BOARDS_CACHE_SECONDS
+        ok = True
     except Exception as e:
         alerts.alert_throttled('cube_clear_board_read_failed', exc=type(e).__name__, msg=e)
         boards = entry[1] if entry is not None else []
         expires = time.monotonic() + READ_RETRY_SECONDS
     with _boards_lock:
-        if _boards_gen['n'] == gen:
+        if _boards_gen['n'] == gen and (ok or _boards_cache.get(day) is entry):
             _boards_cache[day] = (expires, boards)
         for old in [d for d in list(_boards_cache) if abs((d - day).days) > 2]:
             _boards_cache.pop(old, None)

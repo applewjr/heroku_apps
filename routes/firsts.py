@@ -23,8 +23,8 @@ board a date, and can approve days ahead.
 Answers. James checks answers clue by clue on /firsts_admin/board, and they
 are served at once. Players' marks ("It worked", "Firsts refused it") add up
 per clue: a word CONFIRM_NETWORKS networks say worked (more than say it was
-refused) is served as players found; one as many say was refused is left
-out of that clue's list.
+refused) is served as players found; one as many say was refused (more
+than say it worked) is left out of that clue's list.
 
 Players are never told how many of them it takes (see crowd.py on why).
 """

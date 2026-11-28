@@ -232,14 +232,17 @@ def test_the_page_renders_with_its_marker_and_beta_tag(client):
 
 
 def test_the_faq_matches_its_json_ld(client):
+    # Every question and answer in the JSON-LD is in the section players
+    # see: the scripts come out first, so the JSON-LD can't match itself.
     html = client.get('/cube_clear').get_data(as_text=True)
-    blob = re.search(r'<script type="application/ld\+json">\s*(\{\s*"@context": "https://schema.org",\s*"@type": "FAQPage".*?)</script>',
-                     html, re.S).group(1)
-    faq = json.loads(blob)
-    names = [q['name'] for q in faq['mainEntity']]
-    assert len(names) >= 8
-    for name in names:
-        assert str(markupsafe.escape(name)) in html
+    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+    faq = next(d for d in map(json.loads, blocks) if d.get('@type') == 'FAQPage')
+    assert len(faq['mainEntity']) >= 8
+    page = re.sub(r'<script.*?</script>', ' ', html, flags=re.S)
+    visible = ' '.join(markupsafe.Markup(re.sub(r'<[^>]+>', ' ', page)).unescape().split())
+    for q in faq['mainEntity']:
+        assert ' '.join(q['name'].split()) in visible, q['name']
+        assert ' '.join(q['acceptedAnswer']['text'].split()) in visible, q['name']
 
 
 def test_no_em_dashes_on_the_page(client):

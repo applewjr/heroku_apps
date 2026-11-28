@@ -88,15 +88,18 @@ def main():
                   f"{' + '.join(s['word'] for s in plan['route'])}  {times[-1]:.2f} s")
 
     n = len(boards)
+    if not n:
+        print('\nNo boards to time.')
+        return
     cleared = statuses['fewest'] + statuses['found']
     print(f'\n{n} boards, {args.seconds} s budget each')
     print(f'  a full clear: {cleared} ({100 * cleared / n:.0f}%), proven fewest: {statuses["fewest"]} '
           f'({100 * statuses["fewest"] / n:.0f}%), no clear found: {statuses["stuck"]}, no word: {statuses["no_words"]}')
     for (status, words), c in sorted(counts.items(), key=lambda kv: (kv[0][0], kv[0][1] or 0)):
         print(f'  {status:8s} {words} words: {c}')
-    q = statistics.quantiles(times, n=10) if n >= 10 else times
-    print(f'  plan time: median {statistics.median(times):.2f} s, 90th percentile {q[-1]:.2f} s, '
-          f'longest {max(times):.2f} s')
+    # A 90th percentile of fewer than 10 times says nothing the longest doesn't.
+    p90 = f'90th percentile {statistics.quantiles(times, n=10)[-1]:.2f} s, ' if n >= 10 else ''
+    print(f'  plan time: median {statistics.median(times):.2f} s, {p90}longest {max(times):.2f} s')
     print(f'  boards worked out per plan: median {statistics.median(generated):.0f}, most {max(generated)}')
     if peaks:
         print(f'  plan memory (tracemalloc peak, first {len(peaks)}): most {max(peaks):.1f} MB')

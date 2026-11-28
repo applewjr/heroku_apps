@@ -33,6 +33,7 @@ word is commonest, since a rare word is the one the game may refuse.
 import bisect
 import re
 import time
+from collections import Counter
 
 # The board: the page always sends 6x6; the engine takes any grid up to
 # MAX_SIDE a side (tests use small ones).
@@ -174,12 +175,14 @@ class Lexicon:
     """The word list as one sorted tuple: a prefix check and a lookup are
     the same binary search, so there is no trie or second set to hold. It
     shares the strings of the list it was built from (173k words: about
-    1.4 MB of tuple)."""
+    1.4 MB of tuple). `bare` holds the letter counts of its words with no
+    vowel (HMM, NTH, TSK: 17 in the site's list), for lower_bound."""
 
-    __slots__ = ('words',)
+    __slots__ = ('words', 'bare')
 
     def __init__(self, words):
         self.words = words
+        self.bare = tuple(Counter(w) for w in words if VOWELS.isdisjoint(w))
 
     @classmethod
     def build(cls, words):
@@ -349,6 +352,8 @@ class _Search:
         # Letter runs looked up so far (see moves), until LOOKED_CACHE.
         self.looked = {}
         self.generated = 0
+        # The beam's best partial route so far (see beam).
+        self.partial = None
 
     def tick(self):
         if _clock() > self.deadline:
@@ -371,12 +376,14 @@ class _Search:
         return got
 
     def beam(self, columns, n):
-        """(route, partial): the first clear the beam finds as [(mask, zipf)]
-        (the commonest of the shortest it saw), or None; and the partial
-        route the game would score best, (route, tiles left)."""
+        """The first clear the beam finds as [(mask, zipf)] (the commonest of
+        the shortest it saw), or None. As it goes, self.partial keeps the
+        partial route the game would score best, (route, tiles left), over
+        every board it makes, kept for the next layer or not, so a clock
+        that runs out mid-beam still leaves it."""
         layer = [(columns, n, [])]
-        best_partial = ([], n)
-        best_rank = 0
+        self.partial = ([], n)
+        best_rank, best_floor = 0, float('-inf')
         for words in range(1, MAX_WORDS + 1):
             nxt = {}
             done = None
@@ -388,20 +395,22 @@ class _Search:
                         if done is None or _floor(step) > _floor(done):
                             done = step
                         continue
+                    rank = TILE_COST * (n - left + size) - WORD_COST * words
+                    if rank >= best_rank:
+                        floor = _floor(step)
+                        if rank > best_rank or floor > best_floor:
+                            best_rank, best_floor, self.partial = rank, floor, (step, left - size)
                     child = apply_mask(cols, m)
                     old = nxt.get(child)
                     if old is None or _floor(step) > _floor(old[2]):
                         nxt[child] = (child, left - size, step)
             if done is not None:
-                return done, best_partial
+                return done
             if not nxt:
                 break
             layer = sorted(nxt.values(),
                            key=lambda t: (_stranded(t[0]) > 0, t[1], -_floor(t[2])))[:BEAM_WIDTH]
-            rank = TILE_COST * (n - layer[0][1]) - WORD_COST * words
-            if rank > best_rank:
-                best_rank, best_partial = rank, (layer[0][2], layer[0][1])
-        return None, best_partial
+        return None
 
     def find(self, columns, n, words, floor):
         """A route of at most `words` words that clears the board (n tiles)
@@ -409,7 +418,7 @@ class _Search:
         None if there is none. Raises OutOfTime."""
         if n == 0:
             return []
-        if words == 0 or lower_bound(columns) > words:
+        if words == 0 or lower_bound(columns, self.lexicon) > words:
             return None
         # One short string per entry: a tuple of column strings costs
         # several times the memory.
@@ -469,8 +478,9 @@ def _has_row_letters(columns):
 
 def _stranded(columns):
     """How many tiles sit in a group too small for a word, or with no vowel
-    (Y counts). Such tiles go only by a row clear, so a board with them is
-    usually a dead end, and with no J/Q/X/Z left, certainly one."""
+    (Y counts). Such tiles mostly go only by a row clear, so the beam puts
+    boards with them last. Only a guess: a few words have no vowel (HMM,
+    NTH), and lower_bound is what decides a board can't be cleared."""
     out = 0
     for group in _groups(columns):
         size = sum(len(col) for col in group)
@@ -479,18 +489,33 @@ def _stranded(columns):
     return out
 
 
-def lower_bound(columns):
+def _dead(group, lexicon):
+    """Can no word of the group's own ever clear it? So with fewer than
+    MIN_WORD tiles, and with no vowel (Y counts) when none of the list's
+    vowel-free words (HMM, NTH) has letters the group holds. Without a
+    list (None), only the size counts."""
+    if sum(len(col) for col in group) < MIN_WORD:
+        return True
+    if lexicon is None or any(ch in VOWELS for col in group for ch in col):
+        return False
+    have = Counter(''.join(group))
+    return not any(all(have[ch] >= k for ch, k in need.items()) for need in lexicon.bare)
+
+
+def lower_bound(columns, lexicon=None):
     """At least this many more words clear the board (MAX_WORDS + 1: it
     can't be cleared). With no J/Q/X/Z on the board, every group needs a
-    word of its own, and a stranded tile never goes. A row clear can reach
-    across groups, so with one on the board this only says 1."""
+    word of its own, and a group no word can clear (_dead) never goes. A
+    row clear can reach across groups, so with one on the board this only
+    says 1."""
     if not any(columns):
         return 0
     if _has_row_letters(columns):
         return 1
-    if _stranded(columns):
+    groups = _groups(columns)
+    if any(_dead(group, lexicon) for group in groups):
         return MAX_WORDS + 1
-    return len(_groups(columns))
+    return len(groups)
 
 
 def _floor(route):
@@ -550,11 +575,11 @@ def plan(height, columns, lexicon, popularity=None, exclude=frozenset(), seconds
         return out
     search.deadline = start + seconds
 
-    best, partial = None, ([], n)
+    best = None
     proven = False
     others = []
     try:
-        best, partial = search.beam(columns, n)
+        best = search.beam(columns, n)
         limit = len(best) - 1 if best else MAX_WORDS
         for words in range(1, limit + 1):
             found = search.find(columns, n, words, -1.0)
@@ -579,7 +604,8 @@ def plan(height, columns, lexicon, popularity=None, exclude=frozenset(), seconds
         pass
 
     if best is None:
-        route, left = partial
+        # The beam's best partial route, even if the clock stopped it.
+        route, left = search.partial or ([], n)
         out.update(status='stuck', words=len(route) or None, left=left,
                    route=_steps(height, columns, route, lexicon, pop, exclude))
     else:
