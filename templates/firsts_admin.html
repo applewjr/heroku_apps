@@ -19,6 +19,7 @@
 .answers .checked { color: #02484d; font-weight: bold; }
 .answers .players { color: #555; }
 .answers .top { color: #888; }
+.answers .refused { color: #a55; }
 .approve-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 4px; }
 .approve-entry .btn { margin: 0; padding: 6px 12px; font-size: 13px; }
 .approve-entry input { width: 64px; font-size: 14px; padding: 4px 6px; }
@@ -44,7 +45,7 @@
     <details class="admin-help"><summary>How boards and answers are served</summary>
         <p class="crowd-note">Firsts numbers its puzzles (No. N is 2026-11-25 + N days), and the game decides which one is today, so boards are kept by puzzle. Future puzzles open early in the game, so you can enter and approve days ahead: an approval for a future number is served from its day.</p>
         <p class="crowd-note">A starting board a player enters is logged once they've looked at its results for a few seconds. It's served once {{ serve_networks }} players enter the same tiles, greens and lengths for that puzzle; players on one network count as one. A board loaded from today's boards counts only once it's changed. Your approval comes first, then the players' boards, most players first, at most {{ todays_boards_max }}. Older puzzles are offered only once you approve them.</p>
-        <p class="crowd-note">Answers: open a board, tap &#10003; on each word Firsts takes (or type it), then Approve. Your answers are served as checked straight away. A word {{ confirm_networks }} players say worked, more than say it was refused, is served as players found; one as many say was refused leaves that clue's list. A date in red has players agreeing on a board other than yours: the game may have changed the puzzle.</p>
+        <p class="crowd-note">Answers: open a board, tap &#10003; on each word Firsts takes (or type it), then Approve. Your answers are served as checked straight away. A word {{ confirm_networks }} players say worked, more than say it was refused, is served as players found; one as many say was refused leaves that clue's list. The &#10007; line under a clue lists every word players marked refused, with how many networks said &#10007; and &#10003;; "hidden" ones are out of players' lists. Your checked answer is served whatever the &#10007;s say. A date in red has players agreeing on a board other than yours: the game may have changed the puzzle.</p>
     </details>
 
     {% if load_error %}
@@ -106,6 +107,7 @@
                         {% elif g.tallies.get(i) %}<span class="players">{% for w, r, m in g.tallies[i][:2] %}{{ w }} {{ r }}&#10003;{% if m %} {{ m }}&#10007;{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
                         {% else %}<span class="status-waiting">-</span>{% endif %}
                         {% if g.top and g.top[i] %}<span class="top"> ({{ g.top[i] }})</span>{% endif %}
+                        {% if g.refused.get(i) %}<br><span class="refused">&#10007; {% for w, m, r, hidden in g.refused[i] %}{{ w }} {{ m }}&#10007; {{ r }}&#10003;{% if hidden %} <strong>hidden</strong>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
                         </li>
                     {% endfor %}
                     </ol>

@@ -937,6 +937,13 @@ def _admin_days():
             found = crowd_answers(by_key[g['key']], g['key'])
             g['checked'] = found['checked']
             g['tallies'] = found['tallies']
+            # Per clue, every word a player marked refused, most refused
+            # first: (word, refused, worked, hidden from players' lists).
+            g['refused'] = {}
+            for i, tally in found['tallies'].items():
+                out = sorted((t for t in tally if t[2]), key=lambda t: (-t[2], t[1], t[0]))
+                if out:
+                    g['refused'][i] = [(w, m, r, w in found['refused'].get(i, ())) for w, r, m in out]
             tops = [row[TOP] for row in by_key[g['key']] if row[SOURCE] == APPROVAL and row[TOP]]
             try:
                 g['top'] = json.loads(tops[0]) if tops else None

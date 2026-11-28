@@ -183,6 +183,15 @@ def test_a_solve_lists_each_clues_traceable_words(client):
     assert 'CAT' in words
 
 
+def test_a_board_entered_partway_can_leave_gone_tiles_empty(client):
+    tiles, gone = list(TILES), [False] * 19
+    tiles[18], gone[18] = '', True
+    first = _solve(client, tiles=tiles, gone=gone, synced=True)['clues'][0]
+    assert 'CAT' in [it['word'] for it in first['items']]
+    # Empty and not gone is still not a board.
+    assert client.post('/firsts', json=_body(tiles=tiles)).status_code == 400
+
+
 def test_a_clue_with_no_length_is_skipped(client):
     clues = [['A pet', '3']] + [['', '']] * 9
     reply = _solve(client, clues=clues)
@@ -412,6 +421,19 @@ def test_the_admin_page_shows_answers_and_flags_a_changed_board(client, boards, 
     _log(client, 2, tiles=OTHER_TILES)
     html = client.get('/firsts_admin', headers=auth).get_data(as_text=True)
     assert 'players agree on a different board' in html
+
+
+def test_the_admin_page_lists_refused_words_even_under_a_checked_answer(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    _approve(client, auth, answers={'words': {'0': 'CAT'}, 'readings': {}})
+    for p in (1, 2, 3):
+        _mark(client, p, {'0': {'COT': 'miss', 'CAT': 'right'}})
+    _mark(client, 4, {'0': {'COT': 'right', 'TAG': 'miss'}})
+    html = client.get('/firsts_admin', headers=auth).get_data(as_text=True)
+    line = re.search(r'<span class="refused">(.*?)</span>', html, re.S).group(1)
+    # Most refused first, with both counts; 3 networks and more ✗ than ✓
+    # is out of players' lists.
+    assert re.sub(r'\s+', ' ', line).strip() == '&#10007; COT 3&#10007; 1&#10003; <strong>hidden</strong>, TAG 1&#10007; 0&#10003;'
 
 
 def test_the_board_entry_page_opens_a_board_and_never_logs(client, boards, monkeypatch):
