@@ -195,9 +195,9 @@ def test_bad_requests_are_400s(client, boards, body):
 
 # --- the page -----------------------------------------------------------------------
 
-def test_the_page_renders_with_its_marker_and_beta_tag(client):
+def test_the_page_renders_with_its_marker(client):
     html = client.get('/4x6').get_data(as_text=True)
-    assert 'id="fbs-ok"' in html and 'jj-beta-tag' in html
+    assert 'id="fbs-ok"' in html
     assert '4x6 Answers &amp; Hints' in html and 'Play 4x6' in html
     assert 'fbs-approve-form' not in html and '4x6_admin' not in html
 

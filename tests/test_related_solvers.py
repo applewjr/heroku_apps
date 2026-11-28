@@ -7,6 +7,7 @@ here reaches a database.
 
 import json
 import re
+from datetime import date
 
 import pytest
 
@@ -92,9 +93,12 @@ def test_sister_games_come_first_under_their_publisher(client, path):
     assert titles == [f"{name}'s other games" for name in names] + [MORE]
 
 
-def test_sister_cards_keep_their_tags(client):
+def test_sister_cards_keep_their_tags(client, monkeypatch):
+    import helpers
+    monkeypatch.setattr(helpers, "NEW_UNTIL", {"/4x6": date(9999, 12, 31)})
     top = _strip(_page(client, "/smush")).split(MORE)[0]
-    assert top.count("jj-more-beta") == 2      # 4x3 and 4x6, while they're Beta
+    assert top.count("jj-more-beta") == 1      # 4x3, while it's Beta
+    assert top.count("jj-more-new") == 1       # 4x6
 
 
 @pytest.mark.parametrize("path", sorted(PAGES))

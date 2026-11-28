@@ -10,6 +10,7 @@ import itertools
 import json
 import random
 import re
+from datetime import date
 
 import pytest
 
@@ -265,19 +266,17 @@ def test_players_are_never_told_how_boards_or_words_are_decided(client):
         assert hint not in lowered, f'page hints at a threshold: {hint!r}'
 
 
-def test_the_page_wears_a_beta_tag_until_it_comes_off(client, monkeypatch):
+def test_the_page_traded_its_beta_tag_for_new(client, monkeypatch):
     import helpers
+    monkeypatch.setattr(helpers, 'NEW_UNTIL', {'/typeshift': date(9999, 12, 31)})
     html = client.get('/typeshift').get_data(as_text=True)
-    assert re.search(r'<h1 class="ts-h1">Typeshift Answers &amp; Hints <span class="jj-beta-tag">Beta</span></h1>', html)
-    assert 'Beta' not in re.search(r'<title>(.*?)</title>', html, re.S).group(1)
+    assert '<h1 class="ts-h1">Typeshift Answers &amp; Hints</h1>' in html
     home = client.get('/').get_data(as_text=True)
-    assert re.search(r'Typeshift Solver<span class="beta-tag">Beta</span>', home)
-    assert 'href="/typeshift">Typeshift Solver<span class="jj-beta-tag">Beta</span>' in home
+    assert 'Typeshift Solver<span class="new-tag">NEW</span>' in home
+    assert 'href="/typeshift">Typeshift Solver</a>' in home
     strip = client.get('/smush').get_data(as_text=True).split('More daily puzzle solvers')[1]
-    assert re.search(r'href="/typeshift".*?jj-more-beta">Beta</span>', strip, re.S)
-    monkeypatch.setattr(helpers, 'BETA_PAGES', frozenset())
-    for path in ('/typeshift', '/', '/smush'):
-        assert '>Beta</span>' not in client.get(path).get_data(as_text=True), path
+    tile = re.search(r'href="/typeshift">(.*?)</a>', strip, re.S).group(1)
+    assert 'jj-more-new">NEW</span>' in tile and 'Beta' not in tile
 
 
 def test_the_public_page_never_names_the_admin_pages(client):
