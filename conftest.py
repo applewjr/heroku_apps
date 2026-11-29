@@ -36,12 +36,15 @@ def no_board_reads(monkeypatch):
     ``secret_pass.py`` points at the production JawsDB, so the smoke tests
     that GET those pages would read it. tests/test_blossom_boards.py and
     tests/test_smush_boards.py put tables of their own in place of these.
+    Their admin pages' Served Words tab reads the latest approvals from the
+    same tables (recent_approvals): none here either.
     """
     import routes.blossom as blossom
     import routes.smush as smush
 
     for module in (blossom, smush):
         monkeypatch.setattr(module, "rows_logged_between", lambda first, last: [])
+        monkeypatch.setattr(module, "recent_approvals", lambda days=3: [])
         monkeypatch.setattr(module, "_board_cache", {})
 
 

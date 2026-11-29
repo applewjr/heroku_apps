@@ -18,6 +18,7 @@ anyone gaming this would want. Admin pages and the daily digest show them.
 
 import hashlib
 import hmac
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -86,8 +87,12 @@ SETTLED_RESULTS = ('removed (crowd)', 'kept: you added it',
                    'kept out: you removed it', 'added (crowd)',
                    'removed (admin)', 'added (admin)')
 # Query args an admin page carries from one link to the next. Not 'success' or
-# 'error': those are one-off messages from a redirect.
-_ADMIN_CARRIED_ARGS = ('q', 'settled', 'tab', 'rpage', 'ipage', 'apage')
+# 'error': those are one-off messages from a redirect. served_center and
+# served_rest are the board on Blossom's and Smush's Served Words tab (see
+# served_words), kept so the list shows again, corrected, after a change
+# from the word form.
+_ADMIN_CARRIED_ARGS = ('q', 'settled', 'tab', 'rpage', 'ipage', 'apage',
+                       'served_center', 'served_rest')
 
 
 def _visitor_hmac(game, kind, v6_bits):
@@ -172,6 +177,25 @@ def with_corrections(base):
     the added ones. With nothing to correct it is `base` itself, so no copy
     of the word list is held at all."""
     return lambda invalid, added: (base - invalid) | added if invalid or added else base
+
+
+def served_words(fits, corrected, raw):
+    """One board's words for the Served Words tab on /blossom_admin and
+    /smush_admin (James asked, 2026-11-29), as text to copy.
+
+    fits(word_list) -- the board's words in a word list, by the game's rules
+    corrected       -- the list the solver serves: the game's removals out,
+                       its additions in (the crowd's and the admin's)
+    raw             -- the list before those corrections
+
+    Returns {'text': 'CAT|COW|DOG' (all caps, alphabetical, pipe
+    delimited), 'count', 'removed', 'added'}: removed are the board's words
+    the corrections leave out, added the ones they put in, both all caps.
+    """
+    served = {w.upper() for w in fits(corrected)}
+    base = {w.upper() for w in fits(raw)}
+    return {'text': '|'.join(sorted(served)), 'count': len(served),
+            'removed': sorted(base - served), 'added': sorted(served - base)}
 
 
 def _admin_url(path, args, **changes):
@@ -280,6 +304,72 @@ def admin_undo_word(crowd_list, back):
         print(f"Error removing {crowd_list.game} word: {e}")
         return back(error='Database error')
     return back(success=f'{word} undone')
+
+
+# The Bulk Words tab on /blossom_admin and /smush_admin (James asked,
+# 2026-11-29): the word form's Remove / Add for a whole list at once. Words
+# come separated by pipes (his lists come as CAT|COW|DOG), commas or
+# whitespace, in any case. At most BULK_MAX_WORDS a submit, each letters a-z
+# only and at most BULK_WORD_MAX_LEN long (the tables hold 50).
+BULK_MAX_WORDS = 200
+BULK_WORD_MAX_LEN = 30
+_BULK_SPLIT = re.compile(r'[|,\s]+')
+# A refused list goes back in the URL so the box keeps it; one longer than
+# this doesn't (200 long words), and is still in wherever it was copied from.
+_BULK_ECHO_MAX = 4000
+# MySQL's deadlock error: InnoDB rolls the whole transaction back (see
+# CrowdList._log_many).
+ER_LOCK_DEADLOCK = 1213
+
+
+def parse_bulk_words(text):
+    """(words, bad) from the Bulk Words box: words lowercase, in the order
+    given, each once; bad the pieces that aren't words, as typed."""
+    words, bad, seen = [], [], set()
+    for piece in _BULK_SPLIT.split(text or ''):
+        if not piece:
+            continue
+        word = piece.lower()
+        if not (word.isascii() and word.isalpha() and len(word) <= BULK_WORD_MAX_LEN):
+            bad.append(piece)
+        elif word not in seen:
+            seen.add(word)
+            words.append(word)
+    return words, bad
+
+
+def admin_bulk_words(crowd_list, back):
+    """The Bulk Words tab's Submit: admin_add_word for a whole list, all of
+    it or none of it (CrowdList.admin_set_many). Anything wrong with the
+    list refuses it whole, saving nothing, and the box keeps the text."""
+    text = request.form.get('words', '')
+    kind = request.form.get('word_type')
+    kind = kind if kind in ('invalid', 'missing') else None
+
+    def refuse(message):
+        kept = ({'bulk_words': text, 'bulk_type': kind or ''}
+                if len(text) <= _BULK_ECHO_MAX else {})
+        return back(error=f'{message} Nothing was saved.', **kept)
+
+    if kind is None:
+        return refuse('Choose Remove invalid words or Add missing words first.')
+    words, bad = parse_bulk_words(text)
+    if bad:
+        shown = ', '.join(piece[:40] for piece in bad[:10])
+        if len(bad) > 10:
+            shown += f' and {len(bad) - 10} more'
+        return refuse(f'Letters only, up to {BULK_WORD_MAX_LEN} each: {shown}.')
+    if not words:
+        return refuse('No words in the box.')
+    if len(words) > BULK_MAX_WORDS:
+        return refuse(f'{len(words)} words: {BULK_MAX_WORDS} at most at a time.')
+    try:
+        crowd_list.admin_set_many(words, kind)
+    except Exception as e:
+        print(f"Error saving {crowd_list.game} bulk words: {e}")
+        return refuse('Database error.')
+    done = 'added to the word list' if kind == 'missing' else 'removed from the word list'
+    return back(success=f"{len(words)} word{'' if len(words) == 1 else 's'} {done}")
 
 
 class CrowdList:
@@ -610,6 +700,73 @@ class CrowdList:
             conn.commit()
         self._changed()
 
+    def admin_set_many(self, words, kind):
+        """admin_set for each of `words` (lowercase, each once), as one
+        change: all of them, or none if any statement fails. The Bulk Words
+        tab's Submit (admin_bulk_words).
+
+        Six statements whatever the count, not four a word: 200 words one
+        at a time would be 800 round trips to JawsDB inside one request
+        (and one transaction, holding those words' rows the while).
+        """
+        if not words:
+            return
+        table, other = self.tables[kind]
+        marks = ', '.join(['%s'] * len(words))
+        with db_cursor() as (conn, cursor):
+            # The Heroku pool runs with autocommit on (config.py), so the
+            # statements need a transaction of their own to be one change.
+            cursor.execute("START TRANSACTION")
+            try:
+                cursor.execute(
+                    f"INSERT INTO {table} (word, added_date, source) VALUES "
+                    + ', '.join(["(%s, CONVERT_TZ(NOW(), 'UTC', 'America/Los_Angeles'), 'admin')"]
+                                * len(words))
+                    + " ON DUPLICATE KEY UPDATE source = 'admin'", words)
+                cursor.execute(f"DELETE FROM {other} WHERE word IN ({marks})", words)
+                # Each word's votes, for its log row's detail, as admin_set
+                # logs the rows its DELETE took.
+                cursor.execute(f"SELECT word, COUNT(*) FROM {self.votes_table} "
+                               f"WHERE word IN ({marks}) GROUP BY word", words)
+                votes = {str(word).lower(): n for word, n in cursor.fetchall()}
+                cursor.execute(f"DELETE FROM {self.votes_table} WHERE word IN ({marks})", words)
+                self._log_many(cursor, [('admin_set', word, kind, str(votes.get(word, 0)))
+                                        for word in words])
+                conn.commit()
+            except Exception:
+                try:
+                    cursor.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+        self._changed()
+
+    def _log_many(self, cursor, rows):
+        """_log for several admin rows in one statement: rows are (event,
+        word, vote, detail). Like _log, a lost log row can't cost the
+        change, with one exception: a deadlock (MySQL error 1213) raises.
+        InnoDB ends the whole transaction on one, so admin_set_many's
+        commit would save nothing and the page would still say the words
+        were saved. A lock wait timeout undoes only the log row on JawsDB
+        (innodb_rollback_on_timeout is off), so it stays swallowed."""
+        now = pst_now_str()
+        values = []
+        for event, word, vote, detail in rows:
+            pop = word_pop.get(word)
+            values += [event, word, vote, None, None, None, None,
+                       None if pop is None else round(pop, 2), None, detail, now]
+        try:
+            # _log's columns, in its order.
+            cursor.execute(
+                f"INSERT INTO {self.log_table} (event, word, vote, voter_hash, puzzle, players, "
+                "needed, popularity, mode, detail, created_at) VALUES "
+                + ', '.join(['(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'] * len(rows)),
+                values)
+        except Exception as e:
+            if getattr(e, 'errno', None) == ER_LOCK_DEADLOCK:
+                raise
+            alerts.alert_throttled(f'{self.game}_vote_log_failed', exc=type(e).__name__, msg=e)
+
     def admin_remove(self, word, kind):
         """Take the word out of the list for `kind`.
 
@@ -754,4 +911,6 @@ class CrowdList:
                 'crowd_remove_bands': CROWD_REMOVE_VOTES_BY_POP,
                 'crowd_remove_rare': CROWD_REMOVE_VOTES_RARE,
                 'crowd_add_votes': CROWD_ADD_VOTES,
-                'crowd_window_days': self.window_days}
+                'crowd_window_days': self.window_days,
+                'bulk_max_words': BULK_MAX_WORDS,
+                'bulk_word_max_len': BULK_WORD_MAX_LEN}

@@ -284,8 +284,10 @@
     text-align: left;
 }
 
-/* Two outlined boxes until one is chosen; the chosen one fills in. */
-.choice-btn {
+/* Two outlined boxes until one is chosen; the chosen one fills in. The
+   Bulk Words tab's pair look the same (its own class: the word form's
+   script binds .choice-btn). */
+.choice-btn, .bulk-choice {
     margin: 0;
     font-weight: bold;
     background-color: #fff;
@@ -418,6 +420,103 @@
 
 .pop-none {
     color: #999;
+}
+
+/* Served Words (served_tab): the approved boards to pick, one tap each. */
+.served-picks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0;
+}
+
+.served-picks .btn {
+    margin: 0;
+    padding: 8px 12px;
+    font-family: monospace;
+    white-space: nowrap;
+}
+
+.served-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    align-items: flex-end;
+    margin: 8px 0;
+}
+
+.served-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: bold;
+    color: #333;
+}
+
+/* Two classes' worth: base.html's input[type=text] would win otherwise. */
+.served-form input[type=text] {
+    padding: 8px 10px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 16px;
+    text-transform: uppercase;
+    box-sizing: border-box;
+}
+
+.served-form .btn {
+    margin: 0;
+}
+
+/* The words, one long pipe-delimited line: wrapped anywhere, never wider
+   than the page. */
+.served-text {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    font-family: monospace;
+    font-size: 14px;
+    word-break: break-all;
+    padding: 8px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+}
+
+.served-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 10px 0 6px;
+}
+
+.served-head .btn {
+    margin: 0;
+}
+
+.served-fixes {
+    font-size: 12px;
+    color: #666;
+}
+
+/* Bulk Words (bulk_tab): the box, then the word form's row of buttons. */
+.bulk-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin: 8px 0;
+}
+
+.bulk-bar .btn {
+    margin: 0;
+}
+
+.bulk-bar .word-hint {
+    flex: 1 1 180px;
+    font-size: 12px;
+    text-align: left;
 }
 </style>
 {% endmacro %}
@@ -596,6 +695,168 @@
         {% else %}
         <p>{% if query %}No added words match "{{ query }}".{% else %}No words added.{% endif %}</p>
         {% endif %}
+    </div>
+{% endmacro %}
+
+{# Blossom's and Smush's Served Words tab (crowd.served_words): pick one of
+   your latest approved boards, or type one, and get every word the solver
+   serves for it as text to copy. `path` is the admin page, `rest_label` the
+   other letters' box. The call block is the help text. #}
+{% macro served_tab(path, rest_label) %}
+    <div id="words-tab" class="tab-content{% if active_tab == 'words' %} active{% endif %}">
+        <div class="tab-head">
+            <h2>Served Words</h2>
+            <details class="admin-help"><summary>What's in the list</summary>
+                {{ caller() }}
+                <p class="crowd-note">It is the word list as the solver uses it right now: words removed by you or the players are left out, and added words are in. The board stays on this tab through a Remove or Add from the word form, so the list shows the change straight away. A typed board needn't be approved or served.</p>
+            </details>
+        </div>
+        {% if served_picks_error %}
+        <div class="alert alert-error">{{ served_picks_error }}</div>
+        {% endif %}
+        <div class="served-picks">
+            <strong>Approved:</strong>
+            {% for p in served_picks %}
+            <a class="btn {{ 'btn-primary' if served and served.letters == p.letters else 'btn-secondary' }}"
+               href="{{ path }}?{{ {'tab': 'words', 'served_center': p.center, 'served_rest': p.rest}|urlencode }}">{{ p.day.strftime('%m-%d') }} {{ p.text }}</a>
+            {% else %}
+            {% if not served_picks_error %}<span class="crowd-note">no approved boards yet</span>{% endif %}
+            {% endfor %}
+        </div>
+        <form method="GET" action="{{ path }}" class="served-form">
+            <input type="hidden" name="tab" value="words">
+            <label>Center <input type="text" name="served_center" value="{{ served_center }}" maxlength="1" size="2" autocomplete="off"></label>
+            <label>{{ rest_label }} <input type="text" name="served_rest" value="{{ served_rest }}" maxlength="17" size="11" autocomplete="off"></label>
+            <button type="submit" class="btn btn-primary">Show words</button>
+        </form>
+        {% if served_error %}
+        <div class="alert alert-error">{{ served_error }}</div>
+        {% endif %}
+        {% if served %}
+        <div class="served-head">
+            <span><span class="board-text">{{ served.board_text }}</span> - {{ served.count }} word{{ '' if served.count == 1 else 's' }}</span>
+            <button type="button" class="btn btn-success" id="served-copy">Copy</button>
+        </div>
+        <textarea id="served-words" class="served-text" rows="8" readonly aria-label="Served words">{{ served.text }}</textarea>
+        <p class="served-fixes">
+            {% if served.removed or served.added %}
+            {% if served.removed %}Removed, left out ({{ served.removed|length }}): {{ served.removed|join(', ') }}.{% endif %}
+            {% if served.added %}Added, in ({{ served.added|length }}): {{ served.added|join(', ') }}.{% endif %}
+            {% else %}No removed or added words on this board.{% endif %}
+        </p>
+        <script>
+        document.getElementById('served-copy').addEventListener('click', function() {
+            var box = document.getElementById('served-words');
+            var button = this;
+            function copied() {
+                button.textContent = 'Copied';
+                setTimeout(function() { button.textContent = 'Copy'; }, 1500);
+            }
+            function fallback() {
+                box.select();
+                if (document.execCommand('copy')) copied();
+            }
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(box.value).then(copied, fallback);
+            } else {
+                fallback();
+            }
+        });
+        </script>
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{# Blossom's and Smush's Bulk Words tab (crowd.admin_bulk_words): the word
+   form's Remove / Add for a list of words, posting to `action`. A refused
+   list comes back in bulk_words and bulk_type, so the box keeps it. #}
+{% macro bulk_tab(action, game) %}
+    {% set bulk_type = request.args.get('bulk_type') if request.args.get('bulk_type') in ('invalid', 'missing') else '' %}
+    <div id="bulk-tab" class="tab-content{% if active_tab == 'bulk' %} active{% endif %}">
+        <div class="tab-head">
+            <h2>Bulk Words</h2>
+            <details class="admin-help"><summary>How it saves</summary>
+                <p class="crowd-note">The word form above, for a list: up to {{ bulk_max_words }} words, separated by | (CAT|COW|DOG), commas, spaces or new lines, in any case. Choose a list, then press Submit. Each word is final, as from the word form: players can never reverse it, it leaves the other list, and its votes start over.</p>
+                <p class="crowd-note">The words are saved together or not at all. Anything that isn't a word (letters only, up to {{ bulk_word_max_len }} each), more than {{ bulk_max_words }} words, or a database error saves nothing and leaves the list in the box.</p>
+            </details>
+        </div>
+        <form method="POST" action="{{ action }}" id="bulk-form">
+            <textarea name="words" id="bulk-words" class="served-text" rows="10" placeholder="CAT|COW|DOG"
+                      aria-label="Words to remove or add" autocomplete="off" spellcheck="false">{{ request.args.get('bulk_words', '') }}</textarea>
+            <div class="bulk-bar">
+                <button type="button" class="btn bulk-choice choice-remove" data-choice="invalid" aria-pressed="{{ 'true' if bulk_type == 'invalid' else 'false' }}">Remove invalid words</button>
+                <button type="button" class="btn bulk-choice choice-add" data-choice="missing" aria-pressed="{{ 'true' if bulk_type == 'missing' else 'false' }}">Add missing words</button>
+                <input type="hidden" name="word_type" id="bulk-type" value="{{ bulk_type }}">
+                {{ keep_view() }}
+                <button type="submit" class="btn btn-primary word-submit" id="bulk-submit" disabled>Submit</button>
+                <span class="crowd-note word-hint" id="bulk-hint">Paste the words, then choose a list.</span>
+            </div>
+        </form>
+        <script>
+        (function() {
+            var box = document.getElementById('bulk-words');
+            var type = document.getElementById('bulk-type');
+            var submit = document.getElementById('bulk-submit');
+            var hint = document.getElementById('bulk-hint');
+            var choices = document.querySelectorAll('.bulk-choice');
+            var most = {{ bulk_max_words }}, longest = {{ bulk_word_max_len }};
+
+            // The server's own rules (crowd.parse_bulk_words), so Submit is
+            // only open for a list it will take.
+            function parse() {
+                var words = [], bad = [], seen = {};
+                box.value.split(/[|,\s]+/).forEach(function(piece) {
+                    if (!piece) return;
+                    var word = piece.toLowerCase();
+                    if (!/^[a-z]+$/.test(word) || word.length > longest) bad.push(piece);
+                    else if (!seen[word]) { seen[word] = true; words.push(word); }
+                });
+                return {words: words, bad: bad};
+            }
+
+            function count(n) {
+                return n + ' word' + (n === 1 ? '' : 's');
+            }
+
+            function refresh() {
+                var p = parse(), n = p.words.length, choice = type.value, ready = false;
+                if (p.bad.length) {
+                    hint.textContent = 'Letters only, up to ' + longest + ' each: ' + p.bad.slice(0, 5).join(', ')
+                        + (p.bad.length > 5 ? ' and ' + (p.bad.length - 5) + ' more' : '') + '.';
+                } else if (!n) {
+                    hint.textContent = choice ? 'Paste the words.' : 'Paste the words, then choose a list.';
+                } else if (n > most) {
+                    hint.textContent = count(n) + ': ' + most + ' at most at a time.';
+                } else if (!choice) {
+                    hint.textContent = count(n) + '. Now choose a list.';
+                } else {
+                    ready = true;
+                    hint.textContent = 'Submit will ' + (choice === 'invalid' ? 'remove ' : 'add ') + count(n)
+                        + (choice === 'invalid' ? ' from' : ' to') + ' the {{ game }} word list.';
+                }
+                submit.disabled = !ready;
+                return n;
+            }
+
+            choices.forEach(function(button) {
+                button.addEventListener('click', function() {
+                    type.value = this.getAttribute('data-choice');
+                    choices.forEach(function(other) {
+                        other.setAttribute('aria-pressed', other === button ? 'true' : 'false');
+                    });
+                    refresh();
+                });
+            });
+            box.addEventListener('input', refresh);
+            document.getElementById('bulk-form').addEventListener('submit', function(e) {
+                var n = refresh();
+                var what = (type.value === 'invalid' ? 'Remove ' : 'Add ') + count(n)
+                    + (type.value === 'invalid' ? ' from' : ' to') + ' the {{ game }} word list?';
+                if (submit.disabled || !confirm(what)) e.preventDefault();
+            });
+            refresh();
+        })();
+        </script>
     </div>
 {% endmacro %}
 

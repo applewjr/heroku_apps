@@ -40,8 +40,8 @@ def smush_db(monkeypatch):
     # Start each test with no word list cached, so the fake builds it.
     monkeypatch.setattr(smush, "_smush_words", {"value": None, "expires": 0.0})
 
-    def install(answers=None, rows=None, rowcount=1, fail=None):
-        db = _ScriptedDB(answers, rows, rowcount, fail)
+    def install(answers=None, rows=None, rowcount=1, fail=None, error=None):
+        db = _ScriptedDB(answers, rows, rowcount, fail, error)
         monkeypatch.setattr(smush, "db_cursor", db)
         monkeypatch.setattr(crowd, "db_cursor", db)
         return db
@@ -560,11 +560,11 @@ def test_admin_forms_carry_the_search(client, smush_db, monkeypatch):
     smush_db(rows=_sweep_rows())
     html = client.get(f"/smush_admin?q={PUZZLE_TAG}&settled=1&tab=reports",
                       headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    # The word form, Today's Board's Approve form, and the board's two
-    # report rows.
-    assert html.count(f'<input type="hidden" name="q" value="{PUZZLE_TAG}">') == 4
+    # The word form, Today's Board's Approve form, the board's two report
+    # rows, and the Bulk Words form.
+    assert html.count(f'<input type="hidden" name="q" value="{PUZZLE_TAG}">') == 5
     assert html.count('<input type="hidden" name="settled" value="1">') >= 3
-    assert html.count('<input type="hidden" name="tab" value="reports" class="keep-tab">') == 4
+    assert html.count('<input type="hidden" name="tab" value="reports" class="keep-tab">') == 5
 
 
 def test_admin_actions_keep_the_search(client, smush_db, monkeypatch):
@@ -868,3 +868,157 @@ def test_players_are_never_told_the_vote_counts(client):
     parsed = [json.loads(block) for block in blocks]
     faq = next(block for block in parsed if block.get("@type") == "FAQPage")
     assert "take every report into account" in json.dumps(faq)
+
+
+# ---------------------------------------------------------------------------
+# /smush_admin's Bulk Words tab (crowd.admin_bulk_words)
+# ---------------------------------------------------------------------------
+
+def _bulk(client, monkeypatch, words, kind="invalid", **form):
+    return client.post("/smush_admin/bulk_words", headers=_admin_headers(monkeypatch),
+                       data={"words": words, "word_type": kind, "tab": "bulk", **form})
+
+
+def test_bulk_needs_the_password(client, smush_db):
+    db = smush_db()
+    assert client.post("/smush_admin/bulk_words",
+                       data={"words": "CAT|DOG", "word_type": "invalid"}).status_code == 401
+    assert not db.executed
+
+
+def test_bulk_removes_every_word_in_one_transaction(client, smush_db, monkeypatch):
+    import routes.smush as smush
+    db = smush_db(rows={"GROUP BY word": [("cow", 4)]})
+    smush._smush_words.update(value=frozenset(), expires=float("inf"))
+    resp = _bulk(client, monkeypatch, "CAT|COW|DOG|cow")
+    assert resp.status_code == 302
+    location = resp.headers["Location"]
+    assert "success=3+words+removed+from+the+word+list" in location and "tab=bulk" in location
+    sqls = [sql for sql, _params in db.executed]
+    assert sqls[0] == "START TRANSACTION" and "ROLLBACK" not in sqls and db.commits == 1
+    [(insert, params)] = db.statements("INSERT INTO smush_invalid_words")
+    assert params == ["cat", "cow", "dog"] and insert.count("'admin')") == 3
+    assert insert.endswith("ON DUPLICATE KEY UPDATE source = 'admin'")
+    assert ("DELETE FROM smush_added_words WHERE word IN (%s, %s, %s)",
+            ["cat", "cow", "dog"]) in db.executed
+    assert ("DELETE FROM smush_word_votes WHERE word IN (%s, %s, %s)",
+            ["cat", "cow", "dog"]) in db.executed
+    # One log row a word, as the word form writes them: admin_set, its list,
+    # and how many votes it had.
+    [(_sql, logged)] = db.statements("INSERT INTO smush_vote_log")
+    rows = [logged[i:i + 11] for i in range(0, len(logged), 11)]
+    assert [(r[0], r[1], r[2], r[9]) for r in rows] == [
+        ("admin_set", "cat", "invalid", "0"), ("admin_set", "cow", "invalid", "4"),
+        ("admin_set", "dog", "invalid", "0")]
+    # The solver's list is read again, as after the word form.
+    assert smush._smush_words["expires"] == 0.0
+
+
+def test_bulk_adds_to_the_added_list_and_out_of_the_removed_one(client, smush_db, monkeypatch):
+    db = smush_db()
+    resp = _bulk(client, monkeypatch, "oof emo\noui", kind="missing")
+    assert "success=3+words+added+to+the+word+list" in resp.headers["Location"]
+    [(_sql, params)] = db.statements("INSERT INTO smush_added_words")
+    assert params == ["oof", "emo", "oui"]
+    assert db.statements("DELETE FROM smush_invalid_words WHERE word IN")
+
+
+def test_two_hundred_words_take_as_few_statements_as_two(client, smush_db, monkeypatch):
+    from crowd import BULK_MAX_WORDS
+    many = "|".join("w" + "".join(chr(97 + int(d)) for d in f"{n:03d}") for n in range(BULK_MAX_WORDS))
+    db = smush_db()
+    assert "success=200+words" in _bulk(client, monkeypatch, many).headers["Location"]
+    few = smush_db()
+    _bulk(client, monkeypatch, "cat|dog")
+    assert len(db.executed) == len(few.executed) == 6
+
+
+def test_a_database_error_rolls_back_the_whole_list(client, smush_db, monkeypatch):
+    import routes.smush as smush
+    db = smush_db(fail="DELETE FROM smush_word_votes")
+    smush._smush_words.update(value=frozenset(), expires=float("inf"))
+    resp = _bulk(client, monkeypatch, "CAT|DOG")
+    location = resp.headers["Location"]
+    assert "error=Database+error.+Nothing+was+saved." in location
+    assert db.executed[-1][0] == "ROLLBACK" and db.commits == 0
+    # The box gets the list back, and the choice.
+    assert "bulk_words=CAT%7CDOG" in location and "bulk_type=invalid" in location
+    assert smush._smush_words["expires"] == float("inf")
+
+
+def test_a_deadlock_on_the_log_row_rolls_back_the_whole_list(client, smush_db, monkeypatch):
+    # InnoDB ends the whole transaction on a deadlock, so the words' INSERT
+    # and DELETEs are gone too: the page must say nothing was saved.
+    import mysql.connector
+    import routes.smush as smush
+    db = smush_db(fail="INSERT INTO smush_vote_log",
+                  error=mysql.connector.errors.DatabaseError(msg="Deadlock found", errno=1213))
+    smush._smush_words.update(value=frozenset(), expires=float("inf"))
+    location = _bulk(client, monkeypatch, "CAT|DOG").headers["Location"]
+    assert "error=Database+error.+Nothing+was+saved." in location
+    assert db.executed[-1][0] == "ROLLBACK" and db.commits == 0
+    assert smush._smush_words["expires"] == float("inf")
+
+
+@pytest.mark.parametrize("error", [
+    None,                                                     # the table missing, say
+    "lock wait timeout",                                      # undoes the log row only
+])
+def test_any_other_log_failure_still_saves_the_list(client, smush_db, monkeypatch, error):
+    import mysql.connector
+    if error:
+        error = mysql.connector.errors.DatabaseError(msg="Lock wait timeout exceeded", errno=1205)
+    db = smush_db(fail="INSERT INTO smush_vote_log", error=error)
+    location = _bulk(client, monkeypatch, "CAT|DOG").headers["Location"]
+    assert "success=2+words+removed+from+the+word+list" in location
+    assert db.commits == 1 and "ROLLBACK" not in [sql for sql, _params in db.executed]
+
+
+@pytest.mark.parametrize("words, kind, message", [
+    ("CAT|DOG", "", "Choose+Remove+invalid+words+or+Add+missing+words+first."),
+    ("CAT|D0G|EMU", "invalid", "Letters+only%2C+up+to+30+each%3A+D0G."),
+    ("CAT|CAFÉ", "missing", "Letters+only"),
+    ("CAT|" + "A" * 31, "invalid", "Letters+only"),
+    (" | , ", "invalid", "No+words+in+the+box."),
+    ("|".join("w" + "".join(chr(97 + int(d)) for d in f"{n:03d}") for n in range(201)),
+     "invalid", "201+words%3A+200+at+most+at+a+time."),
+])
+def test_bulk_refuses_a_bad_list_whole(client, smush_db, monkeypatch, words, kind, message):
+    db = smush_db()
+    location = _bulk(client, monkeypatch, words, kind=kind).headers["Location"]
+    assert f"error={message}" in location and "Nothing+was+saved." in location
+    assert not db.executed
+
+
+def test_a_long_refused_list_is_not_sent_back(client, smush_db, monkeypatch):
+    smush_db()
+    location = _bulk(client, monkeypatch, "|".join(["abcdefghij"] * 400) + "|x1").headers["Location"]
+    assert "error=" in location and "bulk_words" not in location
+
+
+def test_bulk_keeps_the_page_as_it_was(client, smush_db, monkeypatch):
+    smush_db()
+    location = _bulk(client, monkeypatch, "cat", q="ca",
+                     served_center="e", served_rest="adilnrst").headers["Location"]
+    assert "q=ca" in location and "served_center=e" in location and "tab=bulk" in location
+
+
+def test_the_bulk_tab_is_last_and_gets_a_refused_list_back(client, smush_db, monkeypatch):
+    smush_db()
+    html = client.get("/smush_admin", headers=_admin_headers(monkeypatch),
+                      query_string={"tab": "bulk", "bulk_words": "CAT|D0G",
+                                    "bulk_type": "invalid"}).get_data(as_text=True)
+    assert re.findall(r"showTab\(event, '(\w+)'\)", html)[-2:] == ["words", "bulk"]
+    assert 'id="bulk-tab" class="tab-content active"' in html
+    assert 'placeholder="CAT|COW|DOG"' in html and ">CAT|D0G</textarea>" in html
+    assert 'data-choice="invalid" aria-pressed="true">Remove invalid words' in html
+    assert 'id="bulk-type" value="invalid"' in html
+    assert 'action="/smush_admin/bulk_words"' in html
+
+
+def test_parse_bulk_words():
+    from crowd import parse_bulk_words
+    assert parse_bulk_words("CAT|COW|DOG") == (["cat", "cow", "dog"], [])
+    assert parse_bulk_words(" Cat, cow\n\tDOG ||cat ") == (["cat", "cow", "dog"], [])
+    assert parse_bulk_words("CAT|C-OW|DOG2") == (["cat"], ["C-OW", "DOG2"])
+    assert parse_bulk_words("") == ([], [])
