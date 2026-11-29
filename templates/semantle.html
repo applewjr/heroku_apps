@@ -306,6 +306,18 @@ function semShowOffer(offers) {
 </script>
 {% endif %}
 
+{# What to do next, above the guesses its "Add it below" fills. The guide
+   for a player with no guesses yet is in the page, so the space it takes is
+   in the first paint; the script takes it over. #}
+<div class="sem-guide" id="sem-guide" aria-live="polite"{% if not data_ok %} hidden{% endif %}>
+    <p class="sem-guide-text">Haven't guessed yet? Guess <span class="sem-guide-word">{{ opener | upper }}</span> in Semantle, then type its score here.</p>
+    <div class="sem-actions">
+        <button type="button" class="sem-btn" data-copy="{{ opener }}">Copy {{ opener | upper }}</button>
+        <button type="button" class="sem-btn primary" data-use="{{ opener }}">Add it below</button>
+        <button type="button" class="sem-icon-btn reject" data-reject="{{ opener }}" data-kind="guess" aria-label="Semantle didn't know {{ opener | upper }}">&#10007;</button>
+    </div>
+</div>
+
 <div class="sem-wrap" id="sem-wrap">
     <p class="sem-head" id="sem-head">Type your guesses and the scores Semantle gave them. Two are usually enough.</p>
     {# Two empty rows are in the page, so the boxes are in the first paint;
@@ -329,17 +341,6 @@ function semShowOffer(offers) {
     <div class="sem-paste" id="sem-paste" hidden>
         <textarea id="sem-paste-text" maxlength="50000" placeholder="In Semantle, select your list of guesses, copy it, and paste it here" aria-label="Paste your guesses from Semantle"></textarea>
         <button type="button" class="sem-btn primary" id="sem-paste-go">Fill in my guesses</button>
-    </div>
-</div>
-
-{# The guide for a player with no guesses yet is in the page, so the space
-   it takes is in the first paint; the script takes it over. #}
-<div class="sem-guide" id="sem-guide" aria-live="polite"{% if not data_ok %} hidden{% endif %}>
-    <p class="sem-guide-text">Haven't guessed yet? Guess <span class="sem-guide-word">{{ opener | upper }}</span> in Semantle, then type its score here.</p>
-    <div class="sem-actions">
-        <button type="button" class="sem-btn" data-copy="{{ opener }}">Copy {{ opener | upper }}</button>
-        <button type="button" class="sem-btn primary" data-use="{{ opener }}">Add it below</button>
-        <button type="button" class="sem-icon-btn reject" data-reject="{{ opener }}" data-kind="guess" aria-label="Semantle didn't know {{ opener | upper }}">&#10007;</button>
     </div>
 </div>
 
@@ -1022,6 +1023,7 @@ document.addEventListener('DOMContentLoaded', () => {
         loggedAnswer = typeof s.loggedAnswer === 'string' ? cleanWord(s.loggedAnswer) : '';
         hintFor = typeof s.hintFor === 'string' ? cleanWord(s.hintFor) : '';
         hintStep = Number.isInteger(s.hintStep) && s.hintStep >= 0 && s.hintStep <= 30 ? s.hintStep : 0;
+        return s.solved === true;
     }
 
     document.getElementById('sem-clear').addEventListener('click', () => {
@@ -1064,8 +1066,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- boot ---------- */
     try { const m = localStorage.getItem(MODE_KEY); if (m === 'solve' || m === 'help') mode = m; } catch (_) {}
-    restore();
+    const wasSolved = restore();
     renderRows();
+    // The guide sits above the guesses: a saved solve shows its one line
+    // now, not the taller first-guess box, so the guesses don't jump up
+    // when the reply comes.
+    if (wasSolved && filled().length) renderGuideFor({status: 'solved', source: useDay ? 'offer' : 'scores'});
     setMode(mode);
     renderShared();
     notMineBtn.hidden = !useDay;
