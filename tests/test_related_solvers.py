@@ -7,6 +7,7 @@ here reaches a database.
 
 import json
 import re
+from datetime import date
 
 import pytest
 
@@ -29,17 +30,19 @@ PAGES = {
     "/4x3": "Play 4x3",
     "/4x6": "Play 4x6",
     "/firsts": "Play Firsts",
+    "/cube_clear": "Play Cube Clear",
     "/wordle": "Play Wordle",
     "/antiwordle": "Play Antiwordle",
     "/quordle": "Play Quordle",
 }
 # Cards for the busier daily solvers, a line of plain links for the rest
 # (Wordiply and Guess The Phrase moved there 2026-11-22).
-CARDS = ("/smush", "/blossom", "/chainle", "/ribbit", "/circuits", "/typeshift", "/4x3", "/4x6", "/firsts")
+CARDS = ("/smush", "/blossom", "/chainle", "/ribbit", "/circuits", "/typeshift", "/4x3", "/4x6", "/firsts",
+         "/cube_clear")
 PLAIN = ("/wordiply", "/wordle", "/antiwordle", "/quordle", "/guess_the_phrase")
 # Sister games, shown first under a heading of their own (James, 2026-11-24).
 FAMILIES = {"Hank Green": ("/smush", "/4x3", "/4x6"),
-            "Puzzmo": ("/ribbit", "/circuits", "/typeshift"),
+            "Puzzmo": ("/ribbit", "/circuits", "/typeshift", "/cube_clear"),
             "Merriam-Webster": ("/blossom", "/quordle")}
 SISTERS = {path: [p for p in paths if p != path] for paths in FAMILIES.values() for path in paths}
 MORE = "More daily puzzle solvers"
@@ -90,9 +93,12 @@ def test_sister_games_come_first_under_their_publisher(client, path):
     assert titles == [f"{name}'s other games" for name in names] + [MORE]
 
 
-def test_sister_cards_keep_their_tags(client):
+def test_sister_cards_keep_their_tags(client, monkeypatch):
+    import helpers
+    monkeypatch.setattr(helpers, "NEW_UNTIL", {"/4x6": date(9999, 12, 31)})
     top = _strip(_page(client, "/smush")).split(MORE)[0]
-    assert top.count("jj-more-beta") == 2      # 4x3 and 4x6, while they're Beta
+    assert top.count("jj-more-beta") == 1      # 4x3, while it's Beta
+    assert top.count("jj-more-new") == 1       # 4x6
 
 
 @pytest.mark.parametrize("path", sorted(PAGES))

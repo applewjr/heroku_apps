@@ -26,6 +26,7 @@ GET_OK = [
     "/4x3",
     "/4x6",
     "/firsts",
+    "/cube_clear",
     "/any_word",
     "/fixer",
     "/blossom",
@@ -165,6 +166,7 @@ def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
             "/blossom_admin", "/chainle_admin", "/guess_the_phrase_admin", "/circuits_admin",
             "/typeshift_admin", "/typeshift_admin/board", "/4x3_admin", "/4x3_admin/board",
             "/4x6_admin", "/4x6_admin/board", "/firsts_admin", "/firsts_admin/board",
+            "/cube_clear_admin", "/cube_clear_admin/board",
             "/etl_dash/1", "/espresso/home/"} <= pages
     for path in sorted(pages):
         assert f'href="{path}"' in html, f"/jj_admin doesn't link {path}"

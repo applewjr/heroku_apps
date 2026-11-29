@@ -215,6 +215,7 @@
 .fst-pics[hidden] { display: none; }
 .fst-pic-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; font-size: 14px; color: #374151; }
 .fst-pic-row strong { color: #02484d; }
+.fst-pic-read { display: contents; }
 .fst-panel .fst-pic-name {
     flex: 1 1 120px; min-width: 0; box-sizing: border-box; margin: 0; padding: 6px 8px; min-height: 38px;
     border: 1px solid #cdd8d7; border-radius: 6px; font-family: inherit; font-size: 16px;
@@ -241,6 +242,8 @@
 .fst-panel .fst-clue-text { flex: 1 1 auto; min-width: 0; }
 .fst-panel .fst-clue-len { flex: 0 0 64px; width: 64px; text-align: center; }
 .fst-panel .fst-clue-len.bad { border-color: #e55555; }
+.fst-len-note { font-size: 13px; color: #a55; margin: 2px 0 0; line-height: 1.4; }
+.fst-len-note[hidden] { display: none; }
 .fst-clues-edit { display: block; margin: 10px auto 0; }
 
 /* ---------- mode pills (as on /typeshift) ---------- */
@@ -278,12 +281,25 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 0; padding: 6px 8px;
     border: 1px solid #e9ecef; border-radius: 8px; background-color: #fff;
 }
+/* The word takes what the buttons leave (flex-basis 0), so a picture's
+   note wraps inside it rather than pushing the buttons onto a line of
+   their own; only a word too long to fit at all still does. */
 .fst-word {
-    flex: 1 1 auto; min-height: 36px; padding: 2px 6px; border: none; background: none; text-align: left;
-    color: #02484d; font-family: inherit; font-size: 16px; font-weight: 700; cursor: pointer; overflow-wrap: anywhere;
+    flex: 1 1 0; min-height: 36px; padding: 2px 6px; border: none; background: none; text-align: left;
+    color: #02484d; font-family: inherit; font-size: 16px; font-weight: 700; cursor: pointer; overflow-wrap: break-word;
 }
 .fst-word.shown { text-decoration: underline; text-decoration-color: #ffd700; text-decoration-thickness: 3px; }
-.fst-word small { font-size: 12px; font-weight: 600; color: #6b7280; }
+.fst-word small { display: inline-block; font-size: 12px; font-weight: 600; color: #6b7280; }
+
+/* A small copy of the board inside a card, with that card's path, so the
+   tiles a hint or a word lights up are on screen next to its buttons. */
+.fst-mini { position: relative; width: min(100%, 180px); aspect-ratio: 8 / 8.66; margin: 10px auto 0; pointer-events: none; }
+.fst-mini .fst-tile { cursor: default; }
+.fst-mini .fst-face { inset: 2px; font-size: 15px; }
+.fst-mini .fst-tile.on-path .fst-face { inset: 3px; }
+.fst-mini .fst-tile.picture .fst-face { font-size: 10px; }
+.fst-mini .fst-face small { display: none; }
+.fst-mini .fst-step-badge { top: 0; right: 16%; min-width: 12px; height: 12px; padding: 0 2px; border-radius: 6px; font-size: 9px; }
 .fst-more { margin: 8px 0 0; }
 .fst-typed { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
 .fst-results .fst-typed-input {
@@ -378,7 +394,8 @@
         everything fills in.{% endif %} Otherwise tap the first tile and type the letters on the keyboard below
         it, column by column from the left, each column top to bottom. A tile with a picture gets the Picture key.
         Then tap <strong>Mark tiles</strong> and tap each green tile once, and type the clues and their lengths
-        (a clue is optional, its length isn't).
+        (a clue is optional, its length isn't). Partway through a game already? Skip the tiles Firsts has taken
+        away (tap the next tile), then mark them gone.
         <br><br>
         <strong>2. Hints or Answers.</strong> <strong>Hints</strong> go one step at a time for each clue: the tile
         its answer starts on, then the first half of its path, then the word. Start with the clue marked
@@ -456,6 +473,7 @@ function fstShowOffer(boards, label) {
     <div class="fst-clues" id="fst-clues">
         <p class="fst-clues-title">Clues and lengths</p>
         <div id="fst-clue-rows"></div>
+        <p class="fst-len-note" id="fst-len-note" role="alert" hidden></p>
     </div>
     <button type="button" class="fst-btn fst-clues-edit" id="fst-clues-edit" hidden>Edit the clues</button>
 </div>
@@ -624,18 +642,43 @@ document.addEventListener('DOMContentLoaded', () => {
     const isPic = t => /^[1-4]$/.test(t);
 
     /* ---------- lengths ---------- */
-    // A clue's length as routes/firsts.py reads it: "5", "2,4", "3-2-5".
+    // A clue's length as routes/firsts.py reads it: "5", "2,4", "3-2-5", and
+    // "2.4" from a phone's number pad, which has no comma.
+    function specNumbers(s) {
+        const m = String(s || '').match(/^\s*\(?\s*(\d{1,2}(?:\s*[,.\- ]\s*\d{1,2})*)\s*\)?\s*$/);
+        return m ? m[1].trim().split(/\s*[,.\- ]\s*/).map(Number) : null;
+    }
     function specParts(s) {
-        const m = String(s || '').match(/^\s*\(?\s*(\d{1,2}(?:\s*[,\- ]\s*\d{1,2})*)\s*\)?\s*$/);
-        if (!m) return null;
-        const parts = m[1].trim().split(/\s*[,\- ]\s*/).map(Number);
+        const parts = specNumbers(s);
+        if (!parts) return null;
         const total = parts.reduce((a, b) => a + b, 0);
         return parts.every(p => p >= 1) && total >= 2 && total <= MAX_LETTERS ? parts : null;
     }
     const specOk = s => specParts(s) !== null;
+    // What's wrong with a length that isn't one, in a sentence.
+    function specProblem(i, s) {
+        const parts = specNumbers(s);
+        const total = parts ? parts.reduce((a, b) => a + b, 0) : 0;
+        if (parts && total > MAX_LETTERS) {
+            return 'Clue ' + (i + 1) + "'s length adds up to " + total + ' letters. The solver takes up to ' + MAX_LETTERS + '.';
+        }
+        return 'Clue ' + (i + 1) + "'s length should be the numbers in its brackets: 5, or 2,4 for two words.";
+    }
 
     /* ---------- the board ---------- */
-    const full = () => tiles.every(t => t);
+    // A tile needs a letter unless it's gone: a board entered partway
+    // through a game can leave the tiles Firsts took away empty.
+    const needsLetter = i => !tiles[i] && !gone[i];
+    const toType = () => tiles.filter((t, i) => needsLetter(i)).length;
+    const full = () => toType() === 0;
+    // The next tile along that's still on the board (typing skips gone ones).
+    function stepOn(i, step) {
+        for (let k = 1; k <= N; k++) {
+            const j = (i + step * k + N * k) % N;
+            if (!gone[j]) return j;
+        }
+        return i;
+    }
     const solvable = () => full() && green.some((g, i) => g && !gone[i]) && clues.some(c => specOk(c.spec));
     // The starting board's key, as routes/firsts.py board_key makes it, or ''.
     function keyNow() {
@@ -682,16 +725,44 @@ document.addEventListener('DOMContentLoaded', () => {
         boardEl.appendChild(svg);
     }
 
+    // A clue's words, less the ones the player says Firsts refused there.
+    const openItems = (c, i) => c.items.filter(it => !(refusedHere[i] || []).includes(it.word));
+    // The part of a word's path a Hints step shows: its first tile, its
+    // first half, or all of it.
+    function stepPath(it, step) {
+        if (!it || !it.path.length) return [];
+        if (step === 1) return it.path.slice(0, 1);
+        if (step === 2) return it.path.slice(0, Math.max(1, Math.ceil(it.path.length / 2)));
+        return it.path;
+    }
     // The tiles of the path on show, in order: a word tapped in Answers, or
     // a Hints step.
     function shownPath() {
         if (!focus || !last) return [];
         const c = last.clues[focus.i];
-        const it = c && (focus.word ? c.items.find(x => x.word === focus.word) : c.items[0]);
-        if (!it || !it.path.length) return [];
-        if (focus.step === 1) return it.path.slice(0, 1);
-        if (focus.step === 2) return it.path.slice(0, Math.max(1, Math.ceil(it.path.length / 2)));
-        return it.path;
+        if (!c) return [];
+        const items = openItems(c, focus.i);
+        return stepPath(focus.word ? items.find(x => x.word === focus.word) : items[0], focus.step);
+    }
+    // The line through a path's tiles, for an svg with a 0-100 viewBox.
+    function pathLine(path) {
+        return path.length > 1
+            ? '<polyline points="' + path.map(i => centre(CELLS[i]).map(v => (v * 100).toFixed(2)).join(',')).join(' ')
+              + '" fill="none" stroke="#02484d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.4"/>'
+            : '';
+    }
+    // A small copy of the board with one path lit, for inside a card: on a
+    // phone the board itself is off screen by then.
+    function miniBoard(path) {
+        let html = '<div class="fst-mini" aria-hidden="true">';
+        CELLS.forEach((cell, i) => {
+            const [x, y] = centre(cell), t = tiles[i], k = path.indexOf(i);
+            html += '<span class="fst-tile' + (t ? '' : ' empty') + (green[i] && !gone[i] ? ' start' : '') + (isPic(t) ? ' picture' : '')
+                + (gone[i] ? ' gone' : '') + (k >= 0 ? ' on-path' : '') + '" style="left: ' + (x * 100 - 12.5) + '%; top: ' + (y * 100 - 10) + '%;">'
+                + '<span class="fst-face">' + (isPic(t) ? 'pic ' + esc(t) : esc(t || '')) + '</span>'
+                + (k >= 0 && path.length > 1 ? '<span class="fst-step-badge">' + (k + 1) + '</span>' : '') + '</span>';
+        });
+        return html + '<svg class="fst-path" viewBox="0 0 100 100" preserveAspectRatio="none">' + pathLine(path) + '</svg></div>';
     }
 
     function renderBoard() {
@@ -719,11 +790,7 @@ document.addEventListener('DOMContentLoaded', () => {
             b.setAttribute('aria-label', 'Tile ' + (i + 1) + ': ' + (isPic(t) ? 'picture ' + t : (t || 'empty'))
                 + (green[i] && !gone[i] ? ', green' : '') + (gone[i] ? ', gone' : ''));
         });
-        const svg = boardEl.querySelector('.fst-path');
-        svg.innerHTML = path.length > 1
-            ? '<polyline points="' + path.map(i => centre(CELLS[i]).map(v => (v * 100).toFixed(2)).join(',')).join(' ')
-              + '" fill="none" stroke="#02484d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.4"/>'
-            : '';
+        boardEl.querySelector('.fst-path').innerHTML = pathLine(path);
         editBtn.textContent = editing ? 'Done' : 'Edit letters';
         editBtn.classList.toggle('on', editing);
         markBtn.classList.toggle('on', markMode);
@@ -760,22 +827,32 @@ document.addEventListener('DOMContentLoaded', () => {
         }).join('') + '</div>').join('');
     }
     function type(k) {
+        const from = cursor;
         if (k === 'back') {
-            if (!tiles[cursor]) cursor = PREV(cursor);
+            if (!tiles[cursor]) cursor = stepOn(cursor, -1);
             tiles[cursor] = '';
         } else if (k === 'pic') {
-            // A picture: the next picture number, unless this tile is one
-            // already (then the next one along, so two pictures can differ).
-            const used = pictures();
+            // A new picture gets a number no tile has yet: every board so far
+            // with two pictures had two different ones. Picture again on a
+            // picture tile steps its number, so two tiles can be the same.
             const cur = isPic(tiles[cursor]) ? Number(tiles[cursor]) : 0;
-            const next = cur ? (cur % MAX_PICTURES) + 1 : (used.length ? Number(used[used.length - 1]) : 1);
-            tiles[cursor] = String(Math.min(next, MAX_PICTURES));
-            if (!cur) cursor = NEXT(cursor);
+            let next = 1;
+            if (cur) {
+                next = (cur % MAX_PICTURES) + 1;
+            } else {
+                const used = pictures();
+                while (next < MAX_PICTURES && used.includes(String(next))) next++;
+                // A number freed earlier starts again without its old name.
+                if (!used.includes(String(next))) { delete names[next]; delete readings[next]; }
+            }
+            tiles[cursor] = String(next);
+            if (!cur) cursor = stepOn(cursor, 1);
         } else {
             tiles[cursor] = k;
-            cursor = NEXT(cursor);
+            cursor = stepOn(cursor, 1);
         }
-        if (full() && k !== 'back' && tiles.every(Boolean) && cursor === 0) {
+        // Past the last tile with every tile in: typing's done.
+        if (k !== 'back' && cursor < from && full()) {
             editing = false;
             if (!green.some(Boolean)) markMode = true;
         }
@@ -809,24 +886,35 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     /* ---------- pictures ---------- */
+    // Each picture's row is drawn once and then updated in place: this runs
+    // after every letter typed in its name box and after every solve, and a
+    // box drawn again would lose the typing (the next keys would land on
+    // the board's tiles).
     function renderPictures() {
         const ps = pictures();
         picsEl.hidden = !ps.length;
-        if (!ps.length) { picsEl.innerHTML = ''; return; }
+        const rows = [...picsEl.querySelectorAll('.fst-pic-row')].map(r => r.dataset.pic);
+        if (rows.join() !== ps.join()) {
+            picsEl.innerHTML = ps.map(p => '<div class="fst-pic-row" data-pic="' + p + '"><strong>Picture ' + p + '</strong>'
+                + '<input type="text" class="fst-pic-name" data-name="' + p + '" maxlength="40" placeholder="What does it show? (sun, lion)" '
+                + 'autocomplete="off" aria-label="What picture ' + p + ' shows"><span class="fst-pic-read"></span></div>').join('');
+        }
         const info = (last && last.pictures) || {};
-        picsEl.innerHTML = ps.map(p => {
+        ps.forEach(p => {
+            const row = picsEl.querySelector('.fst-pic-row[data-pic="' + p + '"]');
+            const input = row.querySelector('.fst-pic-name');
+            if (document.activeElement !== input) input.value = names[p] || '';
             const opts = (info[p] && info[p].options) || [];
             const r = readings[p];
-            let html = '<div class="fst-pic-row" data-pic="' + p + '"><strong>Picture ' + p + '</strong>';
-            html += '<input type="text" class="fst-pic-name" data-name="' + p + '" maxlength="40" placeholder="What does it show? (sun, lion)" '
-                + 'value="' + esc(names[p] || '') + '" autocomplete="off" aria-label="What picture ' + p + ' shows">';
+            let html = '';
             if (r) {
-                html += '<span>reads <strong>' + esc(r) + '</strong></span><button type="button" class="fst-chip" data-unread="' + p + '">Change</button>';
+                html = '<span>reads <strong>' + esc(r) + '</strong></span><button type="button" class="fst-chip" data-unread="' + p + '">Change</button>';
             } else if (opts.length) {
-                html += '<span>Likely:</span>' + opts.map(o => '<button type="button" class="fst-chip" data-read="' + p + '" data-word="' + esc(o) + '">' + esc(o) + '</button>').join('');
+                html = '<span>Likely:</span>' + opts.map(o => '<button type="button" class="fst-chip" data-read="' + p + '" data-word="' + esc(o) + '">' + esc(o) + '</button>').join('');
             }
-            return html + '</div>';
-        }).join('');
+            const read = row.querySelector('.fst-pic-read');
+            if (read.innerHTML !== html) read.innerHTML = html;
+        });
     }
     picsEl.addEventListener('input', e => {
         const p = e.target.dataset && e.target.dataset.name;
@@ -846,19 +934,27 @@ document.addEventListener('DOMContentLoaded', () => {
         clueRowsEl.innerHTML = clues.map((c, i) =>
             '<div class="fst-clue-row"><span class="fst-num-badge">' + (i + 1) + '</span>'
             + '<input type="text" class="fst-clue-text" data-clue="' + i + '" maxlength="160" placeholder="Clue ' + (i + 1) + ' (optional)" autocomplete="off" aria-label="Clue ' + (i + 1) + '">'
-            + '<input type="text" class="fst-clue-len" data-len="' + i + '" maxlength="12" placeholder="Length" autocomplete="off" inputmode="text" aria-label="Clue ' + (i + 1) + ' length"></div>'
+            + '<input type="text" class="fst-clue-len" data-len="' + i + '" maxlength="12" placeholder="Length" autocomplete="off" inputmode="decimal" aria-label="Clue ' + (i + 1) + ' length"></div>'
         ).join('');
     }
+    const lenNoteEl = document.getElementById('fst-len-note');
     function renderClues() {
+        let problem = '';
         clues.forEach((c, i) => {
             const t = clueRowsEl.querySelector('[data-clue="' + i + '"]'), l = clueRowsEl.querySelector('[data-len="' + i + '"]');
             if (t && document.activeElement !== t) t.value = c.text;
             if (l && document.activeElement !== l) l.value = c.spec;
-            if (l) l.classList.toggle('bad', !!c.spec.trim() && !specOk(c.spec));
+            const bad = !!c.spec.trim() && !specOk(c.spec);
+            if (l) l.classList.toggle('bad', bad);
+            // Said once the player moves on from the box, not mid-typing.
+            if (bad && !problem && document.activeElement !== l) problem = specProblem(i, c.spec);
         });
+        lenNoteEl.textContent = problem;
+        lenNoteEl.hidden = !problem;
         cluesEl.hidden = !cluesOpen;
         cluesEditBtn.hidden = cluesOpen;
     }
+    clueRowsEl.addEventListener('focusout', () => setTimeout(renderClues, 0));
     clueRowsEl.addEventListener('input', e => {
         const d = e.target.dataset;
         if (d.clue !== undefined) clues[Number(d.clue)].text = e.target.value.slice(0, 160);
@@ -897,11 +993,11 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderTip(msg, warn) {
         if (msg !== undefined) { tipEl.textContent = msg; tipEl.classList.toggle('warn', !!warn); return; }
         let text = '', isWarn = false;
-        const filled = tiles.filter(Boolean).length;
+        const left = toType();
         if (markMode) {
             text = 'Tap a tile: plain, then green, then gone, then plain again. Tap Mark tiles again when done.';
-        } else if (filled < N) {
-            text = (N - filled) + ' tile' + (N - filled === 1 ? '' : 's') + ' to go: down each column, then the next. Picture for a picture tile.';
+        } else if (left) {
+            text = left + ' tile' + (left === 1 ? '' : 's') + ' to go: down each column, then the next. Picture for a picture tile.';
         } else if (editing) {
             text = 'Tap a tile to change it. Done when the letters match your game.';
         } else if (!green.some(Boolean)) {
@@ -933,9 +1029,15 @@ document.addEventListener('DOMContentLoaded', () => {
         renderPictures();
         renderClues();
         renderTip();
+        renderModes();
         renderApprove();
         persist();
         scheduleSolve(typing ? SOLVE_AFTER_MS : 0);
+    }
+    // Hints | Answers shows once the board can be solved, not once a solve
+    // has come back, so it's there to try again when one fails.
+    function renderModes() {
+        modesEl.hidden = !(solvable() || APPROVE);
     }
 
     function scheduleSolve(delay) {
@@ -970,9 +1072,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             last = data;
-            lastSig = sig;
             // A reading a known answer settles is kept, so the tile shows it.
-            Object.entries(data.pictures || {}).forEach(([p, v]) => { if (v.reading && !readings[p]) readings[p] = v.reading; });
+            // This reply already used it, so the board with it is the board
+            // this reply is for (else the results would look out of date).
+            let adopted = false;
+            Object.entries(data.pictures || {}).forEach(([p, v]) => {
+                if (v.reading && !readings[p]) { readings[p] = v.reading; adopted = true; }
+            });
+            lastSig = adopted ? sigOf() : sig;
+            if (adopted) persist();
             renderBoard();
             renderPictures();
             renderResults();
@@ -1006,7 +1114,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderResults() {
         const show = !!last && solvable();
-        modesEl.hidden = !(show || APPROVE);
+        renderModes();
         resultsEl.hidden = !show;
         if (!show) { resultsEl.innerHTML = ''; return; }
         resultsEl.classList.toggle('stale', lastSig !== sigOf());
@@ -1021,54 +1129,104 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             html += mode === 'help' ? helpCard(c, i) : solveCard(c, i);
         });
+        // Drawing the cards again keeps a "Not listed?" box being typed in.
+        const active = document.activeElement;
+        const typing = active && resultsEl.contains(active) && active.dataset.typed !== undefined
+            ? {i: active.dataset.typed, at: active.selectionStart} : null;
         resultsEl.innerHTML = html;
+        if (typing) {
+            const el = resultsEl.querySelector('[data-typed="' + typing.i + '"]');
+            if (el) {
+                el.focus({preventScroll: true});
+                try { el.setSelectionRange(typing.at, typing.at); } catch (_) {}
+            }
+        }
+    }
+
+    function noWord(i) {
+        return '<p class="fst-line">' + ((refusedHere[i] || []).length ? 'No other word' : 'No word')
+            + ' on this board fits. Check the tiles and the length.</p>';
     }
 
     function helpCard(c, i) {
-        const it = c.items[0];
+        const refused = refusedHere[i] || [];
+        const it = openItems(c, i)[0];
         const known = c.label !== 'guess';
         const step = reveal[i] || 0;
         let html = '<div class="fst-card' + (known ? ' known' : '') + (focus && focus.i === i ? ' focus' : '') + '">'
             + '<p class="fst-card-title">' + clueHead(c, i) + ' ' + labelChip(c.label)
             + (last.start === i + 1 && !known ? ' <span class="fst-label start">Start here</span>' : '') + '</p>';
-        if (!it) return html + '<p class="fst-line">No word on this board fits. Check the tiles and the length.</p>' + typedBox(i) + '</div>';
+        if (!it) return html + noWord(i) + typedBox(i) + '</div>';
+        if (step >= 1 && refused.length) html += '<p class="fst-line">Firsts refused ' + esc(refused.join(', ')) + '. This is the next guess.</p>';
         if (step >= 1) html += '<p class="fst-line">It starts on the highlighted tile.' + picNote(it) + '</p>';
         if (step >= 2) html += '<p class="fst-line">The first half of its path is on the board.</p>';
         if (step >= 3) html += '<p class="fst-big">' + wordText(it) + '</p>' + (known ? '' : '<p class="fst-line">The best guess: check it in the game.</p>');
+        if (step >= 1) html += miniBoard(stepPath(it, Math.min(step, 3)));
         html += '<div class="fst-actions">';
         if (step < 1) html += '<button type="button" class="fst-btn primary" data-step="' + i + '">Start tile</button>';
         else if (step < 2) html += '<button type="button" class="fst-btn primary" data-step="' + i + '">More</button>';
         else if (step < 3) html += '<button type="button" class="fst-btn primary" data-step="' + i + '">Show answer</button>';
         else html += markButtons(i, it.word);
-        return html + '</div></div>';
+        html += '</div>';
+        return html + (step >= 3 && !known ? typedBox(i) : '') + '</div>';
     }
 
     function solveCard(c, i) {
         const known = c.label !== 'guess';
         let html = '<div class="fst-card' + (known ? ' known' : '') + (focus && focus.i === i ? ' focus' : '') + '">'
             + '<p class="fst-card-title">' + clueHead(c, i) + ' ' + labelChip(c.label) + '</p>';
-        const refused = refusedHere[i] || [];
-        const items = c.items.filter(it => !refused.includes(it.word));
-        if (!items.length) return html + '<p class="fst-line">No word on this board fits. Check the tiles and the length.</p>' + typedBox(i) + '</div>';
+        const items = openItems(c, i);
+        if (!items.length) return html + noWord(i) + typedBox(i) + '</div>';
         const shown = known ? items.slice(0, 1) : items.slice(0, more[i] ? SHOW_MORE : SHOW_FIRST);
         shown.forEach(it => {
             const on = focus && focus.i === i && focus.word === it.word && focus.step === 3;
             html += '<div class="fst-word-row"><button type="button" class="fst-word' + (on ? ' shown' : '') + '" data-show="' + i + '" data-word="' + esc(it.word) + '">'
                 + wordText(it) + '</button>' + markButtons(i, it.word) + '</div>';
+            // The word tapped, traced right under it.
+            if (on) html += miniBoard(it.path);
         });
         if (!known && !more[i] && items.length > SHOW_FIRST) html += '<button type="button" class="fst-btn small fst-more" data-more="' + i + '">Show more</button>';
         if (!known) html += '<p class="fst-line" style="font-size: 13px;">' + c.count + ' word' + (c.count === 1 ? '' : 's') + ' of this length trace on the board.</p>' + typedBox(i);
         return html + '</div>';
     }
 
+    function showNew(selector) {
+        const el = resultsEl.querySelector(selector);
+        if (el) el.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    }
+
     function markButtons(i, word) {
         return '<button type="button" class="fst-btn small" data-worked="' + i + '" data-word="' + esc(word) + '" aria-label="' + esc(word) + ' worked">&#10003; It worked</button>'
             + '<button type="button" class="fst-btn small miss" data-refused="' + i + '" data-word="' + esc(word) + '" aria-label="Firsts refused ' + esc(word) + '">&#10007;</button>';
     }
+    // What's typed in each clue's "Not listed?" box: the cards are drawn
+    // again on every tap, and the box with them.
+    let typedDraft = {};
     function typedBox(i) {
-        return '<div class="fst-typed"><input type="text" class="fst-typed-input" data-typed="' + i + '" maxlength="20" placeholder="Not listed? Type it" autocomplete="off" aria-label="Your answer to clue ' + (i + 1) + '">'
+        return '<div class="fst-typed"><input type="text" class="fst-typed-input" data-typed="' + i + '" maxlength="20" placeholder="Not listed? Type it" autocomplete="off" enterkeyhint="done" aria-label="Your answer to clue ' + (i + 1) + '" value="' + esc(typedDraft[i] || '') + '">'
             + '<button type="button" class="fst-btn small" data-typed-add="' + i + '">It worked</button></div>';
     }
+    function addTyped(i) {
+        const word = lettersOf(typedDraft[i]);
+        const want = last && last.clues[i] ? specParts(last.clues[i].spec) : null;
+        const total = want ? want.reduce((a, b) => a + b, 0) : 0;
+        if (!word || word.length !== total) {
+            toast('That has ' + word.length + ' letters; the clue wants ' + (total || '?') + '.', true);
+            return;
+        }
+        delete typedDraft[i];
+        worked(i, word);
+    }
+    resultsEl.addEventListener('input', e => {
+        const d = e.target.dataset;
+        if (d && d.typed !== undefined) typedDraft[d.typed] = e.target.value.slice(0, 20);
+    });
+    resultsEl.addEventListener('keydown', e => {
+        const d = e.target.dataset;
+        if (e.key !== 'Enter' || !d || d.typed === undefined) return;
+        e.preventDefault();
+        addTyped(Number(d.typed));
+    });
 
     function askRefused(btn, i, word) {
         const open = resultsEl.querySelector('.miss-confirm');
@@ -1089,8 +1247,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if (a.dataset.confirm === 'yes') {
                 (refusedHere[i] = refusedHere[i] || []).push(word);
                 setMark(i, word, 'miss');
+                // Hints move on to the next guess; Answers drop the word.
+                if (focus && focus.i === i && focus.word === word) focus = null;
+                renderBoard();
                 renderResults();
                 persist();
+                showNew('.fst-card.focus .fst-actions');
             }
         });
     }
@@ -1113,11 +1275,16 @@ document.addEventListener('DOMContentLoaded', () => {
             reveal[i] = (reveal[i] || 0) + 1;
             focus = {i, step: Math.min(reveal[i], 3)};
             renderBoard(); renderResults(); persist();
+            // The card grew downward: bring its small board and buttons on
+            // screen, scrolling only as far as that takes.
+            showNew('.fst-card.focus .fst-actions');
         } else if (d.show !== undefined) {
             const i = Number(d.show);
+            // The card draws the word's path under it, rather than the page
+            // jumping up to the board (and away from the word's buttons).
             focus = focus && focus.i === i && focus.word === d.word ? null : {i, word: d.word, step: 3};
             renderBoard(); renderResults();
-            if (focus) boardEl.scrollIntoView({behavior: 'smooth', block: 'center'});
+            if (focus) showNew('.fst-card.focus .fst-mini');
         } else if (d.more !== undefined) {
             more[Number(d.more)] = true; renderResults();
         } else if (d.worked !== undefined) {
@@ -1125,15 +1292,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (d.refused !== undefined) {
             askRefused(t, Number(d.refused), d.word);
         } else if (d.typedAdd !== undefined) {
-            const i = Number(d.typedAdd);
-            const input = resultsEl.querySelector('[data-typed="' + i + '"]');
-            const word = lettersOf(input && input.value);
-            const want = last && last.clues[i] ? specParts(last.clues[i].spec) : null;
-            if (!word || !want || word.length !== want.reduce((a, b) => a + b, 0)) {
-                toast('That has ' + word.length + ' letters; the clue wants ' + (want ? want.reduce((a, b) => a + b, 0) : '?') + '.', true);
-                return;
-            }
-            worked(i, word);
+            addTyped(Number(d.typedAdd));
         } else if (d.undo !== undefined) {
             const i = Number(d.undo);
             if (yours[i]) clearMark(i, yours[i]);
@@ -1259,7 +1418,7 @@ document.addEventListener('DOMContentLoaded', () => {
         n = num;
         archive = num < TODAY_N;
         yours = Object.assign({}, b.answers || {});
-        solved = []; marks = {}; refusedHere = {}; reveal = {}; more = {}; focus = null;
+        solved = []; marks = {}; refusedHere = {}; reveal = {}; more = {}; focus = null; typedDraft = {};
         startKey = b.key; boardSource = source; loggedSig = ''; marksSig = '';
         editing = false; markMode = false; cluesOpen = false;
         last = null; lastSig = '';
@@ -1474,7 +1633,7 @@ document.addEventListener('DOMContentLoaded', () => {
         marksSig = typeof s.marksSig === 'string' ? s.marksSig.slice(0, 4000) : '';
         cluesOpen = s.cluesOpen !== false;
         editing = !full();
-        cursor = Math.max(0, tiles.findIndex(t => !t));
+        cursor = Math.max(0, tiles.findIndex((t, i) => needsLetter(i)));
         titleEl.value = title;
         return true;
     }
@@ -1485,7 +1644,7 @@ document.addEventListener('DOMContentLoaded', () => {
         clues = Array.from({length: CLUES}, () => ({text: '', spec: ''}));
         try { localStorage.removeItem(storeKey(n)); } catch (_) {}
         title = ''; names = {}; readings = {}; if (!APPROVE) n = TODAY_N; archive = false;
-        yours = {}; solved = []; marks = {}; refusedHere = {}; reveal = {}; more = {}; focus = null;
+        yours = {}; solved = []; marks = {}; refusedHere = {}; reveal = {}; more = {}; focus = null; typedDraft = {};
         startKey = ''; boardSource = 'typed'; loggedSig = ''; marksSig = '';
         cursor = 0; editing = true; markMode = false; cluesOpen = true;
         last = null; lastSig = '';

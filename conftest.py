@@ -162,6 +162,37 @@ def no_firsts_db(monkeypatch):
     firsts_route._solve_memo.clear()
 
 
+@pytest.fixture(scope="session")
+def cube_clear_lexicon():
+    """/cube_clear's word list (the plain one), built once a session."""
+    from data import words
+    from functions import cube_clear as cc
+    return cc.Lexicon.build(words)
+
+
+@pytest.fixture(autouse=True)
+def no_cube_clear_db(monkeypatch, cube_clear_lexicon):
+    """Keep /cube_clear off the database, for every test, as no_typeshift_db
+    does for /typeshift: every cursor in routes/cube_clear.py fails here, the
+    word list is the plain one with no corrections to read, and the boards
+    memo and the plan memo start empty. Solves search for a short time only.
+    tests/test_cube_clear_boards.py puts tables of its own in place of these.
+    """
+    from collections import OrderedDict
+
+    import routes.cube_clear as cube_clear
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(cube_clear, "db_cursor", down)
+    monkeypatch.setattr(cube_clear, "_boards_cache", {})
+    monkeypatch.setattr(cube_clear, "_plans", OrderedDict())
+    monkeypatch.setattr(cube_clear, "_lexicon", {"value": cube_clear_lexicon, "expires": float("inf")})
+    monkeypatch.setattr(cube_clear, "SOLVE_SECONDS", 0.5)
+    monkeypatch.setattr(cube_clear, "ADMIN_SOLVE_SECONDS", 0.5)
+
+
 @pytest.fixture(autouse=True)
 def no_chainle_best_db(monkeypatch):
     """Keep /chainle's confirmed words off the database, for every test.

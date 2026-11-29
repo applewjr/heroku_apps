@@ -101,6 +101,13 @@ firsts:
     expect: 'id="fst-ok"'
     sev: warn
 
+# Cube Clear's page: the marker renders once the word list is there.
+cube_clear:
+    path: "/cube_clear"
+    max_ms: 4000
+    expect: 'id="cbc-data-ok"'
+    sev: warn
+
 wordle:
     path: "/wordle"
     max_ms: 3000

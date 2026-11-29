@@ -136,8 +136,9 @@ used use using especially usually typically esp e g ie s t way kind sort
 
 _WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
 _LETTERS = re.compile(r'[^A-Z]')
-# A clue's lengths: "5", "2,4", "3-2-5" (also "6 3").
-_SPEC = re.compile(r'^\s*\(?\s*(\d{1,2}(?:\s*[,\- ]\s*\d{1,2})*)\s*\)?\s*$')
+# A clue's lengths: "5", "2,4", "3-2-5" (also "6 3", and "2.4" from a
+# phone's number pad, which has no comma).
+_SPEC = re.compile(r'^\s*\(?\s*(\d{1,2}(?:\s*[,.\- ]\s*\d{1,2})*)\s*\)?\s*$')
 # A cross-reference: a number 1-10 standing alone ("Planted, as 9",
 # "2 3 4 and 5"), not 24, 8th, a6 or 2019's.
 _XREF = re.compile(r"(?<![\w.,/'\-])(10|[1-9])(?![\w%/'\-]|[.,]\d)")
@@ -213,7 +214,7 @@ def parse_spec(text):
     m = _SPEC.match(str(text or ''))
     if not m:
         raise BoardError(f'a length like 5 or 2,4, not {text!r}')
-    parts = tuple(int(p) for p in re.split(r'\s*[,\- ]\s*', m.group(1).strip()))
+    parts = tuple(int(p) for p in re.split(r'\s*[,.\- ]\s*', m.group(1).strip()))
     if any(p < 1 for p in parts) or not 2 <= sum(parts) <= MAX_LETTERS:
         raise BoardError(f'lengths add up to 2-{MAX_LETTERS} letters, not {text!r}')
     return parts
@@ -260,7 +261,9 @@ class Board:
     """One board as the player sees it.
 
     tiles     per cell: a letter (A-Z), or a picture as a digit '1'-'4'
-              (two tiles with the same picture share a digit)
+              (two tiles with the same picture share a digit); '' where a
+              tile was gone before the player typed it (a board entered
+              partway through a game)
     green     per cell: True where a tile is green now
     gone      per cell: True where a tile has gone
     readings  {picture digit: letters} the player or a known answer gave
@@ -277,13 +280,13 @@ class Board:
         if len(tiles) != n or len(green) != n:
             raise BoardError(f'a board has {n} tiles')
         self.tiles = [str(t).upper() for t in tiles]
-        for t in self.tiles:
-            if not (re.fullmatch(r'[A-Z]', t) or re.fullmatch(r'[1-4]', t)):
-                raise BoardError('each tile is one letter or a picture')
         self.green = [bool(g) for g in green]
         self.gone = [bool(g) for g in (gone or [False] * n)]
         if len(self.gone) != n:
             raise BoardError(f'a board has {n} tiles')
+        for t, g in zip(self.tiles, self.gone):
+            if not (re.fullmatch(r'[A-Z]', t) or re.fullmatch(r'[1-4]', t) or (g and t == '')):
+                raise BoardError('each tile is one letter or a picture')
         self.readings = {str(k): letters_key(v) for k, v in (readings or {}).items()
                          if str(k) in self.pictures() and PICTURE_MIN <= len(letters_key(v)) <= PICTURE_MAX}
         self.names = {str(k): str(v).strip()[:40] for k, v in (names or {}).items()

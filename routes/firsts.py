@@ -23,8 +23,8 @@ board a date, and can approve days ahead.
 Answers. James checks answers clue by clue on /firsts_admin/board, and they
 are served at once. Players' marks ("It worked", "Firsts refused it") add up
 per clue: a word CONFIRM_NETWORKS networks say worked (more than say it was
-refused) is served as players found; one as many say was refused is left
-out of that clue's list.
+refused) is served as players found; one as many say was refused (more
+than say it worked) is left out of that clue's list.
 
 Players are never told how many of them it takes (see crowd.py on why).
 """
@@ -937,6 +937,13 @@ def _admin_days():
             found = crowd_answers(by_key[g['key']], g['key'])
             g['checked'] = found['checked']
             g['tallies'] = found['tallies']
+            # Per clue, every word a player marked refused, most refused
+            # first: (word, refused, worked, hidden from players' lists).
+            g['refused'] = {}
+            for i, tally in found['tallies'].items():
+                out = sorted((t for t in tally if t[2]), key=lambda t: (-t[2], t[1], t[0]))
+                if out:
+                    g['refused'][i] = [(w, m, r, w in found['refused'].get(i, ())) for w, r, m in out]
             tops = [row[TOP] for row in by_key[g['key']] if row[SOURCE] == APPROVAL and row[TOP]]
             try:
                 g['top'] = json.loads(tops[0]) if tops else None

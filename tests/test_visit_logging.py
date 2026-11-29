@@ -50,6 +50,8 @@ SOLVES = {
     # A made-up board: one green tile and one clue.
     "/firsts": ("firsts.html", {"tiles": list("CATSDOGEMUPIGRATBEE"), "green": [True] + [False] * 18,
                                 "clues": [["A pet", "3"]] + [["", ""]] * 9}),
+    # A made-up board: CAT on the bottom row, nothing above it.
+    "/cube_clear": ("cube_clear.html", {"board": ["......"] * 5 + ["cat..."]}),
     "/guess_the_phrase": ("guess_the_phrase.html", {"board": BOARD, "tried": "", "category": "song"}),
     "/wordiply": ("wordiply.html", {"search_string": "ab"}),
     "/wordle": ("wordle_revamp.html", {"wordle_data": []}),
@@ -81,6 +83,7 @@ def no_db(monkeypatch):
     import routes.blossom
     import routes.chainle
     import routes.circuits
+    import routes.cube_clear
     import routes.dashboards
     import routes.firsts
     import routes.four_by_six
@@ -94,7 +97,8 @@ def no_db(monkeypatch):
     def down():
         raise RuntimeError("no database in tests")
 
-    for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.dashboards,
+    for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.cube_clear,
+                   routes.dashboards,
                    routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit, routes.smush, routes.smush_ice,
                    routes.typeshift):
         monkeypatch.setattr(module, "db_cursor", down)
@@ -253,6 +257,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.blossom as blossom
     import routes.chainle as chainle
     import routes.circuits as circuits
+    import routes.cube_clear as cube_clear
     import routes.firsts as firsts
     import routes.four_by_six as four_by_six
     import routes.four_by_three as four_by_three
@@ -272,6 +277,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (four_by_three, ("handle_action",)),
                           (four_by_six, ("handle_action",)),
                           (firsts, ("handle_action",)),
+                          (cube_clear, ("handle_action",)),
                           (gtp, ("handle_vote",)),
                           (blossom, ("_toggle_invalid", "_suggest_missing", "_log_board",
                                      "_todays_board_reply"))):
@@ -286,6 +292,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/4x3": ("todays_boards", "log_board", "marks"),
         "/4x6": ("todays_boards", "log_board"),
         "/firsts": ("todays_boards", "log_board", "marks"),
+        "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
         "/guess_the_phrase": ("suggest_missing",),
         "/blossom": ("toggle_invalid", "suggest_missing", "log_board", "todays_board", "toggle_word"),
     }
@@ -301,7 +308,7 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     monkeypatch.setattr(ribbit, "handle_action", lambda data, serve_dark=False: jsonify(boards=[]))
     auth = _admin_headers(monkeypatch)
     for path in ("/ribbit_admin/board", "/circuits_admin/board", "/typeshift_admin/board",
-                 "/4x3_admin/board", "/4x6_admin/board", "/firsts_admin/board"):
+                 "/4x3_admin/board", "/4x6_admin/board", "/firsts_admin/board", "/cube_clear_admin/board"):
         assert client.get(path, headers=auth).status_code == 200, path
     board = {"action": "shared_board", "played_on": "2026-10-27", "first_solve": True}
     assert client.post("/ribbit_admin/board", json=board, headers=auth).status_code == 200
@@ -315,6 +322,8 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     assert client.post("/4x6_admin/board", json=four_by_six, headers=auth).status_code == 200
     firsts = dict(SOLVES["/firsts"][1], first_solve=True)
     assert client.post("/firsts_admin/board", json=firsts, headers=auth).status_code == 200
+    cube_clear = dict(SOLVES["/cube_clear"][1], first_solve=True)
+    assert client.post("/cube_clear_admin/board", json=cube_clear, headers=auth).status_code == 200
     assert _visits() == []
 
 
@@ -330,7 +339,7 @@ def _page_list(view):
 def test_the_use_views_count_every_solver_and_its_uses():
     # A misspelled '(solve)' name would read zero forever without an error.
     pages = _page_list("vw_prod_word_solver_page_visits.sql")
-    assert len(pages) == 14
+    assert len(pages) == 15
     expected = pages | {f"{page} (solve)" for page in pages}
     assert _page_list("vw_prod_traffic_today.sql") == expected
     assert _page_list("vw_prod_solver_use_7d.sql") == expected

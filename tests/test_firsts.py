@@ -79,7 +79,9 @@ def test_parse_spec_reads_word_lengths():
     assert firsts.parse_spec('2,4') == (2, 4)
     assert firsts.parse_spec('3-2-5') == (3, 2, 5)
     assert firsts.parse_spec('(6 3)') == (6, 3)
-    for bad in ('', 'abc', '16', '0', '1', '9,9'):
+    # A phone's number pad has no comma.
+    assert firsts.parse_spec('2.4') == (2, 4)
+    for bad in ('', 'abc', '16', '0', '1', '9,9', '2.', '2..4'):
         with pytest.raises(firsts.BoardError):
             firsts.parse_spec(bad)
 
@@ -126,6 +128,18 @@ def test_trace_starts_on_green_and_never_reuses_a_tile():
     assert firsts.trace(b, 'AT') == []           # A isn't green
     gone = board({7: 'C', 8: 'A', 9: 'T'}, greens={7}, gone={8})
     assert firsts.trace(gone, 'CAT') == []
+
+
+def test_a_tile_gone_before_it_was_typed_can_stay_empty():
+    # A board entered partway through a game: tile 12 went before the
+    # player got to it.
+    tiles = ['Q'] * 19
+    tiles[7:10] = 'CAT'
+    tiles[12] = ''
+    b = firsts.Board(tiles, [i == 7 for i in range(19)], gone=[i == 12 for i in range(19)])
+    assert [p for p, _r in firsts.trace(b, 'CAT')] == [(7, 8, 9)]
+    with pytest.raises(firsts.BoardError):
+        firsts.Board(tiles, [i == 7 for i in range(19)])
 
 
 def test_trace_through_a_picture_records_its_reading():
