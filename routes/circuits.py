@@ -1359,9 +1359,13 @@ def circuits_remove_board():
 
 def _pair_from_form():
     """(first, second) from a form: each a word or a tile's text, lower
-    case, or None."""
-    first = ' '.join(request.form.get('first', '').translate(cz.CURLY_QUOTES).lower().split())
-    second = ' '.join(request.form.get('second', '').translate(cz.CURLY_QUOTES).lower().split())
+    case, or None. A hyphen at a tile's edge goes (cz.plain): -THINKING as
+    typed off the board is the tile THINKING, as the solver reads it."""
+    def clean(name):
+        text = request.form.get(name, '').translate(cz.CURLY_QUOTES).lower().strip()
+        return ' '.join(cz.plain(text).split())
+
+    first, second = clean('first'), clean('second')
     if all(len(side) <= cz.MAX_CELL_LEN and _PAIR_SIDE.fullmatch(side) for side in (first, second)):
         return first, second
     return None

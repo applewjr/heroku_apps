@@ -246,10 +246,11 @@ def solve(d, rows, use_day=None, exclude=frozenset()):
 
     answer, source = None, None
     if use_day is not None:
-        # The day's word as offered now. Gone (James undid it, say): solve
+        # The day's word as offered now. Gone (James undid it, say, or
+        # offers are off, and a page saved from before still asks): solve
         # from the scores. There, but the player's scores say otherwise:
         # they are on another puzzle, so their scores win.
-        offered = _word_for(use_day)
+        offered = _word_for(use_day) if SEMANTLE_WORDS_LIVE else None
         a = d.index(offered) if offered else -1
         if a < 0:
             reply['offer_gone'] = True
@@ -787,10 +788,12 @@ def semantle_approve_word():
 @bp.route(ADMIN + '/unapprove_word', methods=['POST'])
 @auth.login_required
 def semantle_unapprove_word():
-    """Undo James's approval for one day: the players' answers decide again."""
-    word = _admin_word(request.form.get('word', ''))
+    """Undo James's approval for one day: the players' answers decide again.
+    Takes the word as stored (letters only), as Remove does, so an approval
+    of a word the list no longer has can be undone too."""
+    word = (request.form.get('word') or '').strip().lower()
     day = _admin_day(request.form.get('played_on', ''))
-    if word is None or day is None:
+    if day is None or not _WORD.fullmatch(word):
         return _back(error='Not a word and day from this page')
     try:
         removed = remove_approval(word, day)

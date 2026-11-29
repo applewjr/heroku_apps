@@ -584,6 +584,16 @@ def test_a_two_word_tile_is_added_whole_never_as_its_last_word(client, boards, m
     assert 'SHOW AND + BALL' in html
 
 
+def test_a_hyphen_at_a_tiles_edge_is_dropped_from_a_pair(client, boards, monkeypatch):
+    # Typed as the board prints it (SNOW- and -ROOM): the tiles SNOW and
+    # ROOM, as the solver reads them.
+    auth = _admin_headers(monkeypatch)
+    resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': 'Snow-', 'second': ' - Room'})
+    assert 'success=' in resp.headers['Location'] and ('snow', 'room') in boards.pairs
+    resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': '-', 'second': 'room'})
+    assert 'error=' in resp.headers['Location']
+
+
 def test_a_tile_that_starts_with_an_apostrophe_can_be_added(client, boards, monkeypatch):
     # Typed on a phone, with its curly apostrophe; stored with a plain one.
     auth = _admin_headers(monkeypatch)

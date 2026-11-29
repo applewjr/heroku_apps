@@ -411,6 +411,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let mode = 'help';
     let last = null;           // the server's newest reply
     let solveTimer = null, solveSeq = 0, firstSolve = true;
+    let clearGen = 0;          // bumped by Clear guesses
     let offers = [];
 
     const rowsEl = document.getElementById('sem-rows');
@@ -596,7 +597,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // Pasted guesses go in after the ones already typed (a word already
     // there keeps its row, and takes the pasted score if it had none).
     function fillFromText(text) {
+        const gen = clearGen;
         postJSON({action: 'parse', text: text.slice(0, 50000)}).then(data => {
+            // Cleared while this was on its way: the player started over.
+            if (gen !== clearGen) return;
             const got = (data && Array.isArray(data.rows) ? data.rows : [])
                 .filter(r => r && typeof r.word === 'string' && typeof r.score === 'string');
             if (!got.length) {
@@ -657,13 +661,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await postJSON(body);
             if (seq !== solveSeq) return;
             firstSolve = false;
+            // The server logged it, whatever the player changed since.
+            if (data.source === 'scores' && data.answer) loggedAnswer = data.answer;
+            // Guesses changed while this was on its way: it answers the old
+            // ones, and their own solve is already scheduled.
+            if (sig !== sigOf()) return;
             if (data.status === 'unavailable') {
                 renderGuide('The solver is unavailable right now. Please try again in a few minutes.', true);
                 return;
             }
             last = data;
             lastSig = sig;
-            if (data.source === 'scores' && data.answer) loggedAnswer = data.answer;
             if (data.offer_gone || data.mismatch) {
                 toast(data.offer_gone ? "That word isn't offered any more, so the solver is using your scores"
                                       : "Today's word doesn't match your scores, so the solver is using your scores");
@@ -1028,6 +1036,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('sem-clear').addEventListener('click', () => {
         if (filled().length && !confirm('Clear all your guesses and start over?')) return;
+        clearGen++;
         rows = [{word: '', score: ''}, {word: '', score: ''}];
         rowsDay = ''; useDay = ''; hidden = []; hintStep = 0; hintFor = ''; last = null; lastSig = '';
         try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}

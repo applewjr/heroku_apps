@@ -16,7 +16,13 @@ Two kinds of player:
 Reports how many scores were typed before the answer was named, any game
 where the named word was wrong (should be none), and solve times.
 
-    python scripts/backtest_semantle.py [--games 1000] [--seed 1]
+    python scripts/backtest_semantle.py [--games 1000] [--seed 1] [--data DIR] [--cache DIR]
+
+--data is the build to test (the build's --out; datasets/ by default) and
+--cache the folder its float32 copy was left in. Every build leaves that copy
+in its cache whatever --out it wrote to, so a trial build replaces the
+shipped data's copy: the backtest checks the copy row by row against the
+build's own vectors, and stops if they are another build's.
 """
 
 import argparse
@@ -34,6 +40,26 @@ from functions import semantle as s  # noqa: E402
 
 SECRET_ZIPF = 4.0
 MAX_TURNS = 8
+# A word's float32 vector and its stored int16 one point the same way to
+# within storage rounding (a cosine of 1 less about 1e-8); two different
+# words almost never come this close.
+SAME_ROW = 0.999
+
+
+def check_pairing(data, f32):
+    """Stop unless the float32 copy holds this build's words, row for row."""
+    if f32.ndim != 2 or f32.shape != (data.size, s.DIMS):
+        sys.exit(f'the float32 copy is {f32.shape}, the build {data.size:,} words of {s.DIMS}: '
+                 'pass the --data and --cache of one build, or rebuild')
+    worst = 1.0
+    for start in range(0, data.size, s.CHUNK):
+        ids = np.arange(start, min(start + s.CHUNK, data.size))
+        rows = np.asarray(f32[ids], dtype=np.float32)
+        rows /= np.linalg.norm(rows, axis=1, keepdims=True)
+        worst = min(worst, float(np.einsum('ij,ij->i', s._unit(data, ids), rows).min()))
+    if worst < SAME_ROW:
+        sys.exit(f'the float32 copy is another build\'s (a row matches its word only to {worst:.4f}): '
+                 'pass the --data and --cache of one build, or rebuild')
 
 
 def play(data, f32, secret, first, chooser, rng):
@@ -65,12 +91,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--games', type=int, default=1000)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--data', default=os.path.join(HERE, os.pardir, 'datasets'))
     ap.add_argument('--cache', default=os.path.join(tempfile.gettempdir(), 'semantle_data_cache'))
     args = ap.parse_args()
-    data_dir = os.path.join(HERE, os.pardir, 'datasets')
-    data = s.Data.from_files(os.path.join(data_dir, 'semantle_words.npz'),
-                             os.path.join(data_dir, 'semantle_vectors.npy'))
+    data = s.Data.from_files(os.path.join(args.data, 'semantle_words.npz'),
+                             os.path.join(args.data, 'semantle_vectors.npy'))
     f32 = np.load(os.path.join(args.cache, 'semantle_vectors_f32.npy'), mmap_mode='r')
+    check_pairing(data, f32)
     rng = np.random.default_rng(args.seed)
     common = np.flatnonzero((data.flags & s.SUGGEST).astype(bool) & (data.zipf >= SECRET_ZIPF))
     secrets = rng.choice(common, size=args.games, replace=False)

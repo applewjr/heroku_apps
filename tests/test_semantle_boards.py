@@ -8,6 +8,8 @@ solves use the shipped word data with made-up games: a common word as the
 secret, its scores worked out from the data, never a real puzzle's.
 """
 
+import json
+import re
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -309,7 +311,22 @@ def test_the_first_paint_carries_the_offer(client, answers):
     _settle(client)
     _offers(client)
     html = client.get('/semantle').get_data(as_text=True)
-    assert '"number": 1765' in html and SECRET not in html.lower()
+    # The offer itself, not just the top-level day number every reply has.
+    reply = json.loads(re.search(r'const FIRST_REPLY = (.*);\n', html).group(1))
+    assert reply['offers'] == [{'day': DAY.isoformat(), 'number': 1765, 'yesterday': False}]
+    assert SECRET not in html.lower()
+
+
+def test_offers_off_turns_a_saved_tap_away(client, answers, monkeypatch):
+    # A page saved while offers were live still sends use_day: the scores
+    # decide, and the word isn't given out.
+    import routes.semantle as rt
+    _settle(client)
+    monkeypatch.setattr(rt, 'SEMANTLE_WORDS_LIVE', False)
+    reply = _solve(client, {'rows': [], 'use_day': DAY.isoformat()}, player=3)
+    assert reply['offer_gone'] is True and reply['answer'] is None
+    reply = _solve(client, {'rows': _rows(), 'use_day': DAY.isoformat()}, player=3)
+    assert reply['answer'] == SECRET and reply['source'] == 'scores'
 
 
 # --- admin ---------------------------------------------------------------------------
@@ -327,6 +344,18 @@ def test_admin_approves_a_word(client, answers, monkeypatch):
     resp = client.post('/semantle_admin/unapprove_word', headers=auth,
                        data={'word': SECRET, 'played_on': DAY.isoformat()})
     assert 'success' in resp.headers['Location'] and rt._word_for(DAY) == OTHER
+
+
+def test_admin_undoes_an_approval_the_list_no_longer_has(client, answers, monkeypatch):
+    # Approved before a rebuild of the word data dropped it.
+    auth = _admin_headers(monkeypatch)
+    answers.approve(DAY, 'qzxqzx')
+    resp = client.post('/semantle_admin/unapprove_word', headers=auth,
+                       data={'word': 'qzxqzx', 'played_on': DAY.isoformat()})
+    assert 'success' in resp.headers['Location'] and answers.rows == {}
+    resp = client.post('/semantle_admin/unapprove_word', headers=auth,
+                       data={'word': 'two words', 'played_on': DAY.isoformat()})
+    assert 'error' in resp.headers['Location']
 
 
 @pytest.mark.parametrize('word', ['two words', 'qzxqzxq', '', 'garden1', 'x' * 40])
