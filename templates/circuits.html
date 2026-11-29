@@ -760,7 +760,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // A finished board the player has looked at this long, untouched, counts
     // as used and is logged (once per version).
     const LOG_AFTER_MS = 4000;
-    const TILE = /^[A-Z](?:[A-Z '\-]{0,22}[A-Z])?$/;
+    // A letter at each end, or an apostrophe before or after one ('TIS BUT A).
+    const TILE = /^(?=.{1,24}$)'?[A-Z](?:[A-Z '\-]*[A-Z])?'?$/;
+    // Curly quotes a phone keyboard types for an apostrophe (U+2018, U+2019, U+02BC).
+    const CURLY_QUOTES = new RegExp('[' + String.fromCharCode(0x2018, 0x2019, 0x2BC) + ']', 'g');
     const WORD = /^[A-Za-z]{1,24}$/;
 
     /* ---------- state ---------- */
@@ -1196,7 +1199,8 @@ document.addEventListener('DOMContentLoaded', () => {
     editInput.addEventListener('input', () => {
         if (selected < 0) return;
         autoPicked = false;
-        const raw = editInput.value.toUpperCase();
+        // A phone keyboard types a curly apostrophe; the tile keeps a plain one.
+        const raw = editInput.value.toUpperCase().replace(CURLY_QUOTES, "'");
         // A question mark on its own makes a box. After letters it's part of
         // the tile as the game prints it ("OR PLASTIC?"), so it goes like any
         // other character a tile can't hold.
@@ -1289,7 +1293,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (text === undefined) {
             const bad = badTile();
             if (bad >= 0) {
-                text = 'Square ' + (bad + 1) + ': a tile starts and ends with a letter.';
+                text = 'Square ' + (bad + 1) + ': a tile starts and ends with a letter or an apostrophe.';
                 warn = true;
             } else if (!cells.some(c => c)) {
                 text = EMPTY_HINT;

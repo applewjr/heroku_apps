@@ -576,6 +576,15 @@ def test_a_two_word_tile_is_added_whole_never_as_its_last_word(client, boards, m
     assert 'SHOW AND + BALL' in html
 
 
+def test_a_tile_that_starts_with_an_apostrophe_can_be_added(client, boards, monkeypatch):
+    # Typed on a phone, with its curly apostrophe; stored with a plain one.
+    auth = _admin_headers(monkeypatch)
+    resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': chr(0x2019) + 'Tis but a', 'second': 'ball'})
+    assert 'success=' in resp.headers['Location'] and ("'tis but a", 'ball') in boards.pairs
+    reply = _solve(client, cells=["'TIS BUT A", B, ''] + [''] * 12, arrows=[[0, 1]])
+    assert reply['boxes'][0]['word'] == 'BALL' and reply['unknown'] == []
+
+
 def test_the_accuracy_tab_scores_the_data_alone(client, boards, monkeypatch):
     auth = _admin_headers(monkeypatch)
     _log(client, 1)

@@ -41,7 +41,11 @@ COLS = 3
 MAX_SIDE = 8
 BOX = '?'
 MAX_CELL_LEN = 24
-_GIVEN = re.compile(r"[A-Z](?:[A-Z '\-]{0,%d}[A-Z])?" % (MAX_CELL_LEN - 2))
+# A tile starts and ends with a letter, or an apostrophe before or after one
+# ('TIS BUT A, ROCKIN'). clean_cell checks the length.
+_GIVEN = re.compile(r"'?[A-Z](?:[A-Z '\-]*[A-Z])?'?")
+# Curly quotes a phone keyboard types for an apostrophe.
+CURLY_QUOTES = str.maketrans(dict.fromkeys(map(chr, (0x2018, 0x2019, 0x02BC)), "'"))
 _WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_CELL_LEN)
 
 # Data layout. flags bit: the word may be an answer (a common single word).
@@ -115,8 +119,10 @@ class Data:
             return cls(**{name: z[name] for name in FIELDS})
 
     def id(self, word):
-        """A word's (or two-word unit's) id, or -1 if the data doesn't know it."""
-        key = ' '.join(str(word).lower().split()).encode('ascii', 'ignore')
+        """A word's (or two-word unit's) id, or -1 if the data doesn't know it.
+        The data has no apostrophes ('tis is tis, don't is dont), so a tile's
+        are dropped."""
+        key = ' '.join(str(word).lower().replace("'", '').split()).encode('ascii', 'ignore')
         if not key:
             return -1
         i = int(np.searchsorted(self.vocab, key))
@@ -307,7 +313,7 @@ def clean_cell(value):
     spaces. Raises BoardError for anything else."""
     if not isinstance(value, str):
         raise BoardError('each cell must be text')
-    text = ' '.join(value.split()).upper()
+    text = ' '.join(value.translate(CURLY_QUOTES).split()).upper()
     if text in ('', BOX):
         return text
     if len(text) > MAX_CELL_LEN or not _GIVEN.fullmatch(text):

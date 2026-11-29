@@ -83,6 +83,10 @@ def test_two_word_units_are_known_but_never_answers(data):
     (['SNOW', B, ''] + [''] * 12, [[1, 2]], 'two tiles'),
     (['SNOW', 'BALL', B] + [''] * 12, [[0, 1]], 'touches a box'),
     (['SNOW2', B] + [''] * 13, [[0, 1]], 'letters'),
+    (["'", B] + [''] * 13, [[0, 1]], 'letters'),
+    (["''SNOW", B] + [''] * 13, [[0, 1]], 'letters'),
+    (['-SNOW', B] + [''] * 13, [[0, 1]], 'letters'),
+    (["'" + 'A' * 24, B] + [''] * 13, [[0, 1]], 'letters'),
     (['SNOW', B] + [''] * 13, [[0, True]], 'pair'),
     (['SNOW', B, '', '', '', ''] + [''] * 9, [[2, 3]], 'right or down'),
 ])
@@ -98,6 +102,15 @@ def test_cells_are_cleaned_and_boxes_numbered_in_reading_order():
     assert [b.number(c) for c in b.boxes] == [1, 2, 3]
     assert b.arrows == [(0, 1), (1, 2), (1, 4), (3, 4)]
     assert b.key().startswith('SNOW|?|ROOM|')
+
+
+def test_a_tile_may_start_or_end_with_an_apostrophe(data):
+    # A phone's curly apostrophe is stored as a plain one.
+    curly = chr(0x2019)
+    b = cz.parse_board(["'tis but a", B, 'rockin' + curly] + [''] * 12, [[0, 1], [1, 2]])
+    assert b.cells[:3] == ["'TIS BUT A", B, "ROCKIN'"]
+    # The data has no apostrophes, so a tile's are dropped to look it up.
+    assert data.id("'snow") == data.id("sn'ow") == data.id('snow') >= 0
 
 
 # --- solving --------------------------------------------------------------------
