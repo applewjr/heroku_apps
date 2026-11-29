@@ -599,3 +599,15 @@ def test_a_body_that_is_not_a_json_object_is_a_400(client):
     for raw in ('[]', '"x"', '1', 'null'):
         resp = client.post('/cube_clear', data=raw, content_type='application/json')
         assert resp.status_code == 400
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    """James pastes a whole board and taps Fill the board
+    (templates/_paste_board.html); the public page has none of it."""
+    html = client.get('/cube_clear_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    for hook in ('id="cbc-paste-text"', 'id="cbc-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
+                 'function boardFromText(', "wirePaste('cbc', boardFromText", 'function pasteDay('):
+        assert hook in html, f"the board entry lost {hook}"
+    html = client.get('/cube_clear').get_data(as_text=True)
+    for hook in ('cbc-paste-board', 'cbc-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
+        assert hook not in html, f"players got {hook}"

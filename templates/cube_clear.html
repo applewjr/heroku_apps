@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
 {# The questions, once: the page's FAQ and its JSON-LD both loop over these. #}
 {% set faq = [
@@ -280,6 +281,7 @@
 .cbc-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
 .cbc-approve .cbc-btn { margin-top: 10px; }
 .cbc-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -320,8 +322,10 @@
 <br>
 <h1 class="cbc-h1">{% if approve %}Approve your game's board{% else %}Cube Clear Answers &amp; Hints{% if is_beta('/cube_clear') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
-<p class="cbc-dev-note">Enter your game's board: type the 36 letters row by row, or paste them. Approve serves it to every player on the date you pick, first of the day's boards, and works out its route. Nothing here counts as a player. <a href="/cube_clear_admin">Back to Cube Clear admin</a></p>
+<p class="cbc-dev-note">Enter your game's board: paste it below and tap Fill the board, or type the 36 letters row by row. Approve serves it to every player on the date you pick, first of the day's boards, and works out its route. Nothing here counts as a player. <a href="/cube_clear_admin">Back to Cube Clear admin</a></p>
 {% if load_error %}<p class="cbc-dev-note cbc-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('cbc', 'cbc-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'The 6 rows, top row first, 6 letters each, split by /'], rows=3) }}
 {% endif %}
 {% if data_ok %}
 <p class="cbc-sub" id="cbc-data-ok">Help with Puzzmo's Cube Clear: hints for the next word, or the fewest words that clear all 36 tiles.</p>
@@ -1504,6 +1508,35 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
         return true;
     }
+{{ paste_script() }}
+    // Two lines: the date, then the 6 rows (top first, 6 letters each) split
+    // by /, as the admin page's links write a board.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], gameDay());
+        if (day.error) return day;
+        if (lines.length !== 2) {
+            return {error: 'A board is 2 lines: the date, then the 6 rows split by /. Found ' + lines.length + '.'};
+        }
+        const rows = lines[1].replace(/\s+/g, '').split('/');
+        if (rows.length !== H) return {error: 'Line 2 needs ' + H + ' rows split by /. It has ' + rows.length + '.'};
+        for (let r = 0; r < H; r++) {
+            if (!/^[A-Za-z]*$/.test(rows[r])) {
+                return {error: 'Line 2, row ' + (r + 1) + ' (' + rows[r].slice(0, 12) + '): letters only'
+                        + (rows[r].includes('.') ? ', since a starting board has no empty squares.' : '.')};
+            }
+            if (rows[r].length !== W) {
+                return {error: 'Line 2, row ' + (r + 1) + ' (' + rows[r] + ') has ' + rows[r].length + ' letters. Each row has ' + W + '.'};
+            }
+        }
+        return {day: day.day, rows: rows.map(r => r.toUpperCase())};
+    }
+    wirePaste('cbc', boardFromText, got => {
+        loadBoard(got.rows, 'typed', gameDay());
+        pasteKeepDay(document.getElementById('cbc-approve-date'), got.day, ['board']);
+        return 'Filled ' + got.day + ': ' + (W * H) + ' letters, top row ' + got.rows[0]
+            + '. Check it against your game, then approve it.';
+    });
     {% else %}
     function renderApprove() {}
     function preloaded() { return false; }

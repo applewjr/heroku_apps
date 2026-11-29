@@ -1,0 +1,97 @@
+{# "Paste a board" on James's board-entry pages (<game>.html with approve=True:
+   Firsts, Cube Clear, Typeshift, Circuits, Ribbit, 4x3, 4x6). One paste fills
+   the editor; nothing is sent until he taps Approve, whose route checks the
+   board again. Each page parses its own lines (they touch its state); these
+   are the parts they share. Use them only inside {% if approve %}: players
+   never get the box (each page's tests check).
+
+   A page imports them at the top:
+   {% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
+   then puts paste_styles() in its approve-only CSS, paste_box() under its dev
+   note, and paste_script() in its approve-only script, where the page's own
+   parser calls wirePaste. #}
+
+{% macro paste_styles() %}
+/* James's paste box. Two classes on the textarea, to beat base.html's global
+   input styles. */
+.jj-paste { box-sizing: border-box; width: min(92vw, 420px); margin: 12px auto 0; text-align: left; }
+.jj-paste-title { display: block; font-size: 14px; font-weight: 700; color: #02484d; margin: 0 0 6px; }
+.jj-paste .jj-paste-text {
+    display: block; box-sizing: border-box; width: 100%; min-height: 180px; margin: 0; padding: 8px 10px;
+    border: 1px solid #cdd8d7; border-radius: 6px; font-family: inherit; font-size: 16px; line-height: 1.35;
+    color: #1f2937; background-color: #fff; resize: vertical;
+}
+.jj-paste .jj-paste-fill { margin-top: 8px; }
+.jj-paste-status { font-size: 13px; color: #6b7280; margin: 6px 0 0; min-height: 18px; line-height: 1.4; }
+.jj-paste-status.warn { color: #a55; }
+{% endmacro %}
+
+{# lines: the ghost text, one entry per line of the paste. btn_class: the
+   page's own primary button. #}
+{% macro paste_box(prefix, btn_class, lines, rows=9) %}
+<div class="jj-paste" id="{{ prefix }}-paste-board">
+    <label class="jj-paste-title" for="{{ prefix }}-paste-text">Paste a board</label>
+    <textarea class="jj-paste-text" id="{{ prefix }}-paste-text" rows="{{ rows }}" spellcheck="false" autocomplete="off"
+        autocapitalize="off" placeholder="{% for line in lines %}{{ line }}{% if not loop.last %}&#10;{% endif %}{% endfor %}"></textarea>
+    <button type="button" class="{{ btn_class }} jj-paste-fill" id="{{ prefix }}-paste-fill">Fill the board</button>
+    <p class="jj-paste-status" id="{{ prefix }}-paste-status" aria-live="polite"></p>
+</div>
+{% endmacro %}
+
+{% macro paste_script() %}
+    /* ---------- paste a whole board (templates/_paste_board.html) ---------- */
+    // The paste's lines, trimmed, blank ones dropped.
+    function pasteLines(text) {
+        return String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    }
+    // Line 1, the puzzle's date: YYYY-MM-DD, a real day, from PASTE_BACK days
+    // before the game's today to PASTE_AHEAD after (a typo in the year or
+    // month lands outside). Any other day still goes in the date box by hand.
+    const PASTE_BACK = 7, PASTE_AHEAD = 30;
+    function pasteDay(line, today) {
+        const m = String(line || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return {error: 'Line 1 is the date, like ' + today + '.'};
+        const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+        const at = Date.UTC(y, mo - 1, d), day = new Date(at);
+        if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) {
+            return {error: 'Line 1: ' + line + " isn't a real date."};
+        }
+        const t = String(today).split('-').map(Number);
+        const off = Math.round((at - Date.UTC(t[0], t[1] - 1, t[2])) / 86400000);
+        if (off < -PASTE_BACK || off > PASTE_AHEAD) {
+            return {error: 'Line 1: ' + line + ' is ' + Math.abs(off) + (off < 0 ? ' days ago' : ' days ahead')
+                    + '. A paste takes ' + PASTE_BACK + ' days back to ' + PASTE_AHEAD + ' ahead of today (' + today
+                    + '). For another day, fill the board, then set the date box by hand.'};
+        }
+        return {day: line};
+    }
+    // Puts the day in the Approve date box and in the URL (?day=), so a reload
+    // opens on it. drop: URL parameters to take out (a board link's).
+    function pasteKeepDay(input, day, drop) {
+        if (input) input.value = day;
+        try {
+            const url = new URL(location.href);
+            url.searchParams.set('day', day);
+            (drop || []).forEach(k => url.searchParams.delete(k));
+            history.replaceState(null, '', url.pathname + url.search);
+        } catch (_) {}
+    }
+    // Fill reads the box with parse(text) -> {error} or a board, and hands a
+    // board to fill(board), which returns what to say (or {text, warn} for a
+    // board that went in but looks odd). An error leaves the board as it was.
+    // Returns show(text, warn) for later notes.
+    function wirePaste(prefix, parse, fill) {
+        const box = document.getElementById(prefix + '-paste-text');
+        const status = document.getElementById(prefix + '-paste-status');
+        const show = (text, warn) => { status.textContent = text; status.classList.toggle('warn', !!warn); };
+        document.getElementById(prefix + '-paste-fill').addEventListener('click', () => {
+            let got;
+            try { got = parse(box.value); } catch (_) { got = {error: "Couldn't read that paste."}; }
+            if (!got || got.error) { show(got ? got.error : 'Paste a board first.', true); return; }
+            const said = fill(got);
+            if (said && typeof said === 'object') show(said.text, said.warn);
+            else show(said, false);
+        });
+        return show;
+    }
+{% endmacro %}

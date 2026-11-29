@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
 {% block title %}{% if approve %}Approve your Ribbit board{% else %}Ribbit Solver - Today's Answers for Puzzmo & Yahoo Ribbit{% endif %}{% endblock %}
 
@@ -266,6 +267,7 @@
 .rb-approve-status { flex: 0 0 100%; margin: 0; font-size: 13px; color: #6b7280; }
 /* A board asked for from the Shared boards tab that couldn't be opened. */
 .rb-load-error { color: #a55; background-color: #fbf0f0; border: 1px solid #ecd3d3; }
+{{ paste_styles() }}
 {% endif %}
 
 /* ---------- board (fixed 4x4 grid) ---------- */
@@ -726,8 +728,12 @@
 <br>
 <h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">{% if approve %}Approve your game's board{% else %}Ribbit Solver &amp; Answers{% endif %}</h1>
 {% if approve %}
-<p class="rb-dev-note">Enter your game's board: type it, drag the links, rotate it to match. Then press Approve under the board: it's served exactly as you see it to every player whose date you pick, first of the day's boards. Nothing here solves or counts as a player. <a href="/ribbit_admin?tab=boards">Back to Ribbit admin</a></p>
+<p class="rb-dev-note">Enter your game's board: paste it below and tap Fill the board, or type it, drag the links, rotate it to match. Then press Approve under the board: it's served exactly as you see it to every player whose date you pick, first of the day's boards. Nothing here solves or counts as a player. <a href="/ribbit_admin?tab=boards">Back to Ribbit admin</a></p>
 {% if load_error %}<p class="rb-dev-note rb-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('rb', 'rb-ctrl rb-approve-btn', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'The 16 letters, row by row, top row first',
+    'The links, like 0-4,1-6 (tiles counted from 0, left to right, top to bottom)',
+    'The words the game took, split by | (if you have them: not used yet)'], rows=4) }}
 {% endif %}
 
 {# Hidden, not left out, on the approve page: the script below wires it. #}
@@ -1929,6 +1935,54 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
         return true;
     }
+{{ paste_script() }}
+    // Lines: the date; the 16 letters row by row; the links as a-b, tiles
+    // counted from 0 in reading order; then, if he has them, the words the
+    // game took (read past, for now: nothing uses them).
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], localISO());
+        if (day.error) return day;
+        if (lines.length !== 3 && lines.length !== 4) {
+            return {error: 'A board is 3 lines: the date, the 16 letters and the links (then the words, if you have them). Found '
+                    + lines.length + '.'};
+        }
+        const letters = lines[1].replace(/\s+/g, '').toLowerCase();
+        const odd = letters.replace(/[a-z]/g, '');
+        if (odd) return {error: 'Line 2: letters only, one per tile. "' + odd[0] + '" isn\'t one.'};
+        if (letters.length !== N * N) {
+            return {error: 'Line 2 needs ' + N * N + ' letters, one per tile. It has ' + letters.length + '.'};
+        }
+        const list = [], seen = new Set();
+        for (const a of lines[2].split(',').map(x => x.trim()).filter(Boolean)) {
+            const m = a.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+            if (!m) return {error: 'Line 3: "' + a.slice(0, 12) + '" should be a link, two tiles like 4-5.'};
+            const x = Number(m[1]), y = Number(m[2]);
+            if (!inGrid(x) || !inGrid(y) || !areAdjacent(x, y)) {
+                return {error: 'Line 3: ' + a + " doesn't join neighbouring tiles (counted from 0 to " + (N * N - 1)
+                        + ', left to right, then the next row).'};
+            }
+            if (seen.has(edgeKey(x, y))) return {error: 'Line 3: ' + a + ' is there twice.'};
+            seen.add(edgeKey(x, y));
+            list.push([x, y]);
+        }
+        const linked = new Set(list.flat());
+        const alone = [...Array(N * N).keys()].filter(i => !linked.has(i));
+        if (alone.length) {
+            return {error: 'Line 3: no link touches tile ' + alone.join(', ') + '. Every tile needs one.'};
+        }
+        return {day: day.day, letters: [...letters], links: list};
+    }
+    wirePaste('rb', boardFromText, got => {
+        cells = got.letters.slice();
+        edges = toEdges(got.links);
+        disabled = new Set(); activeWord = null;
+        boardSource = 'typed'; loggedSig = boardSig(); offerClear = false;
+        setPhase('edit');   // renders and saves it as the draft
+        pasteKeepDay(document.getElementById('rb-approve-date'), got.day, ['letters']);
+        return 'Filled ' + got.day + ': 16 letters, ' + got.links.length
+            + ' links. Check it against your game (Rotate turns it), then approve it.';
+    });
     {% else %}
     function renderApprove() {}
     function preloaded() { return false; }

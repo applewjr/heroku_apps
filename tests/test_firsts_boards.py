@@ -463,6 +463,8 @@ def test_the_board_entry_page_takes_numbers_weeks_ahead(client, boards, monkeypa
     html = client.get('/firsts').get_data(as_text=True)
     assert 'let n = TODAY_N;' in html and f'const LAST_N = {TODAY_N};' in html
     assert 'id="fst-paste-text"' not in html and "'fst-paste-text'" not in html, "players don't get the paste box"
+    for hook in ('fst-paste-board', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText', 'checkPasted'):
+        assert hook not in html, f"players got {hook}"
 
 
 ADMIN_POSTS =('/firsts_admin/board', '/firsts_admin/approve_typed_board', '/firsts_admin/unapprove_board',

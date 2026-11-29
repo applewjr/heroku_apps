@@ -584,3 +584,15 @@ def test_early_in_the_day_the_page_waits_for_yesterdays_boards_too(client, board
     reply = _reply(client)
     assert reply['yesterday'] == [_served()]
     assert _first_paint(client.get('/typeshift').get_data(as_text=True)) == reply
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    """James pastes a whole board and taps Fill the board
+    (templates/_paste_board.html); the public page has none of it."""
+    html = client.get('/typeshift_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    for hook in ('id="ts-paste-text"', 'id="ts-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
+                 'function boardFromText(', "wirePaste('ts', boardFromText", 'function pasteDay('):
+        assert hook in html, f"the board entry lost {hook}"
+    html = client.get('/typeshift').get_data(as_text=True)
+    for hook in ('ts-paste-board', 'ts-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
+        assert hook not in html, f"players got {hook}"

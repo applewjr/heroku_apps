@@ -247,10 +247,11 @@ def board_key(cells, rows=cz.ROWS, cols=cz.COLS):
     the boxes and tiles are, tiles as typed, upper case), wherever in the
     grid they were typed: the key is of the board cz.trim makes of them. One
     that fits in 5 by 3 is keyed by its cells alone, as boards always were;
-    any other size's key starts with its size. Arrows are decided arrow by
-    arrow."""
+    any other size's key starts with its size. A hyphen at a tile's edge
+    doesn't count (cz.plain): -THINKING and THINKING are one board, each row
+    keeping its own text. Arrows are decided arrow by arrow."""
     board = cz.trim(cz.Board(list(cells), [], rows, cols))[0]
-    text = '|'.join(board.cells)
+    text = '|'.join(cz.plain(c) for c in board.cells)
     if (board.rows, board.cols) != (cz.ROWS, cz.COLS):
         text = cz.shape_name(board.rows, board.cols) + '|' + text
     return hashlib.sha1(text.encode()).hexdigest()

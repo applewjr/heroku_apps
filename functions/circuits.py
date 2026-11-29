@@ -42,8 +42,9 @@ MAX_SIDE = 8
 BOX = '?'
 MAX_CELL_LEN = 24
 # A tile starts and ends with a letter, or an apostrophe before or after one
-# ('TIS BUT A, ROCKIN'). clean_cell checks the length.
-_GIVEN = re.compile(r"'?[A-Z](?:[A-Z '\-]*[A-Z])?'?")
+# ('TIS BUT A, ROCKIN'), or a hyphen at either end: the box's word joins it
+# with a hyphen (-THINKING after FORWARD). clean_cell checks the length.
+_GIVEN = re.compile(r"-?'?[A-Z](?:[A-Z '\-]*[A-Z])?'?-?")
 # Curly quotes a phone keyboard types for an apostrophe.
 CURLY_QUOTES = str.maketrans(dict.fromkeys(map(chr, (0x2018, 0x2019, 0x02BC)), "'"))
 _WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_CELL_LEN)
@@ -121,8 +122,8 @@ class Data:
     def id(self, word):
         """A word's (or two-word unit's) id, or -1 if the data doesn't know it.
         The data has no apostrophes ('tis is tis, don't is dont), so a tile's
-        are dropped."""
-        key = ' '.join(str(word).lower().replace("'", '').split()).encode('ascii', 'ignore')
+        are dropped, and no hyphen at a word's end (see plain)."""
+        key = ' '.join(plain(str(word).lower().replace("'", '')).split()).encode('ascii', 'ignore')
         if not key:
             return -1
         i = int(np.searchsorted(self.vocab, key))
@@ -275,7 +276,8 @@ def inside(small, big):
     """True if `small` is part of `big`, as a board looks while it's still
     being typed in: every square `small` uses sits on `big` at one offset, a
     box on a box and a tile on a tile that starts with its text (typed
-    letter by letter), and the two aren't the same board. Arrows don't
+    letter by letter; an edge hyphen aside, see plain), and the two aren't
+    the same board. Arrows don't
     count. Either board can be any size, anywhere in its grid."""
     def squares(board):
         return {(i // board.cols, i % board.cols): c for i, c in enumerate(board.cells) if c}
@@ -289,9 +291,9 @@ def inside(small, big):
         matched = []
         for (r, c), text in a.items():
             other = b.get((r + dr, c + dc))
-            if other is None or (other == BOX) != (text == BOX) or not other.startswith(text):
+            if other is None or (other == BOX) != (text == BOX) or not plain(other).startswith(plain(text)):
                 break
-            matched.append(other == text)
+            matched.append(plain(other) == plain(text))
         else:
             if len(a) < len(b) or not all(matched):
                 return True
@@ -306,6 +308,13 @@ def place(arrows, cols, to_cols, top, left):
         return (i // cols + top) * to_cols + i % cols + left
 
     return sorted([move(i), move(j)] for i, j in arrows)
+
+
+def plain(text):
+    """A tile's text without a hyphen at either end. The hyphen says how the
+    box's word joins the tile (FORWARD-THINKING), so -THINKING is the same
+    tile as THINKING for the word data, a board's key and a half-typed one."""
+    return text.strip('-')
 
 
 def clean_cell(value):
@@ -364,7 +373,7 @@ def _prior(data, i):
 
 
 def _norm(text):
-    return ' '.join(text.lower().split())
+    return ' '.join(plain(text.lower()).split())
 
 
 class _Pairs:

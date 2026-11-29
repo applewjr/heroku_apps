@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
 {% block title %}{% if approve %}Approve your Circuits board{% else %}Circuits Answers & Hints - Today's Puzzmo & Yahoo Circuits Solver{% endif %}{% endblock %}
 
@@ -438,6 +439,7 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
 }
 .cc-approve-sites { display: flex; flex-wrap: wrap; gap: 8px; }
 .cc-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -507,8 +509,13 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
 <br>
 <h1 class="cc-h1">{% if approve %}Approve your game's board{% else %}Circuits Answers &amp; Hints{% if is_beta('/circuits') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
-<p class="cc-dev-note">Enter your game's board: type it, check the arrows, and fix any answer below the board. Approve for Puzzmo or Yahoo serves it as you see it to every player on the date you pick, first of the day's boards, with your answers as checked. Nothing here counts as a player. <a href="/circuits_admin?tab=boards">Back to Circuits admin</a></p>
+<p class="cc-dev-note">Enter your game's board: paste it below and tap Fill the board, or type it and check the arrows. Fix any answer below the board. Approve for Puzzmo or Yahoo serves it as you see it to every player on the date you pick, first of the day's boards, with your answers as checked. Nothing here counts as a player. <a href="/circuits_admin?tab=boards">Back to Circuits admin</a></p>
 {% if load_error %}<p class="cc-dev-note cc-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('cc', 'cc-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'The squares in reading order, split by |: nothing for no square, ? for a box, else the tile',
+    'The arrows, like 1-5,2-6 (squares counted from 0, left to right, top to bottom)',
+    'The answers, box by box in reading order, split by | (if you have them)',
+    'The size, rows x columns, like 5x4'], rows=5) }}
 {% endif %}
 {% if data_ok %}
 <p class="cc-sub" id="cc-data-ok">Help with every box of Circuits from Puzzmo or Yahoo Games: hints first, or every answer at once.</p>
@@ -760,8 +767,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // A finished board the player has looked at this long, untouched, counts
     // as used and is logged (once per version).
     const LOG_AFTER_MS = 4000;
-    // A letter at each end, or an apostrophe before or after one ('TIS BUT A).
-    const TILE = /^(?=.{1,24}$)'?[A-Z](?:[A-Z '\-]*[A-Z])?'?$/;
+    // A letter at each end, or an apostrophe before or after one ('TIS BUT A),
+    // or a hyphen at either end (-THINKING: the box's word joins it with one).
+    const TILE = /^(?=.{1,24}$)-?'?[A-Z](?:[A-Z '\-]*[A-Z])?'?-?$/;
     // Curly quotes a phone keyboard types for an apostrophe (U+2018, U+2019, U+02BC).
     const CURLY_QUOTES = new RegExp('[' + String.fromCharCode(0x2018, 0x2019, 0x2BC) + ']', 'g');
     const WORD = /^[A-Za-z]{1,24}$/;
@@ -1293,7 +1301,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (text === undefined) {
             const bad = badTile();
             if (bad >= 0) {
-                text = 'Square ' + (bad + 1) + ': a tile starts and ends with a letter or an apostrophe.';
+                text = 'Square ' + (bad + 1) + ': a tile starts and ends with a letter, an apostrophe or a hyphen.';
                 warn = true;
             } else if (!cells.some(c => c)) {
                 text = EMPTY_HINT;
@@ -1786,6 +1794,103 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
         return true;
     }
+{{ paste_script() }}
+    // Lines: the date; the squares in reading order split by | ('' no
+    // square, ? a box, else the tile); the arrows as a-b, squares counted
+    // from 0; the answers box by box, split by | (a line he can leave out);
+    // the size, rows x columns.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], gameDay());
+        if (day.error) return day;
+        if (lines.length !== 4 && lines.length !== 5) {
+            return {error: 'A board is 5 lines: the date, the squares, the arrows, the answers (or leave that line out) and the size. Found '
+                    + lines.length + '.'};
+        }
+        const sizeLine = lines[lines.length - 1];
+        const size = sizeLine.match(/^(\d{1,2})\s*x\s*(\d{1,2})$/i);
+        if (!size || !fits(Number(size[1]), Number(size[2]))) {
+            return {error: 'Line ' + lines.length + ' is the size, rows x columns, like 5x4 (up to ' + MAX_SIDE + 'x' + MAX_SIDE + '), not "'
+                    + sizeLine.slice(0, 20) + '".'};
+        }
+        const rows = Number(size[1]), cols = Number(size[2]);
+        const raw = lines[1].split('|');
+        if (raw.length !== rows * cols) {
+            return {error: 'Line 2 has ' + raw.length + ' squares; a ' + rows + 'x' + cols + ' board has ' + rows * cols
+                    + '. Each square is split from the next by |, an empty one too.'};
+        }
+        const sq = [];
+        for (const r of raw) {
+            let c = r.toUpperCase().replace(CURLY_QUOTES, "'").replace(/\s+/g, ' ').trim();
+            // A ? after letters is how the game prints some tiles (OR
+            // PLASTIC?): the tile is the letters, as when typed.
+            if (c !== BOX && /[A-Z]/.test(c)) c = c.replace(/\?/g, '').trim();
+            if (c !== '' && c !== BOX && !TILE.test(c)) {
+                return {error: 'Line 2: "' + r.trim().slice(0, 30) + '" can\'t be a tile. A tile is up to ' + MAX_CELL
+                        + ' letters, spaces and apostrophes, with a hyphen inside or at either end; ? alone is a box.'};
+            }
+            sq.push(c);
+        }
+        if (!sq.includes(BOX)) return {error: 'Line 2 has no box: a ? on its own.'};
+        const list = [], seen = new Set();
+        for (const a of lines[2].split(',').map(x => x.trim()).filter(Boolean)) {
+            const m = a.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+            if (!m) return {error: 'Line 3: "' + a.slice(0, 12) + '" should be an arrow, two squares like 4-5.'};
+            const lo = Math.min(Number(m[1]), Number(m[2])), hi = Math.max(Number(m[1]), Number(m[2]));
+            const near = hi < rows * cols && ((hi === lo + 1 && Math.floor(lo / cols) === Math.floor(hi / cols)) || hi === lo + cols);
+            if (!near) {
+                return {error: 'Line 3: ' + a + " doesn't join neighbours on a " + rows + 'x' + cols
+                        + ' board (squares counted from 0, left to right, then the next row).'};
+            }
+            if (!sq[lo] || !sq[hi]) return {error: 'Line 3: ' + a + ' touches a square with nothing on it.'};
+            if (sq[lo] !== BOX && sq[hi] !== BOX) return {error: 'Line 3: ' + a + ' joins two tiles; an arrow touches a box.'};
+            if (seen.has(lo + '-' + hi)) return {error: 'Line 3: ' + a + ' is there twice.'};
+            seen.add(lo + '-' + hi);
+            list.push([lo, hi]);
+        }
+        const touched = new Set(list.flat());
+        const alone = sq.findIndex((c, i) => c && !touched.has(i));
+        if (alone >= 0) {
+            return {error: 'Line 3: no arrow touches ' + (sq[alone] === BOX ? 'the box at square ' + alone : sq[alone])
+                    + '. Every square needs one.'};
+        }
+        const count = sq.filter(c => c === BOX).length;
+        let answers = null;
+        if (lines.length === 5) {
+            answers = lines[3].split('|').map(w => w.trim().toUpperCase());
+            if (answers.length !== count) {
+                return {error: 'Line 4 has ' + answers.length + ' answers; the board has ' + count
+                        + " boxes. Leave one empty if you don't know it."};
+            }
+            const bad = answers.find(w => w && !WORD.test(w));
+            if (bad !== undefined) return {error: 'Line 4: "' + bad.slice(0, 30) + '" should be one word, letters only.'};
+        }
+        return {day: day.day, rows, cols, cells: sq, arrows: list, answers};
+    }
+    wirePaste('cc', boardFromText, got => {
+        setShape(got.rows, got.cols);
+        cells = got.cells.slice();
+        // The game's arrows, as pasted: a solve never swaps them for the
+        // ones players entered (boardSource 'shared', arrowsTouched).
+        setArrows(got.arrows);
+        kept = {};
+        starts = {};
+        reveals = {};
+        savedAnswers = null;
+        approveWords = {};
+        boxes().forEach((cell, k) => { if (got.answers && got.answers[k]) approveWords[cell] = got.answers[k]; });
+        boardSource = 'shared';
+        arrowsTouched = true;
+        sharedBoards = [];
+        selected = -1;
+        editInput.value = '';
+        afterEdit();
+        schedule(0);
+        pasteKeepDay(document.getElementById('cc-approve-date'), got.day, ['key']);
+        const known = got.answers ? got.answers.filter(Boolean).length : 0;
+        return 'Filled ' + got.day + ': ' + got.rows + 'x' + got.cols + ', ' + got.arrows.length + ' arrows, '
+            + boxes().length + ' boxes' + (got.answers ? ', ' + known + ' answers' : '') + '. Check it against your game, then approve it.';
+    });
     {% else %}
     function renderApprove() {}
     function preloaded() { return false; }

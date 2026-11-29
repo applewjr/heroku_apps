@@ -449,6 +449,14 @@ def test_a_board_that_fits_5_by_3_keeps_the_key_boards_always_had(client, boards
     assert _todays(client) == [_served()]
 
 
+def test_an_edge_hyphen_is_the_same_board():
+    import routes.circuits as rc
+    # -THINKING is the game's tile; a player who types THINKING has the same
+    # board. A hyphen inside a tile still counts.
+    assert rc.board_key(['FORWARD', B, '-THINKING'] + [''] * 12) == rc.board_key(['FORWARD', B, 'THINKING'] + [''] * 12)
+    assert rc.board_key(['X-RAY', B] + [''] * 13) != rc.board_key(['XRAY', B] + [''] * 13)
+
+
 def test_a_board_of_any_width_is_served_and_drawn(client, boards, monkeypatch):
     # A row 5 wide, SNOW [BALL] GAME [SHOW] ROOM, typed into a 6 by 6 grid.
     row = ['SNOW', B, 'GAME', B, 'ROOM']
@@ -788,3 +796,15 @@ def test_the_page_arrives_with_the_boards_its_last_lookup_found(client, boards, 
     # An admin change: the page carries none until the next lookup.
     rc._forget_boards()
     assert _first_paint(client.get('/circuits').get_data(as_text=True)) is None
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    """James pastes a whole board and taps Fill the board
+    (templates/_paste_board.html); the public page has none of it."""
+    html = client.get('/circuits_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    for hook in ('id="cc-paste-text"', 'id="cc-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
+                 'function boardFromText(', "wirePaste('cc', boardFromText", 'function pasteDay('):
+        assert hook in html, f"the board entry lost {hook}"
+    html = client.get('/circuits').get_data(as_text=True)
+    for hook in ('cc-paste-board', 'cc-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
+        assert hook not in html, f"players got {hook}"
