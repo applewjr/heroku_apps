@@ -108,6 +108,14 @@ cube_clear:
     expect: 'id="cbc-data-ok"'
     sev: warn
 
+# Semantle's page: the marker renders once the word data loads (a local
+# file, memory-mapped).
+semantle:
+    path: "/semantle"
+    max_ms: 3000
+    expect: 'id="sem-ok"'
+    sev: warn
+
 wordle:
     path: "/wordle"
     max_ms: 3000

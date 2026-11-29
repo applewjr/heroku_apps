@@ -194,6 +194,23 @@ def no_cube_clear_db(monkeypatch, cube_clear_lexicon):
 
 
 @pytest.fixture(autouse=True)
+def no_semantle_db(monkeypatch):
+    """Keep /semantle off the database, for every test, as no_cube_clear_db
+    does for /cube_clear: every cursor in routes/semantle.py fails here, no
+    words are removed, and the day's word memo starts empty.
+    tests/test_semantle_boards.py puts a table of its own in place of these.
+    """
+    import routes.semantle as semantle_route
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(semantle_route, "db_cursor", down)
+    monkeypatch.setattr(semantle_route, "_words_cache", {})
+    monkeypatch.setattr(semantle_route, "_corrections", {"value": frozenset(), "expires": float("inf")})
+
+
+@pytest.fixture(autouse=True)
 def no_chainle_best_db(monkeypatch):
     """Keep /chainle's confirmed words off the database, for every test.
 

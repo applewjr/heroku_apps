@@ -33,12 +33,13 @@ SELECT
     SUM(page_name = 'four_by_six.html') AS four_by_six,
     SUM(page_name = 'firsts.html') AS firsts,
     SUM(page_name = 'cube_clear.html') AS cube_clear,
+    SUM(page_name = 'semantle.html') AS semantle,
     COUNT(*) AS total
 FROM app_visits
 WHERE submit_time >= DATE(pst_now()) - INTERVAL 13 DAY
     AND page_name IN ('smush.html', 'blossom.html', 'chainle.html', 'ribbit.html', 'wordle_revamp.html',
                       'guess_the_phrase.html', 'wordiply.html', 'antiwordle_revamp.html', 'quordle.html',
-                      'circuits.html', 'typeshift.html', 'four_by_three.html', 'four_by_six.html', 'firsts.html', 'cube_clear.html')
+                      'circuits.html', 'typeshift.html', 'four_by_three.html', 'four_by_six.html', 'firsts.html', 'cube_clear.html', 'semantle.html')
     AND referrer NOT LIKE '%127.0.0.1:5000%'
     AND referrer NOT LIKE '%apple-apps-staging%'
     -- run_checks fetches /blossom, /smush, /wordle, /guess_the_phrase,

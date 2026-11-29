@@ -52,6 +52,8 @@ SOLVES = {
                                 "clues": [["A pet", "3"]] + [["", ""]] * 9}),
     # A made-up board: CAT on the bottom row, nothing above it.
     "/cube_clear": ("cube_clear.html", {"board": ["......"] * 5 + ["cat..."]}),
+    # A made-up guess and score.
+    "/semantle": ("semantle.html", {"rows": [{"word": "house", "score": "12.34"}]}),
     "/guess_the_phrase": ("guess_the_phrase.html", {"board": BOARD, "tried": "", "category": "song"}),
     "/wordiply": ("wordiply.html", {"search_string": "ab"}),
     "/wordle": ("wordle_revamp.html", {"wordle_data": []}),
@@ -90,6 +92,7 @@ def no_db(monkeypatch):
     import routes.four_by_three
     import routes.misc
     import routes.ribbit
+    import routes.semantle
     import routes.smush
     import routes.smush_ice
     import routes.typeshift
@@ -99,8 +102,8 @@ def no_db(monkeypatch):
 
     for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.cube_clear,
                    routes.dashboards,
-                   routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit, routes.smush, routes.smush_ice,
-                   routes.typeshift):
+                   routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit,
+                   routes.semantle, routes.smush, routes.smush_ice, routes.typeshift):
         monkeypatch.setattr(module, "db_cursor", down)
 
 
@@ -263,6 +266,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.four_by_three as four_by_three
     import routes.guess_the_phrase as gtp
     import routes.ribbit as ribbit
+    import routes.semantle as semantle
     import routes.smush as smush
     import routes.typeshift as typeshift
 
@@ -278,6 +282,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (four_by_six, ("handle_action",)),
                           (firsts, ("handle_action",)),
                           (cube_clear, ("handle_action",)),
+                          (semantle, ("handle_action",)),
                           (gtp, ("handle_vote",)),
                           (blossom, ("_toggle_invalid", "_suggest_missing", "_log_board",
                                      "_todays_board_reply"))):
@@ -293,6 +298,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/4x6": ("todays_boards", "log_board"),
         "/firsts": ("todays_boards", "log_board", "marks"),
         "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
+        "/semantle": ("todays_word", "parse", "reject", "restore"),
         "/guess_the_phrase": ("suggest_missing",),
         "/blossom": ("toggle_invalid", "suggest_missing", "log_board", "todays_board", "toggle_word"),
     }
@@ -339,7 +345,7 @@ def _page_list(view):
 def test_the_use_views_count_every_solver_and_its_uses():
     # A misspelled '(solve)' name would read zero forever without an error.
     pages = _page_list("vw_prod_word_solver_page_visits.sql")
-    assert len(pages) == 15
+    assert len(pages) == 16
     expected = pages | {f"{page} (solve)" for page in pages}
     assert _page_list("vw_prod_traffic_today.sql") == expected
     assert _page_list("vw_prod_solver_use_7d.sql") == expected
