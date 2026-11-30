@@ -1118,7 +1118,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 (hubReveal < 1 && h.candidates.length > 1 ? '<button type="button" class="fbt-btn" data-act="narrow">Narrow it down</button>' : '') +
                 '<button type="button" class="fbt-btn primary" data-act="hub">Show the hub</button></div>';
         }
-        html += '</div>';
+        html += '</div>' + colorNote(r);
         r.groups.forEach((g, n) => {
             const key = keyOf(g.tiles);
             const level = g.label === 'yours' ? 3 : (reveal[key] || 0);
@@ -1161,6 +1161,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const COLOR_NAMES = {yellow: 'Yellow', green: 'Green', blue: 'Blue', purple: 'Purple'};
     const hasPlan = r => !!(r.plan && Array.isArray(r.plan.order) && r.plan.order.length === r.groups.length);
 
+    // Shown above the groups in Hints and Answers: why there are no colors,
+    // or that the ones entered may not be the player's.
+    function colorNote(r) {
+        const text = hasPlan(r) && r.plan.colors === 'checked'
+            ? '4x3 changes colors as people play, so yours may not match the colors this order uses.'
+            : "4x3 changes which group is which color as people play, so the solver doesn't show colors.";
+        return '<p class="fbt-note">' + esc(text) + '</p>';
+    }
+
     function planText(r, help) {
         const p = r.plan;
         if (!hasPlan(r) || typeof p.floor !== 'number') return '';
@@ -1171,7 +1180,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const list = names.length > 1 ? names.slice(0, -1).join(', ') + ', then ' + names[names.length - 1] : names[0];
         const worth = n => (p.perfect ? 'a perfect game: ' : '') + n + ' points plus your streak';
         const out = [];
-        if (guess) out.push("This board's colors aren't in yet, so " + (help ? 'the' : 'this') + " order is the solver's guess, hardest first.");
+        if (guess) out.push((help ? 'The' : 'This') + " order is the solver's guess, hardest first.");
         if (help) out.push((p.started ? 'Next: ' : 'Solve them in this order: ') + list + '.');
         else if (!guess) out.push(p.started ? 'Carry on top to bottom.' : 'Solve them top to bottom.');
         out.push('In each guess, tap the hub first, then the other two words, and tap nothing else.');
@@ -1196,7 +1205,7 @@ document.addEventListener('DOMContentLoaded', () => {
             html += '<p class="fbt-line">Next likeliest: ' + esc(next.map(c => c[0] + ' (' + pct(c[1]) + ')').join(', ')) + '</p>';
         }
         const line = planText(r, false);
-        html += '</div><p class="fbt-section">' + (line ? 'The groups, in order for the most points' : 'The groups') + '</p>';
+        html += '</div>' + colorNote(r) + '<p class="fbt-section">' + (line ? 'The groups, in order for the most points' : 'The groups') + '</p>';
         if (line) html += '<p class="fbt-plan">' + esc(line) + '</p>';
         const showColors = hasPlan(r) && r.plan.colors === 'checked';
         (hasPlan(r) ? r.plan.order.map(i => r.groups[i]) : r.groups).forEach((g, n) => {
