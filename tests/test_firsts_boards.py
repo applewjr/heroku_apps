@@ -463,6 +463,8 @@ def test_the_board_entry_page_takes_numbers_weeks_ahead(client, boards, monkeypa
     html = client.get('/firsts').get_data(as_text=True)
     assert 'let n = TODAY_N;' in html and f'const LAST_N = {TODAY_N};' in html
     assert 'id="fst-paste-text"' not in html and "'fst-paste-text'" not in html, "players don't get the paste box"
+    for hook in ('fst-paste-board', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText', 'checkPasted'):
+        assert hook not in html, f"players got {hook}"
 
 
 ADMIN_POSTS =('/firsts_admin/board', '/firsts_admin/approve_typed_board', '/firsts_admin/unapprove_board',
@@ -558,8 +560,9 @@ def test_the_game_day_and_puzzle_numbers():
     assert rt.label_of(2) == '002' and rt.label_of(-2) == '-02' and rt.label_of(0) == '000'
 
 
-@pytest.mark.parametrize('utc, n', [((2026, 11, 28, 13, 29), 2), ((2026, 11, 28, 13, 31), 3),
-                                    ((2026, 11, 29, 5, 0), 3), ((2026, 11, 29, 13, 30), 4)])
+@pytest.mark.parametrize('utc, n', [((2026, 11, 28, 12, 59), 2), ((2026, 11, 28, 13, 1), 3),
+                                    ((2026, 11, 29, 5, 0), 3), ((2026, 11, 30, 13, 0), 5),
+                                    ((2026, 11, 30, 13, 2), 5)])
 def test_the_game_day_turns_over_at_the_sites_time(monkeypatch, utc, n):
     import routes.firsts as rt
 

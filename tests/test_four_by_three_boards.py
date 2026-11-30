@@ -833,3 +833,15 @@ def test_the_page_arrives_with_the_boards_its_last_lookups_found(client, boards,
         DAY.isoformat(): [_served()], (DAY + timedelta(days=1)).isoformat(): []}
     rt._forget_boards()
     assert _first_paint(client.get('/4x3').get_data(as_text=True)) is None
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    """James pastes a whole board and taps Fill the board
+    (templates/_paste_board.html); the public page has none of it."""
+    html = client.get('/4x3_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    for hook in ('id="fbt-paste-text"', 'id="fbt-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
+                 'function boardFromText(', "wirePaste('fbt', boardFromText", 'function pasteDay('):
+        assert hook in html, f"the board entry lost {hook}"
+    html = client.get('/4x3').get_data(as_text=True)
+    for hook in ('fbt-paste-board', 'fbt-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
+        assert hook not in html, f"players got {hook}"

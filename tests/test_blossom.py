@@ -391,14 +391,16 @@ class _ScriptedDB:
 
     fetchone()/fetchall() answer by matching a fragment of the statement just
     run; every statement is recorded with whitespace collapsed. A statement
-    containing `fail` is recorded and then raises, like a missing table.
+    containing `fail` is recorded and then raises, like a missing table:
+    `error` if given (one with a MySQL errno, say), else a RuntimeError.
     """
 
-    def __init__(self, answers=None, rows=None, rowcount=1, fail=None):
+    def __init__(self, answers=None, rows=None, rowcount=1, fail=None, error=None):
         self.answers = answers or {}
         self.rows = rows or {}
         self.rowcount = rowcount
         self.fail = fail
+        self.error = error
         self.executed = []
         self.commits = 0
 
@@ -423,7 +425,7 @@ class _ScriptedDB:
                 self.rowcount = db.rowcount
                 db.executed.append((self.last, params))
                 if db.fail and db.fail in self.last:
-                    raise RuntimeError(f"scripted failure: {db.fail}")
+                    raise db.error or RuntimeError(f"scripted failure: {db.fail}")
 
             def fetchone(self):
                 return next((v for f, v in db.answers.items() if f in self.last), None)
@@ -990,8 +992,9 @@ def test_admin_board_search_and_green_reports(client, crowd_db, monkeypatch):
     assert "<strong>nastier</strong>" in html and "<strong>tisane</strong>" not in html
     assert '<td class="report-missing">missing</td>' in html
     assert '<td class="">invalid</td>' in html
-    # The word form, Today's Board's Approve form, and the 2 rows.
-    assert html.count('<input type="hidden" name="q" value="f:egilnu">') == 4
+    # The word form, Today's Board's Approve form, the 2 rows, and the Bulk
+    # Words form.
+    assert html.count('<input type="hidden" name="q" value="f:egilnu">') == 5
 
 
 def test_admin_actions_keep_the_search(client, crowd_db, monkeypatch):
@@ -1164,3 +1167,35 @@ def test_voter_hash_counts_one_ipv6_64_as_one_player(flask_app):
     assert _voter(flask_app, "::ffff:198.51.100.7") == _voter(flask_app, "198.51.100.7")
     assert _voter(flask_app, "198.51.100.7") != _voter(flask_app, "198.51.100.8")
     assert "198.51.100.7" not in _voter(flask_app, "198.51.100.7")
+
+
+# /blossom_admin's Bulk Words tab: the mechanics are crowd.py's, tested with
+# Smush's in tests/test_smush_crowd.py; here, that Blossom's own tables get
+# them.
+
+def test_bulk_words_change_blossoms_own_tables(client, crowd_db, monkeypatch):
+    db = crowd_db()
+    resp = client.post("/blossom_admin/bulk_words", headers=_admin_headers(monkeypatch),
+                       data={"words": "FIGULINE|YATAGAN", "word_type": "missing", "tab": "bulk"})
+    assert resp.status_code == 302
+    assert "success=2+words+added+to+the+word+list" in resp.headers["Location"]
+    [(_sql, params)] = db.statements("INSERT INTO blossom_added_words")
+    assert params == ["figuline", "yatagan"]
+    assert db.statements("DELETE FROM blossom_invalid_words WHERE word IN")
+    assert db.statements("DELETE FROM blossom_word_votes WHERE word IN")
+    assert not db.statements("smush_")
+
+
+def test_bulk_words_needs_the_password(client, crowd_db):
+    db = crowd_db()
+    assert client.post("/blossom_admin/bulk_words",
+                       data={"words": "FIGULINE", "word_type": "invalid"}).status_code == 401
+    assert not db.executed
+
+
+def test_the_bulk_tab_is_blossoms_last(client, crowd_db, monkeypatch):
+    crowd_db()
+    html = client.get("/blossom_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert re.findall(r"showTab\(event, '(\w+)'\)", html)[-3:] == ["feedback", "words", "bulk"]
+    assert 'action="/blossom_admin/bulk_words"' in html
+    assert "the Blossom word list" in html

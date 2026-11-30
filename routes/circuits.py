@@ -55,8 +55,8 @@ PAGE = 'circuits.html'
 # A box's word, as the page sends a kept one or the admin an answer.
 _WORD = re.compile(r'[A-Za-z]{1,%d}' % cz.MAX_CELL_LEN)
 # One side of an added pair: a word, or a tile's whole text (as cz.clean_cell
-# allows, in lower case).
-_PAIR_SIDE = re.compile(r"[a-z](?:[a-z '\-]{0,%d}[a-z])?" % (cz.MAX_CELL_LEN - 2))
+# allows, in lower case). The length is checked where it's used.
+_PAIR_SIDE = re.compile(r"'?[a-z](?:[a-z '\-]*[a-z])?'?")
 # A box's cell as a JSON object's key: plain ASCII digits (str.isdigit would
 # also pass '²', which int() then refuses).
 _BOX_KEY = re.compile(r'[0-9]{1,3}')
@@ -247,10 +247,11 @@ def board_key(cells, rows=cz.ROWS, cols=cz.COLS):
     the boxes and tiles are, tiles as typed, upper case), wherever in the
     grid they were typed: the key is of the board cz.trim makes of them. One
     that fits in 5 by 3 is keyed by its cells alone, as boards always were;
-    any other size's key starts with its size. Arrows are decided arrow by
-    arrow."""
+    any other size's key starts with its size. A hyphen at a tile's edge
+    doesn't count (cz.plain): -THINKING and THINKING are one board, each row
+    keeping its own text. Arrows are decided arrow by arrow."""
     board = cz.trim(cz.Board(list(cells), [], rows, cols))[0]
-    text = '|'.join(board.cells)
+    text = '|'.join(cz.plain(c) for c in board.cells)
     if (board.rows, board.cols) != (cz.ROWS, cz.COLS):
         text = cz.shape_name(board.rows, board.cols) + '|' + text
     return hashlib.sha1(text.encode()).hexdigest()
@@ -1358,10 +1359,14 @@ def circuits_remove_board():
 
 def _pair_from_form():
     """(first, second) from a form: each a word or a tile's text, lower
-    case, or None."""
-    first = ' '.join(request.form.get('first', '').lower().split())
-    second = ' '.join(request.form.get('second', '').lower().split())
-    if all(_PAIR_SIDE.fullmatch(side) and len(side) <= cz.MAX_CELL_LEN for side in (first, second)):
+    case, or None. A hyphen at a tile's edge goes (cz.plain): -THINKING as
+    typed off the board is the tile THINKING, as the solver reads it."""
+    def clean(name):
+        text = request.form.get(name, '').translate(cz.CURLY_QUOTES).lower().strip()
+        return ' '.join(cz.plain(text).split())
+
+    first, second = clean('first'), clean('second')
+    if all(len(side) <= cz.MAX_CELL_LEN and _PAIR_SIDE.fullmatch(side) for side in (first, second)):
         return first, second
     return None
 

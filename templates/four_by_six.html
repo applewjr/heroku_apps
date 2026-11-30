@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
 {# The questions, once: the page's FAQ and its JSON-LD both loop over these. #}
 {% set faq = [
@@ -261,6 +262,7 @@ button.fbs-cell:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px;
 .fbs-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
 .fbs-approve-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fbs-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -307,8 +309,11 @@ button.fbs-cell:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px;
 <br>
 <h1 class="fbs-h1">{% if approve %}Approve your game's board{% else %}4x6 Answers &amp; Hints{% if is_beta('/4x6') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
-<p class="fbs-dev-note">Enter your game's board, then Approve: it's served to every player whose date you pick, first of that date's boards. Nothing here counts as a player. <a href="/4x6_admin">Back to 4x6 admin</a></p>
+<p class="fbs-dev-note">Enter your game's board (paste it below and tap Fill the board, or tap it in), then Approve: it's served to every player whose date you pick, first of that date's boards. Nothing here counts as a player. <a href="/4x6_admin">Back to 4x6 admin</a></p>
 {% if load_error %}<p class="fbs-dev-note fbs-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('fbs', 'fbs-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'The 24 tiles, shelf by shelf from the top, each left to right: '
+    ~ (tiles | map(attribute=0) | join(' ')), 'Anything after these two lines is left out (a color key, say)'], rows=4) }}
 {% endif %}
 <p class="fbs-sub" id="fbs-ok">Help with Hank Green's daily 4x6: hints, or the solution in the fewest moves, for the most points.</p>
 <p class="fbs-unofficial">Unofficial helper. Not affiliated with or endorsed by Hank Green.</p>
@@ -452,7 +457,7 @@ function fbsShowOffer(boards) {
 {% if approve %}
 <div class="fbs-approve" id="fbs-approve">
     <form method="POST" action="/4x6_admin/approve_typed_board" class="fbs-approve-form" id="fbs-approve-form">
-        <label>Date <input type="date" name="played_on" value="{{ approve_day.strftime('%Y-%m-%d') }}" required></label>
+        <label>Date <input type="date" name="played_on" id="fbs-approve-date" value="{{ approve_day.strftime('%Y-%m-%d') }}" required></label>
         <input type="hidden" name="board" id="fbs-approve-board">
         <button type="submit" class="fbs-btn primary" id="fbs-approve-btn" disabled>Approve</button>
     </form>
@@ -1615,6 +1620,34 @@ document.addEventListener('DOMContentLoaded', () => {
         $('fbs-approve-board').value = text();
         // The admin page clears this draft once the approval worked.
         try { sessionStorage.setItem(APPROVE_PENDING, '1'); } catch (_) {}
+    });
+{{ paste_script() }}
+    // Lines: the date, then the 24 tiles' codes, shelf by shelf from the top,
+    // each left to right. Lines after those (his color key) are left out.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], localDay());
+        if (day.error) return day;
+        if (lines.length < 2) return {error: 'Line 2 is the ' + SIZE + ' tiles.'};
+        const board = lines[1].replace(/\s+/g, '').toUpperCase();
+        const odd = [...board].find(c => !CODES.includes(c));
+        if (odd) {
+            return {error: 'Line 2: "' + odd + '" isn\'t a color. The codes are '
+                    + CODES.map(c => c + ' ' + NAMES[c].toLowerCase()).join(', ') + '.'};
+        }
+        if (board.length !== SIZE) return {error: 'Line 2 needs ' + SIZE + ' tiles. It has ' + board.length + '.'};
+        const off = CODES.filter(c => board.split(c).length !== WIDTH + 1)
+            .map(c => (board.split(c).length - 1) + ' ' + NAMES[c].toLowerCase() + ' (' + c + ')');
+        if (off.length) return {error: 'Line 2 has ' + off.join(', ') + ': each color is there ' + WIDTH + ' times.'};
+        return {day: day.day, board};
+    }
+    wirePaste('fbs', boardFromText, got => {
+        loadBoard(got.board, 'typed', localDay());
+        // Without ?board= a reload brings back this draft, not the board
+        // the admin page linked to.
+        pasteKeepDay($('fbs-approve-date'), got.day, ['board']);
+        return 'Filled ' + got.day + ': ' + SIZE + ' tiles, ' + WIDTH + ' of each color. Approve opens once the solver finds it solvable.'
+            + ' Check it against your game.';
     });
     {% else %}
     const PRELOAD = null;

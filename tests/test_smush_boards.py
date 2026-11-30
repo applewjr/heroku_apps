@@ -21,8 +21,9 @@ import routes.smush as smush
 from test_ads import LIVE, LOADER
 from test_blossom import _admin_headers, _ScriptedDB
 
-# The real reader: conftest.py stands in an empty table for every test.
+# The real readers: conftest.py stands in an empty table for every test.
 REAL_ROWS_LOGGED_BETWEEN = smush.rows_logged_between
+REAL_RECENT_APPROVALS = smush.recent_approvals
 
 DAY = date(2026, 10, 23)                      # a Friday
 LETTERS = "eadilnrst"                         # gold E, then the other eight sorted
@@ -637,3 +638,100 @@ def test_players_are_never_told_how_a_board_is_chosen(client, boards, monkeypatc
         lowered = text.lower()
         for phrase in NEVER_SAID:
             assert phrase not in lowered, f"a player could read {phrase!r}"
+
+
+# ---------------------------------------------------------------------------
+# /smush_admin's Served Words tab
+# ---------------------------------------------------------------------------
+
+# The word list before its corrections: tinsel is an added word, slate a
+# removed one. Both fit LETTERS.
+RAW_WORDS = (WORDS - {"tinsel"}) | {"slate"}
+# What the solver serves for LETTERS from WORDS: esssssss has more S than a
+# fresh board, and ox is off the board.
+SERVED = "EEL|INTERLARDS|LEAD|RESIDENTIAL|REST|TINSEL"
+
+
+def _served_tab(client, monkeypatch, **args):
+    monkeypatch.setattr(smush, "words", RAW_WORDS)
+    resp = client.get("/smush_admin", query_string={"tab": "words", **args},
+                      headers=_admin_headers(monkeypatch))
+    assert resp.status_code == 200
+    return resp.get_data(as_text=True)
+
+
+def test_served_words_is_the_last_tab_and_empty_until_a_board_is_picked(client, boards,
+                                                                       monkeypatch):
+    html = client.get("/smush_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert re.findall(r"showTab\(event, '(\w+)'\)", html) == ["board", "reports", "invalid",
+                                                             "added", "words", "bulk"]
+    assert 'id="words-tab" class="tab-content"' in html
+    assert 'id="served-words"' not in html
+    assert "no approved boards yet" in html
+
+
+def test_served_words_lists_a_typed_board_in_caps_alphabetical_with_pipes(client, boards,
+                                                                         monkeypatch):
+    html = _served_tab(client, monkeypatch, served_center="E", served_rest="T S R N L I D A")
+    assert 'id="words-tab" class="tab-content active"' in html
+    assert f">{SERVED}</textarea>" in html
+    assert "E · A D I L N R S T</span> - 6 words" in html
+    # The corrections are in, and the tab says which ones touch this board.
+    assert "Removed, left out (1): SLATE." in html and "Added, in (1): TINSEL." in html
+
+
+def test_served_words_offers_your_latest_approved_boards_one_tap_each(client, boards,
+                                                                     monkeypatch):
+    monkeypatch.setattr(smush, "recent_approvals",
+                        lambda days=3: [(DAY, LETTERS), (DAY - timedelta(days=1), OTHER)])
+    html = _served_tab(client, monkeypatch, served_center="e", served_rest="adilnrst")
+    # The board on show is the highlighted one.
+    assert re.search(r'class="btn btn-primary"\s+href="/smush_admin\?tab=words&amp;'
+                     r'served_center=e&amp;served_rest=adilnrst">10-23 E · A D I L N R S T</a>', html)
+    assert re.search(r'class="btn btn-secondary"\s+href="/smush_admin\?tab=words&amp;'
+                     r'served_center=r&amp;served_rest=adeilnst">10-22 R · A D E I L N S T</a>', html)
+    assert f">{SERVED}</textarea>" in html
+
+
+@pytest.mark.parametrize("center, rest", [
+    ("E", "TSRNLID"),             # seven others
+    ("E", "TSRNLIDE"),            # the center again
+    ("", "TSRNLIDA"),             # no center
+    ("E", "TSRNLID1"),            # not a letter
+])
+def test_served_words_refuses_anything_but_a_board(client, boards, monkeypatch, center, rest):
+    html = _served_tab(client, monkeypatch, served_center=center, served_rest=rest)
+    assert "Not a board: a center letter and the other eight, all different" in html
+    assert 'id="served-words"' not in html
+
+
+def test_the_board_stays_on_served_words_through_a_word_form_change(client, boards, monkeypatch):
+    html = _served_tab(client, monkeypatch, served_center="e", served_rest="adilnrst")
+    assert '<input type="hidden" name="served_rest" value="adilnrst">' in html
+    resp = client.post("/smush_admin/add_word", headers=_admin_headers(monkeypatch), data={
+        "word": "tinsel", "word_type": "invalid", "tab": "words",
+        "served_center": "e", "served_rest": "adilnrst"})
+    assert resp.status_code == 302
+    location = resp.headers["Location"]
+    assert "tab=words" in location and "served_center=e&served_rest=adilnrst" in location
+
+
+def test_served_words_still_lists_when_the_approvals_cant_be_read(client, boards, monkeypatch):
+    def broken(days=3):
+        raise RuntimeError("scripted failure")
+    monkeypatch.setattr(smush, "recent_approvals", broken)
+    html = _served_tab(client, monkeypatch, served_center="e", served_rest="adilnrst")
+    assert "read your approved boards (RuntimeError)" in html
+    assert f">{SERVED}</textarea>" in html
+
+
+def test_recent_approvals_gives_each_days_latest_approval(board_db):
+    later, earlier = DAY, DAY - timedelta(days=2)
+    # As the SQL orders them: newest day first, a day's latest approval first.
+    db = board_db(rows={"FROM smush_boards a JOIN": [(later, LETTERS), (later, OTHER),
+                                                     (earlier, OTHER)]})
+    assert REAL_RECENT_APPROVALS() == [(later, LETTERS), (earlier, OTHER)]
+    [(sql, params)] = db.statements("FROM smush_boards a JOIN")
+    assert "WHERE source = %s ORDER BY played_on DESC LIMIT 3) d" in sql
+    assert sql.endswith("WHERE a.source = %s ORDER BY a.played_on DESC, a.updated_at DESC")
+    assert params == ("admin", "admin")

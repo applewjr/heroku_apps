@@ -21,8 +21,9 @@ import routes.blossom as blossom
 from test_ads import LIVE, LOADER
 from test_blossom import _admin_headers, _ScriptedDB
 
-# The real reader: conftest.py stands in an empty table for every test.
+# The real readers: conftest.py stands in an empty table for every test.
 REAL_ROWS_LOGGED_BETWEEN = blossom.rows_logged_between
+REAL_RECENT_APPROVALS = blossom.recent_approvals
 
 DAY = date(2026, 10, 23)                      # a Friday
 # Today's board as a game shows it: the center, then the petals in the
@@ -764,3 +765,65 @@ def test_players_are_never_told_how_a_board_is_chosen(client, boards, monkeypatc
         lowered = text.lower()
         for phrase in NEVER_SAID:
             assert phrase not in lowered, f"a player could read {phrase!r}"
+
+
+# ---------------------------------------------------------------------------
+# /blossom_admin's Served Words tab
+# ---------------------------------------------------------------------------
+
+# The word list before its corrections: notice is an added word, toile a
+# removed one. Both fit LETTERS.
+RAW_WORDS = (WORDS - {"notice"}) | {"toile"}
+# What the solver serves for LETTERS from WORDS: lotion has no center E,
+# eel is too short, and xylophone is off the board.
+SERVED = "ELECTION|LECTION|NOTICE|TONE"
+
+
+def _served_tab(client, monkeypatch, **args):
+    monkeypatch.setattr(blossom, "words_blossom", RAW_WORDS)
+    resp = client.get("/blossom_admin", query_string={"tab": "words", **args},
+                      headers=_admin_headers(monkeypatch))
+    assert resp.status_code == 200
+    return resp.get_data(as_text=True)
+
+
+def test_served_words_is_the_last_tab(client, boards, monkeypatch):
+    html = client.get("/blossom_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert re.findall(r"showTab\(event, '(\w+)'\)", html) == ["board", "reports", "invalid",
+                                                             "added", "feedback", "words", "bulk"]
+    assert 'id="served-words"' not in html
+
+
+def test_served_words_lists_an_approved_board_in_caps_alphabetical_with_pipes(client, boards,
+                                                                             monkeypatch):
+    monkeypatch.setattr(blossom, "recent_approvals", lambda days=3: [(DAY, BOARD)])
+    html = _served_tab(client, monkeypatch, served_center="e", served_rest="lction")
+    assert 'id="words-tab" class="tab-content active"' in html
+    # One tap: the board in its petal spots, highlighted while on show.
+    assert re.search(r'class="btn btn-primary"\s+href="/blossom_admin\?tab=words&amp;'
+                     r'served_center=e&amp;served_rest=lction">10-23 E · L C T I O N</a>', html)
+    assert f">{SERVED}</textarea>" in html
+    assert "E · L C T I O N</span> - 4 words" in html
+    assert "Removed, left out (1): TOILE." in html and "Added, in (1): NOTICE." in html
+
+
+def test_served_words_takes_the_petals_in_any_order(client, boards, monkeypatch):
+    html = _served_tab(client, monkeypatch, served_center="E", served_rest="N O T I C L")
+    assert f">{SERVED}</textarea>" in html
+
+
+@pytest.mark.parametrize("center, rest", [("E", "LCTIO"), ("E", "LCTIOE"), ("", "LCTION")])
+def test_served_words_refuses_anything_but_a_board(client, boards, monkeypatch, center, rest):
+    html = _served_tab(client, monkeypatch, served_center=center, served_rest=rest)
+    assert "Not a board: a center letter and the six petals, all different" in html
+    assert 'id="served-words"' not in html
+
+
+def test_recent_approvals_gives_each_days_latest_approval(board_db):
+    later, earlier = DAY, DAY - timedelta(days=1)
+    db = board_db(rows={"FROM blossom_boards a JOIN": [(later, BOARD), (later, STRANGER),
+                                                       (earlier, OTHER)]})
+    assert REAL_RECENT_APPROVALS() == [(later, BOARD), (earlier, OTHER)]
+    [(sql, params)] = db.statements("FROM blossom_boards a JOIN")
+    assert "WHERE source = %s ORDER BY played_on DESC LIMIT 3) d" in sql
+    assert params == ("admin", "admin")

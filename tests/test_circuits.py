@@ -83,6 +83,13 @@ def test_two_word_units_are_known_but_never_answers(data):
     (['SNOW', B, ''] + [''] * 12, [[1, 2]], 'two tiles'),
     (['SNOW', 'BALL', B] + [''] * 12, [[0, 1]], 'touches a box'),
     (['SNOW2', B] + [''] * 13, [[0, 1]], 'letters'),
+    (["'", B] + [''] * 13, [[0, 1]], 'letters'),
+    (["''SNOW", B] + [''] * 13, [[0, 1]], 'letters'),
+    (['-', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['--SNOW', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['- SNOW', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['SNOW--', B] + [''] * 13, [[0, 1]], 'letters'),
+    (["'" + 'A' * 24, B] + [''] * 13, [[0, 1]], 'letters'),
     (['SNOW', B] + [''] * 13, [[0, True]], 'pair'),
     (['SNOW', B, '', '', '', ''] + [''] * 9, [[2, 3]], 'right or down'),
 ])
@@ -98,6 +105,27 @@ def test_cells_are_cleaned_and_boxes_numbered_in_reading_order():
     assert [b.number(c) for c in b.boxes] == [1, 2, 3]
     assert b.arrows == [(0, 1), (1, 2), (1, 4), (3, 4)]
     assert b.key().startswith('SNOW|?|ROOM|')
+
+
+def test_a_tile_may_start_or_end_with_an_apostrophe(data):
+    # A phone's curly apostrophe is stored as a plain one.
+    curly = chr(0x2019)
+    b = cz.parse_board(["'tis but a", B, 'rockin' + curly] + [''] * 12, [[0, 1], [1, 2]])
+    assert b.cells[:3] == ["'TIS BUT A", B, "ROCKIN'"]
+    # The data has no apostrophes, so a tile's are dropped to look it up.
+    assert data.id("'snow") == data.id("sn'ow") == data.id('snow') >= 0
+
+
+def test_a_tile_may_start_or_end_with_a_hyphen(data):
+    # The game prints -THINKING when the box's word joins it with a hyphen
+    # (FORWARD-THINKING). The tile keeps it; the data has no edge hyphens, so
+    # it's dropped to look the tile up, and the box solves as for SNOW.
+    b = cz.parse_board(['-snow', B, "rockin'-"] + [''] * 12, [[0, 1], [1, 2]])
+    assert b.cells[:3] == ['-SNOW', B, "ROCKIN'-"]
+    assert data.id('-snow') == data.id('snow-') == data.id('snow') >= 0
+    assert cz.plain('-THINKING') == cz.plain('THINKING-') == 'THINKING' and cz.plain('X-RAY') == 'X-RAY'
+    plain = words(cz.solve(data, board(blank_rows(['SNOW', B, 'ROOM']), [(0, 1), (1, 2)])))
+    assert words(cz.solve(data, board(blank_rows(['SNOW', B, '-ROOM']), [(0, 1), (1, 2)]))) == plain == ['BALL']
 
 
 # --- solving --------------------------------------------------------------------
@@ -307,6 +335,11 @@ def test_a_half_typed_board_is_inside_the_finished_one():
     assert not cz.inside(cz.Board([''] * 15, []), full)
     # A longer tile isn't a half-typed shorter one.
     assert not cz.inside(cz.Board(['SNOWS', B] + [''] * 13, []), full)
+    # An edge hyphen doesn't count: SNO is half of -SNOW, and SNOW is -SNOW.
+    hyphen = cz.Board(['-SNOW', B, 'ROOM'] + [''] * 12, [])
+    assert cz.inside(cz.Board(['SNO', B, 'ROOM'] + [''] * 12, []), hyphen)
+    assert cz.inside(cz.Board(['-SN', B, 'ROOM'] + [''] * 12, []), hyphen)
+    assert not cz.inside(cz.Board(['SNOW', B, 'ROOM'] + [''] * 12, []), hyphen)
 
 
 def test_an_added_pair_can_name_a_whole_tile_the_data_lacks(data):

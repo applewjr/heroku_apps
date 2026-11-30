@@ -1301,3 +1301,15 @@ def test_the_faq_explains_the_shared_board_without_numbers(client, monkeypatch):
     lowered = html.lower()
     for hint in ("2 players", "3 players", "two players", "three players", "serve_"):
         assert hint not in lowered, f"page hints at how many boards it takes: {hint!r}"
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    """James pastes a whole board and taps Fill the board
+    (templates/_paste_board.html); the public page has none of it."""
+    html = client.get('/ribbit_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    for hook in ('id="rb-paste-text"', 'id="rb-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
+                 'function boardFromText(', "wirePaste('rb', boardFromText", 'function pasteDay('):
+        assert hook in html, f"the board entry lost {hook}"
+    html = client.get('/ribbit').get_data(as_text=True)
+    for hook in ('rb-paste-board', 'rb-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
+        assert hook not in html, f"players got {hook}"

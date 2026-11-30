@@ -204,4 +204,6 @@ def test_every_change_goes_through_the_counter():
     # A new kind of change that called on_change itself would skip it.
     source = open(crowd.__file__, encoding='utf-8').read()
     assert len(re.findall(r'self\.on_change\(\)', source)) == 1
-    assert len(re.findall(r'self\._changed\(\)', source)) == 4
+    # record_vote, retract_vote, admin_set, admin_set_many (Bulk Words) and
+    # admin_remove.
+    assert len(re.findall(r'self\._changed\(\)', source)) == 5

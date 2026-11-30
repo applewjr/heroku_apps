@@ -4,7 +4,7 @@
 
 {% block content %}
 {% from '_crowd_admin.html' import styles, pager, pop_cell, keep_view, flash, search_form,
-   word_form, reports_head, removed_tab, added_tab, word_form_script with context %}
+   word_form, reports_head, removed_tab, added_tab, served_tab, bulk_tab, word_form_script with context %}
 {{ styles() }}
 <style>
 .board-tag {
@@ -171,6 +171,8 @@
         <div class="tab-button{% if active_tab == 'invalid' %} active{% endif %}" onclick="showTab(event, 'invalid')">Removed Words</div>
         <div class="tab-button{% if active_tab == 'added' %} active{% endif %}" onclick="showTab(event, 'added')">Added Words</div>
         <div class="tab-button{% if active_tab == 'feedback' %} active{% endif %}" onclick="showTab(event, 'feedback')">Recent Feedback</div>
+        <div class="tab-button{% if active_tab == 'words' %} active{% endif %}" onclick="showTab(event, 'words')">Served Words</div>
+        <div class="tab-button{% if active_tab == 'bulk' %} active{% endif %}" onclick="showTab(event, 'bulk')">Bulk Words</div>
     </div>
 
     <!-- Today's Board Tab -->
@@ -376,6 +378,12 @@
         <p>No recent feedback.</p>
         {% endif %}
     </div>
+
+    {% call served_tab('/blossom_admin', 'The six petals') %}
+    <p class="crowd-note">Every word /blossom can serve on the board, on any petal: 4 letters or more, the center in each, and only the seven letters. All caps, alphabetical, pipe delimited. The petal spots don't change the list.</p>
+    {% endcall %}
+
+    {{ bulk_tab('/blossom_admin/bulk_words', 'Blossom') }}
 </div>
 
 <script>

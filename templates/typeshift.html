@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
 {% block title %}{% if approve %}Approve your Typeshift board{% else %}Typeshift Answers & Hints - Solver for Today's Puzzmo Typeshift{% endif %}{% endblock %}
 
@@ -407,6 +408,7 @@
 .ts-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
 .ts-approve-sites { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .ts-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -474,8 +476,10 @@
 <br>
 <h1 class="ts-h1">{% if approve %}Approve your game's board{% else %}Typeshift Answers &amp; Hints{% if is_beta('/typeshift') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
-<p class="ts-dev-note">Enter your game's board: type each column top to bottom. Approve for Puzzmo serves it as you typed it to every player on the date you pick, first of the day's boards. Nothing here counts as a player. <a href="/typeshift_admin">Back to Typeshift admin</a></p>
+<p class="ts-dev-note">Enter your game's board: paste it below and tap Fill the board, or type each column top to bottom. Approve for Puzzmo serves it as you typed it to every player on the date you pick, first of the day's boards. Nothing here counts as a player. <a href="/typeshift_admin">Back to Typeshift admin</a></p>
 {% if load_error %}<p class="ts-dev-note ts-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('ts', 'ts-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'The columns, left to right, each top to bottom, split by |'], rows=3) }}
 {% endif %}
 {% if data_ok %}
 <p class="ts-sub" id="ts-data-ok">Help with Puzzmo's Typeshift: a hint for each letter you have left, or the fewest words that use every letter.</p>
@@ -1685,6 +1689,37 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
         return true;
     }
+{{ paste_script() }}
+    // Two lines: the date, then the columns (left to right, each top to
+    // bottom) split by |.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], gameDay());
+        if (day.error) return day;
+        if (lines.length !== 2) {
+            return {error: 'A board is 2 lines: the date, then the columns split by |. Found ' + lines.length + '.'};
+        }
+        const cols = lines[1].replace(/\s+/g, '').toUpperCase().split('|');
+        if (cols.length < MIN_COLS || cols.length > MAX_COLS) {
+            return {error: 'Line 2 has ' + cols.length + ' columns. A board has ' + MIN_COLS + ' to ' + MAX_COLS + ', split by |.'};
+        }
+        for (let c = 0; c < cols.length; c++) {
+            if (!cols[c] || !LETTERS.test(cols[c]) || cols[c].length > MAX_LETTERS) {
+                return {error: 'Line 2, column ' + (c + 1) + ' (' + cols[c].slice(0, 12) + '): 1 to ' + MAX_LETTERS + ' letters, nothing else.'};
+            }
+        }
+        return {day: day.day, cols};
+    }
+    wirePaste('ts', boardFromText, got => {
+        loadBoard(got.cols, 'typed', gameDay());
+        pasteKeepDay(document.getElementById('ts-approve-date'), got.day, ['key']);
+        const twice = got.cols.map((c, i) => (new Set(c).size < c.length ? i + 1 : 0)).filter(Boolean);
+        const text = 'Filled ' + got.day + ': ' + got.cols.length + ' columns, ' + got.cols.join('').length + ' letters.';
+        return twice.length
+            ? {text: text + (twice.length > 1 ? ' Columns ' + twice.join(', ') + ' each have' : ' Column ' + twice[0] + ' has')
+                     + ' a letter twice: check against your game.', warn: true}
+            : text + ' Check it against your game, then approve it.';
+    });
     {% else %}
     function renderApprove() {}
     function preloaded() { return false; }

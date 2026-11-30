@@ -205,8 +205,9 @@ def handle_vote(data):
 ##### admin #####
 
 ADMIN = '/smush_admin'
-# Today's Board first: approving the day's board is the daily visit.
-ADMIN_TABS = ('board', 'reports', 'invalid', 'added')
+# Today's Board first: approving the day's board is the daily visit. 'words'
+# is Served Words (see _served_view), 'bulk' Bulk Words (smush_bulk_words).
+ADMIN_TABS = ('board', 'reports', 'invalid', 'added', 'words', 'bulk')
 
 
 def _back(**message):
@@ -229,6 +230,7 @@ def smush_admin():
         view = SMUSH_CROWD.empty_view(ADMIN, args['tab'] if args['tab'] in ADMIN_TABS else 'board')
         crowd_error = f'{type(e).__name__}: {e}'
     days, load_error = _admin_days()
+    served = _served_view(args)
     try:
         from routes import smush_ice      # here: smush_ice imports this module
         ice_plans = smush_ice.ice_plans()
@@ -237,7 +239,7 @@ def smush_admin():
         ice_plans = []
     try:
         return render_template('smush_admin.html',
-                               **view,
+                               **view, **served,
                                crowd_error=crowd_error,
                                days=days, load_error=load_error, ice_plans=ice_plans,
                                board_live=SMUSH_BOARD_LIVE,
@@ -261,6 +263,14 @@ def smush_add_word():
 def smush_remove_word():
     """Undo an entry in either list, and reset that word's votes."""
     return crowd.admin_undo_word(SMUSH_CROWD, _back)
+
+
+@bp.route(ADMIN + '/bulk_words', methods=['POST'])
+@auth.login_required
+def smush_bulk_words():
+    """The Bulk Words tab: remove ('invalid') or add ('missing') up to
+    crowd.BULK_MAX_WORDS words at once, all of them or none."""
+    return crowd.admin_bulk_words(SMUSH_CROWD, _back)
 
 
 ##### today's board #####
@@ -578,15 +588,23 @@ def todays_board(rows, day):
             'spicy': chosen['spicy'], 'text': chosen['text']}, groups
 
 
-def smush_hints(letters, day):
-    """Spoiler-free hints for one board (all_words.pangram_hints), from
-    Smush's word list with its corrections (get_smush_words): the words a
-    fresh board can play, so no outer letter more than START_USES times."""
+def board_words(letters, word_list=None):
+    """The words a fresh board can play: the gold center (letters[0]) in
+    each, only the board's nine letters, SMUSH_MIN_LEN to SMUSH_MAX_LEN
+    long, and no outer letter more than START_USES times. The solver's own
+    rules (all_words.smush_solver) for a board nobody has played on yet.
+    From Smush's word list with its corrections (get_smush_words), or from
+    `word_list`."""
     center, board = letters[0], set(letters)
-    fits = [w for w in get_smush_words()
+    return [w for w in (get_smush_words() if word_list is None else word_list)
             if isinstance(w, str) and SMUSH_MIN_LEN <= len(w) <= SMUSH_MAX_LEN and center in w
             and set(w) <= board and all(w.count(l) <= START_USES for l in set(w) if l != center)]
-    return all_words.pangram_hints(fits, board, day, 'Smush')
+
+
+def smush_hints(letters, day):
+    """Spoiler-free hints for one board (all_words.pangram_hints), from the
+    words a fresh board can play (board_words)."""
+    return all_words.pangram_hints(board_words(letters), set(letters), day, 'Smush')
 
 
 def _board_for(day):
@@ -801,3 +819,64 @@ def smush_remove_board():
     _board_cache.clear()
     return _back(success=f"Removed {removed} entr{'y' if removed == 1 else 'ies'} "
                          f"of {board_text(letters)} on {day:%m-%d}")
+
+
+##### admin: served words #####
+
+# /smush_admin's Served Words tab (James asked, 2026-11-29): every word the
+# solver serves for one board, as text to copy (crowd.served_words), with the
+# crowd's and your removals and additions applied. The board is one of your
+# latest SERVED_PICKS approvals, one tap each, or any board typed in.
+SERVED_PICKS = 3
+
+
+def recent_approvals(days=SERVED_PICKS):
+    """[(day, letters)]: the board you approved for each of the latest
+    `days` days you approved one, newest first. A day's latest approval is
+    the one served (todays_board), so that is the one given."""
+    rows = _fetch(
+        "SELECT a.played_on, a.letters FROM smush_boards a JOIN "
+        "(SELECT DISTINCT played_on FROM smush_boards WHERE source = %s "
+        f"ORDER BY played_on DESC LIMIT {int(days)}) d ON a.played_on = d.played_on "
+        "WHERE a.source = %s ORDER BY a.played_on DESC, a.updated_at DESC",
+        (APPROVAL, APPROVAL))
+    picks = {}
+    for day, letters in rows:
+        picks.setdefault(day, letters)
+    return list(picks.items())
+
+
+def _served_view(args):
+    """The Served Words tab's part of the admin page: the approved boards to
+    pick from, and the words of the board in served_center and served_rest
+    (the center, and the other eight in any order), if there is one. Never
+    raises: a failed read says so on the tab, and the rest of the page
+    works."""
+    center = args.get('served_center', '').strip()
+    rest = ''.join(args.get('served_rest', '').split())
+    view = {'served_picks': [], 'served_picks_error': None, 'served': None,
+            'served_error': None, 'served_center': center, 'served_rest': rest}
+    try:
+        view['served_picks'] = [
+            {'day': day, 'text': board_text(letters), 'letters': letters,
+             'center': letters[0], 'rest': letters[1:]}
+            for day, letters in recent_approvals()]
+    except Exception as e:
+        print(f"Error loading smush approvals for Served Words: {e}")
+        view['served_picks_error'] = f"Couldn't read your approved boards ({type(e).__name__})"
+    if not (center or rest):
+        return view
+    try:
+        center, outer = _parse_board({'center': center, 'outer': rest})
+    except ValidationError:
+        view['served_error'] = 'Not a board: a center letter and the other eight, all different'
+        return view
+    letters = center + ''.join(sorted(outer))
+    try:
+        view['served'] = {'letters': letters, 'board_text': board_text(letters),
+                          **crowd.served_words(lambda word_list: board_words(letters, word_list),
+                                               get_smush_words(), words)}
+    except Exception as e:
+        print(f"Error listing smush served words: {e}")
+        view['served_error'] = f"Couldn't list the words ({type(e).__name__})"
+    return view

@@ -1,0 +1,1091 @@
+{% extends 'base.html' %}
+
+{# The questions, once: the page's FAQ and its JSON-LD both loop over these. #}
+{% set faq = [
+    ('What is Semantle?',
+     "Semantle is a daily word game. You guess the secret word, and each guess gets a similarity score for how close its meaning is: from below zero for unrelated words, up to 100 for the word itself. There's no limit on guesses."),
+    ('How does this solver find the word?',
+     "Semantle's scores come from Google's word2vec model, which gives every word a list of 300 numbers. A score is how closely two words' numbers point the same way. The solver has the same numbers for 40,000 English words, so it can work out any word's score against your guesses. Only a handful of words match one score to two decimals, and almost never two scores at once, so two of your guesses usually leave just one word."),
+    ('Do I have to type in every guess?',
+     "No. Two guesses with their scores are usually enough, and any two work, not just your best. If more than one word still fits, the solver tells you which word to guess next. You can also paste your whole guess list: select it in Semantle, copy it, and paste it into Paste your guesses."),
+] %}
+{% set faq_offer = [
+    ('Do I have to type anything at all?',
+     "Often not. Once other players have solved today's word, it's offered at the top: tap it, and the hints are for today's word. If you also type a guess and its score, the solver checks them against it, and uses your scores if they don't match."),
+] if offers_on else [] %}
+{% set faq_more = [
+    ('How do the hints work without spoiling it?',
+     "Pick Hints and nothing shows until you ask: first up to three closer words, each with the score Semantle will give it, then the word's length and first letter, then a letter at a time. Pick Answers to see the word. The page remembers which one you like."),
+    ('When does a new Semantle puzzle come out?',
+     "At 8 PM New York time, for every player: 5 PM Pacific, 6 PM Mountain and 7 PM Central. Semantle's day follows New York's clock, so the new word comes out in the evening in the US."),
+    ("What if Semantle doesn't know a word the solver suggests?",
+     "Semantle knows most English words, but not every one. If it doesn't know a word the solver suggests, tap the cross next to the word: the solver suggests another, and your report helps fix the list."),
+    ("Why doesn't a guess fit?",
+     "Usually a typo in the word or the score. When the scores don't fit together, the solver points to the guess that doesn't fit the others. A few words, such as names with capital letters, aren't in its list and are skipped."),
+    ('Does it work for older puzzles?',
+     "Yes, for games from Semantle's archive too: the solver only needs your guesses and their scores. The word offered at the top is for today's puzzle, and if your scores don't match it, the solver uses your scores."),
+    ('About this tool',
+     "This is an unofficial helper for Semantle, provided for assistance and entertainment purposes only. It is not affiliated with, endorsed by or sponsored by Semantle or The Word Finder. It never connects to Semantle: its word data comes from public sources, listed under Data sources and licences below."),
+] %}
+{% set questions = faq + faq_offer + faq_more %}
+
+{% block title %}Semantle Hints & Answer Today - Semantle Solver{% endblock %}
+
+{% block meta %}
+<meta name="description" content="Stuck on Semantle? Type two of your guesses and their scores, and get hints toward the secret word, or the word itself.">
+<link rel="canonical" href="https://www.jamesapplewhite.com/semantle">
+<meta name="keywords" content="semantle answer, semantle answer today, semantle hints, semantle solver, semantle today, semantle word of the day, semantle help">
+<meta property="og:title" content="Semantle Hints & Answer Today - Semantle Solver">
+<meta property="og:description" content="Type two of your Semantle guesses and their scores for spoiler-free hints, or today's secret word.">
+<meta property="og:url" content="https://www.jamesapplewhite.com/semantle">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="JJ Apps">
+
+{% if schema_data %}
+<script type="application/ld+json">{{ schema_data | tojson }}</script>
+{% endif %}
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {% for q, a in questions %}
+    {"@type": "Question", "name": {{ q | tojson }}, "acceptedAnswer": {"@type": "Answer", "text": {{ a | tojson }}}}{% if not loop.last %},{% endif %}
+
+    {% endfor %}
+  ]
+}
+</script>
+{% endblock %}
+
+{% block head %}
+<style>
+/* ---------- intro ---------- */
+.sem-sub { font-size: 14px; color: #6b7280; margin: 4px auto 0; max-width: 560px; line-height: 1.5; padding: 0 12px; }
+.sem-unofficial { font-size: 12px; color: #6b7280; margin: 6px auto 0; padding: 0 12px; }
+.sem-notice {
+    max-width: 560px; margin: 14px auto 0; padding: 10px 14px; border-radius: 8px;
+    background-color: #fbf0f0; border: 1px solid #ecd3d3; color: #a55; font-size: 14px;
+}
+.sem-h1 { text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2; }
+.sem-h1 .jj-beta-tag { font-size: 0.4em; vertical-align: 0.6em; }
+
+/* ---------- today's word ---------- */
+.sem-shared {
+    box-sizing: border-box; width: min(92vw, 440px); margin: 12px auto 0; padding: 12px 14px;
+    background-color: #fffbe6; border: 1px solid #f0d97a; border-radius: 10px; text-align: center;
+}
+.sem-shared[hidden] { display: none; }
+.sem-shared-text { font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; margin: 0 0 10px; }
+.sem-shared-picks { display: flex; flex-direction: column; gap: 8px; }
+.sem-shared-pick {
+    width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px 12px; background-color: #02484d;
+    border: 2px solid #02484d; border-radius: 10px; color: #fff; font-family: inherit; font-size: 15px;
+    font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.sem-shared-pick.yesterday { background-color: #fff; color: #02484d; }
+.sem-shared-pick:hover, .sem-shared-pick:focus-visible { border-color: #ffd700; box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.45); outline: none; }
+
+/* ---------- the guesses ---------- */
+.sem-wrap { box-sizing: border-box; width: min(92vw, 440px); margin: 14px auto 0; text-align: left; }
+.sem-head { font-size: 13px; color: #374151; margin: 0 0 8px; line-height: 1.5; }
+.sem-rows { display: flex; flex-direction: column; gap: 6px; }
+.sem-row {
+    display: grid; grid-template-columns: 24px minmax(0, 1fr) 92px 36px; align-items: center; gap: 6px;
+    padding: 6px; border: 1px solid #e9ecef; border-radius: 10px; background-color: #f8f9fa;
+}
+.sem-row.odd { border-color: #e55555; background-color: #fbf0f0; }
+.sem-row-n {
+    width: 24px; height: 24px; border-radius: 50%; background-color: #02484d; color: #fff;
+    font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+/* Two classes, to beat base.html's input[type=text] padding. */
+.sem-row .sem-input {
+    box-sizing: border-box; width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 6px 10px;
+    border: 1px solid #cdd8d7; border-radius: 8px; background-color: #fff; color: #1f2937;
+    font-family: inherit; font-size: 16px;
+}
+.sem-row .sem-word { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 1px; }
+.sem-row .sem-score { text-align: right; font-variant-numeric: tabular-nums; }
+.sem-row .sem-input:focus { outline: none; border-color: #02484d; box-shadow: 0 0 0 2px rgba(2, 72, 77, 0.2); }
+.sem-row-x {
+    width: 36px; min-height: 36px; margin: 0; padding: 0; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #6b7280; font-family: inherit; font-size: 14px; cursor: pointer;
+}
+.sem-row-note { grid-column: 2 / -1; font-size: 12px; color: #6b7280; line-height: 1.4; }
+.sem-row-note:empty { display: none; }
+.sem-row-note.warn { color: #a55; }
+.sem-row-note.good { color: #02484d; font-weight: 600; }
+.sem-row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+.sem-paste { margin: 8px 0 0; }
+.sem-paste[hidden] { display: none; }
+.sem-paste textarea {
+    box-sizing: border-box; width: 100%; min-height: 96px; margin: 0; padding: 8px 10px;
+    border: 1px solid #cdd8d7; border-radius: 8px; font-family: inherit; font-size: 16px; resize: vertical;
+}
+.sem-paste .sem-btn { margin-top: 6px; }
+
+/* ---------- buttons ---------- */
+.sem-btn {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 8px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 44px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 0.15s ease;
+}
+.sem-btn:hover { background-color: #eef4f4; }
+.sem-btn.primary { background-color: #02484d; border-color: #02484d; color: #fff; }
+.sem-btn.primary:hover { background-color: #03595f; }
+.sem-btn[hidden] { display: none; }
+.sem-icon-btn {
+    min-width: 40px; min-height: 36px; margin: 0; padding: 0 10px; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.sem-icon-btn.reject { color: #a55; }
+
+/* ---------- what to do next ---------- */
+.sem-guide {
+    box-sizing: border-box; width: min(92vw, 440px); margin: 12px auto 0; padding: 12px 14px; text-align: left;
+    border: 1px solid #cfe0e0; border-radius: 10px; background-color: #f4f8f8; min-height: 48px;
+}
+.sem-guide[hidden] { display: none; }
+.sem-guide.warn { border-color: #ecd3d3; background-color: #fbf0f0; }
+.sem-guide-text { font-size: 14px; color: #02484d; margin: 0; line-height: 1.5; }
+.sem-guide.warn .sem-guide-text { color: #a55; }
+.sem-guide-word {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 2px;
+}
+.sem-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+
+/* ---------- mode pills (as on /cube_clear) ---------- */
+.sem-modes { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; margin: 14px auto 0; padding: 0 12px; }
+.sem-modes[hidden] { display: none; }
+.sem-modes-label { font-size: 13px; color: #6b7280; margin-right: 2px; }
+.sem-mode {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 999px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 7px 16px; min-height: 40px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.sem-mode.active { background-color: #02484d; border-color: #02484d; color: #fff; }
+
+/* ---------- results ---------- */
+.sem-results { max-width: 600px; margin: 6px auto 0; text-align: left; }
+.sem-results[hidden] { display: none; }
+.sem-card { margin: 12px 12px; padding: 12px 14px; border: 1px solid #f0d97a; border-radius: 8px; background-color: #fffdf3; }
+.sem-card-title { font-size: 15px; font-weight: 700; color: #02484d; margin: 0; }
+.sem-card-text { font-size: 14px; color: #374151; margin: 6px 0 0; line-height: 1.5; }
+.sem-hints { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.sem-hint {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0;
+    padding: 6px 8px; border: 1px solid #e9ecef; border-radius: 8px; background-color: #f8f9fa; font-size: 14px; color: #374151;
+}
+.sem-hint-word, .sem-answer-word {
+    margin: 0; padding: 4px 2px; border: none; background: none; cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 17px; font-weight: 700; letter-spacing: 2px; color: #02484d; -webkit-tap-highlight-color: transparent;
+}
+.sem-hint-word:hover, .sem-answer-word:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sem-answer-word { font-size: 26px; letter-spacing: 4px; }
+.sem-score-tag { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #02484d; background-color: #fff4c2; }
+.sem-row-end { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; }
+/* A hint word: the word with its score under it, the buttons beside both,
+   so the row stays one line of buttons tall on a phone. */
+.sem-hint.pair { flex-wrap: nowrap; }
+.sem-hint-main { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.sem-hint-main .sem-hint-word { word-break: break-all; text-align: left; }
+.sem-hint .sem-icon-btn { font-size: 13px; padding: 0 8px; }
+.sem-letters { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; font-weight: 700; letter-spacing: 4px; color: #02484d; }
+.reject-confirm {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px;
+    padding: 8px; border: 1px dashed #e55555; border-radius: 8px; background-color: #fff;
+}
+.reject-confirm-q { width: 100%; font-size: 13px; font-weight: 600; color: #374151; }
+.reject-confirm button {
+    min-height: 36px; padding: 4px 10px; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.reject-confirm .confirm-refused { color: #a55; border-color: #ecd3d3; }
+
+/* ---------- shared bits ---------- */
+.sem-play-row { margin: 20px 0; text-align: center; min-height: 51px; }
+.sem-clear-btn {
+    background-color: #f8f9fa; color: #495057; border: 1px solid #e9ecef; padding: 12px 20px;
+    border-radius: 8px; display: inline-block; margin: 4px; font-family: inherit; font-size: 14px;
+    white-space: nowrap; cursor: pointer; transition: all 0.2s ease;
+}
+.sem-clear-btn:hover { background-color: #e9ecef; }
+.instructions {
+    background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; width: calc(100% - 24px);
+    box-sizing: border-box; max-width: 600px; font-size: 14px; border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
+}
+.instructions-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 15px; cursor: pointer; user-select: none; }
+.instructions-header:hover { background-color: #e9ecef; }
+.instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
+.instructions-body { padding: 0 15px 15px 15px; text-align: left; }
+.instructions.collapsed .instructions-body { display: none; }
+.instructions.collapsed .instructions-toggle-icon { transform: rotate(-90deg); }
+.sem-toast {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background-color: #333; color: white;
+    padding: 12px 20px; border-radius: 6px; font-weight: bold; box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+    z-index: 2001; font-size: 14px; max-width: 90vw; text-align: center;
+}
+.sem-toast.warn { background-color: #ff6b6b; border: 2px solid #e55555; }
+
+@media (max-width: 480px) {
+    .sem-card { margin: 12px 8px; padding: 12px; }
+    .sem-row { grid-template-columns: 22px minmax(0, 1fr) 80px 34px; gap: 5px; }
+    .sem-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<center>
+<br>
+<h1 class="sem-h1">Semantle Hints &amp; Answer{% if is_beta('/semantle') %} <span class="jj-beta-tag">Beta</span>{% endif %}</h1>
+{% if data_ok %}
+<p class="sem-sub" id="sem-ok">Help with Semantle: type two of your guesses and their scores for hints toward the secret word, or the word itself.</p>
+{% else %}
+<div class="sem-notice" role="alert">The solver is unavailable right now. Please try again in a few minutes.</div>
+{% endif %}
+<p class="sem-unofficial">Unofficial helper. Not affiliated with or endorsed by Semantle or The Word Finder.</p>
+
+<div class="instructions collapsed" id="instructions-panel">
+    <div class="instructions-header" id="instructions-toggle">
+        <strong>How to use</strong>
+        <span class="instructions-toggle-icon">&#9660;</span>
+    </div>
+    <div class="instructions-body">
+        <strong>1. Type two guesses.</strong> Type a word you guessed in Semantle and the score it gave, then another.
+        Any two guesses work, not just your best. Haven't guessed yet? The solver suggests a first word.
+        {% if offers_on %}Once other players have solved today's word, you can skip this: tap it at the top.{% endif %}
+        <br><br>
+        <strong>2. One more if it asks.</strong> If more than one word still fits, the solver names a word to guess
+        next in Semantle. Guess it, then type its score here.
+        <br><br>
+        <strong>3. Hints or Answers.</strong> Pick one above the results. <strong>Hints</strong> show closer words,
+        each with the score Semantle will give it, then the word's letters one at a time. <strong>Answers</strong> show
+        the word. Tap a word to copy it.
+    </div>
+</div>
+
+{% if offers_on %}
+<div class="sem-shared" id="sem-shared" hidden>
+    <p class="sem-shared-text" id="sem-shared-text">Other players already solved today's Semantle. Tap it for hints, with no scores to type.</p>
+    <div class="sem-shared-picks" id="sem-shared-picks"></div>
+</div>
+<script>
+/* The offer of today's word (and yesterday's, early in the new puzzle),
+   drawn here while the page is still arriving, from what the server last
+   looked up (routes/semantle.py first_paint_reply), so it's in the first
+   paint. The main script draws it with this same function, and still asks
+   for the newest. The word itself never comes with the page. */
+function semShowOffer(offers) {
+    const picks = document.getElementById('sem-shared-picks');
+    picks.replaceChildren(...offers.map((o, k) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sem-shared-pick' + (o.yesterday ? ' yesterday' : '');
+        b.dataset.pick = String(k);
+        b.textContent = o.yesterday ? "Still on yesterday's? Hints for #" + o.number
+                                    : "Get hints for today's Semantle (#" + o.number + ")";
+        return b;
+    }));
+    picks._offers = offers;
+    document.getElementById('sem-shared').hidden = !offers.length;
+}
+(function () {
+    const reply = {{ first_reply | default(none) | tojson }};
+    if (!reply || !reply.offers.length) return;
+    // A puzzle the player already solved or tapped comes back instead.
+    try {
+        const s = JSON.parse(localStorage.getItem('semantleSolverState_v1'));
+        if (s && (s.useDay || s.solved)) return;
+    } catch (_) {}
+    semShowOffer(reply.offers);
+})();
+</script>
+{% endif %}
+
+{# What to do next, above the guesses its "Add it below" fills. The guide
+   for a player with no guesses yet is in the page, so the space it takes is
+   in the first paint; the script takes it over. #}
+<div class="sem-guide" id="sem-guide" aria-live="polite"{% if not data_ok %} hidden{% endif %}>
+    <p class="sem-guide-text">Haven't guessed yet? Guess <span class="sem-guide-word">{{ opener | upper }}</span> in Semantle, then type its score here.</p>
+    <div class="sem-actions">
+        <button type="button" class="sem-btn" data-copy="{{ opener }}">Copy {{ opener | upper }}</button>
+        <button type="button" class="sem-btn primary" data-use="{{ opener }}">Add it below</button>
+        <button type="button" class="sem-icon-btn reject" data-reject="{{ opener }}" data-kind="guess" aria-label="Semantle didn't know {{ opener | upper }}">&#10007;</button>
+    </div>
+</div>
+
+<div class="sem-wrap" id="sem-wrap">
+    <p class="sem-head" id="sem-head">Type your guesses and the scores Semantle gave them. Two are usually enough.</p>
+    {# Two empty rows are in the page, so the boxes are in the first paint;
+       the script takes them over. #}
+    <div class="sem-rows" id="sem-rows">
+        {% for k in range(2) %}
+        <div class="sem-row" data-i="{{ k }}">
+            <span class="sem-row-n">{{ k + 1 }}</span>
+            <input type="text" class="sem-input sem-word" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="guess" aria-label="Guess {{ k + 1 }}">
+            <input type="text" class="sem-input sem-score" maxlength="8" inputmode="decimal" autocomplete="off" placeholder="score" aria-label="Score for guess {{ k + 1 }}">
+            <button type="button" class="sem-row-x" aria-label="Remove guess {{ k + 1 }}">&#10005;</button>
+            <div class="sem-row-note"></div>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="sem-row-actions">
+        <button type="button" class="sem-btn" id="sem-add">+ Add a guess</button>
+        <button type="button" class="sem-btn" id="sem-paste-toggle" aria-expanded="false">Paste your guesses</button>
+        <button type="button" class="sem-btn" id="sem-not-mine" hidden>&#8617; Not my puzzle</button>
+    </div>
+    <div class="sem-paste" id="sem-paste" hidden>
+        <textarea id="sem-paste-text" maxlength="50000" placeholder="In Semantle, select your list of guesses, copy it, and paste it here" aria-label="Paste your guesses from Semantle"></textarea>
+        <button type="button" class="sem-btn primary" id="sem-paste-go">Fill in my guesses</button>
+    </div>
+</div>
+
+{# Hints or Answers, right above what it changes: hidden until the word is known. #}
+<div class="sem-modes" id="sem-modes" role="group" aria-label="Show me" hidden>
+    <span class="sem-modes-label">Show me:</span>
+    <button type="button" class="sem-mode" data-mode="help">Hints</button>
+    <button type="button" class="sem-mode" data-mode="solve">Answers</button>
+</div>
+
+<div class="sem-results" id="sem-results" aria-live="polite" hidden></div>
+
+<br>
+<div class="sem-play-row">
+    <a href="https://semantle.com/" class="action-btn" target="_blank" rel="noopener noreferrer">&#127777;&#65039; Play Semantle</a>
+    <a href="/feedback" class="action-btn">&#128172; Give Feedback</a>
+    <button type="button" class="sem-clear-btn" id="sem-clear">&#128260; Clear guesses</button>
+</div>
+
+{% with current='/semantle' %}{% include '_related_solvers.html' %}{% endwith %}
+
+<section style="max-width: 700px; margin: 30px auto 10px; padding: 0 20px; text-align: left;">
+  <h2 style="font-size: 18px; color: #333; margin-bottom: 16px; text-align: center;">Frequently Asked Questions</h2>
+  <div style="border-top: 1px solid #e9ecef;">
+    {% for q, a in questions %}
+    <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
+      <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">{{ q }}</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">{{ a }}</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section id="sem-sources" style="max-width: 700px; margin: 20px auto 10px; padding: 0 20px; text-align: left;">
+  <h2 style="font-size: 16px; color: #333; margin-bottom: 12px; text-align: center;">Data sources and licences</h2>
+  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;">This helper is not affiliated with or endorsed by Semantle or The Word Finder. It works from the public sources below, never from the game's own word list, puzzles or answers. A word offered as today's was named by other players' scores, or entered by hand.</p>
+  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Word vectors.</strong> <a href="https://code.google.com/archive/p/word2vec/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">word2vec</a> GoogleNews-vectors-negative300, by Tomas Mikolov and Google, used under the <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Apache License 2.0</a>. Only the vectors for the words below are kept, unchanged apart from storage.</p>
+  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Words and frequencies.</strong> Words from the public-domain ENABLE word list and from <a href="https://github.com/rspeer/wordfreq" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">wordfreq</a> by Robyn Speer (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>), which draws on <a href="http://books.google.com/ngrams" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Google Books Ngrams</a>, Wikipedia, the Leeds Internet Corpus, ParaCrawl, <a href="http://www.opensubtitles.org/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">OpenSubtitles</a>, Twitter, and the SUBTLEX word lists by Marc Brysbaert et al. SUBTLEX is freely available <a href="http://crr.ugent.be/programs-data/subtitle-frequencies" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">from Ghent University</a>.</p>
+  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Filtering.</strong> Offensive words are kept out of the word data with the <a href="https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">List of Dirty, Naughty, Obscene, and Otherwise Bad Words</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY 4.0</a>).</p>
+  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;">The word list built from these sources is shared under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>; the vectors keep word2vec's Apache License 2.0.</p>
+</section>
+<br>
+<br>
+</center>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+
+    const POST_URL = {{ post_url | tojson }};
+    const OFFERS_ON = {{ 'true' if offers_on else 'false' }};
+    const DATA_OK = {{ 'true' if data_ok else 'false' }};
+    // Semantle's day starts at this hour in New York (routes/semantle.py).
+    const ROLLOVER_HOUR = {{ rollover_hour }};
+    const YESTERDAY_HOURS = {{ yesterday_hours }};
+    const MAX_ROWS = {{ max_rows }};
+    const STORAGE_KEY = 'semantleSolverState_v1';
+    const MODE_KEY = 'semantleMode_v1';
+    const SCORE_RE = /^-?\d{1,3}(\.\d{1,4})?$/;
+
+    /* ---------- state ---------- */
+    let rows = [{word: '', score: ''}, {word: '', score: ''}];
+    let rowsDay = '';          // Semantle's day when the first guess went in
+    let useDay = '';           // the day of the offered word the player tapped, or ''
+    let hidden = [];           // suggested words hidden with ✗
+    let loggedAnswer = '';     // the answer this page last asked the server to log
+    let hintStep = 0;          // Hints: how many shown
+    let hintFor = '';          // the answer hintStep belongs to
+    let mode = 'help';
+    let last = null;           // the server's newest reply
+    let solveTimer = null, solveSeq = 0, firstSolve = true;
+    let clearGen = 0;          // bumped by Clear guesses
+    let offers = [];
+
+    const rowsEl = document.getElementById('sem-rows');
+    const guideEl = document.getElementById('sem-guide');
+    const modesEl = document.getElementById('sem-modes');
+    const resultsEl = document.getElementById('sem-results');
+    const sharedEl = document.getElementById('sem-shared');
+    const sharedPicks = document.getElementById('sem-shared-picks');
+    const notMineBtn = document.getElementById('sem-not-mine');
+    const pasteBox = document.getElementById('sem-paste');
+    const pasteText = document.getElementById('sem-paste-text');
+    const pasteToggle = document.getElementById('sem-paste-toggle');
+
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const up = w => esc(String(w).toUpperCase());
+    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+
+    /* ---------- Semantle's calendar ---------- */
+    // The New York date and hour, from their parts; the puzzle day is the
+    // date, or the day before until ROLLOVER_HOUR.
+    function nyParts() {
+        const p = {};
+        try {
+            new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', year: 'numeric', month: '2-digit',
+                                              day: '2-digit', hour: 'numeric', hourCycle: 'h23'})
+                .formatToParts(new Date()).forEach(x => { p[x.type] = x.value; });
+        } catch (_) {}
+        return p;
+    }
+    function dayBefore(day) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || '');
+        if (!m) return '';
+        return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1)).toISOString().slice(0, 10);
+    }
+    function gameDay() {
+        const p = nyParts();
+        let day;
+        if (/^\d{4}$/.test(p.year) && /^\d{2}$/.test(p.month) && /^\d{2}$/.test(p.day)) {
+            day = p.year + '-' + p.month + '-' + p.day;
+        } else {
+            day = new Date().toISOString().slice(0, 10);
+        }
+        return Number(p.hour) >= ROLLOVER_HOUR ? day : dayBefore(day);
+    }
+    function hoursIn() {
+        const h = Number(nyParts().hour);
+        return Number.isInteger(h) ? (h - ROLLOVER_HOUR + 24) % 24 : 12;
+    }
+
+    /* ---------- the guesses ---------- */
+    const cleanWord = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 20);
+    const cleanScore = v => String(v || '').replace(',', '.').replace(/[^0-9.\-]/g, '').slice(0, 8);
+    const scored = r => r.word && SCORE_RE.test(r.score);
+    const filled = () => rows.filter(r => r.word);
+
+    function rowEl(k) {
+        const el = document.createElement('div');
+        el.className = 'sem-row';
+        el.dataset.i = String(k);
+        el.innerHTML =
+            '<span class="sem-row-n">' + (k + 1) + '</span>' +
+            '<input type="text" class="sem-input sem-word" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="guess" aria-label="Guess ' + (k + 1) + '">' +
+            '<input type="text" class="sem-input sem-score" maxlength="8" inputmode="decimal" autocomplete="off" placeholder="score" aria-label="Score for guess ' + (k + 1) + '">' +
+            '<button type="button" class="sem-row-x" aria-label="Remove guess ' + (k + 1) + '">&#10005;</button>' +
+            '<div class="sem-row-note"></div>';
+        return el;
+    }
+
+    // The boxes are kept, never rebuilt while typing (a rebuilt box loses
+    // focus): rows are added or dropped at the end, values set only when
+    // they differ.
+    function renderRows() {
+        while (rowsEl.children.length < rows.length) rowsEl.appendChild(rowEl(rowsEl.children.length));
+        while (rowsEl.children.length > rows.length) rowsEl.lastElementChild.remove();
+        [...rowsEl.children].forEach((el, k) => {
+            const w = el.querySelector('.sem-word'), s = el.querySelector('.sem-score');
+            if (w.value !== rows[k].word) w.value = rows[k].word;
+            if (s.value !== rows[k].score) s.value = rows[k].score;
+        });
+        renderNotes();
+    }
+
+    // Each row's note, from the newest reply (if it answers these rows).
+    function renderNotes() {
+        const reply = fresh() ? last : null;
+        const sent = reply ? sentRows() : [];
+        [...rowsEl.children].forEach((el, k) => {
+            const note = el.querySelector('.sem-row-note');
+            const r = rows[k];
+            let text = '', cls = '';
+            const j = sent.findIndex(x => x.k === k);
+            const info = reply && j >= 0 ? reply.rows[j] : null;
+            const odd = reply && reply.status === 'no_fit' && reply.odd_row === j && j >= 0;
+            if (r.score && !SCORE_RE.test(r.score)) {
+                text = 'A score is a number such as 23.45'; cls = 'warn';
+            } else if (info && !info.known) {
+                text = 'Not in our word list, so this guess is skipped.'; cls = 'warn';
+            } else if (odd) {
+                text = "This one doesn't fit the others: check its word and score."; cls = 'warn';
+            } else if (info && info.expected !== null && info.expected !== undefined && !r.score) {
+                text = 'Semantle will score it ' + info.expected.toFixed(2) + '.'; cls = 'good';
+            } else if (info && info.as) {
+                text = 'Read as ' + info.as.toUpperCase() + ', as Semantle does.';
+            }
+            note.textContent = text;
+            note.className = 'sem-row-note' + (cls ? ' ' + cls : '');
+            el.classList.toggle('odd', !!odd);
+        });
+    }
+
+    rowsEl.addEventListener('input', e => {
+        const el = e.target.closest('.sem-row');
+        if (!el) return;
+        const k = Number(el.dataset.i);
+        if (e.target.classList.contains('sem-word')) {
+            const v = cleanWord(e.target.value);
+            if (v !== e.target.value) e.target.value = v;
+            rows[k].word = v;
+        } else if (e.target.classList.contains('sem-score')) {
+            const v = cleanScore(e.target.value);
+            if (v !== e.target.value) e.target.value = v;
+            rows[k].score = v;
+        }
+        changed();
+    });
+
+    // Enter moves on: word -> its score -> the next row's word (a new row at
+    // the end).
+    rowsEl.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        const el = e.target.closest('.sem-row');
+        if (!el) return;
+        e.preventDefault();
+        const k = Number(el.dataset.i);
+        if (e.target.classList.contains('sem-word')) {
+            el.querySelector('.sem-score').focus();
+            return;
+        }
+        if (k === rows.length - 1 && rows.length < MAX_ROWS) {
+            rows.push({word: '', score: ''});
+            renderRows();
+        }
+        const nextRow = rowsEl.children[k + 1];
+        if (nextRow) nextRow.querySelector('.sem-word').focus();
+    });
+
+    rowsEl.addEventListener('click', e => {
+        const x = e.target.closest('.sem-row-x');
+        if (!x) return;
+        const k = Number(x.closest('.sem-row').dataset.i);
+        rows.splice(k, 1);
+        while (rows.length < 2) rows.push({word: '', score: ''});
+        renderRows();
+        changed();
+    });
+
+    // Text pasted into a box that holds more than one guess (a copy of
+    // Semantle's list) is read as the whole list.
+    rowsEl.addEventListener('paste', e => {
+        const text = (e.clipboardData || window.clipboardData).getData('text') || '';
+        if (!/\d\.\d/.test(text) || !/[A-Za-z]/.test(text)) return;
+        e.preventDefault();
+        fillFromText(text);
+    });
+
+    document.getElementById('sem-add').addEventListener('click', () => {
+        if (rows.length >= MAX_ROWS) return;
+        rows.push({word: '', score: ''});
+        renderRows();
+        rowsEl.lastElementChild.querySelector('.sem-word').focus();
+        persist();
+    });
+
+    pasteToggle.addEventListener('click', () => {
+        pasteBox.hidden = !pasteBox.hidden;
+        pasteToggle.setAttribute('aria-expanded', pasteBox.hidden ? 'false' : 'true');
+        if (!pasteBox.hidden) pasteText.focus();
+    });
+    document.getElementById('sem-paste-go').addEventListener('click', () => {
+        if (pasteText.value.trim()) fillFromText(pasteText.value);
+    });
+
+    // Pasted guesses go in after the ones already typed (a word already
+    // there keeps its row, and takes the pasted score if it had none).
+    function fillFromText(text) {
+        const gen = clearGen;
+        postJSON({action: 'parse', text: text.slice(0, 50000)}).then(data => {
+            // Cleared while this was on its way: the player started over.
+            if (gen !== clearGen) return;
+            const got = (data && Array.isArray(data.rows) ? data.rows : [])
+                .filter(r => r && typeof r.word === 'string' && typeof r.score === 'string');
+            if (!got.length) {
+                toast("Couldn't find guesses with scores in that text", true);
+                return;
+            }
+            let added = 0;
+            got.forEach(g => {
+                const word = cleanWord(g.word), score = cleanScore(g.score);
+                if (!word) return;
+                const have = rows.find(r => r.word === word);
+                if (have) { if (!have.score) { have.score = score; added++; } return; }
+                const empty = rows.find(r => !r.word && !r.score);
+                if (empty) { empty.word = word; empty.score = score; added++; return; }
+                if (rows.length < MAX_ROWS) { rows.push({word, score}); added++; }
+            });
+            pasteText.value = '';
+            pasteBox.hidden = true;
+            pasteToggle.setAttribute('aria-expanded', 'false');
+            renderRows();
+            changed();
+            toast('Filled in ' + plural(added, 'guess', 'guesses'));
+        }).catch(() => toast('Could not read that. Please try again.', true));
+    }
+
+    function changed() {
+        if (!rowsDay && filled().length) rowsDay = gameDay();
+        persist();
+        renderNotes();
+        scheduleSolve(350);
+    }
+
+    /* ---------- solving ---------- */
+    function sentRows() {
+        return rows.map((r, k) => ({k, word: r.word, score: SCORE_RE.test(r.score) ? r.score : ''}))
+            .filter(r => r.word);
+    }
+    const sigOf = () => JSON.stringify([sentRows().map(r => [r.word, r.score]), useDay, hidden.slice().sort()]);
+    let lastSig = '';
+    const fresh = () => last && lastSig === sigOf();
+
+    function scheduleSolve(delay) {
+        clearTimeout(solveTimer);
+        solveTimer = setTimeout(solve, delay);
+    }
+
+    async function solve() {
+        if (!DATA_OK) return;
+        const sig = sigOf();
+        const seq = ++solveSeq;
+        // `logged`: the answer this page already had logged, so the server
+        // doesn't log it again.
+        const body = {rows: sentRows().map(r => ({word: r.word, score: r.score})), exclude: hidden,
+                      day: rowsDay || gameDay(), logged: loggedAnswer};
+        if (useDay) body.use_day = useDay;
+        if (firstSolve) body.first_solve = true;
+        try {
+            const data = await postJSON(body);
+            if (seq !== solveSeq) return;
+            firstSolve = false;
+            // The server logged it, whatever the player changed since.
+            if (data.source === 'scores' && data.answer) loggedAnswer = data.answer;
+            // Guesses changed while this was on its way: it answers the old
+            // ones, and their own solve is already scheduled.
+            if (sig !== sigOf()) return;
+            if (data.status === 'unavailable') {
+                renderGuide('The solver is unavailable right now. Please try again in a few minutes.', true);
+                return;
+            }
+            last = data;
+            lastSig = sig;
+            if (data.offer_gone || data.mismatch) {
+                toast(data.offer_gone ? "That word isn't offered any more, so the solver is using your scores"
+                                      : "Today's word doesn't match your scores, so the solver is using your scores");
+                useDay = '';
+                lastSig = sigOf();
+            }
+            if (data.answer && data.answer !== hintFor) { hintFor = data.answer; hintStep = 0; }
+            persist();
+            render();
+            if (data.answer) gaOnce(mode === 'help' ? 'semantle_help' : 'semantle_solve');
+        } catch (_) {
+            if (seq !== solveSeq) return;
+            renderGuide('Could not reach the solver. Check your connection and try again.', true);
+        }
+    }
+
+    function render() {
+        renderRows();
+        renderGuideFor(last);
+        renderResults();
+        renderShared();
+        notMineBtn.hidden = !useDay;
+    }
+
+    /* ---------- what to do next ---------- */
+    function renderGuide(html, warn, actions) {
+        guideEl.hidden = !html;
+        guideEl.className = 'sem-guide' + (warn ? ' warn' : '');
+        guideEl.innerHTML = html ? '<p class="sem-guide-text">' + html + '</p>' + (actions ? '<div class="sem-actions">' + actions + '</div>' : '') : '';
+    }
+
+    function wordActions(word, kind, played) {
+        return '<button type="button" class="sem-btn" data-copy="' + esc(word) + '">Copy ' + up(word) + '</button>' +
+            '<button type="button" class="sem-btn primary" data-use="' + esc(word) + '">' + (played ? '&#10003; I guessed it' : 'Add it below') + '</button>' +
+            '<button type="button" class="sem-icon-btn reject" data-reject="' + esc(word) + '" data-kind="' + kind + '" aria-label="Semantle didn\'t know ' + up(word) + '">&#10007;</button>';
+    }
+
+    function renderGuideFor(r) {
+        if (!r) {
+            renderGuide('');
+            return;
+        }
+        const word = w => '<span class="sem-guide-word">' + up(w) + '</span>';
+        if (r.status === 'solved') {
+            const what = r.source === 'offer'
+                ? "Hints for today's Semantle" + (useDay && useDay !== gameDay() ? " (yesterday's)" : '') + ', solved by other players.'
+                : 'Solved from your scores.';
+            const extra = r.mismatch ? " Today's word didn't match your scores, so these are for your puzzle." : '';
+            renderGuide(esc(what + extra), false);
+            return;
+        }
+        if (r.status === 'empty') {
+            const any = filled().length;
+            if (!any && r.opener) {
+                renderGuide("Haven't guessed yet? Guess " + word(r.opener) + ' in Semantle, then type its score here.',
+                    false, wordActions(r.opener, 'guess', false));
+            } else if (sentRows().some(x => x.score)) {
+                renderGuide("None of these guesses are in our word list. Type another guess and its score.", true);
+            } else {
+                renderGuide('Type the score Semantle gave each guess.', false);
+            }
+            return;
+        }
+        if (r.status === 'no_fit') {
+            renderGuide(r.odd_row !== null && r.odd_row !== undefined
+                ? "No word fits all these scores. Check guess " + (sentRows()[r.odd_row].k + 1) + ': its word or score may be mistyped.'
+                : 'No word fits all these scores. Check the words and scores for typos.', true);
+            return;
+        }
+        if (r.status === 'need_more') {
+            if (r.next) {
+                renderGuide(plural(r.left, 'word still fits', 'words still fit') + '. Guess ' + word(r.next) +
+                    ' in Semantle next, then type its score here.', false, wordActions(r.next, 'guess', false));
+            } else {
+                renderGuide(plural(r.left, 'word still fits', 'words still fit') + '. Type another guess and its score.', false);
+            }
+        }
+    }
+
+    // "Add it below": the word goes into the first empty row (or a new one),
+    // and its score box gets the cursor.
+    function useWord(word, score) {
+        let k = rows.findIndex(r => r.word === word);
+        if (k < 0) k = rows.findIndex(r => !r.word && !r.score);
+        if (k < 0) {
+            if (rows.length >= MAX_ROWS) return;
+            rows.push({word: '', score: ''});
+            k = rows.length - 1;
+        }
+        rows[k].word = word;
+        if (score !== undefined) rows[k].score = score;
+        renderRows();
+        changed();
+        if (score === undefined) rowsEl.children[k].querySelector('.sem-score').focus();
+    }
+
+    /* ---------- hints and answers ---------- */
+    // The hint steps for an answer: the closer words, then the length and
+    // first letter, then a letter at a time, the last being the word.
+    function steps(r) {
+        const out = (r.hints && r.hints.steps ? r.hints.steps : []).map(s => ({kind: 'word', word: s.word, score: s.score}));
+        const a = r.answer;
+        out.push({kind: 'length'});
+        for (let n = 2; n < a.length; n++) out.push({kind: 'letters', n});
+        out.push({kind: 'word-answer'});
+        return out;
+    }
+    function nextLabel(step) {
+        if (!step) return '';
+        if (step.kind === 'word') return 'Show a closer word';
+        if (step.kind === 'length') return "Show its length and first letter";
+        if (step.kind === 'letters') return 'Show the next letter';
+        return 'Show the word';
+    }
+
+    function stepHtml(step, r) {
+        const a = r.answer;
+        if (step.kind === 'word') {
+            const guessed = rows.some(x => x.word === step.word);
+            return '<li class="sem-hint pair"><span class="sem-hint-main"><button type="button" class="sem-hint-word" data-copy="' + esc(step.word) + '">' + up(step.word) + '</button>' +
+                '<span class="sem-score-tag">Semantle: ' + step.score.toFixed(2) + '</span></span>' +
+                '<span class="sem-row-end">' + (guessed ? '' : '<button type="button" class="sem-icon-btn" data-use="' + esc(step.word) + '" data-score="' + step.score.toFixed(2) + '" aria-label="I guessed ' + up(step.word) + '">&#10003; Guessed</button>') +
+                '<button type="button" class="sem-icon-btn reject" data-reject="' + esc(step.word) + '" data-kind="hint" aria-label="Semantle didn\'t know ' + up(step.word) + '">&#10007;</button></span></li>';
+        }
+        if (step.kind === 'length') {
+            return '<li class="sem-hint">' + plural(a.length, 'letter', 'letters') + ', starting with <span class="sem-letters">' + up(a[0]) + '</span></li>';
+        }
+        if (step.kind === 'letters') {
+            return '<li class="sem-hint">Starts with <span class="sem-letters">' + up(a.slice(0, step.n)) + '</span></li>';
+        }
+        return '<li class="sem-hint">The word: <button type="button" class="sem-hint-word" data-copy="' + esc(a) + '">' + up(a) + '</button></li>';
+    }
+
+    function renderResults() {
+        const r = fresh() ? last : null;
+        const solved = r && r.status === 'solved' && r.answer;
+        modesEl.hidden = !solved;
+        resultsEl.hidden = !solved;
+        if (!solved) { resultsEl.innerHTML = ''; return; }
+        if (mode === 'solve') {
+            const near = (r.hints && r.hints.steps ? r.hints.steps : []);
+            resultsEl.innerHTML = '<div class="sem-card"><p class="sem-card-title">The secret word</p>' +
+                '<p class="sem-card-text"><button type="button" class="sem-answer-word" data-copy="' + esc(r.answer) + '">' + up(r.answer) + '</button></p>' +
+                '<p class="sem-card-text">Tap it to copy it.' + (near.length ? ' Closer words to try first: ' + near.map(s => up(s.word) + ' (' + s.score.toFixed(2) + ')').join(', ') + '.' : '') + '</p></div>';
+            return;
+        }
+        const all = steps(r);
+        const shown = Math.min(hintStep, all.length);
+        const noWords = !(r.hints && r.hints.steps && r.hints.steps.length);
+        resultsEl.innerHTML = '<div class="sem-card"><p class="sem-card-title">Hints</p>' +
+            (shown === 0 ? '<p class="sem-card-text">' + (noWords ? "You're already closer than any hint word. The next hints are letters." : 'Nothing is shown until you ask.') + '</p>' : '') +
+            (shown ? '<ol class="sem-hints">' + all.slice(0, shown).map(s => stepHtml(s, r)).join('') + '</ol>' : '') +
+            (shown < all.length ? '<div class="sem-actions"><button type="button" class="sem-btn primary" id="sem-next-hint">' + esc(nextLabel(all[shown])) + '</button></div>' : '') +
+            '</div>';
+    }
+
+    resultsEl.addEventListener('click', e => {
+        if (e.target.closest('#sem-next-hint')) {
+            hintStep++;
+            persist();
+            renderResults();
+        }
+    });
+
+    // Copy, use and ✗ work the same in the guide and the results.
+    [guideEl, resultsEl].forEach(el => el.addEventListener('click', e => {
+        const copy = e.target.closest('[data-copy]');
+        if (copy) { copyText(copy.dataset.copy); return; }
+        const use = e.target.closest('[data-use]');
+        if (use) { useWord(use.dataset.use, use.dataset.score); return; }
+        const rej = e.target.closest('[data-reject]');
+        if (rej) askRejected(rej, rej.dataset.reject, rej.dataset.kind);
+    }));
+
+    async function copyText(text) {
+        let ok = false;
+        try {
+            await navigator.clipboard.writeText(text);
+            ok = true;
+        } catch (_) {
+            const box = document.createElement('textarea');
+            box.value = text;
+            box.setAttribute('readonly', '');
+            box.style.cssText = 'position: fixed; top: 0; left: 0; opacity: 0;';
+            document.body.appendChild(box);
+            box.select();
+            box.setSelectionRange(0, text.length);
+            try { ok = document.execCommand('copy'); } catch (_) {}
+            box.remove();
+        }
+        toast(ok ? 'Copied ' + text + ' - paste it into Semantle' : "Couldn't copy here - type " + text + ' into Semantle', !ok);
+    }
+
+    /* ---------- words Semantle didn't know ---------- */
+    /* ✗ asks before it reports, as on /cube_clear. */
+    function askRejected(btn, word, kind) {
+        const open = document.querySelector('.reject-confirm');
+        if (open) {
+            open.remove();
+            if (open.dataset.word === word) return;
+        }
+        const host = btn.closest('.sem-hint') || btn.closest('.sem-actions');
+        if (!host) return;
+        host.insertAdjacentHTML('afterend',
+            '<div class="reject-confirm" data-word="' + esc(word) + '" role="group" aria-label="Did Semantle not know ' + up(word) + '?">' +
+            '<span class="reject-confirm-q">Did Semantle say it doesn\'t know ' + up(word) + '?</span>' +
+            '<button type="button" class="confirm-refused">&#10007; It didn\'t know it</button>' +
+            '<button type="button" class="confirm-cancel">Cancel</button></div>');
+        const strip = host.nextElementSibling;
+        strip.addEventListener('click', e => {
+            e.stopPropagation();
+            const b = e.target.closest('button');
+            if (!b) return;
+            strip.remove();
+            if (b.classList.contains('confirm-refused')) markRejected(word, kind);
+        });
+    }
+
+    function markRejected(word, kind) {
+        if (!hidden.includes(word)) hidden.push(word);
+        toast(word.toUpperCase() + ' hidden. Thanks for the report.');
+        postJSON({action: 'reject', word: word, kind: kind}).catch(() => {});
+        persist();
+        scheduleSolve(0);
+    }
+
+    /* ---------- modes ---------- */
+    function setMode(m) {
+        mode = m;
+        modesEl.querySelectorAll('.sem-mode').forEach(btn => {
+            const on = btn.dataset.mode === m;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        try { localStorage.setItem(MODE_KEY, m); } catch (_) {}
+        renderResults();
+        if (fresh() && last.answer) gaOnce(m === 'help' ? 'semantle_help' : 'semantle_solve');
+    }
+    modesEl.addEventListener('click', e => {
+        const btn = e.target.closest('.sem-mode');
+        if (btn) setMode(btn.dataset.mode);
+    });
+
+    /* ---------- today's word ---------- */
+    function postJSON(payload) {
+        return fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        }).then(r => {
+            if (!r.ok) throw new Error('request failed: ' + r.status);
+            return r.json();
+        });
+    }
+
+    const isOffer = o => o && typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day) && Number.isInteger(o.number);
+    function takeReply(data) {
+        offers = (data && Array.isArray(data.offers) ? data.offers : []).filter(isOffer);
+    }
+    const FIRST_REPLY = {{ first_reply | default(none) | tojson }};
+    if (FIRST_REPLY) takeReply(FIRST_REPLY);
+
+    let offerSeq = 0, offersAt = 0;
+    function fetchOffers() {
+        if (!OFFERS_ON) return;
+        offersAt = Date.now();
+        const seq = ++offerSeq;
+        postJSON({action: 'todays_word'}).then(data => {
+            if (seq !== offerSeq) return;
+            takeReply(data);
+            renderShared();
+        }).catch(() => {});
+    }
+
+    function renderShared() {
+        if (!sharedEl) return;
+        const solved = fresh() && last.status === 'solved';
+        if (offers.length && !useDay && !solved) semShowOffer(offers);
+        else sharedEl.hidden = true;
+    }
+
+    if (sharedPicks) sharedPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const o = el && sharedPicks._offers && sharedPicks._offers[Number(el.dataset.pick)];
+        if (!o) return;
+        const today = gameDay();
+        if (o.day !== today && !(o.day === dayBefore(today) && hoursIn() < YESTERDAY_HOURS)) {
+            offers = [];
+            renderShared();
+            fetchOffers();
+            toast("A new Semantle puzzle came out at 8 PM New York time. Looking for today's word...");
+            return;
+        }
+        useDay = o.day;
+        hintStep = 0;
+        if (!rowsDay) rowsDay = o.day;
+        persist();
+        gaOnce('semantle_board_loaded');
+        sharedEl.hidden = true;
+        scheduleSolve(0);
+    });
+
+    notMineBtn.addEventListener('click', () => {
+        useDay = '';
+        hintStep = 0;
+        persist();
+        scheduleSolve(0);
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && Date.now() - offersAt > 60000 && !useDay) fetchOffers();
+    });
+
+    /* ---------- GA4 ---------- */
+    // semantle_help / semantle_solve when the word first shows in that mode,
+    // semantle_board_loaded the first time today's word is tapped: each at
+    // most once per page load.
+    const gaSent = new Set();
+    function gaOnce(name) {
+        if (gaSent.has(name) || typeof gtag !== 'function') return;
+        gaSent.add(name);
+        if (document.readyState === 'complete') gtag('event', name);
+        else window.addEventListener('load', () => gtag('event', name));
+    }
+
+    /* ---------- saving ---------- */
+    function persist() {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                rows, rowsDay, useDay, hidden, loggedAnswer, hintStep, hintFor,
+                solved: !!(fresh() && last.status === 'solved'), savedAt: Date.now()
+            }));
+        } catch (_) {}
+    }
+
+    // Guesses saved on an earlier Semantle day are a finished puzzle: start
+    // fresh, except yesterday's in the first hours of the new puzzle.
+    function restore() {
+        let s = null;
+        try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (_) {}
+        if (!s || !Array.isArray(s.rows)) return;
+        const today = gameDay();
+        const day = typeof s.rowsDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.rowsDay) ? s.rowsDay : '';
+        const yesterdays = day === dayBefore(today) && hoursIn() < YESTERDAY_HOURS;
+        if (day && day !== today && !yesterdays) {
+            try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+            if (s.rows.some(r => r && r.word)) toast("Cleared yesterday's guesses - today's puzzle is a new word");
+            return;
+        }
+        // Anything stored is checked before use: a bad value would stick.
+        rows = s.rows.filter(r => r && typeof r === 'object').slice(0, MAX_ROWS)
+            .map(r => ({word: cleanWord(r.word), score: cleanScore(r.score)}));
+        while (rows.length < 2) rows.push({word: '', score: ''});
+        rowsDay = day;
+        useDay = typeof s.useDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.useDay) ? s.useDay : '';
+        hidden = Array.isArray(s.hidden) ? s.hidden.filter(w => typeof w === 'string' && /^[a-z]{1,20}$/.test(w)).slice(0, 100) : [];
+        loggedAnswer = typeof s.loggedAnswer === 'string' ? cleanWord(s.loggedAnswer) : '';
+        hintFor = typeof s.hintFor === 'string' ? cleanWord(s.hintFor) : '';
+        hintStep = Number.isInteger(s.hintStep) && s.hintStep >= 0 && s.hintStep <= 30 ? s.hintStep : 0;
+        return s.solved === true;
+    }
+
+    document.getElementById('sem-clear').addEventListener('click', () => {
+        if (filled().length && !confirm('Clear all your guesses and start over?')) return;
+        clearGen++;
+        rows = [{word: '', score: ''}, {word: '', score: ''}];
+        rowsDay = ''; useDay = ''; hidden = []; hintStep = 0; hintFor = ''; last = null; lastSig = '';
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        render();
+        scheduleSolve(0);
+        fetchOffers();
+    });
+
+    /* ---------- toast ---------- */
+    let toastEl = null, toastTimer = null;
+    function toast(msg, warn) {
+        if (toastEl) toastEl.remove();
+        clearTimeout(toastTimer);
+        toastEl = document.createElement('div');
+        toastEl.className = 'sem-toast' + (warn ? ' warn' : '');
+        toastEl.setAttribute('role', 'status');
+        toastEl.textContent = msg;
+        document.body.appendChild(toastEl);
+        const el = toastEl;
+        toastTimer = setTimeout(() => {
+            el.style.transition = 'opacity 0.5s ease';
+            el.style.opacity = '0';
+            setTimeout(() => { el.remove(); if (toastEl === el) toastEl = null; }, 500);
+        }, 2600);
+    }
+
+    /* ---------- instructions toggle ---------- */
+    const instructionsPanel = document.getElementById('instructions-panel');
+    document.getElementById('instructions-toggle').addEventListener('click', () => {
+        instructionsPanel.classList.toggle('collapsed');
+        try { localStorage.setItem('semantleInstructionsCollapsed', instructionsPanel.classList.contains('collapsed')); } catch (_) {}
+    });
+    try {
+        if (localStorage.getItem('semantleInstructionsCollapsed') === 'false') instructionsPanel.classList.remove('collapsed');
+    } catch (_) {}
+
+    /* ---------- boot ---------- */
+    try { const m = localStorage.getItem(MODE_KEY); if (m === 'solve' || m === 'help') mode = m; } catch (_) {}
+    const wasSolved = restore();
+    renderRows();
+    // The guide sits above the guesses: a saved solve shows its one line
+    // now, not the taller first-guess box, so the guesses don't jump up
+    // when the reply comes.
+    if (wasSolved && filled().length) renderGuideFor({status: 'solved', source: useDay ? 'offer' : 'scores'});
+    setMode(mode);
+    renderShared();
+    notMineBtn.hidden = !useDay;
+    scheduleSolve(0);
+    if (!useDay) fetchOffers();
+});
+</script>
+{% endblock %}

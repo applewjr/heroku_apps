@@ -673,3 +673,15 @@ def test_the_slowest_boards_stay_cheap():
         seen = []
         fbs._search(position, lambda p: seen.append(p) or p, fbs.at_least, lambda p: False)
         assert len(set(seen)) < fbs.POSITION_CAP / 2
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    """James pastes a whole board and taps Fill the board
+    (templates/_paste_board.html); the public page has none of it."""
+    html = client.get('/4x6_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    for hook in ('id="fbs-paste-text"', 'id="fbs-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
+                 'function boardFromText(', "wirePaste('fbs', boardFromText", 'function pasteDay('):
+        assert hook in html, f"the board entry lost {hook}"
+    html = client.get('/4x6').get_data(as_text=True)
+    for hook in ('fbs-paste-board', 'fbs-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
+        assert hook not in html, f"players got {hook}"

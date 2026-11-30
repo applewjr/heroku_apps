@@ -59,11 +59,12 @@ PATH = '/firsts'
 ##### the game's day #####
 
 # When the site's "today" turns over, as a time of day in UTC. No. 002 became
-# No. 003 between 13:23 and 13:33 UTC on 2026-11-28 (5:30 AM Pacific, 1:30 PM
-# London; checked every 10 minutes from 00:13 UTC). That is midnight in no
-# time zone, so it is likely a daily publish: one sighting, recheck if
-# players' boards land on the wrong day.
-ROLLOVER_UTC = timedelta(hours=13, minutes=30)
+# No. 003 between 13:23 and 13:33 UTC on 2026-11-28 (checked every 10 minutes
+# from 00:13 UTC), but No. 005 was already up at 13:02 UTC on 2026-11-30, so
+# the 13:23 sighting was likely the cached page running late. 13:00 UTC is
+# midnight in Sydney (summer time) and 5 AM Pacific. If the game follows
+# Sydney, this moves to 14:00 UTC when Sydney's summer time ends in April.
+ROLLOVER_UTC = timedelta(hours=13)
 # No. N is LAUNCH + N days (No. 001 came out on 2026-11-26).
 LAUNCH = date(2026, 11, 25)
 # The game's own intro puzzles are No. -02 to 000.

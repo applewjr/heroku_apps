@@ -66,6 +66,7 @@ These are the hobby part of the hobby.
 | [4x6](https://www.jamesapplewhite.com/4x6) | Sorts the board in the fewest possible moves, found exactly with an A* search, with hints first and what each choice does to the score |
 | [Firsts](https://www.jamesapplewhite.com/firsts) | Traces every word that fits each clue's length on the hex board from its green tiles, ranks them by the clue with WordNet definitions and Numberbatch word vectors, and narrows the last clues to the tiles left, with hints first |
 | [Cube Clear](https://www.jamesapplewhite.com/cube_clear) | The fewest words that clear the whole grid, found with a beam search and then an exact search that proves no shorter route exists when it can, with hints for the next word first |
+| [Semantle](https://www.jamesapplewhite.com/semantle) | Names the secret word from two of your guesses and their scores, by matching every word's word2vec similarity to them, with closer words and letter hints first |
 | [Wordiply](https://www.jamesapplewhite.com/wordiply) | The longest words containing a given starter |
 | [Last Letter Helper](https://www.jamesapplewhite.com/fixer) | Words that contain specific letters |
 
@@ -97,9 +98,10 @@ These are the hobby part of the hobby.
 
 ## Licensing
 
-The code is MIT licensed ([LICENSE](LICENSE)). Four sets of data files in `datasets/` are not, and carry their sources' licences instead:
+The code is MIT licensed ([LICENSE](LICENSE)). Five sets of data files in `datasets/` are not, and carry their sources' licences instead:
 
 - The Guess The Phrase files (`phrase_*`): CC BY-SA 4.0, CC BY 4.0, and the WordNet 3.0 licence, listed in [datasets/PHRASE_BANK.md](datasets/PHRASE_BANK.md).
 - The Chainle solver's `chainle_data.npz`: CC BY-SA 4.0 and the WordNet 3.0 licence, listed in [datasets/CHAINLE_DATA.md](datasets/CHAINLE_DATA.md).
 - The Circuits solver's `circuits_data.npz`: CC BY-SA 4.0 and the WordNet 3.0 licence, listed in [datasets/CIRCUITS_DATA.md](datasets/CIRCUITS_DATA.md).
 - The Firsts solver's `firsts_data.npz`: CC BY-SA 4.0 and the WordNet 3.0 licence, listed in [datasets/FIRSTS_DATA.md](datasets/FIRSTS_DATA.md).
+- The Semantle solver's `semantle_vectors.npy` (Apache License 2.0, from word2vec) and `semantle_words.npz` (CC BY-SA 4.0), listed in [datasets/SEMANTLE_DATA.md](datasets/SEMANTLE_DATA.md).

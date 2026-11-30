@@ -234,8 +234,9 @@ def blossom_reset():
 
 
 ADMIN = '/blossom_admin'
-# Today's Board first: approving the day's board is the daily visit.
-ADMIN_TABS = ('board', 'reports', 'invalid', 'added', 'feedback')
+# Today's Board first: approving the day's board is the daily visit. 'words'
+# is Served Words (see _served_view), 'bulk' Bulk Words (blossom_bulk_words).
+ADMIN_TABS = ('board', 'reports', 'invalid', 'added', 'feedback', 'words', 'bulk')
 
 
 def _back(**message):
@@ -275,9 +276,10 @@ def blossom_admin():
         recent_feedback = []
 
     days, load_error = _admin_days()
+    served = _served_view(args)
     try:
         return render_template('blossom_admin.html',
-                             **view,
+                             **view, **served,
                              crowd_error=crowd_error,
                              recent_feedback=recent_feedback,
                              days=days, load_error=load_error,
@@ -303,6 +305,14 @@ def add_word():
 def remove_word():
     """Undo an entry in either list, and reset that word's votes."""
     return crowd.admin_undo_word(BLOSSOM_CROWD, _back)
+
+
+@bp.route(ADMIN + '/bulk_words', methods=['POST'])
+@auth.login_required
+def blossom_bulk_words():
+    """The Bulk Words tab: remove ('invalid') or add ('missing') up to
+    crowd.BULK_MAX_WORDS words at once, all of them or none."""
+    return crowd.admin_bulk_words(BLOSSOM_CROWD, _back)
 
 
 # Namespaces this form's token, as FEEDBACK_TOKEN_SALT does /feedback's.
@@ -837,11 +847,19 @@ def todays_board(rows, day):
             'text': board_text(board), 'first_petal': first_bonus_petal(board[1:])}, groups
 
 
+def board_words(center, petals, word_list=None):
+    """The board's words (_fits_puzzle) in Blossom's word list with its
+    corrections (get_filtered_blossom_words), or in `word_list`: every word
+    the solver serves for it, on any petal."""
+    return [w for w in (get_filtered_blossom_words() if word_list is None else word_list)
+            if _fits_puzzle(w, center, petals)]
+
+
 def blossom_hints(center, petals, day):
-    """Spoiler-free hints for one board (all_words.pangram_hints), from
-    Blossom's word list with its corrections (get_filtered_blossom_words)."""
-    words = [w for w in get_filtered_blossom_words() if _fits_puzzle(w, center, petals)]
-    return all_words.pangram_hints(words, set(center + petals), day, 'Blossom')
+    """Spoiler-free hints for one board (all_words.pangram_hints), from its
+    words (board_words)."""
+    return all_words.pangram_hints(board_words(center, petals), set(center + petals), day,
+                                   'Blossom')
 
 
 def _board_for(day):
@@ -996,3 +1014,64 @@ def blossom_remove_board():
     _board_cache.clear()
     return _back(success=f"Removed {removed} entr{'y' if removed == 1 else 'ies'} "
                          f"of {board_text(board)} on {day:%m-%d}")
+
+
+##### admin: served words #####
+
+# /blossom_admin's Served Words tab (James asked, 2026-11-29): every word the
+# solver serves for one board, as text to copy (crowd.served_words), with the
+# crowd's and your removals and additions applied. The board is one of your
+# latest SERVED_PICKS approvals, one tap each, or any board typed in.
+SERVED_PICKS = 3
+
+
+def recent_approvals(days=SERVED_PICKS):
+    """[(day, board)]: the board you approved for each of the latest `days`
+    days you approved one, newest first, in its petal spots. A day's latest
+    approval is the one served (todays_board), so that is the one given."""
+    rows = _fetch(
+        "SELECT a.played_on, a.board FROM blossom_boards a JOIN "
+        "(SELECT DISTINCT played_on FROM blossom_boards WHERE source = %s "
+        f"ORDER BY played_on DESC LIMIT {int(days)}) d ON a.played_on = d.played_on "
+        "WHERE a.source = %s ORDER BY a.played_on DESC, a.updated_at DESC",
+        (APPROVAL, APPROVAL))
+    picks = {}
+    for day, board in rows:
+        picks.setdefault(day, board)
+    return list(picks.items())
+
+
+def _served_view(args):
+    """The Served Words tab's part of the admin page: the approved boards to
+    pick from, and the words of the board in served_center and served_rest
+    (the center, and the six petals in any order), if there is one. Never
+    raises: a failed read says so on the tab, and the rest of the page
+    works."""
+    center = args.get('served_center', '').strip()
+    rest = ''.join(args.get('served_rest', '').split())
+    view = {'served_picks': [], 'served_picks_error': None, 'served': None,
+            'served_error': None, 'served_center': center, 'served_rest': rest}
+    try:
+        view['served_picks'] = [
+            {'day': day, 'text': board_text(board), 'letters': board[0] + ''.join(sorted(board[1:])),
+             'center': board[0], 'rest': board[1:]}
+            for day, board in recent_approvals()]
+    except Exception as e:
+        print(f"Error loading blossom approvals for Served Words: {e}")
+        view['served_picks_error'] = f"Couldn't read your approved boards ({type(e).__name__})"
+    if not (center or rest):
+        return view
+    try:
+        letters, board = _parse_board({'center': center, 'petals': rest})
+    except ValidationError:
+        view['served_error'] = 'Not a board: a center letter and the six petals, all different'
+        return view
+    center, petals = letters[0], letters[1:]
+    try:
+        view['served'] = {'letters': letters, 'board_text': board_text(board),
+                          **crowd.served_words(lambda word_list: board_words(center, petals, word_list),
+                                               get_filtered_blossom_words(), words_blossom)}
+    except Exception as e:
+        print(f"Error listing blossom served words: {e}")
+        view['served_error'] = f"Couldn't list the words ({type(e).__name__})"
+    return view

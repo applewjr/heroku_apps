@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
 {% block title %}{% if approve %}Approve your 4x3 board{% else %}4x3 Answers & Hints Today - Hank Green's Four by Three Solver{% endif %}{% endblock %}
 
@@ -317,6 +318,7 @@
 .fbt-btn.fbt-color-btn { min-height: 36px; padding: 4px 10px; font-size: 13px; }
 .fbt-btn.fbt-color-btn.on { background-color: #02484d; border-color: #02484d; color: #fff; }
 .fbt-btn.fbt-color-btn.on:disabled { background-color: #4f9a97; border-color: #4f9a97; color: #fff; }
+{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -360,8 +362,11 @@
 <br>
 <h1 class="fbt-h1">{% if approve %}Approve your game's board{% else %}4x3 Answers &amp; Hints{% if is_beta('/4x3') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
-<p class="fbt-dev-note">Enter your game's board and its answer, then Approve: it's served to every player whose date you pick, first of that date's boards, with your groups shown as checked. Nothing here counts as a player. <a href="/4x3_admin">Back to 4x3 admin</a></p>
+<p class="fbt-dev-note">Enter your game's board and its answer (paste them below and tap Fill the board, or type them), then Approve: it's served to every player whose date you pick, first of that date's boards, with your groups shown as checked. Nothing here counts as a player. <a href="/4x3_admin">Back to 4x3 admin</a></p>
 {% if load_error %}<p class="fbt-dev-note fbt-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('fbt', 'fbt-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'Group 1 category name', 'Its 3 words, split by |, the hub among them', 'Group 2 category name', 'Its 3 words',
+    '... to group 4 and its words (colors left out)']) }}
 {% endif %}
 {% if data_ok %}
 <p class="fbt-sub" id="fbt-data-ok">Help with Hank Green's daily 4x3: find the hub and the four groups, with how sure the solver is of each.</p>
@@ -1113,7 +1118,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 (hubReveal < 1 && h.candidates.length > 1 ? '<button type="button" class="fbt-btn" data-act="narrow">Narrow it down</button>' : '') +
                 '<button type="button" class="fbt-btn primary" data-act="hub">Show the hub</button></div>';
         }
-        html += '</div>';
+        html += '</div>' + colorNote(r);
         r.groups.forEach((g, n) => {
             const key = keyOf(g.tiles);
             const level = g.label === 'yours' ? 3 : (reveal[key] || 0);
@@ -1156,6 +1161,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const COLOR_NAMES = {yellow: 'Yellow', green: 'Green', blue: 'Blue', purple: 'Purple'};
     const hasPlan = r => !!(r.plan && Array.isArray(r.plan.order) && r.plan.order.length === r.groups.length);
 
+    // Shown above the groups in Hints and Answers: why there are no colors,
+    // or that the ones entered may not be the player's.
+    function colorNote(r) {
+        const text = hasPlan(r) && r.plan.colors === 'checked'
+            ? '4x3 changes colors as people play, so yours may not match the colors this order uses.'
+            : "4x3 changes which group is which color as people play, so the solver doesn't show colors.";
+        return '<p class="fbt-note">' + esc(text) + '</p>';
+    }
+
     function planText(r, help) {
         const p = r.plan;
         if (!hasPlan(r) || typeof p.floor !== 'number') return '';
@@ -1166,7 +1180,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const list = names.length > 1 ? names.slice(0, -1).join(', ') + ', then ' + names[names.length - 1] : names[0];
         const worth = n => (p.perfect ? 'a perfect game: ' : '') + n + ' points plus your streak';
         const out = [];
-        if (guess) out.push("This board's colors aren't in yet, so " + (help ? 'the' : 'this') + " order is the solver's guess, hardest first.");
+        if (guess) out.push((help ? 'The' : 'This') + " order is the solver's guess, hardest first.");
         if (help) out.push((p.started ? 'Next: ' : 'Solve them in this order: ') + list + '.');
         else if (!guess) out.push(p.started ? 'Carry on top to bottom.' : 'Solve them top to bottom.');
         out.push('In each guess, tap the hub first, then the other two words, and tap nothing else.');
@@ -1191,7 +1205,7 @@ document.addEventListener('DOMContentLoaded', () => {
             html += '<p class="fbt-line">Next likeliest: ' + esc(next.map(c => c[0] + ' (' + pct(c[1]) + ')').join(', ')) + '</p>';
         }
         const line = planText(r, false);
-        html += '</div><p class="fbt-section">' + (line ? 'The groups, in order for the most points' : 'The groups') + '</p>';
+        html += '</div>' + colorNote(r) + '<p class="fbt-section">' + (line ? 'The groups, in order for the most points' : 'The groups') + '</p>';
         if (line) html += '<p class="fbt-plan">' + esc(line) + '</p>';
         const showColors = hasPlan(r) && r.plan.colors === 'checked';
         (hasPlan(r) ? r.plan.order.map(i => r.groups[i]) : r.groups).forEach((g, n) => {
@@ -1682,6 +1696,63 @@ document.addEventListener('DOMContentLoaded', () => {
         persist();
         return true;
     }
+{{ paste_script() }}
+    // Lines: the date, then each group's category name with its 3 words on
+    // the next line, split by |. The hub is the word in all four groups,
+    // wherever it's listed. No colors: they change as players solve.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], localDay());
+        if (day.error) return day;
+        if (lines.length !== 9) {
+            return {error: 'A board is 9 lines: the date, then 4 groups of a category name and its 3 words. Found ' + lines.length + '.'};
+        }
+        const gs = [];
+        for (let g = 0; g < 4; g++) {
+            const name = lines[1 + 2 * g].replace(/\s+/g, ' ');
+            if (name.length > NAME_MAX) {
+                return {error: 'Line ' + (2 + 2 * g) + ': a category name is up to ' + NAME_MAX + ' characters. This one has ' + name.length + '.'};
+            }
+            const words = lines[2 + 2 * g].split('|').map(w => w.replace(/[‘’ʼ]/g, "'").toUpperCase().replace(/\s+/g, ' ').trim());
+            if (words.length !== 3) {
+                return {error: 'Line ' + (3 + 2 * g) + ' needs 3 words split by |. It has ' + words.length + '.'};
+            }
+            for (const w of words) {
+                if (!isTile(w) || clean(w) !== w) {
+                    return {error: 'Line ' + (3 + 2 * g) + ': "' + w.slice(0, 40) + '" can\'t be a word on the board (up to ' + MAX_TILE
+                            + " letters, digits, spaces and ' & . - only)."};
+                }
+            }
+            if (new Set(words).size !== 3) return {error: 'Line ' + (3 + 2 * g) + ' has a word twice.'};
+            gs.push({name, words});
+        }
+        const seen = {};
+        gs.forEach(g => g.words.forEach(w => { seen[w] = (seen[w] || 0) + 1; }));
+        const hubs = Object.keys(seen).filter(w => seen[w] === 4);
+        if (hubs.length !== 1) {
+            return {error: hubs.length ? hubs.join(' and ') + ' are both in all four groups: only the hub is.'
+                    : 'No word is in all four groups: the hub should be in each.'};
+        }
+        const hub = hubs[0];
+        const twice = Object.keys(seen).find(w => w !== hub && seen[w] > 1);
+        if (twice) return {error: twice + ' is in ' + seen[twice] + ' groups. Apart from the hub, each word is in one group.'};
+        const others = gs.map(g => g.words.filter(w => w !== hub));
+        return {day: day.day, hub, tiles: [hub].concat(others.flat()),
+                groups: gs.map((g, k) => ({tiles: [hub].concat(others[k]), name: g.name, color: ''}))};
+    }
+    wirePaste('fbt', boardFromText, got => {
+        loadBoard(got.tiles, 'typed', localDay());
+        // Typed groups, so the finished-screen switch mustn't rebuild them.
+        finished = false;
+        finishedEl.checked = false;
+        groups = got.groups;
+        renderApprove();
+        persist();
+        pasteKeepDay(document.getElementById('fbt-approve-date'), got.day, ['key']);
+        const named = got.groups.filter(g => g.name).length;
+        return 'Filled ' + got.day + ': hub ' + got.hub + ', 4 groups, ' + named + ' named, no colors (tap them in if you want them).'
+            + ' Check it against your game, then approve it.';
+    });
     {% else %}
     function renderApprove() {}
     function preloaded() { return false; }

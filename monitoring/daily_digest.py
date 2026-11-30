@@ -269,6 +269,10 @@ def gather_cube_clear_crowd(cursor):
     return gather_crowd(cursor, 'cube_clear')
 
 
+def gather_semantle_crowd(cursor):
+    return gather_crowd(cursor, 'semantle')
+
+
 ##### rendering #####
 
 CSS = """
@@ -317,7 +321,7 @@ def _table(columns, rows, limit=MAX_ROWS_PER_TABLE):
 def render(now, health, latency, storage, feedback, blossom=((), (), None),
            smush=((), (), None), gtp=((), (), None), ribbit=((), (), None),
            chainle=((), (), None), typeshift=((), (), None), wordiply=((), (), None),
-           cube_clear=((), (), None)):
+           cube_clear=((), (), None), semantle=((), (), None)):
     total_mb, tables = storage
     ok = sum(1 for r in health if r[1] == 'ok')
     bad = sum(1 for r in health if r[1] == 'FAIL')
@@ -386,6 +390,7 @@ def render(now, health, latency, storage, feedback, blossom=((), (), None),
             ('Typeshift word', '/typeshift_admin', typeshift),
             ('Wordiply word', '/wordiply_admin', wordiply),
             ('Cube Clear word', '/cube_clear_admin', cube_clear),
+            ('Semantle word', '/semantle_admin', semantle),
             ('Guess The Phrase phrase', '/guess_the_phrase_admin', gtp)):
         h.append('<h2>{} fixes by players, last 24 hours ({})</h2>'.format(title, len(cr_rows)))
         h.append('<p class="sub">Applied on their own once enough different players '
@@ -431,6 +436,7 @@ def build(now):
         typeshift = gather_typeshift_crowd(cursor)
         wordiply = gather_wordiply_crowd(cursor)
         cube_clear = gather_cube_clear_crowd(cursor)
+        semantle = gather_semantle_crowd(cursor)
     finally:
         cursor.close()
         conn.close()
@@ -440,7 +446,8 @@ def build(now):
     latency = gather_latency()
 
     html, ok, bad, total_mb = render(now, health, latency, storage, feedback,
-                                     blossom, smush, gtp, ribbit, chainle, typeshift, wordiply, cube_clear)
+                                     blossom, smush, gtp, ribbit, chainle, typeshift, wordiply, cube_clear,
+                                     semantle)
     # The summary goes in the subject so the phone notification is the report.
     # Most days that is the only part read, and it should be enough.
     subject = 'JJ daily {} - {} ok, {} alert{}, {} MB'.format(

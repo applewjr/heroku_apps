@@ -36,12 +36,15 @@ def no_board_reads(monkeypatch):
     ``secret_pass.py`` points at the production JawsDB, so the smoke tests
     that GET those pages would read it. tests/test_blossom_boards.py and
     tests/test_smush_boards.py put tables of their own in place of these.
+    Their admin pages' Served Words tab reads the latest approvals from the
+    same tables (recent_approvals): none here either.
     """
     import routes.blossom as blossom
     import routes.smush as smush
 
     for module in (blossom, smush):
         monkeypatch.setattr(module, "rows_logged_between", lambda first, last: [])
+        monkeypatch.setattr(module, "recent_approvals", lambda days=3: [])
         monkeypatch.setattr(module, "_board_cache", {})
 
 
@@ -191,6 +194,23 @@ def no_cube_clear_db(monkeypatch, cube_clear_lexicon):
     monkeypatch.setattr(cube_clear, "_lexicon", {"value": cube_clear_lexicon, "expires": float("inf")})
     monkeypatch.setattr(cube_clear, "SOLVE_SECONDS", 0.5)
     monkeypatch.setattr(cube_clear, "ADMIN_SOLVE_SECONDS", 0.5)
+
+
+@pytest.fixture(autouse=True)
+def no_semantle_db(monkeypatch):
+    """Keep /semantle off the database, for every test, as no_cube_clear_db
+    does for /cube_clear: every cursor in routes/semantle.py fails here, no
+    words are removed, and the day's word memo starts empty.
+    tests/test_semantle_boards.py puts a table of its own in place of these.
+    """
+    import routes.semantle as semantle_route
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(semantle_route, "db_cursor", down)
+    monkeypatch.setattr(semantle_route, "_words_cache", {})
+    monkeypatch.setattr(semantle_route, "_corrections", {"value": frozenset(), "expires": float("inf")})
 
 
 @pytest.fixture(autouse=True)

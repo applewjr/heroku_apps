@@ -449,6 +449,14 @@ def test_a_board_that_fits_5_by_3_keeps_the_key_boards_always_had(client, boards
     assert _todays(client) == [_served()]
 
 
+def test_an_edge_hyphen_is_the_same_board():
+    import routes.circuits as rc
+    # -THINKING is the game's tile; a player who types THINKING has the same
+    # board. A hyphen inside a tile still counts.
+    assert rc.board_key(['FORWARD', B, '-THINKING'] + [''] * 12) == rc.board_key(['FORWARD', B, 'THINKING'] + [''] * 12)
+    assert rc.board_key(['X-RAY', B] + [''] * 13) != rc.board_key(['XRAY', B] + [''] * 13)
+
+
 def test_a_board_of_any_width_is_served_and_drawn(client, boards, monkeypatch):
     # A row 5 wide, SNOW [BALL] GAME [SHOW] ROOM, typed into a 6 by 6 grid.
     row = ['SNOW', B, 'GAME', B, 'ROOM']
@@ -574,6 +582,25 @@ def test_a_two_word_tile_is_added_whole_never_as_its_last_word(client, boards, m
     assert reply['boxes'][0]['word'] == 'BALL' and reply['unknown'] == []
     html = client.get('/circuits_admin?tab=pairs', headers=auth).get_data(as_text=True)
     assert 'SHOW AND + BALL' in html
+
+
+def test_a_hyphen_at_a_tiles_edge_is_dropped_from_a_pair(client, boards, monkeypatch):
+    # Typed as the board prints it (SNOW- and -ROOM): the tiles SNOW and
+    # ROOM, as the solver reads them.
+    auth = _admin_headers(monkeypatch)
+    resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': 'Snow-', 'second': ' - Room'})
+    assert 'success=' in resp.headers['Location'] and ('snow', 'room') in boards.pairs
+    resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': '-', 'second': 'room'})
+    assert 'error=' in resp.headers['Location']
+
+
+def test_a_tile_that_starts_with_an_apostrophe_can_be_added(client, boards, monkeypatch):
+    # Typed on a phone, with its curly apostrophe; stored with a plain one.
+    auth = _admin_headers(monkeypatch)
+    resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': chr(0x2019) + 'Tis but a', 'second': 'ball'})
+    assert 'success=' in resp.headers['Location'] and ("'tis but a", 'ball') in boards.pairs
+    reply = _solve(client, cells=["'TIS BUT A", B, ''] + [''] * 12, arrows=[[0, 1]])
+    assert reply['boxes'][0]['word'] == 'BALL' and reply['unknown'] == []
 
 
 def test_the_accuracy_tab_scores_the_data_alone(client, boards, monkeypatch):
@@ -779,3 +806,15 @@ def test_the_page_arrives_with_the_boards_its_last_lookup_found(client, boards, 
     # An admin change: the page carries none until the next lookup.
     rc._forget_boards()
     assert _first_paint(client.get('/circuits').get_data(as_text=True)) is None
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    """James pastes a whole board and taps Fill the board
+    (templates/_paste_board.html); the public page has none of it."""
+    html = client.get('/circuits_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    for hook in ('id="cc-paste-text"', 'id="cc-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
+                 'function boardFromText(', "wirePaste('cc', boardFromText", 'function pasteDay('):
+        assert hook in html, f"the board entry lost {hook}"
+    html = client.get('/circuits').get_data(as_text=True)
+    for hook in ('cc-paste-board', 'cc-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
+        assert hook not in html, f"players got {hook}"

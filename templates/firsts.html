@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
 {% block title %}{% if approve %}Approve your Firsts board{% else %}Firsts Answers & Hints Today - Bleppo's Firsts Puzzle Solver{% endif %}{% endblock %}
 
@@ -116,19 +117,6 @@
 .fst-past { box-sizing: border-box; width: min(92vw, 440px); margin: 8px auto 0; font-size: 14px; color: #374151; }
 .fst-past[hidden] { display: none; }
 .fst-past select { font-family: inherit; font-size: 15px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; min-height: 40px; max-width: 100%; }
-
-/* James's paste box (approve page only). Two classes on the textarea, to
-   beat base.html's global input styles. */
-.fst-paste { box-sizing: border-box; width: min(92vw, 420px); margin: 12px auto 0; text-align: left; }
-.fst-paste-title { display: block; font-size: 14px; font-weight: 700; color: #02484d; margin: 0 0 6px; }
-.fst-paste .fst-paste-text {
-    display: block; box-sizing: border-box; width: 100%; min-height: 180px; margin: 0; padding: 8px 10px;
-    border: 1px solid #cdd8d7; border-radius: 6px; font-family: inherit; font-size: 16px; line-height: 1.35;
-    color: #1f2937; background-color: #fff; resize: vertical;
-}
-.fst-paste .fst-btn { margin-top: 8px; }
-.fst-paste-status { font-size: 13px; color: #6b7280; margin: 6px 0 0; min-height: 18px; line-height: 1.4; }
-.fst-paste-status.warn { color: #a55; }
 
 /* ---------- the board ---------- */
 .fst-panel { box-sizing: border-box; width: min(92vw, 420px); margin: 14px auto 0; text-align: left; }
@@ -330,6 +318,7 @@
 .fst-approve-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .fst-approve label { font-size: 14px; font-weight: 600; color: #02484d; }
 .fst-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -370,15 +359,11 @@
 <br>
 <h1 class="fst-h1">{% if approve %}Approve your game's board{% else %}Firsts Answers &amp; Hints{% if is_beta('/firsts') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
-<p class="fst-dev-note">Paste the board below and tap Fill (or type it on the board). Any No. up to {{ ahead_n - today_n }} days ahead works: a future puzzle is served from its day. Then play it: tap &#10003; on each word Firsts takes, or type it in, and Approve. Your answers are shown as checked; approve again to add more. Each No. keeps its own draft here. Nothing here counts as a player. <a href="/firsts_admin">Back to Firsts admin</a></p>
+<p class="fst-dev-note">Paste the board below and tap Fill the board (or type it on the board). Answers pasted after the clues come in checked. Any No. up to {{ ahead_n - today_n }} days ahead works: a future puzzle is served from its day. Then play it: tap &#10003; on each word Firsts takes, or type it in, and Approve. Your answers are shown as checked; approve again to add more. Each No. keeps its own draft here. Nothing here counts as a player. <a href="/firsts_admin">Back to Firsts admin</a></p>
 {% if load_error %}<p class="fst-dev-note fst-load-error" role="alert">{{ load_error }}.</p>{% endif %}
-<div class="fst-paste" id="fst-paste">
-    <label class="fst-paste-title" for="fst-paste-text">Paste a board</label>
-    <textarea class="fst-paste-text" id="fst-paste-text" rows="9" spellcheck="false" autocomplete="off" autocapitalize="off"
-        placeholder="004&#10;The title&#10;The 19 letters, column by column (1-4 for a picture)&#10;19 of 0 or 1, column by column (1 = green)&#10;Clue 1&#10;Its length: 5, 2,4 or 3-2-5&#10;Clue 2&#10;Its length&#10;... to clue 10 and its length"></textarea>
-    <button type="button" class="fst-btn primary" id="fst-paste-fill">Fill the board</button>
-    <p class="fst-paste-status" id="fst-paste-status" aria-live="polite"></p>
-</div>
+{{ paste_box('fst', 'fst-btn primary', ['004', 'The title', 'The 19 letters, column by column (1-4 for a picture)',
+    '19 of 0 or 1, column by column (1 = green)', 'Clue 1', 'Its length: 5, 2,4 or 3-2-5', 'Clue 2', 'Its length',
+    '... to clue 10 and its length', 'Then, if you have them: answer 1', '... to answer 10']) }}
 {% endif %}
 <p class="fst-sub" id="fst-ok">Help with Firsts, the daily hex crossword from Bleppo Games: hints clue by clue, or the answers, traced on the tiles.</p>
 <p class="fst-unofficial">Unofficial helper. Not affiliated with or endorsed by Bleppo Games.</p>
@@ -1504,6 +1489,12 @@ document.addEventListener('DOMContentLoaded', () => {
         approveBtn.textContent = 'Approve No. ' + labelOf(n);
         approveStatus.textContent = !k ? 'Approve needs the whole starting board: every tile, the greens, and all 10 lengths.'
             : count + ' of ' + CLUES + ' answers checked.';
+        // The first solve after a paste with answers: each one should trace.
+        if (pasteWatch && last && lastSig === sigOf()) {
+            const w = pasteWatch;
+            pasteWatch = null;
+            checkPasted(w);
+        }
     }
     approveForm.addEventListener('submit', e => {
         if (approveBtn.disabled) { e.preventDefault(); return; }
@@ -1521,12 +1512,14 @@ document.addEventListener('DOMContentLoaded', () => {
         Object.entries(yours).forEach(([i, w]) => { words[i] = lettersOf(w); });
         document.getElementById('fst-approve-answers').value = JSON.stringify({words, readings});
     });
-    /* ---------- paste a whole board ---------- */
+{{ paste_script() }}
     // One line each: the No., the title, the 19 letters (column by column, 1-4
     // for a picture), the 19 colors (1 = green), then each clue with its
-    // length on the line after it. Blank lines are skipped.
+    // length on the line after it, then (if he has them) the 10 answers.
+    // Blank lines are skipped.
+    const ANSWER_TEXT = /^[A-Z][A-Z '\-]*$/;
     function boardFromText(text) {
-        const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        const lines = pasteLines(text);
         const m = (lines[0] || '').match(/^(?:no\.?|#)?\s*(-?\d{1,3})$/i);
         if (!m) return {error: 'Line 1 is the puzzle number, like 004.'};
         const num = Number(m[1]);
@@ -1543,9 +1536,10 @@ document.addEventListener('DOMContentLoaded', () => {
             return {error: 'Line 4 needs ' + N + ' of 0 or 1, at least one 1. It has ' + colors.length + ' characters.'};
         }
         const rest = lines.slice(4);
-        if (rest.length !== 2 * CLUES) {
-            return {error: 'After line 4 come ' + CLUES + ' clues, each with its length on the next line: '
-                    + 2 * CLUES + ' lines. Found ' + rest.length + '.'};
+        if (rest.length !== 2 * CLUES && rest.length !== 3 * CLUES) {
+            return {error: 'After line 4 come ' + CLUES + ' clues, each with its length on the next line ('
+                    + 2 * CLUES + ' lines), then the ' + CLUES + ' answers if you have them (' + 3 * CLUES
+                    + ' lines in all). Found ' + rest.length + '.'};
         }
         const list = [];
         for (let i = 0; i < CLUES; i++) {
@@ -1556,27 +1550,62 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             list.push([rest[2 * i].slice(0, 160), spec.slice(0, 12)]);
         }
+        let answers = null;
+        if (rest.length === 3 * CLUES) {
+            answers = {};
+            for (let i = 0; i < CLUES; i++) {
+                const line = 5 + 2 * CLUES + i;
+                const word = rest[2 * CLUES + i].toUpperCase().replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ');
+                if (!ANSWER_TEXT.test(word)) {
+                    return {error: 'Line ' + line + ' should be clue ' + (i + 1) + "'s answer, in letters, not \""
+                            + rest[2 * CLUES + i].slice(0, 30) + '".'};
+                }
+                const want = specParts(list[i][1]).reduce((a, b) => a + b, 0);
+                const got = lettersOf(word).length;
+                if (got !== want) {
+                    return {error: 'Line ' + line + ': clue ' + (i + 1) + "'s answer " + word + ' has ' + got
+                            + ' letters, but its length (' + list[i][1] + ') is ' + want + '.'};
+                }
+                answers[i] = word;
+            }
+        }
         const key = letters + ':' + colors + ':' + list.map(c => specParts(c[1]).join(',')).join(';');
-        return {num, key, title: lines[1].slice(0, 80), clues: list};
+        return {num, key, title: lines[1].slice(0, 80), clues: list, answers};
     }
-    const pasteEl = document.getElementById('fst-paste-text');
-    const pasteStatus = document.getElementById('fst-paste-status');
-    document.getElementById('fst-paste-fill').addEventListener('click', () => {
-        const got = boardFromText(pasteEl.value);
-        pasteStatus.classList.toggle('warn', !!got.error);
-        if (got.error) { pasteStatus.textContent = got.error; return; }
+    // Answers pasted with the board, until the first solve says whether each
+    // traces on it (renderApprove).
+    let pasteWatch = null;
+    function fillPasted(got) {
         // The same board again (a clue's wording fixed, say) keeps the
-        // answers checked so far; a different one starts clean.
+        // answers checked so far, unless the paste brings its own; a
+        // different one starts clean.
         const same = got.num === n && got.key === startKey;
         if (got.num !== n) {
             try { history.replaceState(null, '', location.pathname + '?n=' + got.num); } catch (_) {}
         }
+        pasteWatch = got.answers;
         loadBoard({key: got.key, details: {title: got.title, clues: got.clues, names: same ? names : {}},
-                   readings: same ? readings : {}, answers: same ? yours : {}}, got.num, 'typed');
+                   readings: same ? readings : {}, answers: got.answers || (same ? yours : {})}, got.num, 'typed');
         const greens = got.key.split(':')[1].split('').filter(c => c === '1').length;
-        pasteStatus.textContent = 'Filled No. ' + labelOf(got.num) + ' with ' + greens + ' green tiles and '
-            + CLUES + ' clues. Check the board against the game, then the answers below.';
-    });
+        return 'Filled No. ' + labelOf(got.num) + ' with ' + greens + ' green tiles, ' + CLUES + ' clues'
+            + (got.answers ? ' and ' + CLUES + ' answers' : '') + '. Check the board against the game, then the answers below.';
+    }
+    const pasteShow = wirePaste('fst', boardFromText, fillPasted);
+    // A pasted answer with no path from a green tile means a typo, in the
+    // letters, the greens or the answer. Nothing is said when the search ran
+    // out of time, or for an answer since changed.
+    function checkPasted(w) {
+        if (last.complete === false) return;
+        const bad = Object.keys(w).filter(i => {
+            const c = last.clues[i];
+            const it = c && c.items && c.items[0];
+            return it && lettersOf(c.known) === lettersOf(w[i]) && !(it.path || []).length;
+        }).map(i => 'clue ' + (Number(i) + 1) + "'s " + w[i]);
+        if (!bad.length) return;
+        const list = bad.length > 1 ? bad.slice(0, -1).join(', ') + ' and ' + bad[bad.length - 1] : bad[0];
+        pasteShow(list.charAt(0).toUpperCase() + list.slice(1) + (bad.length > 1 ? " don't" : " doesn't")
+                  + ' trace on the board from a green tile: check lines 3 and 4 against the game, or the answer.', true);
+    }
 
     function preloaded() {
         if (!PRELOAD) return false;
