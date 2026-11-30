@@ -56,7 +56,7 @@ PAGE = 'circuits.html'
 _WORD = re.compile(r'[A-Za-z]{1,%d}' % cz.MAX_CELL_LEN)
 # One side of an added pair: a word, or a tile's whole text (as cz.clean_cell
 # allows, in lower case). The length is checked where it's used.
-_PAIR_SIDE = re.compile(r"'?[a-z](?:[a-z '\-]*[a-z])?'?")
+_PAIR_SIDE = re.compile(r"'?[a-z0-9](?:[a-z0-9 '\-]*[a-z0-9])?'?")
 # A box's cell as a JSON object's key: plain ASCII digits (str.isdigit would
 # also pass '²', which int() then refuses).
 _BOX_KEY = re.compile(r'[0-9]{1,3}')

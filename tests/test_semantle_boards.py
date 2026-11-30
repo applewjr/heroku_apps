@@ -141,6 +141,16 @@ def test_the_page(client):
     assert 'Apache License 2.0' in html and 'FAQPage' in html
 
 
+def test_the_page_names_semantle_junior_for_search(client):
+    # James, 2026-11-29: the solver works for Junior too, so searches for it
+    # should find the page.
+    html = client.get('/semantle').get_data(as_text=True)
+    assert '<title>Semantle Hints &amp; Answer Today - Semantle &amp; Semantle Junior Solver' in html \
+        or 'Semantle Hints & Answer Today - Semantle & Semantle Junior Solver' in html
+    assert 'Does it work for Semantle Junior?' in html
+    assert 'Stuck on Semantle or Semantle Junior?' in html
+
+
 def test_two_scores_name_the_word(client):
     reply = _solve(client, {'rows': _rows() + [{'word': 'flower', 'score': ''}]})
     assert reply['status'] == 'solved' and reply['answer'] == SECRET and reply['source'] == 'scores'

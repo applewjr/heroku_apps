@@ -41,10 +41,13 @@ COLS = 3
 MAX_SIDE = 8
 BOX = '?'
 MAX_CELL_LEN = 24
-# A tile starts and ends with a letter, or an apostrophe before or after one
-# ('TIS BUT A, ROCKIN'), or a hyphen at either end: the box's word joins it
-# with a hyphen (-THINKING after FORWARD). clean_cell checks the length.
-_GIVEN = re.compile(r"-?'?[A-Z](?:[A-Z '\-]*[A-Z])?'?-?")
+# A tile starts and ends with a letter or digit ("AS 123", 2026-11-30: a
+# digit counts as a letter), or an apostrophe before or after one ('TIS BUT
+# A, ROCKIN'), or a hyphen at either end: the box's word joins it with a
+# hyphen (-THINKING after FORWARD). clean_cell checks the length. The word
+# data has no digits, so a tile with them solves by the word that touches
+# the box (_given_id), or by a pair James adds for the whole tile.
+_GIVEN = re.compile(r"-?'?[A-Z0-9](?:[A-Z0-9 '\-]*[A-Z0-9])?'?-?")
 # Curly quotes a phone keyboard types for an apostrophe.
 CURLY_QUOTES = str.maketrans(dict.fromkeys(map(chr, (0x2018, 0x2019, 0x02BC)), "'"))
 _WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_CELL_LEN)
@@ -326,7 +329,7 @@ def clean_cell(value):
     if text in ('', BOX):
         return text
     if len(text) > MAX_CELL_LEN or not _GIVEN.fullmatch(text):
-        raise BoardError('a tile holds letters, spaces, hyphens or apostrophes')
+        raise BoardError('a tile holds letters, digits, spaces, hyphens or apostrophes')
     return text
 
 

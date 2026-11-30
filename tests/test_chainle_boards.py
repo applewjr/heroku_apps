@@ -324,6 +324,52 @@ def test_an_approval_comes_first_and_the_players_fill_its_blank_rounds(client, r
     assert _sets(client) == [{**_day(), 'site': 'chainle.io'}, _day(OTHER_DAY)]
 
 
+def _play_on(client, day, ips, *by_tab):
+    for ip in ips:
+        for tab, clues in enumerate(by_tab, 1):
+            _log(client, ip, tab, clues, day=day)
+
+
+def test_yesterdays_sets_stay_on_offer_a_day_longer(client, rounds, tiny, monkeypatch):
+    # James, 2026-11-30: players still on yesterday's puzzle get its set too,
+    # after today's: the players' set and his approval alike.
+    tiny()
+    before, after = DAY - timedelta(days=1), DAY + timedelta(days=1)
+    _play_on(client, before, IPS[:3], *OTHER_DAY)
+    _approve(client, monkeypatch, 'chainle.org', day=before, **{
+        f'round{n}_{m}': w for n, clues in enumerate(THIRD_DAY, 1) for m, w in enumerate(clues, 1)})
+    _play(client, IPS[3:6], *DAY_ROUNDS)
+    assert _sets(client) == [_day(), {**_day(THIRD_DAY), 'site': 'chainle.org'}, _day(OTHER_DAY)]
+    # Two days on, it's gone; the day after offers today's.
+    assert _sets(client, day=after) == [_day()]
+    assert _sets(client, day=DAY + timedelta(days=2)) == []
+    # The admin tab says so under the day.
+    monkeypatch.setattr(rc, '_today', lambda: after)
+    html = _tab(client, monkeypatch)
+    assert "Also offered, a day longer: 10-27's sets 1 and 2." in html
+    assert "Also offered, a day longer: 10-28's set 1." in html
+
+
+def test_yesterdays_set_is_not_offered_twice_or_past_the_limit(client, rounds, tiny, monkeypatch):
+    tiny()
+    before = DAY - timedelta(days=1)
+    _play_on(client, before, IPS[:3], *DAY_ROUNDS)
+    # Today's players settle the same set: offered once.
+    _play(client, IPS[3:6], *DAY_ROUNDS)
+    assert _sets(client) == [_day()]
+    # Today's sets fill the limit: none of yesterday's is added.
+    _play_on(client, before, IPS[6:9], *FOURTH_DAY)
+    _play(client, IPS[9:12], *OTHER_DAY)
+    _play(client, IPS[12:15], *THIRD_DAY)
+    assert len(_sets(client)) == rc.TODAYS_SETS_MAX
+    assert _day(FOURTH_DAY) not in _sets(client)
+    # Switched off, a day with none of its own offers nothing.
+    assert _sets(client, day=DAY + timedelta(days=1)) != []
+    monkeypatch.setattr(rc, 'OFFER_YESTERDAY', False)
+    monkeypatch.setattr(rc, '_sets_cache', {})
+    assert _sets(client, day=DAY + timedelta(days=1)) == []
+
+
 def test_a_players_set_short_of_rounds_still_fills_an_approval(client, rounds, tiny, monkeypatch):
     # Never offered on its own, but its rounds fill the approval's blanks.
     tiny()

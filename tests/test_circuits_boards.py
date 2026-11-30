@@ -594,6 +594,25 @@ def test_a_hyphen_at_a_tiles_edge_is_dropped_from_a_pair(client, boards, monkeyp
     assert 'error=' in resp.headers['Location']
 
 
+def test_a_tile_with_digits_is_logged_served_approved_and_paired(client, boards, monkeypatch):
+    # AS 123 as the game prints it (2026-11-30) keeps its digits all the way:
+    # it's its own board, not the board with the digits dropped.
+    import routes.circuits as rc
+    auth = _admin_headers(monkeypatch)
+    cells, arrows = ['SNOW', B, 'ROOM 101'] + [''] * 12, [[0, 1], [1, 2]]
+    assert _key(cells) != _key(['SNOW', B, 'ROOM'] + [''] * 12)
+    for p in (1, 2):
+        _log(client, p, cells=cells, arrows=arrows)
+    assert {row[rc.CELLS] for row in boards.mine()} == {'|'.join(cells)}
+    assert _todays(client) == [_served(cells=cells, arrows=arrows)]
+    resp = _approve_typed(client, auth, answers=['BALL'], cells=cells, arrows=arrows)
+    assert 'success=' in resp.headers['Location']
+    assert _todays(client)[0] == _served(cells=cells, arrows=arrows, sites=['Puzzmo'])
+    # A pair can name the whole tile.
+    resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': 'ball', 'second': 'Room 101'})
+    assert 'success=' in resp.headers['Location'] and ('ball', 'room 101') in boards.pairs
+
+
 def test_a_tile_that_starts_with_an_apostrophe_can_be_added(client, boards, monkeypatch):
     # Typed on a phone, with its curly apostrophe; stored with a plain one.
     auth = _admin_headers(monkeypatch)

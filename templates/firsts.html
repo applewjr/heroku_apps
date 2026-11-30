@@ -185,6 +185,9 @@
 .fst-btn:disabled, .fst-btn:disabled:hover { background-color: #e5e7eb; color: #9ca3af; border-color: #e5e7eb; cursor: not-allowed; }
 .fst-tip { font-size: 13px; color: #6b7280; margin: 8px 0 0; line-height: 1.45; text-align: center; min-height: 18px; }
 .fst-tip.warn { color: #a55; }
+.fst-match { font-size: 13px; color: #374151; margin: 6px 0 0; line-height: 1.45; text-align: center; }
+.fst-match[hidden] { display: none; }
+.fst-match .fst-btn { margin: 4px 0 0 6px; }
 
 /* The on-screen keyboard, while typing the tiles. */
 .fst-keys { margin: 10px 0 0; user-select: none; }
@@ -453,6 +456,7 @@ function fstShowOffer(boards, label) {
         <button type="button" class="fst-btn" id="fst-markmode" aria-pressed="false">Mark tiles</button>
     </div>
     <p class="fst-tip" id="fst-tip" aria-live="polite"></p>
+    <p class="fst-match" id="fst-match" hidden></p>
     <div class="fst-keys" id="fst-keys" role="group" aria-label="Keyboard"></div>
     <div class="fst-pics" id="fst-pics" hidden></div>
     <div class="fst-clues" id="fst-clues">
@@ -574,6 +578,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // The highest number the No. box takes: today's for players (a later
     // puzzle's board can't be logged yet), weeks ahead for James.
     const LAST_N = {{ ahead_n if approve else today_n }};
+    // A board picked or matched can be weeks ahead (the game opens puzzles
+    // early). One up to PICK_AHEAD past today is the current one, not an
+    // older puzzle kept: the game's day may turn over before the solver's.
+    const AHEAD_N = {{ ahead_n }}, PICK_AHEAD = {{ pick_ahead }};
     const LOG_BOARDS = !APPROVE;
     const MODE_KEY = 'firstsMode_v1';
     // A board the player has looked at this long, untouched, counts as used
@@ -602,10 +610,12 @@ document.addEventListener('DOMContentLoaded', () => {
     let solveTimer = null, solveSeq = 0, logTimer = null;
     let firstSolve = true;
     let sharedBoards = [], sharedN = TODAY_N, pastList = [];
+    let touchedAt = Date.now();          // the last change saved (dayMovedOn)
 
     const boardEl = document.getElementById('fst-board');
     const keysEl = document.getElementById('fst-keys');
     const tipEl = document.getElementById('fst-tip');
+    const matchEl = document.getElementById('fst-match');
     const picsEl = document.getElementById('fst-pics');
     const cluesEl = document.getElementById('fst-clues');
     const clueRowsEl = document.getElementById('fst-clue-rows');
@@ -1018,6 +1028,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderApprove();
         persist();
         scheduleSolve(typing ? SOLVE_AFTER_MS : 0);
+        maybeMatch();
     }
     // Hints | Answers shows once the board can be solved, not once a solve
     // has come back, so it's there to try again when one fails.
@@ -1347,7 +1358,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const boards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
                 pastList = data && Array.isArray(data.past) ? data.past : [];
                 renderPast();
-                if (asked !== undefined && asked !== TODAY_N) {
+                // Picked from the list (today's is there too): load it.
+                if (asked !== undefined) {
                     if (boards.length) loadBoard(boards[0], asked, 'shared');
                     else toast('No board for No. ' + labelOf(asked) + ' yet.', true);
                     return;
@@ -1385,7 +1397,9 @@ document.addEventListener('DOMContentLoaded', () => {
         loadBoard(b, sharedN, 'shared');
     });
 
-    function loadBoard(b, num, source) {
+    // matchedTiles: loaded because the player's typed tiles match it
+    // (maybeMatch), not picked from the offer or the list.
+    function loadBoard(b, num, source, matchedTiles) {
         const [t, g, specs] = b.key.split(':');
         tiles = [...t];
         green = [...g].map(c => c === '1');
@@ -1401,7 +1415,7 @@ document.addEventListener('DOMContentLoaded', () => {
         names = Object.assign({}, d.names || {});
         readings = Object.assign({}, b.readings || {});
         n = num;
-        archive = num < TODAY_N;
+        archive = num < TODAY_N || num > TODAY_N + PICK_AHEAD;
         yours = Object.assign({}, b.answers || {});
         solved = []; marks = {}; refusedHere = {}; reveal = {}; more = {}; focus = null; typedDraft = {};
         startKey = b.key; boardSource = source; loggedSig = ''; marksSig = '';
@@ -1410,11 +1424,61 @@ document.addEventListener('DOMContentLoaded', () => {
         sharedBoards = [];
         titleEl.value = title;
         numEl.value = labelOf(n);
+        matched = null;
+        renderMatch();
         renderShared();
         changed(true);
-        gaOnce('firsts_board_loaded');
-        renderTip('Loaded No. ' + labelOf(n) + '. Check it matches your game.');
+        if (matchedTiles) {
+            gaOnce('firsts_board_matched');
+            renderTip('These tiles match No. ' + labelOf(n) + (title ? ', ' + title : '')
+                      + ': its greens, clues and lengths are filled in. Check they match your game.');
+        } else {
+            gaOnce('firsts_board_loaded');
+            renderTip('Loaded No. ' + labelOf(n) + '. Check it matches your game.');
+        }
     }
+
+    /* ---------- a typed board James approved ---------- */
+    // Once every tile of a starting board is typed in, the server looks for
+    // one of James's approvals with those tiles (routes/firsts.py
+    // match_reply), any number, days ahead too. With no clue typed yet, its
+    // greens, clues and lengths fill in, and its answers come back checked;
+    // with clues typed, that's one tap, so nothing typed goes unasked.
+    let matchSig = '', matchSeq = 0, matched = null;
+    function maybeMatch() {
+        if (APPROVE || !BOARDS_ON) return;
+        const sig = full() && !gone.some(Boolean) && boardSource === 'typed' ? tiles.join('') : '';
+        if (sig === matchSig) return;
+        matchSig = sig;
+        if (matched) { matched = null; renderMatch(); }
+        if (!sig) return;
+        const seq = ++matchSeq;
+        postJSON({action: 'match_board', tiles: tiles.slice()})
+            .then(data => {
+                if (seq !== matchSeq || matchSig !== sig) return;
+                const b = data && data.board;
+                if (!isBoard(b) || !Number.isInteger(data.n)) return;
+                if (clues.some(c => c.text.trim() || c.spec.trim())) {
+                    matched = {board: b, n: data.n};
+                    renderMatch();
+                } else {
+                    loadBoard(b, data.n, 'shared', true);
+                }
+            })
+            .catch(() => {});
+    }
+    function renderMatch() {
+        if (!matchEl) return;
+        matchEl.hidden = !matched;
+        if (!matched) { matchEl.innerHTML = ''; return; }
+        const t = matched.board.details && matched.board.details.title;
+        matchEl.innerHTML = 'These tiles match No. ' + esc(labelOf(matched.n)) + (t ? ', ' + esc(t) : '') + '.'
+            + '<button type="button" class="fst-btn primary small" data-match="1">Fill in its clues</button>';
+    }
+    if (matchEl) matchEl.addEventListener('click', e => {
+        if (!e.target.closest('[data-match]') || !matched) return;
+        loadBoard(matched.board, matched.n, 'shared', true);
+    });
 
     /* ---------- logging ---------- */
     // A starting board the player uses is logged once per version. One
@@ -1458,16 +1522,35 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
     }
 
+    // A tab left open past the game's turnover (ROLLOVER_UTC in
+    // routes/firsts.py) still holds the day it loaded on. Back on it, with
+    // the page and the board both untouched for STALE_RELOAD_MS, the page
+    // loads again: restore() clears yesterday's board and today's offer
+    // shows. A player mid-game across the turnover has touched the board
+    // since, so is left alone; a device clock that's off reloads at most
+    // once per STALE_RELOAD_MS.
+    const ROLLOVER_MS = {{ rollover_ms }}, LAUNCH_EPOCH_DAY = {{ launch_epoch_day }};
+    const STALE_RELOAD_MS = 3 * 3600 * 1000;
+    const PAGE_LOADED_AT = Date.now();
+    const gameNumberNow = () => Math.floor((Date.now() - ROLLOVER_MS) / 86400000) - LAUNCH_EPOCH_DAY;
+    function dayMovedOn() {
+        const now = Date.now();
+        return !APPROVE && gameNumberNow() > TODAY_N && now - PAGE_LOADED_AT > STALE_RELOAD_MS
+            && now - touchedAt > STALE_RELOAD_MS;
+    }
+
     let sharedAt = 0;
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') { maybeLog(); sendMarks(); }
+        else if (dayMovedOn()) location.reload();
         else if (Date.now() - sharedAt > 60000 && !tiles.some(Boolean)) { sharedAt = Date.now(); fetchShared(); }
     });
 
     /* ---------- GA4 ---------- */
-    // firsts_help / firsts_solve when results first show in that mode, and
-    // firsts_board_loaded the first time a board on offer is loaded: each at
-    // most once per page load.
+    // firsts_help / firsts_solve when results first show in that mode,
+    // firsts_board_loaded the first time a board on offer is loaded, and
+    // firsts_board_matched the first time typed tiles fill in one of James's
+    // approvals: each at most once per page load.
     const gaSent = new Set();
     function gaOnce(name) {
         if (APPROVE || gaSent.has(name) || typeof gtag !== 'function') return;
@@ -1620,6 +1703,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- saving ---------- */
     function persist() {
+        touchedAt = Date.now();
         try {
             localStorage.setItem(storeKey(n), JSON.stringify({tiles, green, gone, clues, title, names, readings, n, archive,
                 yours, solved, marks, refusedHere, reveal, startKey, boardSource, loggedSig, marksSig, cluesOpen, savedAt: Date.now()}));
@@ -1627,13 +1711,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // A save from an earlier puzzle (today's moved on) starts fresh, unless
-    // it's an older puzzle the player picked. James's drafts (one per
-    // number, so this one is No. n's) never run out.
+    // it's an older puzzle the player picked. One up to PICK_AHEAD past
+    // today is today's, early. James's drafts (one per number, so this one
+    // is No. n's) never run out.
     function restore() {
         let s = null;
         try { s = JSON.parse(localStorage.getItem(storeKey(n))); } catch (_) {}
         if (!s || !Array.isArray(s.tiles) || s.tiles.length !== N) return false;
-        if (!APPROVE && !s.archive && s.n !== TODAY_N) {
+        if (!APPROVE && !s.archive && !(s.n >= TODAY_N && s.n <= TODAY_N + PICK_AHEAD)) {
             try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
             if (s.tiles.some(t => t)) toast("Cleared yesterday's board: enter today's");
             return false;
@@ -1650,7 +1735,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .filter(([k, v]) => typeof v === 'string').map(([k, v]) => [k, v.slice(0, max)]));
         title = typeof s.title === 'string' ? s.title.slice(0, 80) : '';
         names = strMap(s.names, 40); readings = strMap(s.readings, 8); yours = strMap(s.yours, 20);
-        if (!APPROVE) n = Number.isInteger(s.n) && s.n >= FIRST_N && s.n <= LAST_N ? s.n : TODAY_N;
+        if (!APPROVE) n = Number.isInteger(s.n) && s.n >= FIRST_N && s.n <= AHEAD_N ? s.n : TODAY_N;
         archive = !!s.archive;
         solved = Array.isArray(s.solved) ? s.solved.filter(i => Number.isInteger(i) && i >= 0 && i < CLUES) : [];
         marks = s.marks && typeof s.marks === 'object' ? s.marks : {};

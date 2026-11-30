@@ -413,6 +413,14 @@ SERVE_CROWD = 3
 LINK_MIN = 2
 # The most sets one day offers: approvals first, then the players' sets.
 TODAYS_SETS_MAX = 3
+# Yesterday's sets (James's approvals or the players' sets offered that day)
+# stay on offer a day longer, after today's, for players still on
+# yesterday's puzzle (James, 2026-11-30). Read-only replay of 11-14..11-30:
+# on 12 of 16 days, 2-20 players a day (125 of about 1,700, 7%) typed only
+# rounds of yesterday's offered set and were offered nothing for it.
+# Yesterday's set was James's approval on 7 of the 12 days (75 players)
+# and the players' on 5 (50).
+OFFER_YESTERDAY = True
 # 'typed' = entered by the player; 'edited' = loaded from today's rounds,
 # then changed. A round loaded and left as it is is never logged, so an offer
 # can't vote for itself.
@@ -776,6 +784,31 @@ def typed_sets(rows, day):
     return typed
 
 
+def offered_sets(rows, day):
+    """(sets, carried): the sets offered to players whose date is `day`:
+    todays_sets' sets, then (OFFER_YESTERDAY) the ones offered the day
+    before that share no round with those, while there's room under
+    TODAYS_SETS_MAX. carried is the day before's set numbers (1-based, as
+    its admin card shows them) that were added.
+
+    rows -- chainle_boards rows dated `day` and the day before (any others
+            are skipped)."""
+    sets = list(todays_sets(rows, day)[0])
+    carried = []
+    if OFFER_YESTERDAY:
+        have = {clue_key(clues) for s in sets for clues in s['rounds'].values()}
+        for number, s in enumerate(todays_sets(rows, day - timedelta(days=1))[0], 1):
+            if len(sets) >= TODAYS_SETS_MAX:
+                break
+            keys = {clue_key(clues) for clues in s['rounds'].values()}
+            if keys & have:
+                continue
+            have |= keys
+            sets.append(s)
+            carried.append(number)
+    return sets, carried
+
+
 def page_sets(sets):
     """The sets as the page gets them: {'site', 'rounds': {'1': [clue words]}}."""
     return [{'site': s['site'],
@@ -797,7 +830,7 @@ def _sets_for(day):
     if entry is not None:
         _sets_cache[day] = (now + 15, entry[1])
     try:
-        sets = page_sets(todays_sets(rows_on(day, day), day)[0])
+        sets = page_sets(offered_sets(rows_on(day - timedelta(days=1), day), day)[0])
         _sets_cache[day] = (time.monotonic() + ROUNDS_CACHE_SECONDS, sets)
     except Exception as e:
         alerts.alert_throttled('chainle_board_read_failed', exc=type(e).__name__, msg=e)
@@ -941,11 +974,13 @@ def _admin_rounds():
     first, with the sets offered (or that would be, while dark), the sets
     players typed with all five rounds (typed_sets, each with 'set_no': the
     offered set holding all its rounds, or None; James doesn't want the
-    rest, 2026-10-29) and every round players typed."""
+    rest, 2026-10-29), every round players typed, and 'carried': the day
+    before's set numbers offered a day longer (offered_sets)."""
     today = _today()
     first, last = today - timedelta(days=ADMIN_DAYS_BACK), today + timedelta(days=1)
     try:
-        rows = rows_on(first, last)
+        # From the day before the first, for the sets it carries over.
+        rows = rows_on(first - timedelta(days=1), last)
     except Exception as e:
         print(f"Error loading chainle admin rounds: {e}")
         return [], f'{type(e).__name__}: {e}'
@@ -953,13 +988,15 @@ def _admin_rounds():
     day = last
     while day >= first:
         sets, groups = todays_sets(rows, day)
-        if sets or groups:
+        carried = offered_sets(rows, day)[1]
+        if sets or groups or carried:
             where = set_numbers(sets)
             typed = [t for t in typed_sets(rows, day) if len(t['rounds']) == len(ROUND_SLOTS)]
             for t in typed:
                 found = {where.get(key) for key in t['keys'].values()}
                 t['set_no'] = found.pop() if len(found) == 1 else None
-            days.append({'day': day, 'sets': sets, 'typed': typed, 'groups': groups})
+            days.append({'day': day, 'sets': sets, 'typed': typed, 'groups': groups, 'carried': carried,
+                         'before': day - timedelta(days=1)})
         day -= timedelta(days=1)
     return days, None
 

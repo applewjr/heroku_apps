@@ -12,7 +12,9 @@ The site decides which number is today, the same on every device (No. 002
 on devices set to Los Angeles, London, Tokyo and Kiritimati at 00:13 UTC on
 2026-11-28), so the day is the game's and kept here (ROLLOVER_UTC), as on
 /circuits. Past puzzles stay playable in the game and future ones open
-early; the page offers today's, and the past ones James approved.
+early; the page offers today's, lists the ones James approved up to
+tomorrow (PICK_AHEAD_DAYS), and fills in a typed board whose tiles match
+any of his approvals (match_reply).
 
 Today's boards, with /4x3's rules. A board is its 19 tiles (a picture as a
 digit), which ones are green, and its 10 lengths; the title, the clue texts
@@ -141,7 +143,11 @@ def page_context():
     never touches the database."""
     today = number_of(_game_today())
     return {'cells': fz.hex_cells(), 'clue_count': fz.CLUES, 'today_n': today, 'today_label': label_of(today),
-            'first_n': FIRST_NUMBER, 'ahead_n': today + AHEAD_DAYS, 'max_letters': fz.MAX_LETTERS, 'max_pictures': fz.MAX_PICTURES}
+            'first_n': FIRST_NUMBER, 'ahead_n': today + AHEAD_DAYS, 'pick_ahead': PICK_AHEAD_DAYS,
+            'max_letters': fz.MAX_LETTERS, 'max_pictures': fz.MAX_PICTURES,
+            # The game's calendar, for a tab left open past the turnover.
+            'rollover_ms': int(ROLLOVER_UTC.total_seconds() * 1000),
+            'launch_epoch_day': (LAUNCH - date(1970, 1, 1)).days}
 
 
 ##### the page's requests #####
@@ -363,6 +369,14 @@ READ_RETRY_SECONDS = 300
 # Words a player's marks may name per clue, and the past puzzles offered.
 MARK_WORDS_MAX = 6
 PAST_OFFERED = 60
+# The picker of older puzzles also lists James's approvals this many days
+# past today, in case the game's day turns over before ROLLOVER_UTC: on
+# 2026-11-30 No. 005 was up at 13:02 UTC while the solver still served 004,
+# though James had checked 005. They're listed like the others, unmarked.
+PICK_AHEAD_DAYS = 1
+# The most approvals read for the picker and for matching a typed board:
+# one a date, so a year of puzzles and the weeks James enters ahead.
+APPROVALS_READ = 400
 
 # The columns every read of firsts_boards returns, in this order.
 _COLUMNS = ('board_key, details, source, voter_hash, played_on, updated_at, prefix_hash, marks, answers, '
@@ -389,11 +403,11 @@ def rows_logged_between(first, last):
         (first, last))
 
 
-def approved_days(before, limit):
-    """[(played_on, details)] of James's approvals before `before`, newest
-    first."""
-    return _fetch("SELECT played_on, details FROM firsts_boards WHERE source = %s AND played_on < %s "
-                  "ORDER BY played_on DESC LIMIT %s", (APPROVAL, before, limit))
+def approved_boards(limit):
+    """[(played_on, board_key, details)] of James's approvals, any date
+    (days ahead too), newest first."""
+    return _fetch("SELECT played_on, board_key, details FROM firsts_boards WHERE source = %s "
+                  "ORDER BY played_on DESC LIMIT %s", (APPROVAL, limit))
 
 
 # How long a write waits for another of the same voter's to finish.
@@ -622,8 +636,9 @@ _boards_cache = {}
 # its own request but not kept, since it may predate the change.
 _boards_gen = {'n': 0}
 _boards_lock = threading.Lock()
-# (expires, [(n, title)]): the approved past puzzles, newest first.
-_past_cache = {'value': None, 'expires': 0.0}
+# (expires, [(day, key, details, title)]): James's approvals, newest first,
+# for the picker and for matching a typed board.
+_approved_cache = {'value': None, 'expires': 0.0}
 
 
 def _forget_boards():
@@ -633,7 +648,7 @@ def _forget_boards():
         _boards_gen['n'] += 1
         _boards_cache.clear()
         _answers_cache.clear()
-        _past_cache.update(value=None, expires=0.0)
+        _approved_cache.update(value=None, expires=0.0)
     with _solve_lock:
         _solve_memo.clear()
 
@@ -664,31 +679,44 @@ def _boards_for(day):
     return boards
 
 
-def past_puzzles():
-    """[{'n', 'label', 'title'}] for the puzzles before today James approved,
-    newest first, for the page's picker. From a memo; never raises."""
+def _approvals():
+    """[(day, key, details, title)] of James's approvals, newest first, any
+    date. From a memo; never raises (a failed read keeps the last list, or
+    none, for READ_RETRY_SECONDS)."""
     with _boards_lock:
-        if _past_cache['value'] is not None and time.monotonic() < _past_cache['expires']:
-            return _past_cache['value']
+        if _approved_cache['value'] is not None and time.monotonic() < _approved_cache['expires']:
+            return _approved_cache['value']
         gen = _boards_gen['n']
     try:
-        rows = approved_days(_game_today(), PAST_OFFERED)
         value = []
-        for day, details in rows:
-            n = number_of(day)
-            if n < FIRST_NUMBER or (value and value[-1]['n'] == n):
+        for day, key, details in approved_boards(APPROVALS_READ):
+            if number_of(day) < FIRST_NUMBER or (value and value[-1][0] == day):
                 continue
             d = parse_details(details) or {'title': ''}
-            value.append({'n': n, 'label': label_of(n), 'title': d['title']})
+            value.append((day, key, details, d['title']))
         expires = time.monotonic() + BOARDS_CACHE_SECONDS
     except Exception as e:
         alerts.alert_throttled('firsts_board_read_failed', exc=type(e).__name__, msg=e)
-        value = _past_cache['value'] or []
+        value = _approved_cache['value'] or []
         expires = time.monotonic() + READ_RETRY_SECONDS
     with _boards_lock:
         if _boards_gen['n'] == gen:
-            _past_cache.update(value=value, expires=expires)
+            _approved_cache.update(value=value, expires=expires)
     return value
+
+
+def _pick_last():
+    """The last day the picker lists: today, and PICK_AHEAD_DAYS more."""
+    return _game_today() + timedelta(days=PICK_AHEAD_DAYS)
+
+
+def past_puzzles():
+    """[{'n', 'label', 'title'}] for the puzzles James approved, newest
+    first, up to PICK_AHEAD_DAYS past today, for the page's picker of older
+    puzzles. Never raises."""
+    last = _pick_last()
+    return [{'n': number_of(day), 'label': label_of(number_of(day)), 'title': title}
+            for day, _key, _details, title in _approvals() if day <= last][:PAST_OFFERED]
 
 
 def first_paint_boards():
@@ -706,18 +734,53 @@ def first_paint_boards():
 
 def todays_reply(data, serve_dark=False):
     """The `todays_boards` action: the boards for puzzle `n` (today's if
-    none), and the approved past puzzles. A past puzzle offers James's
-    approval only; a future one, nothing (except on /firsts_admin/board)."""
+    none), and the approved puzzles for the picker. A past puzzle, or one up
+    to PICK_AHEAD_DAYS ahead, offers James's approval only; one further
+    ahead, nothing (except on /firsts_admin/board)."""
     n = _number_from(data)
     day, today = day_of(n), _game_today()
     if not (serve_dark or FIRSTS_BOARDS_LIVE):
         return jsonify(boards=[], n=n, past=[])
     boards = _boards_for(day)
-    if day < today and not serve_dark:
-        boards = [b for b in boards if b['approved']]
-    elif day > today and not serve_dark:
-        boards = []
+    if not serve_dark:
+        if day > _pick_last():
+            boards = []
+        elif day != today:
+            boards = [b for b in boards if b['approved']]
     return jsonify(boards=boards, n=n, past=past_puzzles())
+
+
+# A board's 19 tiles as the page sends them for a match: a letter, or a
+# picture's number.
+_TILES = re.compile(r'[A-Z1-4]{%d}' % len(fz.hex_cells()))
+
+
+def _tiles_pattern(tiles):
+    """Tiles as matched: every picture alike, since a player numbers the
+    pictures in the order they enter them."""
+    return ''.join('#' if t.isdigit() else t for t in tiles)
+
+
+def match_reply(data, serve_dark=False):
+    """The `match_board` action: James's approval with the tiles the player
+    typed, so the page can fill in its greens, clues and lengths, and its
+    answers come back checked. Any approval counts, days ahead too: the
+    player has the board in front of them. When two match, the newest up to
+    PICK_AHEAD_DAYS past today wins, else the newest. Logs nothing.
+    {'board': {'key', 'details', 'approved'}, 'n'}, or {'board': None}."""
+    tiles = data.get('tiles')
+    if not (isinstance(tiles, list) and all(isinstance(t, str) and len(t) == 1 for t in tiles)
+            and _TILES.fullmatch(''.join(tiles))):
+        raise ValidationError('tiles must be the 19 tiles, each a letter or a picture')
+    if not (serve_dark or FIRSTS_BOARDS_LIVE):
+        return jsonify(board=None)
+    want, last = _tiles_pattern(tiles), _pick_last()
+    found = [a for a in _approvals() if _tiles_pattern(a[1].split(':')[0]) == want]
+    for day, key, details, _title in sorted(found, key=lambda a: (a[0] <= last, a[0]), reverse=True):
+        d = parse_details(details)
+        if d is not None:
+            return jsonify(board={'key': key, 'details': d, 'approved': True}, n=number_of(day))
+    return jsonify(board=None)
 
 
 def log_board(data):
@@ -880,6 +943,8 @@ def handle_action(data, serve_dark=False):
         return save_marks(data)
     if action == 'todays_boards':
         return todays_reply(data, serve_dark)
+    if action == 'match_board':
+        return match_reply(data, serve_dark)
     raise ValidationError('unknown action')
 
 

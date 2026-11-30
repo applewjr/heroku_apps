@@ -270,8 +270,11 @@
             </div>
             {% endfor %}
         </div>
-        {% else %}
+        {% elif not d.carried %}
         <p class="crowd-note" style="text-align: left;">Nothing to offer yet.</p>
+        {% endif %}
+        {% if d.carried %}
+        <p class="crowd-note" style="text-align: left;">Also offered, a day longer: {{ d.before.strftime('%m-%d') }}'s set{{ 's' if d.carried | length > 1 else '' }} {{ d.carried | join(' and ') }}.</p>
         {% endif %}
 
         {% if d.typed %}
