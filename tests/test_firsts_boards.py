@@ -560,8 +560,9 @@ def test_the_game_day_and_puzzle_numbers():
     assert rt.label_of(2) == '002' and rt.label_of(-2) == '-02' and rt.label_of(0) == '000'
 
 
-@pytest.mark.parametrize('utc, n', [((2026, 11, 28, 13, 29), 2), ((2026, 11, 28, 13, 31), 3),
-                                    ((2026, 11, 29, 5, 0), 3), ((2026, 11, 29, 13, 30), 4)])
+@pytest.mark.parametrize('utc, n', [((2026, 11, 28, 12, 59), 2), ((2026, 11, 28, 13, 1), 3),
+                                    ((2026, 11, 29, 5, 0), 3), ((2026, 11, 30, 13, 0), 5),
+                                    ((2026, 11, 30, 13, 2), 5)])
 def test_the_game_day_turns_over_at_the_sites_time(monkeypatch, utc, n):
     import routes.firsts as rt
 
