@@ -12,9 +12,9 @@ The site decides which number is today, the same on every device (No. 002
 on devices set to Los Angeles, London, Tokyo and Kiritimati at 00:13 UTC on
 2026-11-28), so the day is the game's and kept here (ROLLOVER_UTC), as on
 /circuits. Past puzzles stay playable in the game and future ones open
-early; the page offers today's, lists the ones James approved up to
-tomorrow (PICK_AHEAD_DAYS), and fills in a typed board whose tiles match
-any of his approvals (match_reply).
+early; the page offers today's, lists the ones James approved from the
+past week (PICK_BACK_DAYS) up to tomorrow (PICK_AHEAD_DAYS), and fills in a
+typed board whose tiles match any of his approvals (match_reply).
 
 Today's boards, with /4x3's rules. A board is its 19 tiles (a picture as a
 digit), which ones are green, and its 10 lengths; the title, the clue texts
@@ -366,9 +366,13 @@ BOARDS_CACHE_SECONDS = 60
 ANSWERS_CACHE_SECONDS = 60
 ANSWERS_CACHE_MAX = 200
 READ_RETRY_SECONDS = 300
-# Words a player's marks may name per clue, and the past puzzles offered.
+# Words a player's marks may name per clue.
 MARK_WORDS_MAX = 6
-PAST_OFFERED = 60
+# The picker of older puzzles lists, and serves, James's approvals from this
+# many days before today: up to 7 old boards. A week helps a player who's
+# catching up without the page becoming an archive of the game's clues and
+# answers (James, 2026-11-30). /firsts_admin/board still reaches any day.
+PICK_BACK_DAYS = 7
 # The picker of older puzzles also lists James's approvals this many days
 # past today, in case the game's day turns over before ROLLOVER_UTC: on
 # 2026-11-30 No. 005 was up at 13:02 UTC while the solver still served 004,
@@ -705,6 +709,11 @@ def _approvals():
     return value
 
 
+def _pick_first():
+    """The first day the picker lists: PICK_BACK_DAYS before today."""
+    return _game_today() - timedelta(days=PICK_BACK_DAYS)
+
+
 def _pick_last():
     """The last day the picker lists: today, and PICK_AHEAD_DAYS more."""
     return _game_today() + timedelta(days=PICK_AHEAD_DAYS)
@@ -712,11 +721,11 @@ def _pick_last():
 
 def past_puzzles():
     """[{'n', 'label', 'title'}] for the puzzles James approved, newest
-    first, up to PICK_AHEAD_DAYS past today, for the page's picker of older
-    puzzles. Never raises."""
-    last = _pick_last()
+    first, from PICK_BACK_DAYS before today to PICK_AHEAD_DAYS past it, for
+    the page's picker of older puzzles. Never raises."""
+    first, last = _pick_first(), _pick_last()
     return [{'n': number_of(day), 'label': label_of(number_of(day)), 'title': title}
-            for day, _key, _details, title in _approvals() if day <= last][:PAST_OFFERED]
+            for day, _key, _details, title in _approvals() if first <= day <= last]
 
 
 def first_paint_boards():
@@ -734,19 +743,19 @@ def first_paint_boards():
 
 def todays_reply(data, serve_dark=False):
     """The `todays_boards` action: the boards for puzzle `n` (today's if
-    none), and the approved puzzles for the picker. A past puzzle, or one up
-    to PICK_AHEAD_DAYS ahead, offers James's approval only; one further
-    ahead, nothing (except on /firsts_admin/board)."""
+    none), and the approved puzzles for the picker. A past puzzle up to
+    PICK_BACK_DAYS old, or one up to PICK_AHEAD_DAYS ahead, offers James's
+    approval only; one older or further ahead, nothing (except on
+    /firsts_admin/board)."""
     n = _number_from(data)
     day, today = day_of(n), _game_today()
     if not (serve_dark or FIRSTS_BOARDS_LIVE):
         return jsonify(boards=[], n=n, past=[])
+    if not serve_dark and not _pick_first() <= day <= _pick_last():
+        return jsonify(boards=[], n=n, past=past_puzzles())
     boards = _boards_for(day)
-    if not serve_dark:
-        if day > _pick_last():
-            boards = []
-        elif day != today:
-            boards = [b for b in boards if b['approved']]
+    if not serve_dark and day != today:
+        boards = [b for b in boards if b['approved']]
     return jsonify(boards=boards, n=n, past=past_puzzles())
 
 

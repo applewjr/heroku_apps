@@ -304,6 +304,19 @@ def test_the_list_of_older_puzzles_has_today_and_tomorrow_too(client, boards, mo
     assert _keys(_todays(client, n=TODAY_N)) == [OTHER]
 
 
+def test_the_list_of_older_puzzles_goes_back_a_week_only(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    for n, tiles in ((1, TILES), (2, OTHER_TILES)):
+        _approve(client, auth, tiles=tiles, n=n)
+    # A week after No. 2's day, No. 1 is 8 days old and No. 2 is 7: only
+    # No. 2 is listed, and asking for No. 1 by number gets nothing either.
+    monkeypatch.setattr('routes.firsts._game_today', lambda: DAY + timedelta(days=7))
+    reply = _todays(client)
+    assert [p['n'] for p in reply['past']] == [2]
+    assert _keys(_todays(client, n=2)) == [OTHER]
+    assert _todays(client, n=1)['boards'] == []
+
+
 def _match(client, tiles=TILES):
     resp = client.post('/firsts', headers=_player(97), json={'action': 'match_board', 'tiles': list(tiles)})
     assert resp.status_code == 200
