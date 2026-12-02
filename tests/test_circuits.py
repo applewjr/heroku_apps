@@ -82,7 +82,7 @@ def test_two_word_units_are_known_but_never_answers(data):
     (['SNOW', B] + [''] * 13, [[0, 4]], 'right or down'),
     (['SNOW', B, ''] + [''] * 12, [[1, 2]], 'two tiles'),
     (['SNOW', 'BALL', B] + [''] * 12, [[0, 1]], 'touches a box'),
-    (['SNOW2', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['SNOW#', B] + [''] * 13, [[0, 1]], 'letters'),
     (["'", B] + [''] * 13, [[0, 1]], 'letters'),
     (["''SNOW", B] + [''] * 13, [[0, 1]], 'letters'),
     (['-', B] + [''] * 13, [[0, 1]], 'letters'),
@@ -126,6 +126,16 @@ def test_a_tile_may_start_or_end_with_a_hyphen(data):
     assert cz.plain('-THINKING') == cz.plain('THINKING-') == 'THINKING' and cz.plain('X-RAY') == 'X-RAY'
     plain = words(cz.solve(data, board(blank_rows(['SNOW', B, 'ROOM']), [(0, 1), (1, 2)])))
     assert words(cz.solve(data, board(blank_rows(['SNOW', B, '-ROOM']), [(0, 1), (1, 2)]))) == plain == ['BALL']
+
+
+def test_a_tile_may_hold_digits(data):
+    # The game prints tiles like AS 123 (2026-11-30): a digit counts as a
+    # letter. The data has no digits, so such a tile solves by its word that
+    # touches the box, as any multi-word tile the data doesn't know.
+    b = cz.parse_board(['snow', B, 'room 101', '123'] + [''] * 11, [[0, 1], [1, 2]])
+    assert b.cells[:4] == ['SNOW', B, 'ROOM 101', '123']
+    assert data.id('room 101') == -1
+    assert words(cz.solve(data, board(blank_rows(['SNOW', B, 'ROOM 101']), [(0, 1), (1, 2)]))) == ['BALL']
 
 
 # --- solving --------------------------------------------------------------------
@@ -567,7 +577,7 @@ def test_a_six_by_six_board_through_the_route(client, tiny):
 @pytest.mark.parametrize('body', [
     {'cells': ['SNOW'] * 15, 'arrows': []},                       # no box
     {'cells': ['SNOW', B] + [''] * 13, 'arrows': [[1, 0]]},       # an arrow pointing left
-    {'cells': ['SN0W', B] + [''] * 13, 'arrows': [[0, 1]]},       # not letters
+    {'cells': ['SN*W', B] + [''] * 13, 'arrows': [[0, 1]]},       # not letters or digits
     {'cells': ['SNOW', B] + [''] * 13, 'arrows': [[0, 1]], 'locked': {'0': 'ball'}},   # not a box
     {'cells': ['SNOW', B] + [''] * 13, 'arrows': [[0, 1]], 'locked': {'1': 'two words'}},
     {'cells': ['SNOW', B] + [''] * 13, 'arrows': [[0, 1]], 'locked': {'¹': 'ball'}},   # a digit int() refuses

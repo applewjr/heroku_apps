@@ -76,6 +76,14 @@
         "@type": "Answer",
         "text": "You can play Wordiply at wordiply.com. A new puzzle is released every day."
       }
+    },
+    {
+      "@type": "Question",
+      "name": "About this tool",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "This is an unofficial helper for Wordiply, provided for assistance and entertainment purposes only. It is not affiliated with, endorsed by or sponsored by Wordiply or the Guardian. It never connects to Wordiply: its words come from its own English word list, never from the game's."
+      }
     }
   ]
 }
@@ -373,6 +381,8 @@
     margin: 20px 0;
 }
 
+.wp-unofficial { font-size: 12px; color: #6b7280; margin: 6px auto 0; padding: 0 12px; }
+
 /* Today's starter word (routes/wordiply.py): the bar above the box while
    it's empty, and the note under the box once it's loaded. */
 .wp-today {
@@ -484,6 +494,7 @@
     <center>
     <br>
     <h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">Wordiply Solver & Word Finder</h1>
+    <p class="wp-unofficial">Unofficial helper. Not affiliated with or endorsed by Wordiply or the Guardian.</p>
     
     <div class="instructions" id="instructions-panel">
         <div class="instructions-header" id="instructions-toggle">
@@ -577,6 +588,10 @@
         <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
           <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">Where can I play Wordiply?</p>
           <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">You can play Wordiply at wordiply.com. A new puzzle is released every day.</p>
+        </div>
+        <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
+          <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">About this tool</p>
+          <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">This is an unofficial helper for Wordiply, provided for assistance and entertainment purposes only. It is not affiliated with, endorsed by or sponsored by Wordiply or the Guardian. It never connects to Wordiply: its words come from its own English word list, never from the game's.</p>
         </div>
       </div>
     </section>

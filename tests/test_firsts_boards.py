@@ -101,9 +101,8 @@ class MemoryBoards:
     def with_key(self, key):
         return [row for k, row in self.rows.items() if k[0] == key]
 
-    def approved_days(self, before, limit):
-        rows = sorted(((k[2], row[1]) for k, row in self.rows.items() if k[1] == 'admin' and k[2] < before),
-                      reverse=True)
+    def approved_boards(self, limit):
+        rows = sorted(((k[2], k[0], row[1]) for k, row in self.rows.items() if k[1] == 'admin'), reverse=True)
         return rows[:limit]
 
     def mine(self):
@@ -122,7 +121,7 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt, 'remove_board', memory.remove)
     monkeypatch.setattr(rt, 'rows_logged_between', memory.logged_between)
     monkeypatch.setattr(rt, 'rows_with_key', memory.with_key)
-    monkeypatch.setattr(rt, 'approved_days', memory.approved_days)
+    monkeypatch.setattr(rt, 'approved_boards', memory.approved_boards)
     monkeypatch.setattr(rt, 'FIRSTS_BOARDS_LIVE', True)
     monkeypatch.setattr(rt, '_game_today', lambda: DAY)
     # Every read is fresh: the memos are the same pattern as /4x6's.
@@ -275,15 +274,97 @@ def test_the_clue_text_most_players_typed_is_served(client, boards):
     assert served[1][0] == 'Made-up clue 2'
 
 
-def test_a_future_puzzle_is_never_logged_or_offered(client, boards, monkeypatch):
+def test_a_future_puzzle_is_never_logged_and_only_tomorrows_approval_offered(client, boards, monkeypatch):
     _log(client, 1, n=TODAY_N + 1)
     _log(client, 2, n=TODAY_N + 1)
     assert boards.rows == {}
-    _approve(client, _admin_headers(monkeypatch), n=TODAY_N + 1)
-    assert _todays(client, n=TODAY_N + 1)['boards'] == []
+    auth = _admin_headers(monkeypatch)
+    _approve(client, auth, n=TODAY_N + 1)
+    _approve(client, auth, tiles=OTHER_TILES, n=TODAY_N + 2)
+    # Tomorrow's approval is there for a player whose game turned over
+    # before the solver's day (2026-11-30); the day after's isn't.
+    reply = _todays(client, n=TODAY_N + 1)
+    assert _keys(reply) == [KEY] and reply['boards'][0]['approved'] is True
+    assert _todays(client, n=TODAY_N + 2)['boards'] == []
+    assert [p['n'] for p in reply['past']] == [TODAY_N + 1]
+    # Neither one logs a player's board, even loaded and played.
+    _log(client, 3, n=TODAY_N + 1)
+    assert boards.mine() == []
     # On its day it serves like any other.
     monkeypatch.setattr('routes.firsts._game_today', lambda: DAY + timedelta(days=1))
     assert _keys(_todays(client)) == [KEY]
+
+
+def test_the_list_of_older_puzzles_has_today_and_tomorrow_too(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    for n, tiles in ((TODAY_N - 1, TILES), (TODAY_N, OTHER_TILES), (TODAY_N + 1, list('CUTSDOGEMUPIGRATBEE'))):
+        _approve(client, auth, tiles=tiles, n=n)
+    assert [p['n'] for p in _todays(client)['past']] == [TODAY_N + 1, TODAY_N, TODAY_N - 1]
+    # Picked from the list, today's loads like any other.
+    assert _keys(_todays(client, n=TODAY_N)) == [OTHER]
+
+
+def test_the_list_of_older_puzzles_goes_back_a_week_only(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    for n, tiles in ((1, TILES), (2, OTHER_TILES)):
+        _approve(client, auth, tiles=tiles, n=n)
+    # A week after No. 2's day, No. 1 is 8 days old and No. 2 is 7: only
+    # No. 2 is listed, and asking for No. 1 by number gets nothing either.
+    monkeypatch.setattr('routes.firsts._game_today', lambda: DAY + timedelta(days=7))
+    reply = _todays(client)
+    assert [p['n'] for p in reply['past']] == [2]
+    assert _keys(_todays(client, n=2)) == [OTHER]
+    assert _todays(client, n=1)['boards'] == []
+
+
+def _match(client, tiles=TILES):
+    resp = client.post('/firsts', headers=_player(97), json={'action': 'match_board', 'tiles': list(tiles)})
+    assert resp.status_code == 200
+    return resp.get_json()
+
+
+def test_typed_tiles_find_the_approved_board_they_match(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    assert _match(client) == {'board': None}
+    # Approved weeks ahead: the player has it in front of them, so it counts.
+    _approve(client, auth, n=TODAY_N + 20)
+    reply = _match(client)
+    assert reply['n'] == TODAY_N + 20 and reply['board']['key'] == KEY and reply['board']['approved'] is True
+    assert reply['board']['details']['clues'][0] == CLUES[0]
+    # The same tiles approved for today too: today's wins.
+    _approve(client, auth, n=TODAY_N)
+    assert _match(client)['n'] == TODAY_N
+    assert _match(client, OTHER_TILES) == {'board': None}
+    # Nothing is logged by a match.
+    assert boards.mine() == []
+    # Undo the approvals: no match.
+    client.post('/firsts_admin/unapprove_board', headers=auth, data={'key': KEY})
+    assert _match(client) == {'board': None}
+
+
+def test_a_picture_tile_matches_whatever_number_the_player_gave_it(client, boards, monkeypatch):
+    approved = list(TILES)
+    approved[5], approved[9] = '1', '2'
+    typed = list(TILES)
+    typed[5], typed[9] = '2', '1'
+    _approve(client, _admin_headers(monkeypatch), tiles=approved, n=TODAY_N)
+    reply = _match(client, typed)
+    assert reply['board']['key'].split(':')[0] == ''.join(approved)
+    typed[5] = 'Q'
+    assert _match(client, typed) == {'board': None}
+
+
+@pytest.mark.parametrize('tiles', [None, 'CATS', list('CATSDOGEMUPIGRATBE'), list('CATSDOGEMUPIGRATBE') + ['5'],
+                                   list('CATSDOGEMUPIGRATBE') + [''], list('catsdogemupigratbee'),
+                                   list('CATSDOGEMUPIGRATBE') + ['EE']])
+def test_a_bad_match_request_is_a_400(client, boards, tiles):
+    assert client.post('/firsts', json={'action': 'match_board', 'tiles': tiles}).status_code == 400
+
+
+def test_no_match_while_the_boards_are_dark(client, boards, monkeypatch):
+    _approve(client, _admin_headers(monkeypatch), n=TODAY_N)
+    monkeypatch.setattr('routes.firsts.FIRSTS_BOARDS_LIVE', False)
+    assert _match(client) == {'board': None}
 
 
 def test_an_older_puzzle_is_offered_once_approved(client, boards, monkeypatch):

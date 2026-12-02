@@ -8,10 +8,12 @@
      "Semantle's scores come from Google's word2vec model, which gives every word a list of 300 numbers. A score is how closely two words' numbers point the same way. The solver has the same numbers for 40,000 English words, so it can work out any word's score against your guesses. Only a handful of words match one score to two decimals, and almost never two scores at once, so two of your guesses usually leave just one word."),
     ('Do I have to type in every guess?',
      "No. Two guesses with their scores are usually enough, and any two work, not just your best. If more than one word still fits, the solver tells you which word to guess next. You can also paste your whole guess list: select it in Semantle, copy it, and paste it into Paste your guesses."),
+    ('Does it work for Semantle Junior?',
+     "Yes. Semantle Junior scores guesses with the same word model, so type two of your Junior guesses and their scores, as for the main game."),
 ] %}
 {% set faq_offer = [
     ('Do I have to type anything at all?',
-     "Often not. Once other players have solved today's word, it's offered at the top: tap it, and the hints are for today's word. If you also type a guess and its score, the solver checks them against it, and uses your scores if they don't match."),
+     "Often not. Once other players have solved today's word, it's offered at the top: tap it, and the hints are for today's word. If you also type a guess and its score, the solver checks them against it, and uses your scores if they don't match. The word offered is the main Semantle's; for Semantle Junior, type your guesses."),
 ] if offers_on else [] %}
 {% set faq_more = [
     ('How do the hints work without spoiling it?',
@@ -29,14 +31,14 @@
 ] %}
 {% set questions = faq + faq_offer + faq_more %}
 
-{% block title %}Semantle Hints & Answer Today - Semantle Solver{% endblock %}
+{% block title %}Semantle Hints & Answer Today - Semantle & Semantle Junior Solver{% endblock %}
 
 {% block meta %}
-<meta name="description" content="Stuck on Semantle? Type two of your guesses and their scores, and get hints toward the secret word, or the word itself.">
+<meta name="description" content="Stuck on Semantle or Semantle Junior? Type two of your guesses and their scores, and get hints toward the secret word, or the word itself.">
 <link rel="canonical" href="https://www.jamesapplewhite.com/semantle">
-<meta name="keywords" content="semantle answer, semantle answer today, semantle hints, semantle solver, semantle today, semantle word of the day, semantle help">
-<meta property="og:title" content="Semantle Hints & Answer Today - Semantle Solver">
-<meta property="og:description" content="Type two of your Semantle guesses and their scores for spoiler-free hints, or today's secret word.">
+<meta name="keywords" content="semantle answer, semantle answer today, semantle hints, semantle solver, semantle today, semantle word of the day, semantle help, semantle junior, semantle junior answer, semantle junior hints">
+<meta property="og:title" content="Semantle Hints & Answer Today - Semantle & Semantle Junior Solver">
+<meta property="og:description" content="Type two of your Semantle or Semantle Junior guesses and their scores for spoiler-free hints, or the secret word.">
 <meta property="og:url" content="https://www.jamesapplewhite.com/semantle">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="JJ Apps">
@@ -243,7 +245,7 @@
 <br>
 <h1 class="sem-h1">Semantle Hints &amp; Answer{% if is_beta('/semantle') %} <span class="jj-beta-tag">Beta</span>{% endif %}</h1>
 {% if data_ok %}
-<p class="sem-sub" id="sem-ok">Help with Semantle: type two of your guesses and their scores for hints toward the secret word, or the word itself.</p>
+<p class="sem-sub" id="sem-ok">Help with Semantle and Semantle Junior: type two of your guesses and their scores for hints toward the secret word, or the word itself.</p>
 {% else %}
 <div class="sem-notice" role="alert">The solver is unavailable right now. Please try again in a few minutes.</div>
 {% endif %}

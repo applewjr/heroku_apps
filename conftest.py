@@ -161,7 +161,7 @@ def no_firsts_db(monkeypatch):
     monkeypatch.setattr(firsts_route, "db_cursor", down)
     monkeypatch.setattr(firsts_route, "_boards_cache", {})
     monkeypatch.setattr(firsts_route, "_answers_cache", {})
-    monkeypatch.setattr(firsts_route, "_past_cache", {'value': None, 'expires': 0.0})
+    monkeypatch.setattr(firsts_route, "_approved_cache", {'value': None, 'expires': 0.0})
     firsts_route._solve_memo.clear()
 
 

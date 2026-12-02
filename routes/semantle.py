@@ -676,9 +676,9 @@ def run_semantle():
         log_solve(PAGE, data)
         return response
     schema_data = make_schema_data(
-        "Semantle Hints & Answer Today - Semantle Solver",
-        "Stuck on Semantle? Type two of your guesses and their scores, and get hints toward the secret word, "
-        "or the word itself.",
+        "Semantle Hints & Answer Today - Semantle & Semantle Junior Solver",
+        "Stuck on Semantle or Semantle Junior? Type two of your guesses and their scores, and get hints toward "
+        "the secret word, or the word itself.",
         "https://www.jamesapplewhite.com/semantle"
     )
     log_page_visit(PAGE)
