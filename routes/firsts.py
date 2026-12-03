@@ -809,14 +809,14 @@ def todays_reply(data, serve_dark=False):
     boards; a past puzzle up to PICK_BACK_DAYS old, or one up to
     PICK_AHEAD_DAYS ahead, offers James's approval only, one older or
     further ahead nothing (except on /firsts_admin/board). Both carry the
-    approved puzzles for the picker, less the ones on the offer's buttons."""
+    approved puzzles for the picker, the offer's among them: its buttons go
+    once a board is loaded, and the list is how a player gets to another."""
     if 'n' not in data:
         newest = newest_number(_local_day(data))
         if not (serve_dark or FIRSTS_BOARDS_LIVE):
             return jsonify(boards=[], n=newest, past=[])
         offer = [b for b in (_offered(n, _boards_for(day_of(n))) for n in offer_numbers(newest)) if b is not None]
-        on_offer = set(offer_numbers(newest))
-        return jsonify(boards=offer, n=newest, past=[p for p in past_puzzles() if p['n'] not in on_offer])
+        return jsonify(boards=offer, n=newest, past=past_puzzles())
     n = _number_from(data)
     day, today = day_of(n), _game_today()
     if not (serve_dark or FIRSTS_BOARDS_LIVE):

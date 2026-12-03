@@ -313,12 +313,15 @@ def test_the_offer_has_a_button_per_number_from_the_players_own_date(client, boa
     auth = _admin_headers(monkeypatch)
     for n, tiles in ((TODAY_N - 1, TILES), (TODAY_N, OTHER_TILES), (TODAY_N + 1, list('CUTSDOGEMUPIGRATBEE'))):
         _approve(client, auth, tiles=tiles, n=n)
-    # The game's today and the two before it (No. 000 has no board); the
-    # list keeps the rest, tomorrow's among them.
-    assert _offer(client) == ([TODAY_N, TODAY_N - 1], [TODAY_N + 1])
+    # The game's today and the two before it (No. 000 has no board). The
+    # list keeps every one, the offer's too: the buttons go once a board is
+    # loaded, and the list is the way to another (James, 2026-12-02: loaded
+    # 007, then 006 and 005 were nowhere).
+    everything = [TODAY_N + 1, TODAY_N, TODAY_N - 1]
+    assert _offer(client) == ([TODAY_N, TODAY_N - 1], everything)
     # A player whose own date is already tomorrow (James's 4:56 AM, the
     # game on No. 006 with the solver's day still 005): tomorrow's first.
-    assert _offer(client, DAY + timedelta(days=1)) == ([TODAY_N + 1, TODAY_N, TODAY_N - 1], [])
+    assert _offer(client, DAY + timedelta(days=1)) == ([TODAY_N + 1, TODAY_N, TODAY_N - 1], everything)
     # A date behind the game's never takes today's away; one no clock on
     # Earth can show is ignored; one that isn't a date is refused.
     assert _offer(client, DAY - timedelta(days=1))[0] == [TODAY_N, TODAY_N - 1]
