@@ -698,10 +698,16 @@ def match_reply(data):
     candidates = {}
     for b in _boards_for(day):
         candidates[frozenset(b['tiles'])] = (day, b['approved'])
+    # A board answered for more than one date counts as its latest one up to
+    # `last` (approved_rows comes newest saved first, not newest date); one
+    # on offer for the player's own date stays as that date's.
     last = _pacific_today() + timedelta(days=1)
+    latest = {}
     for when, words, _order in _approved_boards():
-        if when <= last and words not in candidates:
-            candidates[words] = (when, True)
+        if when <= last and (words not in latest or when > latest[words]):
+            latest[words] = when
+    for words, when in latest.items():
+        candidates.setdefault(words, (when, True))
     scored = []
     for words, (when, approved) in candidates.items():
         shared = len(typed & words)

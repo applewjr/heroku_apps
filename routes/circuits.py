@@ -636,11 +636,13 @@ def first_paint_boards():
 
 def _approvals():
     """(boards, answers) from James's approvals, any date. boards: one per
-    approved board, newest day first, as the page draws an offered one
-    ({'key', 'cells', 'rows', 'cols', 'arrows', 'sites', 'day'}, sites by
-    name). answers: {board_key: [answer per box, '' where none]} for every
-    board he gave answers, the latest per board. Read at most once a minute
-    (the same 15-second push as _boards_for); never raises."""
+    approval ({'key', 'cells', 'rows', 'cols', 'arrows', 'site' by name,
+    'day', 'saved'}), newest day first, then the newest saved: a board can
+    be approved for more than one day, and which of them counts depends on
+    the day asked about (match_reply). answers: {board_key: [answer per box,
+    '' where none]} for every board he gave answers, the latest per board.
+    Read at most once a minute (the same 15-second push as _boards_for);
+    never raises."""
     now = time.monotonic()
     if now < _approved['expires']:
         return _approved['value']
@@ -655,18 +657,15 @@ def _approvals():
             if _boards_gen['n'] == gen:
                 _approved['expires'] = time.monotonic() + READ_RETRY_SECONDS
         return _approved['value']
-    answers, by_key = {}, {}
-    for key, cells, arrows, shape, site, day, text, _when in sorted(rows, key=lambda row: row[7]):
+    answers, boards = {}, []
+    for key, cells, arrows, shape, site, day, text, when in sorted(rows, key=lambda row: row[7]):
         if text is not None:
             answers[key] = _split(text)
         n_rows, n_cols = cz.parse_shape(shape) or (cz.ROWS, cz.COLS)
-        board = by_key.setdefault(key, {'key': key, 'sites': set(), 'day': day})
-        board.update(cells=_split(cells), rows=n_rows, cols=n_cols,
-                     arrows=[list(pair) for pair in _parse_arrows(arrows)], day=max(board['day'], day))
-        board['sites'].add(SITE_NAMES.get(site, site))
-    boards = sorted(by_key.values(), key=lambda b: b['day'], reverse=True)
-    for board in boards:
-        board['sites'] = sorted(board['sites'])
+        boards.append({'key': key, 'cells': _split(cells), 'rows': n_rows, 'cols': n_cols,
+                       'arrows': [list(pair) for pair in _parse_arrows(arrows)],
+                       'site': SITE_NAMES.get(site, site), 'day': day, 'saved': when})
+    boards.sort(key=lambda b: (b['day'], b['saved']), reverse=True)
     value = (boards, answers)
     with _boards_lock:
         if _boards_gen['n'] == gen:
@@ -889,9 +888,20 @@ def match_reply(data):
     for day in (today, today - timedelta(days=1)):
         for b in _boards_for(day):
             candidates.setdefault(board_key(b['cells'], b['rows'], b['cols']), dict(b, day=day))
-    for b in _approvals()[0]:
-        if b['day'] <= today:
-            candidates.setdefault(b['key'], b)
+    # Each approved board as its newest approval up to today has it (day,
+    # squares, arrows), with every site that approved it by then: one
+    # approved ahead as well is still out, as it was approved then.
+    approved = {}
+    for a in _approvals()[0]:
+        if a['day'] > today:
+            continue
+        if a['key'] not in approved:
+            approved[a['key']] = dict(a, sites=[])
+        board = approved[a['key']]
+        if a['site'] not in board['sites']:
+            board['sites'] = sorted(board['sites'] + [a['site']])
+    for key, b in approved.items():
+        candidates.setdefault(key, b)
     scored = []
     for key, b in candidates.items():
         if key == mine:

@@ -587,6 +587,20 @@ def test_a_board_approved_ahead_is_never_matched(client, boards, monkeypatch):
     assert _match(client, ['SNOW', '', 'ROOM'] + [''] * 12) == []
 
 
+def test_an_approval_ahead_doesnt_hide_the_same_boards_earlier_one(client, boards, monkeypatch):
+    import routes.circuits as rc
+    auth = _admin_headers(monkeypatch)
+    # Approved for Puzzmo two days ago, then for Yahoo tomorrow (saved last,
+    # with an extra arrow): the match is the one that's out, as it was then.
+    _approve_typed(client, auth, day=DAY - timedelta(days=2))
+    boards.approve(DAY + timedelta(days=1), 'yahoo', _key(), '|'.join(CELLS),
+                   [tuple(a) for a in ARROWS + [[2, 5]]])
+    monkeypatch.setattr(rc, '_approved', {'value': ([], {}), 'expires': 0.0})
+    [offered] = _match(client, ['SNOW', '', 'ROOM'] + [''] * 12)
+    assert offered['day'] == (DAY - timedelta(days=2)).isoformat()
+    assert offered['arrows'] == sorted(ARROWS) and offered['sites'] == ['Puzzmo']
+
+
 def test_matching_needs_a_board_and_stays_off_the_approve_page(client, boards, monkeypatch):
     for bad in ({'cells': 'SNOW'}, {'cells': ['SNOW'] * 15, 'rows': 9}, {'cells': ['SN<OW'] + [''] * 14},
                 {'cells': ['SNOW'] * 3}):

@@ -621,6 +621,22 @@ def test_matching_reaches_a_day_ahead_and_the_days_own_boards(client, boards, mo
     assert _match(client, THIRD[:3] + ['TYPO']) == [{'tiles': sorted(THIRD), 'approved': False, 'day': '2026-11-20'}]
 
 
+def test_a_board_answered_for_two_dates_matches_as_the_later_one(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    # Answered for 11-17, then again for 11-11 (saved last), and for 11-23,
+    # past anyone's date: the match is the 11-17 one.
+    _approve(client, auth, day=DAY - timedelta(days=3))
+    _approve(client, auth, day=DAY + timedelta(days=3))
+    _approve(client, auth, day=DAY - timedelta(days=9))
+    assert [b['day'] for b in _match(client, ['RACKETT'] + BOARD[1:])] == ['2026-11-17']
+    # On offer for the player's own date, it comes as that date's, though
+    # it's answered for a later one (tomorrow) too.
+    _approve(client, auth, day=DAY - timedelta(days=1))
+    _approve(client, auth, day=DAY + timedelta(days=1))
+    assert [b['day'] for b in _match(client, ['RACKETT'] + BOARD[1:])] == ['2026-11-21']
+    assert [b['day'] for b in _match(client, ['RACKETT'] + BOARD[1:], day=DAY - timedelta(days=1))] == ['2026-11-19']
+
+
 def test_matching_needs_words(client, boards):
     for bad in ({'tiles': 'BAT'}, {'tiles': BOARD + ['EXTRA']}, {'tiles': [1, 2, 3]}):
         resp = client.post('/4x3', headers=_player(97), json={'action': 'match_board', 'played_on': '2026-11-20', **bad})
