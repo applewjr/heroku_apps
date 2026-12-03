@@ -86,7 +86,7 @@
       "name": "Does it work for older puzzles?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. The solver only needs the nine words you type, so it works for today's puzzle, for past ones and for puzzles friends share."
+        "text": "Yes. The solver only needs the nine words you type, so it works for today's puzzle, for past ones and for puzzles friends share. If an older puzzle you're typing has been checked, it's offered under the board after a few words: tap it, and its answers come up checked."
       }
     },
     {
@@ -151,6 +151,9 @@
     background-color: #02484d; border-radius: 8px; color: #fff; font-size: 15px; font-weight: 600;
     padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: flex; align-items: center;
 }
+.fbt-shared-when { flex-basis: 100%; font-size: 12px; font-weight: 600; color: #6b7280; }
+/* A board like the one being typed, under the board. */
+.fbt-shared.fbt-match { margin-top: 10px; }
 
 /* ---------- the nine boxes (the editor) ---------- */
 .fbt-editor { box-sizing: border-box; width: min(92vw, 460px); margin: 14px auto 0; }
@@ -419,7 +422,13 @@ function fbtShowOffer(boards) {
     const one = document.getElementById('fbt-shared-one');
     one.hidden = boards.length > 1;
     document.getElementById('fbt-shared-many').hidden = !one.hidden;
-    document.getElementById('fbt-shared-picks').replaceChildren(...boards.map((b, k) => {
+    document.getElementById('fbt-shared-picks').replaceChildren(...fbtOfferPicks(boards));
+    document.getElementById('fbt-shared').hidden = false;
+}
+/* A button per board: its words, "Load this board", and b.when (a day the
+   caller names), if any. Also the match offer's, under the board. */
+function fbtOfferPicks(boards) {
+    return boards.map((b, k) => {
         const pickEl = document.createElement('button');
         pickEl.type = 'button';
         pickEl.className = 'fbt-shared-pick';
@@ -437,9 +446,14 @@ function fbtShowOffer(boards) {
         label.className = 'fbt-shared-btn';
         label.textContent = 'Load this board';
         pickEl.append(mini, label);
+        if (typeof b.when === 'string' && b.when) {
+            const when = document.createElement('span');
+            when.className = 'fbt-shared-when';
+            when.textContent = b.when;
+            pickEl.appendChild(when);
+        }
         return pickEl;
-    }));
-    document.getElementById('fbt-shared').hidden = false;
+    });
 }
 (function () {
     const byDay = {{ first_boards | default(none) | tojson }};
@@ -472,6 +486,14 @@ function fbtShowOffer(boards) {
     <div class="fbt-markbar" id="fbt-markbar" role="group" aria-live="polite" hidden></div>
 </div>
 <p class="fbt-hint" id="fbt-hint" aria-live="polite"></p>
+{% if boards_on and not approve %}
+{# A board James answered (any day) or players entered that looks like the
+   one being typed: under the board, so it never moves while typing. #}
+<div class="fbt-shared fbt-match" id="fbt-match" hidden>
+    <p class="fbt-shared-text">This looks like a board that's already in. Tap it to load it in place of yours.</p>
+    <div class="fbt-shared-picks" id="fbt-match-picks"></div>
+</div>
+{% endif %}
 
 <div class="fbt-marks" id="fbt-marks" hidden></div>
 
@@ -560,7 +582,7 @@ function fbtShowOffer(boards) {
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">Does it work for older puzzles?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Yes. The solver only needs the nine words you type, so it works for today's puzzle, for past ones and for puzzles friends share.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Yes. The solver only needs the nine words you type, so it works for today's puzzle, for past ones and for puzzles friends share. If an older puzzle you're typing has been checked, it's offered under the board after a few words: tap it, and its answers come up checked.</p>
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">About this tool</p>
@@ -809,6 +831,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderBoard();
         renderMarks();
         renderShared();
+        maybeMatch();
         renderResults();
         renderHint();
         renderApprove();
@@ -1406,6 +1429,8 @@ document.addEventListener('DOMContentLoaded', () => {
         boardSource = source;
         boardDay = day || localDay();
         sharedBoards = [];
+        matchBoards = []; matchSig = '';
+        renderMatch();
         editorOpen = false;
         renderBoxes();
         renderEditor();
@@ -1417,6 +1442,62 @@ document.addEventListener('DOMContentLoaded', () => {
         persist();
         scheduleSolve(0);
     }
+
+    /* ---------- boards like the one being typed ---------- */
+    // routes/four_by_three.py match_reply: once three words of a board the
+    // player is typing are in, a board James answered (any day: players
+    // replay the game's older puzzles) or players entered for their date
+    // that shares most of them, offered under the board: one tap and its
+    // answers come back checked, typo or not. Asked a moment after the
+    // typing stops, once per set of words; never for a loaded board.
+    const matchEl = document.getElementById('fbt-match');
+    const matchPicks = document.getElementById('fbt-match-picks');
+    let matchBoards = [], matchSig = '', matchTimer = null, matchSeq = 0;
+    function maybeMatch() {
+        if (!matchEl) return;
+        const typed = words().filter(Boolean);
+        const sig = boardSource !== 'typed' || typed.length < 3 ? '' : JSON.stringify([localDay(), [...typed].sort()]);
+        if (sig === matchSig) return;
+        matchSig = sig;
+        clearTimeout(matchTimer);
+        matchBoards = [];
+        renderMatch();
+        if (!sig) return;
+        matchTimer = setTimeout(() => {
+            const seq = ++matchSeq;
+            postJSON({action: 'match_board', tiles: typed, played_on: localDay()})
+                .then(data => {
+                    if (seq !== matchSeq || sig !== matchSig) return;
+                    matchBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+                    renderMatch();
+                })
+                .catch(() => {});
+        }, 700);
+    }
+    function renderMatch() {
+        if (!matchEl) return;
+        if (!matchBoards.length) { matchEl.hidden = true; return; }
+        const today = localDay();
+        matchBoards.forEach(b => {
+            let when = '';
+            if (typeof b.day === 'string' && b.day !== today) {
+                try {
+                    when = 'From ' + new Date(b.day + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+                } catch (_) { when = 'From ' + b.day; }
+            }
+            b.when = when;
+        });
+        matchPicks.replaceChildren(...fbtOfferPicks(matchBoards));
+        matchEl.hidden = false;
+    }
+    if (matchPicks) matchPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const b = el && matchBoards[Number(el.dataset.pick)];
+        if (!b) return;
+        loadBoard(b.tiles, 'shared', localDay());
+        gaOnce('four_by_three_board_matched');
+        renderHint('Loaded the board that looks like yours. Check it matches your game.');
+    });
 
     /* ---------- logging ---------- */
     // A board the player uses (a solve, then a few seconds of looking) is
@@ -1491,8 +1572,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- GA4 ---------- */
     // four_by_three_help / _solve when results first show in that mode, and
-    // four_by_three_board_loaded the first time a board on offer is loaded:
-    // each at most once per page load.
+    // four_by_three_board_loaded the first time a board on offer is loaded,
+    // four_by_three_board_matched the first time a board like the player's
+    // is: each at most once per page load.
     const gaSent = new Set();
     function gaOnce(name) {
         if (APPROVE || gaSent.has(name) || typeof gtag !== 'function') return;

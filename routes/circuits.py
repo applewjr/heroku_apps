@@ -580,9 +580,9 @@ def todays_boards(rows, day):
 
 # day -> (expires, boards): what _boards_for last offered, time.monotonic().
 _boards_cache = {}
-# The answers James entered, {board_key: [word per box]}, as _answers_by_key
-# last read them.
-_answers = {'value': {}, 'expires': 0.0}
+# James's approvals as _approvals last read them: (boards, answers). See
+# _approvals.
+_approved = {'value': ([], {}), 'expires': 0.0}
 # Bumped by every admin change: a read that started before one is used by
 # its own request but not kept, since it may predate the change.
 _boards_gen = {'n': 0}
@@ -594,7 +594,7 @@ def _forget_boards():
     with _boards_lock:
         _boards_gen['n'] += 1
         _boards_cache.clear()
-        _answers['expires'] = 0.0
+        _approved['expires'] = 0.0
 
 
 def _boards_for(day):
@@ -634,32 +634,50 @@ def first_paint_boards():
     return entry[1] if entry is not None else None
 
 
-def _answers_by_key():
-    """{board_key: [answer per box, '' where none]} for every approved board
-    James gave answers, the latest per board. Read at most once a minute
-    (the same 15-second push as _boards_for); never raises."""
+def _approvals():
+    """(boards, answers) from James's approvals, any date. boards: one per
+    approval ({'key', 'cells', 'rows', 'cols', 'arrows', 'site' by name,
+    'day', 'saved'}), newest day first, then the newest saved: a board can
+    be approved for more than one day, and which of them counts depends on
+    the day asked about (match_reply). answers: {board_key: [answer per box,
+    '' where none]} for every board he gave answers, the latest per board.
+    Read at most once a minute (the same 15-second push as _boards_for);
+    never raises."""
     now = time.monotonic()
-    if now < _answers['expires']:
-        return _answers['value']
-    _answers['expires'] = now + 15
+    if now < _approved['expires']:
+        return _approved['value']
+    _approved['expires'] = now + 15
     gen = _boards_gen['n']
     try:
-        rows = _fetch("SELECT board_key, answers, updated_at FROM circuits_boards "
-                      "WHERE source = %s AND answers IS NOT NULL", (APPROVAL,))
+        rows = _fetch("SELECT board_key, cells, arrows, shape, site, played_on, answers, updated_at "
+                      "FROM circuits_boards WHERE source = %s", (APPROVAL,))
     except Exception as e:
         alerts.alert_throttled('circuits_board_read_failed', exc=type(e).__name__, msg=e)
         with _boards_lock:
             if _boards_gen['n'] == gen:
-                _answers['expires'] = time.monotonic() + READ_RETRY_SECONDS
-        return _answers['value']
-    value = {}
-    for key, text, _when in sorted(rows, key=lambda row: row[2]):
-        value[key] = _split(text)
+                _approved['expires'] = time.monotonic() + READ_RETRY_SECONDS
+        return _approved['value']
+    answers, boards = {}, []
+    for key, cells, arrows, shape, site, day, text, when in sorted(rows, key=lambda row: row[7]):
+        if text is not None:
+            answers[key] = _split(text)
+        n_rows, n_cols = cz.parse_shape(shape) or (cz.ROWS, cz.COLS)
+        boards.append({'key': key, 'cells': _split(cells), 'rows': n_rows, 'cols': n_cols,
+                       'arrows': [list(pair) for pair in _parse_arrows(arrows)],
+                       'site': SITE_NAMES.get(site, site), 'day': day, 'saved': when})
+    boards.sort(key=lambda b: (b['day'], b['saved']), reverse=True)
+    value = (boards, answers)
     with _boards_lock:
         if _boards_gen['n'] == gen:
-            _answers['value'] = value
-            _answers['expires'] = time.monotonic() + BOARDS_CACHE_SECONDS
+            _approved['value'] = value
+            _approved['expires'] = time.monotonic() + BOARDS_CACHE_SECONDS
     return value
+
+
+def _answers_by_key():
+    """{board_key: [answer per box]} for every approved board James gave
+    answers (_approvals)."""
+    return _approvals()[1]
 
 
 ##### the page's requests #####
@@ -837,10 +855,72 @@ def log_board(data):
     return jsonify(status='success')
 
 
+# A board offered in place of the one a player is typing (match_reply)
+# shares at least this many of its tiles, and at least half of the tiles
+# typed so far; at most MATCH_MAX are offered.
+MATCH_MIN_TILES = 2
+MATCH_MAX = 3
+
+
+def match_reply(data):
+    """The `match_board` action: boards that look like the one the player is
+    typing, so they can load it instead of typing the rest (or fixing a
+    typo). Candidates are today's and yesterday's offered boards and every
+    board James approved up to today, whose answers then come back checked
+    (_check). Each shares MATCH_MIN_TILES or more tiles with the typed ones,
+    and at least half of them; never the player's own board as it stands.
+    Most tiles shared first, then the newest. Logs nothing.
+    {'boards': [{'cells', 'rows', 'cols', 'arrows', 'sites', 'day'}]}"""
+    rows, cols = data.get('rows', cz.ROWS), data.get('cols', cz.COLS)
+    raw = data.get('cells')
+    if not cz.fits(rows, cols) or not isinstance(raw, list) or len(raw) != rows * cols:
+        raise ValidationError(f'cells must be the squares of a board up to {cz.MAX_SIDE} by {cz.MAX_SIDE}')
+    try:
+        cells = [cz.clean_cell(c) for c in raw]
+    except cz.BoardError as e:
+        raise ValidationError(str(e))
+    typed = {cz.plain(c) for c in cells if c not in ('', cz.BOX)}
+    if len(typed) < MATCH_MIN_TILES or not CIRCUITS_BOARDS_LIVE:
+        return jsonify(boards=[])
+    mine = board_key(cells, rows, cols)
+    today = _game_today()
+    candidates = {}
+    for day in (today, today - timedelta(days=1)):
+        for b in _boards_for(day):
+            candidates.setdefault(board_key(b['cells'], b['rows'], b['cols']), dict(b, day=day))
+    # Each approved board as its newest approval up to today has it (day,
+    # squares, arrows), with every site that approved it by then: one
+    # approved ahead as well is still out, as it was approved then.
+    approved = {}
+    for a in _approvals()[0]:
+        if a['day'] > today:
+            continue
+        if a['key'] not in approved:
+            approved[a['key']] = dict(a, sites=[])
+        board = approved[a['key']]
+        if a['site'] not in board['sites']:
+            board['sites'] = sorted(board['sites'] + [a['site']])
+    for key, b in approved.items():
+        candidates.setdefault(key, b)
+    scored = []
+    for key, b in candidates.items():
+        if key == mine:
+            continue
+        shared = len(typed & {cz.plain(c) for c in b['cells'] if c not in ('', cz.BOX)})
+        if shared >= MATCH_MIN_TILES and 2 * shared >= len(typed):
+            scored.append((shared, b['day'], b))
+    scored.sort(key=lambda s: (-s[0], -s[1].toordinal()))
+    return jsonify(boards=[{'cells': b['cells'], 'rows': b['rows'], 'cols': b['cols'], 'arrows': b['arrows'],
+                            'sites': b['sites'], 'day': day.isoformat()}
+                           for _shared, day, b in scored[:MATCH_MAX]])
+
+
 def handle_action(data, serve_dark=False, log=True):
-    """A JSON body posted with an `action`: a board to log, or today's
-    boards. `serve_dark` (only /circuits_admin/board) offers boards even
-    while CIRCUITS_BOARDS_LIVE is off; without `log` nothing is stored."""
+    """A JSON body posted with an `action`: a board to log, today's boards,
+    or boards like the one being typed. `serve_dark` (only
+    /circuits_admin/board) offers boards even while CIRCUITS_BOARDS_LIVE is
+    off; without `log` (the same page) nothing is stored and nothing is
+    matched."""
     action = data.get('action')
     if action == 'log_board':
         return log_board(data) if log else jsonify(status='success')
@@ -848,6 +928,8 @@ def handle_action(data, serve_dark=False, log=True):
         if not (serve_dark or CIRCUITS_BOARDS_LIVE):
             return jsonify(boards=[])
         return jsonify(boards=_boards_for(_game_today()))
+    if action == 'match_board':
+        return match_reply(data) if log else jsonify(boards=[])
     raise ValidationError('unknown action')
 
 
@@ -1034,12 +1116,18 @@ def _admin_days(solver, extra):
     day = today
     while day >= first:
         _boards, groups = todays_boards(rows, day)
+        # Each player's newest board that day shows; the boards they logged
+        # before it (a typo fixed, a grid redone) fold away as earlier tries.
+        newest = crowd.newest_keys(rows, day, LOG_SOURCES, KEY, VOTER, SOURCE, PLAYED_ON, UPDATED)
         for g in groups:
             g['picture'] = picture(g['cells'], g['arrows'] or g['latest_arrows'], g['rows'], g['cols'])
             g['latest_stamp'] = g['latest_at'].strftime(_STAMP) if g['latest_at'] else ''
             g['review'] = _review(solver, extra, g, by_key[g['key']]) if g['approved'] else None
+            g['earlier'] = not (g['approved'] or g['served'] or g['key'] in newest)
+        groups.sort(key=lambda g: g['earlier'])  # stable: the earlier tries last
         if groups:
-            days.append({'day': day, 'groups': groups})
+            days.append({'day': day, 'groups': groups,
+                         'earlier': sum(1 for g in groups if g['earlier'])})
         day -= timedelta(days=1)
     return days, None
 

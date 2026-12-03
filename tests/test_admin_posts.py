@@ -53,7 +53,7 @@ def test_a_refused_post_is_not_a_wrong_password(client, flask_app, monkeypatch):
     with flask_app.test_request_context('/smush_admin/add_word', method='POST',
                                         headers=dict(headers, **{'Sec-Fetch-Site': 'cross-site'})):
         with pytest.raises(Exception) as refused:
-            extensions.verify_password('james', 'test-pass')
+            extensions.verify_password('test-user', 'test-pass')
     assert getattr(refused.value, 'code', None) == 403 and hits == []
 
 

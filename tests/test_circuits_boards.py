@@ -93,9 +93,10 @@ class MemoryBoards:
         return [tuple(row) for row in self.rows.values() if row[0] in keys]
 
     def fetch(self, sql, params):
-        assert 'answers IS NOT NULL' in sql, sql
-        return [(row[0], row[4], row[10]) for row in self.rows.values()
-                if row[7] == 'admin' and row[4] is not None]
+        # routes.circuits._approvals: every approval, its board and answers.
+        assert 'FROM circuits_boards WHERE source = %s' in sql and params == ('admin',), sql
+        return [(row[0], row[1], row[2], row[12], row[3], row[9], row[4], row[10])
+                for row in self.rows.values() if row[7] == 'admin']
 
     def added(self):
         return sorted(((a, b, t) for (a, b), t in self.pairs.items()), key=lambda r: r[2], reverse=True)
@@ -546,6 +547,91 @@ def test_the_answer_boxes_fill_with_what_players_kept(client, boards, monkeypatc
     html = client.get('/circuits_admin', headers=auth).get_data(as_text=True)
     # Box 1 from the solver, box 2 from the two players who kept SHOW.
     assert 'value="BALL"' in html and 'value="SHOW"' in html
+
+
+# --- boards like the one being typed (match_board) ---------------------------------
+
+def _match(client, cells, rows=5, cols=3):
+    resp = client.post('/circuits', headers=_player(97),
+                       json={'action': 'match_board', 'cells': cells, 'rows': rows, 'cols': cols})
+    assert resp.status_code == 200
+    return resp.get_json()['boards']
+
+
+def test_a_half_typed_board_is_offered_the_board_it_looks_like(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    _approve_typed(client, auth, answers=ANSWERS)
+    # Two tiles in, one with a typo of its own and in the wrong place: offered.
+    typing = ['SNOW', '', 'ROOM', '', '', ''] + [''] * 9
+    assert _match(client, typing) == [dict(_served(sites=['Puzzmo']), day=DAY.isoformat())]
+    typing[8] = 'BATTEL'
+    assert len(_match(client, typing)) == 1
+    # One tile is too few, and so is fewer than half of what's typed.
+    assert _match(client, ['SNOW'] + [''] * 14) == []
+    assert _match(client, ['SNOW', 'ROOM', 'AXE', 'ICE', 'OAK'] + [''] * 10) == []
+    # The board itself, as it stands (anywhere in the grid), isn't offered to
+    # itself; the same tiles in other places are (the 12/2 kind of board).
+    assert _match(client, CELLS) == [] and _match(client, [''] * 3 + CELLS[:12]) == []
+    swapped = ['ROOM', B, 'SNOW'] + CELLS[3:]
+    assert len(_match(client, swapped)) == 1
+    # A board James approved on an earlier day still matches, its answers checked.
+    monkeypatch.setattr('routes.circuits._game_today', lambda: DAY + timedelta(days=5))
+    offered = _match(client, typing)
+    assert len(offered) == 1 and offered[0]['day'] == DAY.isoformat()
+    assert _solve(client)['checked'] is True
+
+
+def test_a_board_approved_ahead_is_never_matched(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    _approve_typed(client, auth, day=DAY + timedelta(days=1))
+    assert _match(client, ['SNOW', '', 'ROOM'] + [''] * 12) == []
+
+
+def test_an_approval_ahead_doesnt_hide_the_same_boards_earlier_one(client, boards, monkeypatch):
+    import routes.circuits as rc
+    auth = _admin_headers(monkeypatch)
+    # Approved for Puzzmo two days ago, then for Yahoo tomorrow (saved last,
+    # with an extra arrow): the match is the one that's out, as it was then.
+    _approve_typed(client, auth, day=DAY - timedelta(days=2))
+    boards.approve(DAY + timedelta(days=1), 'yahoo', _key(), '|'.join(CELLS),
+                   [tuple(a) for a in ARROWS + [[2, 5]]])
+    monkeypatch.setattr(rc, '_approved', {'value': ([], {}), 'expires': 0.0})
+    [offered] = _match(client, ['SNOW', '', 'ROOM'] + [''] * 12)
+    assert offered['day'] == (DAY - timedelta(days=2)).isoformat()
+    assert offered['arrows'] == sorted(ARROWS) and offered['sites'] == ['Puzzmo']
+
+
+def test_matching_needs_a_board_and_stays_off_the_approve_page(client, boards, monkeypatch):
+    for bad in ({'cells': 'SNOW'}, {'cells': ['SNOW'] * 15, 'rows': 9}, {'cells': ['SN<OW'] + [''] * 14},
+                {'cells': ['SNOW'] * 3}):
+        resp = client.post('/circuits', headers=_player(97), json={'action': 'match_board', **bad})
+        assert resp.status_code == 400, bad
+    auth = _admin_headers(monkeypatch)
+    _approve_typed(client, auth)
+    resp = client.post('/circuits_admin/board', headers=auth,
+                       json={'action': 'match_board', 'cells': ['SNOW', '', 'ROOM'] + [''] * 12})
+    assert resp.status_code == 400
+
+
+def test_a_players_earlier_tries_fold_away(client, boards, monkeypatch):
+    import routes.circuits as rc
+    auth = _admin_headers(monkeypatch)
+    typo = ['SNOW', B, 'ROOOM'] + CELLS[3:]
+    other = ['SNOW', B, 'ROOM', '', B, '', 'BATTLE', B, 'AXE'] + [''] * 6
+    # Player 1 fixed a typo; player 2's only board is another one entirely.
+    _log(client, 1, cells=typo)
+    _log(client, 1)
+    _log(client, 2, cells=other, arrows=ARROWS + [[7, 8]])
+    html = client.get('/circuits_admin', headers=auth).get_data(as_text=True)
+    fold = html.index('<details class="earlier-tries">')
+    assert '1 earlier try:' in html and html.count('<details class="earlier-tries">') == 1
+    assert html.index(rc.board_key(CELLS)) < fold and html.index(rc.board_key(other)) < fold
+    assert html.index(rc.board_key(typo)) > fold
+    # Nothing is gone: the typo board can still be opened and removed.
+    assert len(boards.mine()) == 3
+    # An approved board always shows, whoever moved on from it.
+    boards.approve(DAY, 'puzzmo', rc.board_key(typo), '|'.join(typo), ARROWS)
+    assert '<details class="earlier-tries">' not in client.get('/circuits_admin', headers=auth).get_data(as_text=True)
 
 
 def test_added_pairs_teach_the_solver(client, boards, monkeypatch):

@@ -584,6 +584,82 @@ def test_undo_and_remove(client, boards, monkeypatch):
         assert 'error=' in client.post('/4x3_admin/remove_board', headers=auth, data=bad).headers['Location']
 
 
+# --- boards like the one being typed (match_board) ---------------------------------
+
+def _match(client, tiles, day=DAY):
+    resp = client.post('/4x3', headers=_player(97), json={'action': 'match_board', 'tiles': tiles, 'played_on': _iso(day)})
+    assert resp.status_code == 200
+    return resp.get_json()['boards']
+
+
+def test_a_past_board_a_word_off_is_offered_with_its_answers(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    _approve(client, auth, day=DAY - timedelta(days=9))
+    # A replay of that puzzle, one word mistyped: offered, from its day.
+    typo = ['RACKETT'] + BOARD[1:]
+    assert _match(client, typo) == [{'tiles': sorted(BOARD), 'approved': True, 'day': '2026-11-11'}]
+    # Three words in is enough; two isn't, nor three of seven typed.
+    assert len(_match(client, BOARD[:3])) == 1
+    assert _match(client, BOARD[:2]) == []
+    assert _match(client, BOARD[:3] + OTHER[:4]) == []
+    # The very board is never offered to itself: it has its answers already.
+    assert _match(client, BOARD) == []
+    assert _solve(client)['checked'] is True
+
+
+def test_matching_reaches_a_day_ahead_and_the_days_own_boards(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    _approve(client, auth, day=DAY + timedelta(days=1))
+    _approve(client, auth, tiles=OTHER, answer=None, day=DAY + timedelta(days=2))
+    # A player whose date is already tomorrow can have tomorrow's board;
+    # nobody can have the day after's yet.
+    assert len(_match(client, BOARD[:4], day=DAY + timedelta(days=1))) == 1
+    assert _match(client, OTHER[:4]) == []
+    # The players' boards for the player's date count too.
+    _log(client, 1, tiles=THIRD)
+    _log(client, 2, tiles=THIRD)
+    assert _match(client, THIRD[:3] + ['TYPO']) == [{'tiles': sorted(THIRD), 'approved': False, 'day': '2026-11-20'}]
+
+
+def test_a_board_answered_for_two_dates_matches_as_the_later_one(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    # Answered for 11-17, then again for 11-11 (saved last), and for 11-23,
+    # past anyone's date: the match is the 11-17 one.
+    _approve(client, auth, day=DAY - timedelta(days=3))
+    _approve(client, auth, day=DAY + timedelta(days=3))
+    _approve(client, auth, day=DAY - timedelta(days=9))
+    assert [b['day'] for b in _match(client, ['RACKETT'] + BOARD[1:])] == ['2026-11-17']
+    # On offer for the player's own date, it comes as that date's, though
+    # it's answered for a later one (tomorrow) too.
+    _approve(client, auth, day=DAY - timedelta(days=1))
+    _approve(client, auth, day=DAY + timedelta(days=1))
+    assert [b['day'] for b in _match(client, ['RACKETT'] + BOARD[1:])] == ['2026-11-21']
+    assert [b['day'] for b in _match(client, ['RACKETT'] + BOARD[1:], day=DAY - timedelta(days=1))] == ['2026-11-19']
+
+
+def test_matching_needs_words(client, boards):
+    for bad in ({'tiles': 'BAT'}, {'tiles': BOARD + ['EXTRA']}, {'tiles': [1, 2, 3]}):
+        resp = client.post('/4x3', headers=_player(97), json={'action': 'match_board', 'played_on': '2026-11-20', **bad})
+        assert resp.status_code == 400, bad
+    # A clock that can't be today anywhere matches nothing.
+    assert _match(client, BOARD[:4], day=DAY + timedelta(days=5)) == []
+
+
+def test_a_players_earlier_tries_fold_away(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    typo = ['RACKETT'] + BOARD[1:]
+    # Player 1 fixed a typo; player 2's only board is another one entirely.
+    _log(client, 1, tiles=typo)
+    _log(client, 1)
+    _log(client, 2, tiles=OTHER)
+    html = client.get('/4x3_admin', headers=auth).get_data(as_text=True)
+    fold = html.index('<details class="earlier-tries">')
+    assert '1 earlier try:' in html and html.count('<details class="earlier-tries">') == 1
+    assert html.index(f'key={_key()}&') < fold and html.index(f'key={_key(OTHER)}&') < fold
+    assert html.index(f'key={_key(typo)}&') > fold
+    assert len(boards.rows) == 3
+
+
 def test_the_admin_page_shows_each_date_and_why(client, boards, monkeypatch):
     _log(client, 1)
     _log(client, 2)

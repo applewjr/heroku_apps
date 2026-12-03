@@ -48,7 +48,7 @@ from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_v
                         pst_now_str)
 from functions import firsts as fz
 from helpers import ISO_DATE as _DATE
-from helpers import ValidationError, json_object, make_schema_data, release_memory
+from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
 from monitoring import alerts
 from routes import chainle as chainle_route
 
@@ -144,6 +144,7 @@ def page_context():
     today = number_of(_game_today())
     return {'cells': fz.hex_cells(), 'clue_count': fz.CLUES, 'today_n': today, 'today_label': label_of(today),
             'first_n': FIRST_NUMBER, 'ahead_n': today + AHEAD_DAYS, 'pick_ahead': PICK_AHEAD_DAYS,
+            'local_ahead': LOCAL_AHEAD_DAYS, 'offer_numbers': OFFER_NUMBERS,
             'max_letters': fz.MAX_LETTERS, 'max_pictures': fz.MAX_PICTURES,
             # The game's calendar, for a tab left open past the turnover.
             'rollover_ms': int(ROLLOVER_UTC.total_seconds() * 1000),
@@ -378,6 +379,16 @@ PICK_BACK_DAYS = 7
 # 2026-11-30 No. 005 was up at 13:02 UTC while the solver still served 004,
 # though James had checked 005. They're listed like the others, unmarked.
 PICK_AHEAD_DAYS = 1
+# The offer above the board: a button for the newest puzzle a player can
+# have and for the ones before it, OFFER_NUMBERS in all, newest first, so
+# whichever their game shows is one tap away (James, 2026-12-02: the new
+# day's board from the player's own midnight, and the 2 days before).
+OFFER_NUMBERS = 3
+# How far past the game's today a player's own date can be: everywhere on
+# Earth is within a day of UTC, and the game's today is UTC's date, or the
+# day before until ROLLOVER_UTC. A player's boards and marks are kept up to
+# that far ahead (their puzzle may already be out).
+LOCAL_AHEAD_DAYS = 2
 # The most approvals read for the picker and for matching a typed board:
 # one a date, so a year of puzzles and the weeks James enters ahead.
 APPROVALS_READ = 400
@@ -728,25 +739,84 @@ def past_puzzles():
             for day, _key, _details, title in _approvals() if first <= day <= last]
 
 
+def _offered(n, boards):
+    """The board puzzle `n`'s offer button loads, of `boards` (that day's,
+    as _boards_for has them), with its number; None if there's none to
+    offer. The game's today can be the players' board; any other day's only
+    James's approval, as for a pick from the list."""
+    today = number_of(_game_today())
+    for b in boards:
+        if b['approved'] or n == today:
+            return dict(b, n=n)
+    return None
+
+
+def _local_day(data):
+    """The player's own date from a body's `played_on`, or None if there's
+    none, or it can't be anyone's date now (a wrong clock): more than a day
+    before the game's today or LOCAL_AHEAD_DAYS after it. ValidationError
+    if it isn't a date."""
+    raw = data.get('played_on')
+    if raw is None:
+        return None
+    day = parse_iso_day(raw)
+    if day is None:
+        raise ValidationError('played_on must be a date, YYYY-MM-DD')
+    today = _game_today()
+    if not today - timedelta(days=1) <= day <= today + timedelta(days=LOCAL_AHEAD_DAYS):
+        return None
+    return day
+
+
+def newest_number(local=None):
+    """The newest puzzle a player can have: the later of the game's today
+    and their own date (a new day where they are may be a new puzzle for
+    them already; Kiritimati is a day ahead of the game for half its day)."""
+    n = number_of(_game_today())
+    return max(n, number_of(local)) if local is not None else n
+
+
+def offer_numbers(newest):
+    """The numbers the offer has a button for: newest first."""
+    return [n for n in range(newest, newest - OFFER_NUMBERS, -1) if n >= FIRST_NUMBER]
+
+
 def first_paint_boards():
-    """Today's boards if a lookup in this process found them, fresh or not,
-    for the page to draw its offer as it arrives (one that came later would
-    push the board down, a layout shift); None if there are none. Never
-    reads the database: the page still asks for the newest."""
+    """{puzzle number: the board its offer button loads} for every number
+    near today whose boards a lookup in this process found, fresh or not,
+    for the page to draw its offer as it arrives, from the player's own
+    date (one that came later would push the board down, a layout shift);
+    None if there are none. Never reads the database: the page still asks
+    for the newest."""
     if not FIRSTS_BOARDS_LIVE:
         return None
-    today = _game_today()
+    today = number_of(_game_today())
     with _boards_lock:
-        entry = _boards_cache.get(today)
-    return entry[1] if entry is not None and entry[1] else None
+        entries = {number_of(day): entry[1] for day, entry in _boards_cache.items()}
+    out = {}
+    for n in range(today - OFFER_NUMBERS, today + LOCAL_AHEAD_DAYS + 1):
+        b = _offered(n, entries.get(n) or [])
+        if b is not None:
+            out[n] = b
+    return out or None
 
 
 def todays_reply(data, serve_dark=False):
-    """The `todays_boards` action: the boards for puzzle `n` (today's if
-    none), and the approved puzzles for the picker. A past puzzle up to
-    PICK_BACK_DAYS old, or one up to PICK_AHEAD_DAYS ahead, offers James's
-    approval only; one older or further ahead, nothing (except on
-    /firsts_admin/board)."""
+    """The `todays_boards` action. Without `n`: the offer, a board for each
+    of offer_numbers (the newest from the player's own date, `played_on`)
+    that has one, newest first, each with its `n`. With `n` (a pick from
+    the list of older puzzles, or James's approve page): that puzzle's
+    boards; a past puzzle up to PICK_BACK_DAYS old, or one up to
+    PICK_AHEAD_DAYS ahead, offers James's approval only, one older or
+    further ahead nothing (except on /firsts_admin/board). Both carry the
+    approved puzzles for the picker, the offer's among them: its buttons go
+    once a board is loaded, and the list is how a player gets to another."""
+    if 'n' not in data:
+        newest = newest_number(_local_day(data))
+        if not (serve_dark or FIRSTS_BOARDS_LIVE):
+            return jsonify(boards=[], n=newest, past=[])
+        offer = [b for b in (_offered(n, _boards_for(day_of(n))) for n in offer_numbers(newest)) if b is not None]
+        return jsonify(boards=offer, n=newest, past=past_puzzles())
     n = _number_from(data)
     day, today = day_of(n), _game_today()
     if not (serve_dark or FIRSTS_BOARDS_LIVE):
@@ -802,7 +872,7 @@ def log_board(data):
     n = _number_from(data)
     day = day_of(n)
     key = board_key(board, clues)
-    if key is None or day > _game_today():
+    if key is None or day > _game_today() + timedelta(days=LOCAL_AHEAD_DAYS):
         return jsonify(status='success')
     if source == 'edited' and key in [b['key'] for b in _boards_for(day)]:
         # Changed and then changed back: still the board on offer, which
@@ -842,7 +912,7 @@ def save_marks(data):
         raise ValidationError('key must be a board key')
     marks = _marks_from(data.get('marks'))
     day = day_of(_number_from(data))
-    if day <= _game_today():
+    if day <= _game_today() + timedelta(days=LOCAL_AHEAD_DAYS):
         store_marks(day, crowd.player_hash('firsts'), crowd.prefix_hash('firsts'), key,
                     json.dumps({str(i): w for i, w in sorted(marks.items())}, separators=(',', ':')))
     return jsonify(status='success')

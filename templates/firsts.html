@@ -61,7 +61,7 @@
       "name": "Do I have to type the board in?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Often not. Once today's board has been entered on this site, it's offered above the board: tap it and the tiles and clues fill in. Check it matches your game."
+        "text": "Often not. Once a day's board has been entered on this site, it's offered above the board, today's and the two days before, each by its number: tap the one your game shows and the tiles and clues fill in. Check it matches your game."
       }
     },
     {% endif %}
@@ -102,17 +102,19 @@
 }
 .fst-shared[hidden] { display: none; }
 .fst-shared-text { font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; margin: 0 0 10px; }
-.fst-shared-picks { display: flex; flex-direction: column; gap: 10px; }
+/* One button per puzzle number, in a row, newest on the left (--picks: how many). */
+.fst-shared-picks { display: grid; grid-template-columns: repeat(var(--picks, 1), minmax(0, 1fr)); gap: 8px; }
 .fst-shared-pick {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px;
-    width: 100%; box-sizing: border-box; padding: 10px 12px; background-color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px;
+    min-width: 0; min-height: 72px; box-sizing: border-box; padding: 8px 6px; background-color: #fff;
     border: 2px solid #02484d; border-radius: 10px; font-family: inherit; cursor: pointer;
 }
 .fst-shared-pick:hover, .fst-shared-pick:focus-visible { border-color: #ffd700; box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.45); outline: none; }
-.fst-shared-name { font-size: 14px; font-weight: 700; color: #02484d; }
-.fst-shared-btn {
-    background-color: #02484d; border-radius: 8px; color: #fff; font-size: 15px; font-weight: 600;
-    padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: flex; align-items: center;
+.fst-shared-num { font-size: 16px; font-weight: 700; color: #02484d; white-space: nowrap; }
+.fst-shared-date { font-size: 12px; font-weight: 600; color: #6b7280; white-space: nowrap; }
+.fst-shared-title {
+    font-size: 12px; color: #374151; line-height: 1.25; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .fst-past { box-sizing: border-box; width: min(92vw, 440px); margin: 8px auto 0; font-size: 14px; color: #374151; }
 .fst-past[hidden] { display: none; }
@@ -378,8 +380,8 @@
         <span class="instructions-toggle-icon">&#9660;</span>
     </div>
     <div class="instructions-body">
-        <strong>1. Get the board in.</strong>{% if boards_on %} If today's board is offered above the board, tap it and
-        everything fills in.{% endif %} Otherwise tap the first tile and type the letters on the keyboard below
+        <strong>1. Get the board in.</strong>{% if boards_on %} If your puzzle is offered above the board (each by its
+        No.), tap it and everything fills in.{% endif %} Otherwise tap the first tile and type the letters on the keyboard below
         it, column by column from the left, each column top to bottom. A tile with a picture gets the Picture key.
         Then tap <strong>Mark tiles</strong> and tap each green tile once, and type the clues and their lengths
         (a clue is optional, its length isn't). Partway through a game already? Skip the tiles Firsts has taken
@@ -408,36 +410,68 @@
    so it's in the first paint: drawn later, it would push the board down, a
    layout shift. The main script draws the offer with this same function, and
    still asks for the newest boards. */
-function fstShowOffer(boards, label) {
+const FST_LAUNCH_EPOCH_DAY = {{ launch_epoch_day }};
+function fstLabel(k) {
+    return k >= 0 ? String(k).padStart(3, '0') : '-' + String(-k).padStart(2, '0');
+}
+// The date the game prints with No. k: "1 December".
+function fstDate(k) {
+    try {
+        return new Date((FST_LAUNCH_EPOCH_DAY + k) * 86400000).toLocaleDateString('en-GB', {day: 'numeric', month: 'long', timeZone: 'UTC'});
+    } catch (_) { return ''; }
+}
+// Each board carries its number, b.n: a button each, newest on the left.
+function fstShowOffer(boards) {
     document.getElementById('fst-shared-text').textContent = boards.length > 1
-        ? 'More than one board was entered for No. ' + label + '. Tap the one that matches your game.'
-        : "No. " + label + " is in. Tap it to load it.";
-    document.getElementById('fst-shared-picks').replaceChildren(...boards.map((b, k) => {
+        ? 'Tap the No. your game shows.'
+        : 'No. ' + fstLabel(boards[0].n) + ' is in. Tap it to load it.';
+    const picks = document.getElementById('fst-shared-picks');
+    picks.style.setProperty('--picks', String(boards.length));
+    picks.replaceChildren(...boards.map((b, k) => {
         const pickEl = document.createElement('button');
         pickEl.type = 'button';
         pickEl.className = 'fst-shared-pick';
         pickEl.dataset.pick = String(k);
-        const name = document.createElement('span');
-        name.className = 'fst-shared-name';
-        const title = b.details && b.details.title ? b.details.title : '';
-        name.textContent = 'No. ' + label + (title ? ': ' + title : '');
-        const btn = document.createElement('span');
-        btn.className = 'fst-shared-btn';
-        btn.textContent = 'Load this board';
-        pickEl.append(name, btn);
+        const title = b.details && typeof b.details.title === 'string' ? b.details.title : '';
+        pickEl.setAttribute('aria-label', 'Load No. ' + fstLabel(b.n) + (title ? ', ' + title : ''));
+        const parts = [['fst-shared-num', 'No. ' + fstLabel(b.n)], ['fst-shared-date', fstDate(b.n)], ['fst-shared-title', title]];
+        parts.forEach(([cls, text]) => {
+            if (!text) return;
+            const el = document.createElement('span');
+            el.className = cls;
+            el.textContent = text;
+            pickEl.appendChild(el);
+        });
         return pickEl;
     }));
     document.getElementById('fst-shared').hidden = false;
 }
+// The offer from {number: board} (the server's, as routes/firsts.py
+// todays_reply picks them): the newest puzzle the player can have (their
+// own date's, or the game's today if that's later) and the ones before it.
+// A date no clock on Earth can show now is ignored, as on the server.
+function fstPickOffer(byN) {
+    if (!byN || typeof byN !== 'object') return [];
+    const d = new Date();
+    const localN = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000) - FST_LAUNCH_EPOCH_DAY;
+    const today = {{ today_n }};
+    const newest = localN <= today + {{ local_ahead }} ? Math.max(today, localN) : today;
+    const out = [];
+    for (let k = newest; k > newest - {{ offer_numbers }}; k--) {
+        const b = byN[String(k)];
+        if (b && b.n === k) out.push(b);
+    }
+    return out;
+}
 (function () {
-    const boards = {{ first_boards | default(none) | tojson }};
-    if (!Array.isArray(boards) || !boards.length) return;
+    const boards = fstPickOffer({{ first_boards | default(none) | tojson }});
+    if (!boards.length) return;
     // A saved board of the player's own comes back instead (restore).
     try {
         const s = JSON.parse(localStorage.getItem('firstsState_v1'));
         if (s && Array.isArray(s.tiles) && s.tiles.some(t => t)) return;
     } catch (_) {}
-    fstShowOffer(boards, {{ today_label | tojson }});
+    fstShowOffer(boards);
 })();
 </script>
 <div class="fst-past" id="fst-past" hidden>
@@ -532,7 +566,7 @@ function fstShowOffer(boards, label) {
     {% if boards_on %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">Do I have to type the board in?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Often not. Once today's board has been entered on this site, it's offered above the board: tap it and the tiles and clues fill in. Check it matches your game.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Often not. Once a day's board has been entered on this site, it's offered above the board, today's and the two days before, each by its number: tap the one your game shows and the tiles and clues fill in. Check it matches your game.</p>
     </div>
     {% endif %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
@@ -575,9 +609,10 @@ document.addEventListener('DOMContentLoaded', () => {
        public page, and it never logs a board or a mark. #}
     const STORAGE_KEY = {{ ('firstsApproveState_v1' if approve else 'firstsState_v1') | tojson }};
     const storeKey = num => (APPROVE ? STORAGE_KEY + ':' + num : STORAGE_KEY);
-    // The highest number the No. box takes: today's for players (a later
-    // puzzle's board can't be logged yet), weeks ahead for James.
-    const LAST_N = {{ ahead_n if approve else today_n }};
+    // The highest number the No. box takes: as far as a player's own date
+    // can be past the game's today (their puzzle may be out already),
+    // weeks ahead for James.
+    const LAST_N = {{ ahead_n if approve else today_n + local_ahead }};
     // A board picked or matched can be weeks ahead (the game opens puzzles
     // early). One up to PICK_AHEAD past today is the current one, not an
     // older puzzle kept: the game's day may turn over before the solver's.
@@ -609,7 +644,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let last = null, lastSig = '';
     let solveTimer = null, solveSeq = 0, logTimer = null;
     let firstSolve = true;
-    let sharedBoards = [], sharedN = TODAY_N, pastList = [];
+    let sharedBoards = [], pastList = [];
     let touchedAt = Date.now();          // the last change saved (dayMovedOn)
 
     const boardEl = document.getElementById('fst-board');
@@ -1345,27 +1380,35 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const isBoard = b => b && typeof b.key === 'string' && b.details && Array.isArray(b.details.clues);
 
+    // The player's own date, YYYY-MM-DD: the offer's newest puzzle.
+    const localDay = () => {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    };
+    const isOffered = b => isBoard(b) && Number.isInteger(b.n);
     const FIRST_BOARDS = {{ first_boards | default(none) | tojson }};
-    if (Array.isArray(FIRST_BOARDS)) sharedBoards = FIRST_BOARDS.filter(isBoard);
+    if (BOARDS_ON && FIRST_BOARDS && typeof fstPickOffer === 'function') sharedBoards = fstPickOffer(FIRST_BOARDS).filter(isOffered);
 
+    // The offer (no number asked: the server picks the numbers from the
+    // player's own date, each board with its n), or one puzzle's boards: a
+    // pick from the list, or James's number on the approve page.
     let sharedSeq = 0;
     function fetchShared(asked) {
         if (!BOARDS_ON) return;
-        const seq = ++sharedSeq, want = asked !== undefined ? asked : APPROVE ? n : TODAY_N;
-        postJSON({action: 'todays_boards', n: want})
+        const seq = ++sharedSeq, want = asked !== undefined ? asked : APPROVE ? n : null;
+        postJSON(want === null ? {action: 'todays_boards', played_on: localDay()} : {action: 'todays_boards', n: want})
             .then(data => {
                 if (seq !== sharedSeq) return;
                 const boards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
                 pastList = data && Array.isArray(data.past) ? data.past : [];
                 renderPast();
-                // Picked from the list (today's is there too): load it.
+                // Picked from the list: load it.
                 if (asked !== undefined) {
                     if (boards.length) loadBoard(boards[0], asked, 'shared');
                     else toast('No board for No. ' + labelOf(asked) + ' yet.', true);
                     return;
                 }
-                sharedBoards = boards;
-                sharedN = want;
+                sharedBoards = want === null ? boards.filter(isOffered) : boards.map(b => Object.assign({}, b, {n: want}));
                 renderShared();
             })
             .catch(() => {});
@@ -1373,7 +1416,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderShared() {
         if (!sharedEl) return;
-        if (sharedBoards.length > 0 && !tiles.some(Boolean)) fstShowOffer(sharedBoards, labelOf(sharedN));
+        if (sharedBoards.length > 0 && !tiles.some(Boolean)) fstShowOffer(sharedBoards);
         else sharedEl.hidden = true;
     }
     function renderPast() {
@@ -1394,7 +1437,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const el = e.target.closest('[data-pick]');
         const b = el && sharedBoards[Number(el.dataset.pick)];
         if (!b) return;
-        loadBoard(b, sharedN, 'shared');
+        loadBoard(b, b.n, 'shared');
     });
 
     // matchedTiles: loaded because the player's typed tiles match it
@@ -1533,10 +1576,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const STALE_RELOAD_MS = 3 * 3600 * 1000;
     const PAGE_LOADED_AT = Date.now();
     const gameNumberNow = () => Math.floor((Date.now() - ROLLOVER_MS) / 86400000) - LAUNCH_EPOCH_DAY;
+    // The offer's newest puzzle also follows the player's own midnight.
+    const PAGE_LOADED_ON = localDay();
     function dayMovedOn() {
         const now = Date.now();
-        return !APPROVE && gameNumberNow() > TODAY_N && now - PAGE_LOADED_AT > STALE_RELOAD_MS
-            && now - touchedAt > STALE_RELOAD_MS;
+        return !APPROVE && (gameNumberNow() > TODAY_N || localDay() !== PAGE_LOADED_ON)
+            && now - PAGE_LOADED_AT > STALE_RELOAD_MS && now - touchedAt > STALE_RELOAD_MS;
     }
 
     let sharedAt = 0;

@@ -858,8 +858,9 @@ def test_malformed_votes_are_a_400_and_touch_nothing(client, crowd_db, payload):
 def _admin_headers(monkeypatch):
     import base64
     import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
     monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
-    token = base64.b64encode(b"james:test-pass").decode()
+    token = base64.b64encode(b"test-user:test-pass").decode()
     return {"Authorization": f"Basic {token}"}
 
 

@@ -34,6 +34,9 @@ a.tab-button { color: inherit; text-decoration: none; }
 .weights { border-collapse: collapse; font-size: 13px; margin: 4px 0 12px; }
 .weights td, .weights th { border: 1px solid #e9ecef; padding: 3px 8px; text-align: right; }
 .weights th:first-child, .weights td:first-child { text-align: left; }
+/* A date's earlier tries: the boards players logged before their newest. */
+.earlier-tries { margin: 4px 0 14px; }
+.earlier-tries > summary { cursor: pointer; color: #02484d; font-size: 13px; margin-bottom: 6px; }
 </style>
 
 <div class="admin-container">
@@ -70,7 +73,7 @@ a.tab-button { color: inherit; text-decoration: none; }
             <h2>Boards</h2>
             <details class="admin-help"><summary>How boards and answers are served</summary>
                 <p class="crowd-note">A new 4x3 comes out at each player's own midnight (the game goes by the device's date), so boards are kept by the player's date, and two dates are live at once around the world. This tab shows Pacific tomorrow (players ahead of you), today and the two days before.</p>
-                <p class="crowd-note">Boards players typed are logged once they use the solver on them. A board is its nine words in any order. It's served once {{ serve_networks }} players enter the same words that date; players on one network count as one. A board loaded from today's boards counts only once it's changed. Your approval comes first, then the players' boards, most players first, at most {{ todays_boards_max }}. A board first seen on an earlier date (an archive replay) isn't served unless you approve it for that date. Served boards are in alphabetical order, never a finished game's layout.</p>
+                <p class="crowd-note">Boards players typed are logged once they use the solver on them. A board is its nine words in any order. It's served once {{ serve_networks }} players enter the same words that date; players on one network count as one. A board loaded from today's boards counts only once it's changed. Each player's newest board of the date shows; the boards they logged before it go under "earlier tries" at the end of the date (unless approved or served), kept and still removable. Your approval comes first, then the players' boards, most players first, at most {{ todays_boards_max }}. A board first seen on an earlier date (an archive replay) isn't served unless you approve it for that date. Served boards are in alphabetical order, never a finished game's layout.</p>
                 <p class="crowd-note">Answers: your approval's groups show to every player of that board as Checked, and its names as themes. Without one, a group {{ confirm_networks }}+ players marked right (more right than missed) shows as Confirmed by players, and one {{ confirm_networks }}+ marked as a miss is never suggested. Marks are what the game said: right, one away, not even close.</p>
                 <p class="crowd-note">Approve: Enter your board below, or click a board to open it in the editor with your answer, the players' groups or the solver's filled in. Undo takes your approval back on every date (the players' boards and marks decide again). Remove deletes that date's entries of the board, approvals too. Each answer also tunes the solver, from {{ min_tuning }} answers on (Accuracy tab).</p>
             </details>
@@ -89,6 +92,10 @@ a.tab-button { color: inherit; text-decoration: none; }
 
         {% for d in days %}
         <h3>{{ d.day.strftime('%Y-%m-%d') }}</h3>
+        {# Then the date's earlier tries (routes/four_by_three.py _admin_days),
+           in one closed list. #}
+        {% for earlier, listed in ((false, d.groups), (true, d.earlier)) if listed %}
+        {% if earlier %}<details class="earlier-tries"><summary>{{ listed|length }} earlier tr{{ 'y' if listed|length == 1 else 'ies' }}: the same players logged a newer board this date</summary>{% endif %}
         <div class="table-wrap">
         <table class="words-table">
             <thead>
@@ -104,7 +111,7 @@ a.tab-button { color: inherit; text-decoration: none; }
                 </tr>
             </thead>
             <tbody>
-                {% for g in d.groups %}
+                {% for g in listed %}
                 <tr>
                     <td><a class="board-open" href="/4x3_admin/board?key={{ g.key }}&amp;day={{ d.day.strftime('%Y-%m-%d') }}"
                            title="Open this board in the board editor to check it, answer it and approve it"><span class="mini-board">{% for t in g.tiles %}<span>{{ t }}</span>{% endfor %}</span><span class="board-open-label">Open in editor</span></a></td>
@@ -160,6 +167,8 @@ a.tab-button { color: inherit; text-decoration: none; }
             </tbody>
         </table>
         </div>
+        {% if earlier %}</details>{% endif %}
+        {% endfor %}
         {% else %}
         {% if not load_error %}<p>No boards logged in the last few days.</p>{% endif %}
         {% endfor %}
