@@ -152,6 +152,23 @@ def one_per_network(rows, voter, prefix, updated):
     return networks
 
 
+def newest_keys(rows, day, sources, key, voter, source, played, updated):
+    """The board keys that are some player's newest board on `day`: for each
+    voter, the row of theirs (with a source in `sources`) updated last that
+    day. An admin tab shows these and folds the rest away as the players'
+    earlier tries (typo fixes and the like), so it isn't one card per
+    version. key, voter, source, played and updated are the rows' column
+    positions."""
+    newest = {}
+    for row in rows:
+        if row[played] != day or row[source] not in sources:
+            continue
+        mine = newest.get(row[voter])
+        if mine is None or row[updated] > mine[updated]:
+            newest[row[voter]] = row
+    return {row[key] for row in newest.values()}
+
+
 def remove_votes_needed(word):
     """Players needed to take `word` out of a game's list: fewer the rarer it is."""
     pop = word_pop.get(word)

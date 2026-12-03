@@ -304,8 +304,9 @@ def espresso_client(client, monkeypatch):
     """The test client, logged in with the admin password."""
     import base64
     import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
     monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
-    token = base64.b64encode(b"james:test-pass").decode()
+    token = base64.b64encode(b"test-user:test-pass").decode()
     client.environ_base["HTTP_AUTHORIZATION"] = f"Basic {token}"
     return client
 
@@ -328,8 +329,9 @@ def test_espresso_needs_the_admin_password(client, monkeypatch, path):
 def test_espresso_rejects_a_wrong_password(client, monkeypatch):
     import base64
     import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
     monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
-    token = base64.b64encode(b"james:wrong").decode()
+    token = base64.b64encode(b"test-user:wrong").decode()
     resp = client.get("/espresso/baseline/", headers={"Authorization": f"Basic {token}"})
     assert resp.status_code == 401
 
@@ -750,9 +752,9 @@ def test_wordiply_post_returns_matches(client):
 
 ##### admin login: wrong passwords are capped per visitor #####
 
-def _basic(password):
+def _basic(password, username="test-user"):
     import base64
-    return {"Authorization": "Basic " + base64.b64encode(f"james:{password}".encode()).decode()}
+    return {"Authorization": "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()}
 
 
 def _through_cloudflare(visitor):
@@ -767,6 +769,7 @@ def login_cap(monkeypatch):
     either side of the test."""
     import config
     from extensions import limiter
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
     monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
     limiter.enabled = True
     limiter.reset()
@@ -817,14 +820,41 @@ def test_a_few_typos_dont_lock_anyone_out(client, login_cap):
 
 def test_an_unset_password_opens_nothing(client, monkeypatch):
     import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
     monkeypatch.setattr(config, "GOOGLE_FORM_PASS", None)
     for password in ("", "None"):
         assert client.get("/espresso", headers=_basic(password)).status_code == 401
 
 
+def test_the_login_needs_both_parts(client, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
+    monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
+    assert client.get("/espresso", headers=_basic("test-pass")).status_code == 302
+    for username in ("", "someone", "TEST-USER", "test-user "):
+        assert client.get("/espresso", headers=_basic("test-pass", username)).status_code == 401
+
+
+def test_an_unset_username_opens_nothing(client, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", None)
+    monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
+    for username in ("", "None", "test-user"):
+        assert client.get("/espresso", headers=_basic("test-pass", username)).status_code == 401
+
+
+def test_wrong_usernames_count_toward_the_lockout(client, login_cap):
+    guesser = _through_cloudflare("198.51.100.9")
+    for i in range(10):
+        resp = client.get("/espresso", headers={**guesser, **_basic("test-pass", f"user{i}")})
+        assert resp.status_code == 401
+    assert client.get("/espresso", headers={**guesser, **_basic("test-pass")}).status_code == 401
+
+
 def test_validate_password_needs_the_login(client, monkeypatch):
     # Otherwise it would test guesses past the cap.
     import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
     monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
     monkeypatch.setattr(config, "GOOGLE_FORM_URL", "https://example.com/form")
     form = {"password": "test-pass"}

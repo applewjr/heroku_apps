@@ -44,7 +44,7 @@
       "name": "How do I enter the board?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "The board starts 5 by 3; if your game's is wider or taller, tap a + at its edge to add a column or a row. Tap a square and type the word on that tile, then press Enter to move on to the next empty square, or Tab to go to the very next one. For an empty box, tap Box or type a question mark; for a square with nothing in it, tap Blank. The page draws an arrow from each box to every square next to it: tap any arrow your game doesn't show to remove it, or a dashed one to add it."
+        "text": "The board starts 3 columns wide and 5 rows tall; if your game's is wider or taller, use the Columns and Rows buttons above it. Tiles are the squares with words: tap one and type all of its words, every line, then press Enter to move on to the next empty square, or Tab to go to the very next one. Boxes are the empty squares you fill in: tap Box or type a question mark. For a spot with no square, tap Blank. Once you have a box's answer, tap the box and type it. The page draws an arrow from each box to every square next to it: tap any arrow your game doesn't show to remove it, or a dashed one to add it."
       }
     },{% if boards_on %}
     {
@@ -136,6 +136,7 @@
     text-align: center;
 }
 .cc-shared[hidden] { display: none; }
+.cc-shared.cc-match { margin-top: 10px; }
 .cc-shared-text { font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; margin: 0 0 10px; }
 .cc-shared-text[hidden] { display: none; }
 .cc-shared-picks { display: flex; flex-direction: column; gap: 10px; }
@@ -176,13 +177,11 @@
 .cc-shared-site { font-size: 12px; font-weight: 600; color: #6b7280; }
 
 /* ---------- the board ---------- */
-/* Cells in odd tracks, the gaps between them (the arrows) in even ones, and
-   a last narrow track on the right and at the bottom for the + that grow the
-   board; the script lays the tracks out for the board's size (buildGrid).
-   Wider boards get narrower gaps, smaller arrows and a little more width. */
+/* Cells in odd tracks, the gaps between them (the arrows) in even ones; the
+   script lays the tracks out for the board's size (buildGrid). Wider boards
+   get narrower gaps, smaller arrows and a little more width. */
 .cc-board {
     --gap-x: 30px;
-    --grow: 26px;
     display: grid;
     width: min(92vw, 420px);
     box-sizing: border-box;
@@ -269,7 +268,7 @@
 /* 5 columns and more: narrower gaps and arrows, and squares no narrower than
    --cell-min. Past the phone's width the board scrolls sideways inside its
    frame; the page itself never does. */
-.cc-board.c5, .cc-board.c6 { width: min(96vw, 620px); overflow-x: auto; --cell-min: 44px; --grow: 24px; }
+.cc-board.c5, .cc-board.c6 { width: min(96vw, 620px); overflow-x: auto; --cell-min: 44px; }
 .cc-board.c5 { --gap-x: 16px; }
 .cc-board.c6 { --gap-x: 12px; --cell-min: 40px; }
 .cc-board.c5 .cc-cell, .cc-board.c6 .cc-cell { padding: 2px; }
@@ -277,21 +276,19 @@
 .cc-board.c5 .cc-arrow, .cc-board.c6 .cc-arrow { width: 16px; height: 16px; font-size: 11px; }
 .cc-board.c5 .cc-box-word, .cc-board.c6 .cc-box-word { letter-spacing: 0; }
 .cc-board.c5 .cc-box-word.mask, .cc-board.c6 .cc-box-word.mask { letter-spacing: 0.5px; }
-/* A + at the right edge (one more column) or the bottom (one more row),
-   level with its row or column. */
-.cc-grow {
-    display: flex; align-items: center; justify-content: center;
-    padding: 0; border: none; background: none; font-family: inherit;
+/* The board's size, above it: Columns - 3 + and Rows - 5 +. In the markup,
+   so it's in the first paint. */
+.cc-size { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 18px; margin: 12px auto 0; }
+.cc-size-part { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; color: #02484d; }
+.cc-size-n { min-width: 14px; text-align: center; font-size: 16px; }
+.cc-size-btn {
+    width: 38px; height: 38px; padding: 0; box-sizing: border-box;
+    border: 1px solid #cdd8d7; border-radius: 8px; background-color: #fff; color: #02484d;
+    font-family: inherit; font-size: 20px; font-weight: 700; line-height: 1;
     cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
-.cc-grow span {
-    display: flex; align-items: center; justify-content: center;
-    width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%;
-    border: 2px dashed #4f9a97; background-color: #fff; color: #02484d;
-    font-size: 16px; font-weight: 700; line-height: 1; pointer-events: none;
-}
-.cc-grow:hover span { border-style: solid; }
-.cc-grow:focus-visible { outline: 2px solid #ffd700; outline-offset: -2px; border-radius: 6px; }
+.cc-size-btn:hover { background-color: #eef4f4; }
+.cc-size-btn:disabled, .cc-size-btn:disabled:hover { background-color: #f3f4f6; color: #c0c4cc; border-color: #e5e7eb; cursor: not-allowed; }
 .cc-gap:focus-visible { outline: 2px solid #ffd700; outline-offset: -2px; border-radius: 6px; }
 
 /* ---------- the editor ---------- */
@@ -531,11 +528,12 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
         <span class="instructions-toggle-icon">&#9660;</span>
     </div>
     <div class="instructions-body">
-        <strong>1. Type the board.</strong> The board starts 5 by 3; if your game's is wider or taller, tap a + at its edge to add a column or a row.
-        Tap a square and type the word on that tile, then press
-        Enter to go on to the next empty square (Tab goes to the very next one). For an empty box, tap <strong>Box</strong> (or type ?); for a
-        square with nothing in it, tap <strong>Blank</strong>.{% if boards_on %} Once other players
-        have entered today's board, you can skip this: tap it above the board and it fills in for you.{% endif %}
+        <strong>1. Type the board.</strong> The board starts 3 columns wide and 5 rows tall; if your game's is wider or taller, use the
+        <strong>Columns</strong> and <strong>Rows</strong> buttons above it. Tiles are the squares with words: tap one and type all of its
+        words, every line, then press Enter to go on to the next empty square (Tab goes to the very next one). Boxes are the empty
+        squares you fill in: tap <strong>Box</strong> (or type ?). For a spot with no square, tap <strong>Blank</strong>.{% if boards_on %}
+        Once other players have entered today's board, you can skip this: tap it above the board and it fills in for you, and if your
+        board looks like one they entered, it's offered under the board.{% endif %}
         <br><br>
         <strong>2. Check the arrows.</strong> The page draws an arrow from each box to every square next
         to it, and your game may have fewer: a square next to two boxes often links to just one. Tap an
@@ -551,7 +549,7 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
         on its box's card, or tap it among the box's other fits. If the card isn't showing that word,
         type it in first. The solver works the other boxes out again around it. Used a Bolt? Type the
         letter it showed into that box's card and tap <strong>it starts with</strong>. Tap a revealed
-        word to copy it.
+        word to copy it. You can also tap a box on the board and type the word you have.
     </div>
 </div>
 
@@ -568,11 +566,18 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
    push the board down, a layout shift. The main script draws the offer with
    this same function, and still asks for the newest boards. */
 function ccShowOffer(boards) {
-    const BOX = {{ box | tojson }};
     const one = document.getElementById('cc-shared-one');
     one.hidden = boards.length > 1;
     document.getElementById('cc-shared-many').hidden = !one.hidden;
-    document.getElementById('cc-shared-picks').replaceChildren(...boards.map((b, k) => {
+    document.getElementById('cc-shared-picks').replaceChildren(...ccOfferPicks(boards));
+    document.getElementById('cc-shared').hidden = false;
+}
+/* A button per board: its mini grid, "Load this board", and the sites it
+   was approved for (and b.when, a day the caller names, if any). Also the
+   match offer's, under the board. */
+function ccOfferPicks(boards) {
+    const BOX = {{ box | tojson }};
+    return boards.map((b, k) => {
         const pick = document.createElement('button');
         pick.type = 'button';
         pick.className = 'cc-shared-pick';
@@ -597,16 +602,17 @@ function ccShowOffer(boards) {
         label.className = 'cc-shared-btn';
         label.textContent = 'Load this board';
         side.appendChild(label);
-        if (Array.isArray(b.sites) && b.sites.length) {
+        const names = Array.isArray(b.sites) ? b.sites.filter(s => typeof s === 'string') : [];
+        const about = [names.join(' and '), typeof b.when === 'string' ? b.when : ''].filter(Boolean).join(', ');
+        if (about) {
             const site = document.createElement('span');
             site.className = 'cc-shared-site';
-            site.textContent = b.sites.filter(s => typeof s === 'string').join(' and ');
+            site.textContent = about;
             side.appendChild(site);
         }
         pick.append(mini, side);
         return pick;
-    }));
-    document.getElementById('cc-shared').hidden = false;
+    });
 }
 (function () {
     const boards = {{ first_boards | default(none) | tojson }};
@@ -622,10 +628,25 @@ function ccShowOffer(boards) {
 </script>
 {% endif %}
 
+{# The board's size, changed one column or row at a time (renderSize keeps
+   the numbers and limits): in the markup, so it's in the first paint. #}
+<div class="cc-size" id="cc-size" role="group" aria-label="Board size">
+    <span class="cc-size-part">Columns
+        <button type="button" class="cc-size-btn" data-size="cols" data-step="-1" aria-label="One column fewer">&minus;</button>
+        <span class="cc-size-n" id="cc-cols-n">{{ cols }}</span>
+        <button type="button" class="cc-size-btn" data-size="cols" data-step="1" aria-label="One more column">+</button>
+    </span>
+    <span class="cc-size-part">Rows
+        <button type="button" class="cc-size-btn" data-size="rows" data-step="-1" aria-label="One row fewer">&minus;</button>
+        <span class="cc-size-n" id="cc-rows-n">{{ rows }}</span>
+        <button type="button" class="cc-size-btn" data-size="rows" data-step="1" aria-label="One more row">+</button>
+    </span>
+</div>
+
 {# The starting board's rows are in the markup, so the first paint already has
    the board's full height and nothing under it jumps when the script builds
    the squares (buildGrid sets the same rows, then any other size). #}
-<div class="cc-board" id="cc-board" role="group" aria-label="Board" style="grid-template-rows: {% for r in range(rows) %}minmax(54px, auto){% if not loop.last %} 26px {% endif %}{% endfor %}{% if rows < max_side %} var(--grow){% endif %};"></div>
+<div class="cc-board" id="cc-board" role="group" aria-label="Board" style="grid-template-rows: {% for r in range(rows) %}minmax(54px, auto){% if not loop.last %} 26px {% endif %}{% endfor %};"></div>
 
 <div class="cc-editor" id="cc-editor">
     <div class="cc-edit-row">
@@ -642,8 +663,16 @@ function ccShowOffer(boards) {
 </div>
 {# The empty board's hint is in the markup too (renderHint reads it from
    here), so its lines are there from the first paint. #}
-<p class="cc-hint" id="cc-hint" aria-live="polite">Tap a square and type its tile. Box makes an empty box; Blank, a square with nothing in it. A + at the edge adds a column or row.</p>
+<p class="cc-hint" id="cc-hint" aria-live="polite">Tiles are the squares with words in your game: tap one here and type all of its words. Boxes are the empty squares you fill in: tap Box. Blank is a spot with no square.</p>
 <p class="cc-fit-row" id="cc-fit-row" hidden><button type="button" class="cc-btn" id="cc-fit">Remove empty rows and columns</button></p>
+{% if boards_on and not approve %}
+{# A board other players entered (or James approved) that looks like the one
+   being typed: under the hint, so the board never moves while typing. #}
+<div class="cc-shared cc-match" id="cc-match" hidden>
+    <p class="cc-shared-text">This looks like a board other players entered. Tap it to load it in place of yours.</p>
+    <div class="cc-shared-picks" id="cc-match-picks"></div>
+</div>
+{% endif %}
 
 {% if approve %}
 {# The board as it stands goes in cells, arrows and answers when an Approve
@@ -701,7 +730,7 @@ function ccShowOffer(boards) {
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">How do I enter the board?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">The board starts 5 by 3; if your game's is wider or taller, tap a + at its edge to add a column or a row. Tap a square and type the word on that tile, then press Enter to move on to the next empty square, or Tab to go to the very next one. For an empty box, tap Box or type a question mark; for a square with nothing in it, tap Blank. The page draws an arrow from each box to every square next to it: tap any arrow your game doesn't show to remove it, or a dashed one to add it.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">The board starts 3 columns wide and 5 rows tall; if your game's is wider or taller, use the Columns and Rows buttons above it. Tiles are the squares with words: tap one and type all of its words, every line, then press Enter to move on to the next empty square, or Tab to go to the very next one. Boxes are the empty squares you fill in: tap Box or type a question mark. For a spot with no square, tap Blank. Once you have a box's answer, tap the box and type it. The page draws an arrow from each box to every square next to it: tap any arrow your game doesn't show to remove it, or a dashed one to add it.</p>
     </div>
     {% if boards_on %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
@@ -747,8 +776,8 @@ function ccShowOffer(boards) {
 document.addEventListener('DOMContentLoaded', () => {
 
     // The board's size, ROWS by COLS. A new board starts START_ROWS by
-    // START_COLS and grows with the + at its edges, up to MAX_SIDE each way;
-    // there's no size to pick. The grid is rebuilt when it changes (setShape).
+    // START_COLS; the Columns and Rows buttons above it change it, from 1 to
+    // MAX_SIDE each way. The grid is rebuilt when it changes (setShape).
     const START_ROWS = {{ rows }}, START_COLS = {{ cols }}, MAX_SIDE = {{ max_side }};
     let ROWS = START_ROWS, COLS = START_COLS, N = ROWS * COLS;
     const fits = (r, c) => Number.isInteger(r) && Number.isInteger(c) && r >= 1 && c >= 1 && r <= MAX_SIDE && c <= MAX_SIDE;
@@ -896,11 +925,10 @@ document.addEventListener('DOMContentLoaded', () => {
         boardEl.classList.toggle('c5', COLS === 5);
         boardEl.classList.toggle('c6', COLS >= 6);
         // Squares share the width; from 5 wide they stop at --cell-min and the
-        // board scrolls sideways instead. The + tracks stay while it can grow.
+        // board scrolls sideways instead.
         const square = COLS >= 5 ? 'minmax(var(--cell-min), 1fr)' : 'minmax(0, 1fr)';
-        const wider = COLS < MAX_SIDE, taller = ROWS < MAX_SIDE;
-        boardEl.style.gridTemplateColumns = Array(COLS).fill(square).join(' var(--gap-x) ') + (wider ? ' var(--grow)' : '');
-        boardEl.style.gridTemplateRows = Array(ROWS).fill('minmax(54px, auto)').join(' 26px ') + (taller ? ' var(--grow)' : '');
+        boardEl.style.gridTemplateColumns = Array(COLS).fill(square).join(' var(--gap-x) ');
+        boardEl.style.gridTemplateRows = Array(ROWS).fill('minmax(54px, auto)').join(' 26px ');
         for (let i = 0; i < N; i++) {
             const [r, c] = rc(i);
             const el = document.createElement('button');
@@ -925,24 +953,6 @@ document.addEventListener('DOMContentLoaded', () => {
             boardEl.appendChild(el);
             gapEls[pairKey(a, b)] = el;
         });
-        if (wider) for (let r = 0; r < ROWS; r++) boardEl.appendChild(growButton('col', r, 2 * r + 1, 2 * COLS));
-        if (taller) for (let c = 0; c < COLS; c++) boardEl.appendChild(growButton('row', c, 2 * ROWS, 2 * c + 1));
-    }
-
-    // A + at the edge: 'col' beside row `at` (one more column), 'row' under
-    // column `at` (one more row).
-    function growButton(kind, at, gridRow, gridColumn) {
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.className = 'cc-grow';
-        el.dataset.grow = kind;
-        el.dataset.at = String(at);
-        el.style.gridRow = String(gridRow);
-        el.style.gridColumn = String(gridColumn);
-        el.innerHTML = '<span aria-hidden="true">+</span>';
-        el.title = kind === 'col' ? 'Add a column' : 'Add a row';
-        el.setAttribute('aria-label', kind === 'col' ? 'Add a column, at row ' + (at + 1) : 'Add a row, at column ' + (at + 1));
-        return el;
     }
 
     // The board in another size, its squares moved up `top` rows and left
@@ -979,20 +989,31 @@ document.addEventListener('DOMContentLoaded', () => {
         buildGrid();
     }
 
-    // One more column (a + at the right edge) or row (at the bottom), with
-    // the cursor on its square level with that +.
-    function growAt(kind, at) {
-        if (kind === 'col' && COLS < MAX_SIDE && at >= 0 && at < ROWS) {
-            setShape(ROWS, COLS + 1);
-            selectCell(at * COLS + COLS - 1, true);
-        } else if (kind === 'row' && ROWS < MAX_SIDE && at >= 0 && at < COLS) {
-            setShape(ROWS + 1, COLS);
-            selectCell((ROWS - 1) * COLS + at, true);
-        } else {
-            return;
-        }
-        afterEdit();
+    // The size buttons above the board: a column or row more or fewer, at
+    // the right or the bottom edge. Taking away one with squares in it asks
+    // first. Nothing else changes the size but loading a board, Clear and
+    // the fit button below.
+    const sizeEl = document.getElementById('cc-size');
+    const edgeUsed = byCols => cells.some((v, i) => v && (byCols ? i % COLS === COLS - 1 : Math.floor(i / COLS) === ROWS - 1));
+    function renderSize() {
+        document.getElementById('cc-cols-n').textContent = String(COLS);
+        document.getElementById('cc-rows-n').textContent = String(ROWS);
+        sizeEl.querySelectorAll('[data-size]').forEach(btn => {
+            const n = btn.dataset.size === 'cols' ? COLS : ROWS;
+            btn.disabled = Number(btn.dataset.step) > 0 ? n >= MAX_SIDE : n <= 1;
+        });
     }
+    sizeEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-size]');
+        if (!btn || btn.disabled) return;
+        const byCols = btn.dataset.size === 'cols', step = Number(btn.dataset.step);
+        const loses = step < 0 && edgeUsed(byCols);
+        if (loses && !confirm('The last ' + (byCols ? 'column' : 'row') + ' has squares in it. Take it away anyway?')) return;
+        setShape(byCols ? ROWS : ROWS + step, byCols ? COLS + step : COLS);
+        if (loses && boardSource === 'shared') boardSource = 'edited';
+        if (selected >= 0) selectCell(selected, false);
+        afterEdit();
+    });
 
     // The rows and columns the board uses, and the size it's stored in: one
     // that fits in START_ROWS by START_COLS goes in that size, top left
@@ -1072,6 +1093,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Here rather than in selectCell: loading a board sets `selected`
         // directly.
         editorEl.hidden = selected < 0;
+        renderSize();
         const nums = {};
         boxes().forEach((i, k) => { nums[i] = k + 1; });
         cellEls.forEach((el, i) => {
@@ -1162,13 +1184,28 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     /* ---------- editing ---------- */
+    // On a box the editor takes the player's answer for it, as Keep does (on
+    // the approve page, the box's answer): players type answers into boxes,
+    // as they do in the game. Make it a tile turns a box back into a square
+    // to type a tile's words in. boxNote: the last thing typed in a box had
+    // more than letters in it (renderHint says why it went).
+    const makeBoxBtn = document.getElementById('cc-make-box');
+    let boxNote = false;
+    const boxNumber = i => boxes().indexOf(i) + 1;
+    function boxAnswer(i) {
+        if (!APPROVE) return kept[i] || '';
+        return approveWords[i] !== undefined ? approveWords[i] : (savedAnswers && savedAnswers[i]) || '';
+    }
     function selectCell(i, focus) {
         selected = i;
         autoPicked = false;
+        boxNote = false;
+        const box = i >= 0 && cells[i] === BOX;
+        makeBoxBtn.textContent = box ? 'Make it a tile' : 'Box';
         if (i >= 0) {
-            editInput.value = cells[i] === BOX ? '' : cells[i];
-            editLabel.textContent = 'Square ' + (i + 1);
-            editInput.placeholder = cells[i] === BOX ? 'Box: type a word to make it a tile' : 'Type the tile, or tap Box';
+            editInput.value = box ? boxAnswer(i) : cells[i];
+            editLabel.textContent = box ? 'Box ' + boxNumber(i) : 'Square ' + (i + 1);
+            editInput.placeholder = box ? 'Your answer for box ' + boxNumber(i) : 'Type the tile, or tap Box';
             if (focus) editInput.focus({preventScroll: true});
         } else {
             editInput.value = '';
@@ -1210,6 +1247,7 @@ document.addEventListener('DOMContentLoaded', () => {
         autoPicked = false;
         // A phone keyboard types a curly apostrophe; the tile keeps a plain one.
         const raw = editInput.value.toUpperCase().replace(CURLY_QUOTES, "'");
+        if (cells[selected] === BOX) { typeAnswer(raw); return; }
         // A question mark on its own makes a box. After letters (or digits)
         // it's part of the tile as the game prints it ("OR PLASTIC?"), so it
         // goes like any other character a tile can't hold.
@@ -1223,6 +1261,24 @@ document.addEventListener('DOMContentLoaded', () => {
         if (clean !== editInput.value) editInput.value = clean;
         setCell(selected, clean.trim());
     });
+    // What's typed in a box: its answer, letters only. A ? alone moves on,
+    // as it does while marking boxes.
+    function typeAnswer(raw) {
+        if (raw === '?') { editInput.value = boxAnswer(selected); advance(); return; }
+        const letters = raw.replace(/[^A-Z]/g, '').slice(0, MAX_CELL);
+        boxNote = /[^A-Z?]/.test(raw);
+        if (letters !== editInput.value) editInput.value = letters;
+        if (APPROVE) {
+            approveWords[selected] = letters;
+            renderApprove();
+            renderHint();
+            persist();
+            return;
+        }
+        if (letters) kept[selected] = letters;
+        else delete kept[selected];
+        afterEdit();
+    }
     editInput.addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); advance(); return; }
         // Tab moves to the next square as Enter does, Shift+Tab to the one
@@ -1240,9 +1296,15 @@ document.addEventListener('DOMContentLoaded', () => {
     ['cc-make-box', 'cc-make-blank', 'cc-next'].forEach(id => {
         document.getElementById(id).addEventListener('pointerdown', e => e.preventDefault());
     });
-    document.getElementById('cc-make-box').addEventListener('click', () => {
+    makeBoxBtn.addEventListener('click', () => {
         if (selected < 0) return;
         editInput.value = '';
+        if (cells[selected] === BOX) {
+            // Make it a tile: the square empties, and the cursor stays for its words.
+            setCell(selected, '');
+            selectCell(selected, true);
+            return;
+        }
         setCell(selected, BOX);
         advance();
     });
@@ -1255,8 +1317,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('cc-next').addEventListener('click', advance);
 
     boardEl.addEventListener('click', e => {
-        const grow = e.target.closest('.cc-grow');
-        if (grow) { growAt(grow.dataset.grow, Number(grow.dataset.at)); return; }
         const gap = e.target.closest('.cc-gap');
         if (gap) { toggleArrow(Number(gap.dataset.a), Number(gap.dataset.b)); return; }
         const cell = e.target.closest('.cc-cell');
@@ -1294,6 +1354,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderFit();
         renderResults();
         renderShared();
+        maybeMatch();
         persist();
         schedule(350);
     }
@@ -1301,13 +1362,20 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderHint(text, warn) {
         if (text === undefined) {
             const bad = badTile();
-            if (bad >= 0) {
+            const nBoxes = boxes().length, nTiles = cells.filter(c => c && c !== BOX).length;
+            if (boxNote && selected >= 0 && cells[selected] === BOX) {
+                text = 'Box ' + boxNumber(selected) + " takes your answer, letters only. If it's a word tile in your game, tap Make it a tile.";
+                warn = true;
+            } else if (bad >= 0) {
                 text = 'Square ' + (bad + 1) + ': a tile starts and ends with a letter, a digit, an apostrophe or a hyphen.';
                 warn = true;
             } else if (!cells.some(c => c)) {
                 text = EMPTY_HINT;
             } else if (!cells.includes(BOX)) {
                 text = 'Mark the empty boxes too: tap one, then Box.';
+            } else if (nBoxes >= 3 && nBoxes > nTiles) {
+                text = 'Most of your squares are boxes. Boxes are the empty squares you fill in; type the words on the others.';
+                warn = true;
             } else if (!complete()) {
                 text = 'Every tile needs an arrow to a box. Tap a faint arrow to add one.';
             } else {
@@ -1640,10 +1708,8 @@ document.addEventListener('DOMContentLoaded', () => {
         else sharedEl.hidden = true;
     }
 
-    if (sharedPicks) sharedPicks.addEventListener('click', e => {
-        const pick = e.target.closest('[data-pick]');
-        const b = pick && sharedBoards[Number(pick.dataset.pick)];
-        if (!b) return;
+    // An offered board (today's, or one like the player's) in place of theirs.
+    function loadOffered(b) {
         setShape(b.rows, b.cols);
         cells = b.cells.slice();
         setArrows(b.arrows);
@@ -1653,11 +1719,74 @@ document.addEventListener('DOMContentLoaded', () => {
         boardSource = 'shared';
         arrowsTouched = false;
         sharedBoards = [];
+        matchBoards = [];
         selected = -1;
         editInput.value = '';
-        gaOnce('circuits_board_loaded');
         afterEdit();
+    }
+
+    if (sharedPicks) sharedPicks.addEventListener('click', e => {
+        const pick = e.target.closest('[data-pick]');
+        const b = pick && sharedBoards[Number(pick.dataset.pick)];
+        if (!b) return;
+        loadOffered(b);
+        gaOnce('circuits_board_loaded');
         renderHint("Loaded today's board, entered by other players. Check it matches your game. Tap a square to change it.");
+        schedule(0);
+    });
+
+    /* ---------- boards like the one being typed ---------- */
+    // routes/circuits.py match_reply: once two tiles of a board the player
+    // is typing are in, the boards other players entered (or James approved)
+    // that share most of them, offered under the board to load in place of
+    // theirs: no more typing, and no typo. Asked a moment after the typing
+    // stops, once per version of the board; never for a loaded board, or one
+    // loaded and then changed.
+    const matchEl = document.getElementById('cc-match');
+    const matchPicks = document.getElementById('cc-match-picks');
+    let matchBoards = [], matchSig = '', matchTimer = null, matchSeq = 0;
+    function maybeMatch() {
+        if (!matchEl) return;
+        const typed = cells.filter(c => c && c !== BOX).length;
+        const sig = boardSource !== 'typed' || typed < 2 || badTile() >= 0 ? '' : JSON.stringify([ROWS, COLS, cells]);
+        if (sig === matchSig) return;
+        matchSig = sig;
+        clearTimeout(matchTimer);
+        matchBoards = [];
+        renderMatch();
+        if (!sig) return;
+        matchTimer = setTimeout(() => {
+            const seq = ++matchSeq;
+            postJSON({action: 'match_board', rows: ROWS, cols: COLS, cells})
+                .then(data => {
+                    if (seq !== matchSeq || sig !== matchSig) return;
+                    matchBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+                    renderMatch();
+                })
+                .catch(() => {});
+        }, 700);
+    }
+    // A board from before today says its day.
+    function dayText(iso) {
+        try {
+            return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+        } catch (_) { return iso; }
+    }
+    function renderMatch() {
+        if (!matchEl) return;
+        if (!matchBoards.length) { matchEl.hidden = true; return; }
+        const today = gameDay();
+        matchBoards.forEach(b => { b.when = typeof b.day === 'string' && b.day !== today ? 'from ' + dayText(b.day) : ''; });
+        matchPicks.replaceChildren(...ccOfferPicks(matchBoards));
+        matchEl.hidden = false;
+    }
+    if (matchPicks) matchPicks.addEventListener('click', e => {
+        const pick = e.target.closest('[data-pick]');
+        const b = pick && matchBoards[Number(pick.dataset.pick)];
+        if (!b) return;
+        loadOffered(b);
+        gaOnce('circuits_board_matched');
+        renderHint('Loaded the board other players entered. Check it matches your game. Tap a square to change it.');
         schedule(0);
     });
 
@@ -1695,8 +1824,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- GA4 ---------- */
     // circuits_help / circuits_solve when results first show in that mode,
-    // circuits_board_loaded the first time a today's board is loaded: each
-    // at most once per page load.
+    // circuits_board_loaded the first time a today's board is loaded,
+    // circuits_board_matched the first time a board like the player's is:
+    // each at most once per page load.
     const gaSent = new Set();
     function gaOnce(name) {
         if (APPROVE || gaSent.has(name) || typeof gtag !== 'function') return;

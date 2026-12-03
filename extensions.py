@@ -74,23 +74,34 @@ FEEDBACK_POST_LIMITS = "3 per minute; 10 per day"
 
 auth = HTTPBasicAuth()
 
-# Wrong admin passwords, per visitor. Every protected page shares the one
-# password and the username is ignored, so before this a guesser had each
-# route's default budget to spend - roughly 80,000 tries a day across the ~40
-# protected routes. Counted per visitor, so a scanner locks out only itself
-# (LOGIN_V6_BITS: not once per address it can pick from). Past the cap even
-# the right password is refused, so further guesses learn nothing. 30 a day is
-# far more than anyone mistypes.
+# Wrong admin logins, per visitor. Every protected page shares one login, so
+# without a cap a guesser had each route's default budget to spend - roughly
+# 80,000 tries a day across the ~40 protected routes. Counted per visitor, so
+# a scanner locks out only itself (LOGIN_V6_BITS: not once per address it can
+# pick from). Past the cap even the right login is refused, so further
+# guesses learn nothing. 30 a day is far more than anyone mistypes.
 ADMIN_LOGIN_FAILURE_LIMITS = parse_many("10 per minute; 30 per day")
 
 
-def password_matches(value):
-    """Is `value` the admin password? Constant-time, and False whenever the
-    password isn't configured, so a missing config var can't open the door."""
-    expected = config.GOOGLE_FORM_PASS
+def _same(value, expected):
+    """Constant-time equality, and False whenever either side is missing or
+    empty, so a missing config var can't open the door."""
     if not expected or not value:
         return False
     return hmac.compare_digest(value.encode('utf-8'), expected.encode('utf-8'))
+
+
+def password_matches(value):
+    """Is `value` the admin password?"""
+    return _same(value, config.GOOGLE_FORM_PASS)
+
+
+def login_matches(username, password):
+    """Are these the admin login's username and password? Both are always
+    compared, so the time taken doesn't say which one was wrong."""
+    user_ok = _same(username, config.ADMIN_USERNAME)
+    password_ok = password_matches(password)
+    return user_ok and password_ok
 
 
 def _login_locked(key):
@@ -110,18 +121,18 @@ def verify_password(username, password):
         # brings up the login prompt, not a guess, so it isn't counted.
         return False
     if not limiter.enabled:  # the test suite (conftest.py)
-        return password_matches(password)
+        return login_matches(username, password)
     key = visitor_key(LOGIN_V6_BITS)
     if _login_locked(key):
         return False
-    if password_matches(password):
+    if login_matches(username, password):
         return True
     for item in ADMIN_LOGIN_FAILURE_LIMITS:
         limiter.limiter.hit(item, 'admin_login', key)
     if _login_locked(key):
         # Once per lockout: later attempts return above without counting.
         # A log line, not an alert - the cap doing its job needs no action.
-        print(f"admin login locked for {client_ip()} after repeated wrong passwords", flush=True)
+        print(f"admin login locked for {client_ip()} after repeated wrong logins", flush=True)
     return False
 
 

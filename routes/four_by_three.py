@@ -581,6 +581,7 @@ def _forget_boards():
         _boards_gen['n'] += 1
         _boards_cache.clear()
         _answers_cache.clear()
+        _approved['expires'] = 0.0
 
 
 def _boards_for(day):
@@ -640,6 +641,75 @@ def todays_reply(data, serve_dark=False):
     if day is None or not (serve_dark or FOUR_BY_THREE_BOARDS_LIVE):
         return jsonify(boards=[], day=day.isoformat() if day else None)
     return jsonify(boards=_boards_for(day), day=day.isoformat())
+
+
+# A board offered in place of the one a player is typing (match_reply)
+# shares at least this many of its words, and at least half of the words
+# typed so far; at most MATCH_MAX are offered. Players replay past puzzles
+# (the game keeps an archive), often a word or two off James's answer.
+MATCH_MIN_WORDS = 3
+MATCH_MAX = 3
+# The approvals read for matching: one a date, about a year of them.
+APPROVALS_READ = 400
+# James's answered approvals, newest first, as _approved_boards last read
+# them: [(date, frozenset of the nine words, words in order)].
+_approved = {'value': None, 'expires': 0.0}
+
+
+def _approved_boards():
+    """James's answered approvals (approved_rows), from a memo read at most
+    once a minute; never raises (a failed read keeps the last list, or
+    none, for READ_RETRY_SECONDS)."""
+    with _boards_lock:
+        if _approved['value'] is not None and time.monotonic() < _approved['expires']:
+            return _approved['value']
+        gen = _boards_gen['n']
+    try:
+        value = [(row[PLAYED_ON], frozenset(_split(row[WORDS])), _split(row[WORDS]))
+                 for row in approved_rows(APPROVALS_READ)]
+        expires = time.monotonic() + BOARDS_CACHE_SECONDS
+    except Exception as e:
+        alerts.alert_throttled('four_by_three_board_read_failed', exc=type(e).__name__, msg=e)
+        value = _approved['value'] or []
+        expires = time.monotonic() + READ_RETRY_SECONDS
+    with _boards_lock:
+        if _boards_gen['n'] == gen:
+            _approved.update(value=value, expires=expires)
+    return value
+
+
+def match_reply(data):
+    """The `match_board` action: boards that look like the one the player is
+    typing, so they can load it (its answers then come back checked) rather
+    than type the rest or keep a typo. Candidates are the boards offered on
+    the player's date and every board James answered up to a day past
+    Pacific's today (the furthest ahead any player's date can be). Each
+    shares MATCH_MIN_WORDS or more words with the typed ones, and at least
+    half of them; never the very board typed, which has its answers already.
+    Most words shared first, then the newest. Logs nothing.
+    {'boards': [{'tiles' (alphabetical), 'approved', 'day'}]}"""
+    raw = data.get('tiles')
+    if not isinstance(raw, list) or len(raw) > fbt.TILES or not all(isinstance(t, str) for t in raw):
+        raise ValidationError(f'tiles must be up to {fbt.TILES} words')
+    typed = {fbt.clean_tile(t) for t in raw if t.strip()} - {''}
+    day = _played_on(data)
+    if day is None or len(typed) < MATCH_MIN_WORDS or not FOUR_BY_THREE_BOARDS_LIVE:
+        return jsonify(boards=[])
+    candidates = {}
+    for b in _boards_for(day):
+        candidates[frozenset(b['tiles'])] = (day, b['approved'])
+    last = _pacific_today() + timedelta(days=1)
+    for when, words, _order in _approved_boards():
+        if when <= last and words not in candidates:
+            candidates[words] = (when, True)
+    scored = []
+    for words, (when, approved) in candidates.items():
+        shared = len(typed & words)
+        if words != typed and shared >= MATCH_MIN_WORDS and 2 * shared >= len(typed):
+            scored.append((shared, when, words, approved))
+    scored.sort(key=lambda s: (-s[0], -s[1].toordinal()))
+    return jsonify(boards=[{'tiles': sorted(words), 'approved': approved, 'day': when.isoformat()}
+                           for _shared, when, words, approved in scored[:MATCH_MAX]])
 
 
 def log_board(data):
@@ -798,8 +868,9 @@ def answers_for(key):
 
 def handle_action(data, serve_dark=False):
     """A JSON body posted with an `action`: a board to log, a player's marks,
-    or today's boards. `serve_dark` (only /4x3_admin/board) offers boards
-    even while FOUR_BY_THREE_BOARDS_LIVE is off."""
+    today's boards, or boards like the one being typed. `serve_dark` (only
+    /4x3_admin/board) offers boards even while FOUR_BY_THREE_BOARDS_LIVE is
+    off."""
     action = data.get('action')
     if action == 'log_board':
         return log_board(data)
@@ -807,6 +878,8 @@ def handle_action(data, serve_dark=False):
         return save_marks(data)
     if action == 'todays_boards':
         return todays_reply(data, serve_dark)
+    if action == 'match_board':
+        return match_reply(data)
     raise ValidationError('unknown action')
 
 
@@ -881,7 +954,11 @@ def _admin_days():
     day = last
     while day >= first:
         _boards, groups = todays_boards(rows, day)
+        # Each player's newest board that date shows; the boards they logged
+        # before it (a typo fixed, a word changed) fold away as earlier tries.
+        newest = crowd.newest_keys(rows, day, BOARD_SOURCES + (LOADED,), KEY, VOTER, SOURCE, PLAYED_ON, UPDATED)
         for g in groups:
+            g['earlier'] = not (g['approved'] or g['served'] or g['key'] in newest)
             known = crowd_answers(g['rows'])
             g['answer'] = known['checked']
             g['confirmed'] = [' + '.join(sorted(t)) for t in known['players']]
@@ -894,7 +971,8 @@ def _admin_days():
                     pass
             del g['rows']
         if groups:
-            days.append({'day': day, 'groups': groups})
+            days.append({'day': day, 'groups': [g for g in groups if not g['earlier']],
+                         'earlier': [g for g in groups if g['earlier']]})
         day -= timedelta(days=1)
     return days, None
 

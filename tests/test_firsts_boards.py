@@ -274,34 +274,78 @@ def test_the_clue_text_most_players_typed_is_served(client, boards):
     assert served[1][0] == 'Made-up clue 2'
 
 
-def test_a_future_puzzle_is_never_logged_and_only_tomorrows_approval_offered(client, boards, monkeypatch):
+def test_a_puzzle_up_to_two_days_ahead_is_logged_on_its_own_day(client, boards, monkeypatch):
+    # A player's own date can be up to two days past the game's today, and
+    # their puzzle may be out already: their board counts on its own day.
     _log(client, 1, n=TODAY_N + 1)
-    _log(client, 2, n=TODAY_N + 1)
-    assert boards.rows == {}
+    _log(client, 2, tiles=OTHER_TILES, n=TODAY_N + 2)
+    assert sorted(row[4] for row in boards.mine()) == [DAY + timedelta(days=1), DAY + timedelta(days=2)]
+    _log(client, 3, n=TODAY_N + 3)
+    assert len(boards.mine()) == 2
+
+
+def test_a_pick_reaches_only_tomorrows_approval(client, boards, monkeypatch):
     auth = _admin_headers(monkeypatch)
     _approve(client, auth, n=TODAY_N + 1)
     _approve(client, auth, tiles=OTHER_TILES, n=TODAY_N + 2)
-    # Tomorrow's approval is there for a player whose game turned over
-    # before the solver's day (2026-11-30); the day after's isn't.
+    # From the list, tomorrow's approval is there for a player whose game
+    # turned over before the solver's day (2026-11-30); the day after's isn't.
     reply = _todays(client, n=TODAY_N + 1)
     assert _keys(reply) == [KEY] and reply['boards'][0]['approved'] is True
     assert _todays(client, n=TODAY_N + 2)['boards'] == []
     assert [p['n'] for p in reply['past']] == [TODAY_N + 1]
-    # Neither one logs a player's board, even loaded and played.
-    _log(client, 3, n=TODAY_N + 1)
-    assert boards.mine() == []
     # On its day it serves like any other.
     monkeypatch.setattr('routes.firsts._game_today', lambda: DAY + timedelta(days=1))
     assert _keys(_todays(client)) == [KEY]
 
 
-def test_the_list_of_older_puzzles_has_today_and_tomorrow_too(client, boards, monkeypatch):
+def _offer(client, played_on=None):
+    body = {'action': 'todays_boards'}
+    if played_on is not None:
+        body['played_on'] = played_on.isoformat() if isinstance(played_on, date) else played_on
+    reply = client.post('/firsts', headers=_player(99), json=body)
+    assert reply.status_code == 200
+    reply = reply.get_json()
+    return [b['n'] for b in reply['boards']], [p['n'] for p in reply['past']]
+
+
+def test_the_offer_has_a_button_per_number_from_the_players_own_date(client, boards, monkeypatch):
     auth = _admin_headers(monkeypatch)
     for n, tiles in ((TODAY_N - 1, TILES), (TODAY_N, OTHER_TILES), (TODAY_N + 1, list('CUTSDOGEMUPIGRATBEE'))):
         _approve(client, auth, tiles=tiles, n=n)
-    assert [p['n'] for p in _todays(client)['past']] == [TODAY_N + 1, TODAY_N, TODAY_N - 1]
+    # The game's today and the two before it (No. 000 has no board); the
+    # list keeps the rest, tomorrow's among them.
+    assert _offer(client) == ([TODAY_N, TODAY_N - 1], [TODAY_N + 1])
+    # A player whose own date is already tomorrow (James's 4:56 AM, the
+    # game on No. 006 with the solver's day still 005): tomorrow's first.
+    assert _offer(client, DAY + timedelta(days=1)) == ([TODAY_N + 1, TODAY_N, TODAY_N - 1], [])
+    # A date behind the game's never takes today's away; one no clock on
+    # Earth can show is ignored; one that isn't a date is refused.
+    assert _offer(client, DAY - timedelta(days=1))[0] == [TODAY_N, TODAY_N - 1]
+    assert _offer(client, DAY + timedelta(days=5))[0] == [TODAY_N, TODAY_N - 1]
+    resp = client.post('/firsts', headers=_player(99), json={'action': 'todays_boards', 'played_on': 'soon'})
+    assert resp.status_code == 400
     # Picked from the list, today's loads like any other.
     assert _keys(_todays(client, n=TODAY_N)) == [OTHER]
+
+
+def test_the_offer_has_players_boards_for_today_only(client, boards, monkeypatch):
+    _log(client, 1, n=TODAY_N)
+    _log(client, 2, n=TODAY_N)
+    _log(client, 3, tiles=OTHER_TILES, n=TODAY_N - 1)
+    _log(client, 4, tiles=OTHER_TILES, n=TODAY_N - 1)
+    reply = client.post('/firsts', headers=_player(99), json={'action': 'todays_boards'}).get_json()
+    assert [(b['n'], b['key'], b['approved']) for b in reply['boards']] == [(TODAY_N, KEY, False)]
+
+
+def test_the_first_paint_has_what_the_offer_had(client, boards, monkeypatch):
+    import routes.firsts as rt
+    auth = _admin_headers(monkeypatch)
+    _approve(client, auth, n=TODAY_N + 1)
+    assert rt.first_paint_boards() is None
+    _offer(client, DAY + timedelta(days=1))
+    paint = rt.first_paint_boards()
+    assert list(paint) == [TODAY_N + 1] and paint[TODAY_N + 1]['key'] == KEY and paint[TODAY_N + 1]['n'] == TODAY_N + 1
 
 
 def test_the_list_of_older_puzzles_goes_back_a_week_only(client, boards, monkeypatch):
@@ -534,7 +578,8 @@ def test_the_board_entry_page_opens_a_board_and_never_logs(client, boards, monke
 
 def test_the_board_entry_page_takes_numbers_weeks_ahead(client, boards, monkeypatch):
     """James enters future puzzles: the No. box takes up to AHEAD_DAYS on,
-    ?n= opens that number; players' No. box stops at today's."""
+    ?n= opens that number; players' No. box stops LOCAL_AHEAD_DAYS past
+    today's (their own date can be that far ahead)."""
     import routes.firsts as rt
     auth = _admin_headers(monkeypatch)
     html = client.get(f'/firsts_admin/board?n={TODAY_N + 2}', headers=auth).get_data(as_text=True)
@@ -542,7 +587,7 @@ def test_the_board_entry_page_takes_numbers_weeks_ahead(client, boards, monkeypa
     html = client.get(f'/firsts_admin/board?n={TODAY_N + rt.AHEAD_DAYS + 1}', headers=auth).get_data(as_text=True)
     assert f'let n = {TODAY_N};' in html and 'id="fst-paste-text"' in html
     html = client.get('/firsts').get_data(as_text=True)
-    assert 'let n = TODAY_N;' in html and f'const LAST_N = {TODAY_N};' in html
+    assert 'let n = TODAY_N;' in html and f'const LAST_N = {TODAY_N + rt.LOCAL_AHEAD_DAYS};' in html
     assert 'id="fst-paste-text"' not in html and "'fst-paste-text'" not in html, "players don't get the paste box"
     for hook in ('fst-paste-board', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText', 'checkPasted'):
         assert hook not in html, f"players got {hook}"

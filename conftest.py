@@ -65,7 +65,7 @@ def no_circuits_db(monkeypatch):
 
     monkeypatch.setattr(circuits, "db_cursor", down)
     monkeypatch.setattr(circuits, "_boards_cache", {})
-    monkeypatch.setattr(circuits, "_answers", {"value": {}, "expires": 0.0})
+    monkeypatch.setattr(circuits, "_approved", {"value": ([], {}), "expires": 0.0})
     monkeypatch.setattr(circuits, "_extra", {"value": None, "expires": 0.0, "gen": 0})
     monkeypatch.setattr(circuits, "_verdicts", {})
 
@@ -124,6 +124,7 @@ def no_four_by_three_db(monkeypatch):
     monkeypatch.setattr(fbt_route, "db_cursor", down)
     monkeypatch.setattr(fbt_route, "_boards_cache", {})
     monkeypatch.setattr(fbt_route, "_answers_cache", {})
+    monkeypatch.setattr(fbt_route, "_approved", {"value": None, "expires": 0.0})
     monkeypatch.setattr(fbt_route, "_tuning", {"value": (fbt.DEFAULT_WEIGHTS, 0), "expires": float("inf")})
 
 
