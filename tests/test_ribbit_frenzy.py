@@ -203,6 +203,10 @@ def test_a_frenzy_solve_returns_the_words_in_plan_order(client, no_db, dev):
     # A cleared tile and a junk side: the frogs decide.
     reply = _solve(client, "/ribbit_dev", dev, frenzy=True, frenzy_side="up", disabled=[0])
     assert reply["frenzy"]["side"] == "left" and reply["frenzy"]["frogs"] == 1
+    # A side that isn't even text (unhashable, too) is ignored, not a 500.
+    for junk in (["left"], {"side": "left"}, 1):
+        reply = _solve(client, "/ribbit_dev", dev, frenzy=True, frenzy_side=junk, disabled=[3])
+        assert reply["frenzy"]["side"] == "right"
 
 
 def test_the_public_page_never_plans_frenzy(client, no_db):

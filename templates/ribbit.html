@@ -560,6 +560,15 @@
 .rb-fz-counts.warn { color: #a55; }
 .fz-step-text { font-weight: 600; text-align: center; }
 .fz-none { color: #a55 !important; }
+/* Read out, not shown: where a step's group is on the grid. */
+.fz-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
 {% endif %}
 
 .word-result {
@@ -1095,6 +1104,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let fzSteps = null;           // the tap order found: a list, false if none, null before asking
     let fzStep = 0;               // which step is shown (fzSteps.length: all done)
     let fzAutoOpened = false;     // opened by itself once every tile turned
+    // Every edit of the painted grid, and every Find, bumps these: a tap
+    // order that comes back for an older grid or an older Find is dropped.
+    let fzRev = 0, fzAsk = 0;
     let visibleCount = WORDS_STEP;
     let activeWord = null;        // word whose path is lit on the board
     let cover = {};               // cell index -> how many suggested words reach it
@@ -1619,7 +1631,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lastResults = []; totalPlayable = 0; activeWord = null;
         cover = {};
         boardSource = 'typed'; loggedSig = ''; offerClear = false;
-        frenzy = null; frenzySide = null; frogColors = Array(N * N).fill(0);
+        frenzy = null; frenzySide = null; frogColors = Array(N * N).fill(0); fzRev++;
         fzSteps = null; fzStep = 0; fzAutoOpened = false; openFrenzyHelper(false);
         suggestInput.value = ''; suggestStatus.textContent = '';
         tool = 'type';
@@ -2311,6 +2323,7 @@ document.addEventListener('DOMContentLoaded', () => {
         b.addEventListener('click', () => {
             // Tapping a square already that color clears it, for slips.
             frogColors[i] = frogColors[i] === fzPaint ? 0 : fzPaint;
+            fzRev++;
             fzSteps = null;
             renderFrenzyHelper();
             persist();
@@ -2367,8 +2380,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 '<button type="button" class="rb-ctrl" data-fz="first">From the start</button></div>';
         } else {
             const s = fzSteps[fzStep];
+            // The grid under it is a picture (aria-hidden): screen readers
+            // get the group's squares by row and column instead.
+            const where = s.group.map(i => 'row ' + (Math.floor(i / N) + 1) + ' column ' + (i % N + 1)).join(', ');
             fzStepsEl.innerHTML = '<p class="fz-step-text">Tap ' + (fzStep + 1) + ' of ' + fzSteps.length +
-                ': the ' + FZ_NAMES[s.grid[s.group[0]]] + ' group of ' + s.group.length + '</p>' +
+                ': the ' + FZ_NAMES[s.grid[s.group[0]]] + ' group of ' + s.group.length +
+                '<span class="fz-sr">, at ' + where + '</span></p>' +
                 fzGridHtml(s.grid, s.group) +
                 '<div class="fz-step-nav"><button type="button" class="rb-ctrl" data-fz="back"' +
                 (fzStep ? '' : ' disabled') + '>Back</button>' +
@@ -2390,17 +2407,23 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         fzStepsEl.innerHTML = '<p class="fz-step-text">Finding the order…</p>';
+        const rev = fzRev, ask = ++fzAsk;
+        const current = () => rev === fzRev && ask === fzAsk;
         postBoard({action: 'frog_clear', grid: frogColors})
             .then(data => {
+                if (!current()) return;
                 fzSteps = data && data.clearable && Array.isArray(data.steps) ? data.steps : false;
                 fzStep = 0;
                 renderFrenzyHelper();
             })
-            .catch(() => { fzStepsEl.innerHTML = '<p class="fz-none">Could not work it out. Please try again.</p>'; });
+            .catch(() => {
+                if (current()) fzStepsEl.innerHTML = '<p class="fz-none">Could not work it out. Please try again.</p>';
+            });
     });
 
     document.getElementById('rb-fz-reset').addEventListener('click', () => {
         frogColors = Array(N * N).fill(0);
+        fzRev++;
         fzSteps = null;
         fzStep = 0;
         renderFrenzyHelper();

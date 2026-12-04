@@ -1373,7 +1373,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 text = 'Box ' + boxNumber(selected) + " takes your answer, letters only. If it's a word tile in your game, tap Make it a tile.";
                 warn = true;
             } else if (bad >= 0) {
-                text = 'Square ' + (bad + 1) + ": a tile needs a letter or a digit, and holds only letters, digits, spaces and ' - & % . , ! $ # + /";
+                text = 'Square ' + (bad + 1) + ": a tile needs a letter, a digit or one of & % $ # +, and holds only letters, digits, spaces and ' - & % . , ! $ # + /";
                 warn = true;
             } else if (!cells.some(c => c)) {
                 text = EMPTY_HINT;
@@ -1964,7 +1964,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (c !== BOX && TILE_TEXT.test(c)) c = c.replace(/\?/g, '').trim();
             if (c !== '' && c !== BOX && !TILE.test(c)) {
                 return {error: 'Line 2: "' + r.trim().slice(0, 30) + '" can\'t be a tile. A tile is up to ' + MAX_CELL
-                        + " letters, digits, spaces and ' - & % . , ! $ # + /, with a letter or a digit; ? alone is a box."};
+                        + " letters, digits, spaces and ' - & % . , ! $ # + /, with a letter, a digit or one of & % $ # +; ? alone is a box."};
             }
             sq.push(c);
         }

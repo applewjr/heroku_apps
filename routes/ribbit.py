@@ -756,8 +756,11 @@ def frenzy_order(data, nodes, disabled, results):
     tiles the player cleared and any square the game started as a frog;
     `frenzy_side` is the side the page was told before."""
     frogs = set(disabled) | _parse_frogs(data, nodes)
+    # Anything but a known side's name (a list, say, which `in` can't hash)
+    # leaves the choice to the plan.
     side = data.get('frenzy_side')
-    plan = ribbit_frenzy.plan(results, frogs, side if side in ribbit_frenzy.SIDES else None)
+    side = side if isinstance(side, str) and side in ribbit_frenzy.SIDES else None
+    plan = ribbit_frenzy.plan(results, frogs, side)
     rank = {word: i for i, word in enumerate(plan['order'])}
     ordered = sorted(results, key=lambda r: rank[r['word']])
     return ordered, {key: value for key, value in plan.items() if key != 'order'}
