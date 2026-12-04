@@ -115,6 +115,19 @@ def test_a_board_still_being_typed_can_vote(client, ribbit_db):
     assert "." in params[3]
 
 
+def test_a_board_that_starts_with_a_frog_votes_under_its_own_tag(client, ribbit_db):
+    # The bottom-right square starts as a frog: no letter, no links.
+    letters = LETTERS[:15] + "*"
+    links = [p for p in LINKS if 15 not in p]
+    body = {"action": "reject", "word": LISTED, "edges": links, "frogs": [15],
+            "nodes": [{"id": i, "letter": ch} for i, ch in enumerate(letters[:15])]}
+    db = ribbit_db(_votes(players=1))
+    assert client.post("/ribbit", json=body).status_code == 200
+    [(_sql, params)] = db.statements("INSERT INTO ribbit_word_votes")
+    from routes.ribbit import puzzle_tag
+    assert params[3] == puzzle_tag(letters) and "*" in params[3]
+
+
 def test_the_deciding_player_removes_the_word(client, ribbit_db):
     import routes.ribbit as ribbit
     from crowd import remove_votes_needed
@@ -286,6 +299,18 @@ def test_the_sort_chip_a_vote_came_from_is_logged_never_refused(client, ribbit_d
     assert db.statements("INSERT INTO ribbit_word_votes")
     [row] = db.log_rows("ribbit")
     assert (row["event"], row["vote"], row["mode"], row["puzzle"]) == ("vote", "missing", logged, _tag())
+
+
+@pytest.mark.parametrize("sent, logged", [("frenzy", "dev_frenzy"), ("len", "dev_len"), ("all8", None)])
+def test_a_vote_from_ribbit_dev_counts_and_is_tagged_dev(client, ribbit_db, monkeypatch, sent, logged):
+    # /ribbit_dev (Frog Frenzy before it's public): the same vote, its chip
+    # marked dev_ in the vote log.
+    db = ribbit_db(_votes(players=1))
+    resp = _vote(client, "suggest_missing", NOT_LISTED, mode=sent, path="/ribbit_dev",
+                 headers=_admin_headers(monkeypatch))
+    assert resp.get_json()["result"] == "recorded"
+    [row] = db.log_rows("ribbit")
+    assert (row["vote"], row["mode"]) == ("missing", logged)
 
 
 def test_the_logged_modes_are_the_pages_sort_chips():

@@ -82,7 +82,10 @@ def test_two_word_units_are_known_but_never_answers(data):
     (['SNOW', B] + [''] * 13, [[0, 4]], 'right or down'),
     (['SNOW', B, ''] + [''] * 12, [[1, 2]], 'two tiles'),
     (['SNOW', 'BALL', B] + [''] * 12, [[0, 1]], 'touches a box'),
-    (['SNOW#', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['SNOW<', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['SNOW|BALL', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['WHO?', B] + [''] * 13, [[0, 1]], 'letters'),
+    (['.', B] + [''] * 13, [[0, 1]], 'letters'),
     (["'", B] + [''] * 13, [[0, 1]], 'letters'),
     (["''SNOW", B] + [''] * 13, [[0, 1]], 'letters'),
     (['-', B] + [''] * 13, [[0, 1]], 'letters'),
@@ -136,6 +139,23 @@ def test_a_tile_may_hold_digits(data):
     assert b.cells[:4] == ['SNOW', B, 'ROOM 101', '123']
     assert data.id('room 101') == -1
     assert words(cz.solve(data, board(blank_rows(['SNOW', B, 'ROOM 101']), [(0, 1), (1, 2)]))) == ['BALL']
+
+
+def test_a_tile_may_hold_the_symbols_clues_print(data):
+    # The game printed "& BLUES" after RHYTHM (2026-12-03): a symbol may start
+    # a tile, end it or sit inside it. Full stops, commas and ! are dropped to
+    # look a tile up, as apostrophes are.
+    b = cz.parse_board(['& room', B, '100%', 'r&b', 'st. snow', 'snow!', 'a+', 'c#', '$5', '24/7', '-r&b']
+                       + [''] * 4, [[0, 1], [1, 2]])
+    assert b.cells[:11] == ['& ROOM', B, '100%', 'R&B', 'ST. SNOW', 'SNOW!', 'A+', 'C#', '$5', '24/7', '-R&B']
+    assert data.id('snow!') == data.id('snow.') == data.id('snow,') == data.id('snow') >= 0
+    # The data has no & or %: such a tile is unknown, and its box waits for
+    # its other arrows or a pair James adds for the whole tile.
+    assert data.id('& room') == -1
+    b = board(blank_rows([B, '& ROOM', '']), [(0, 1)])
+    r = cz.solve(data, b)
+    assert words(r) == [None] and r['unknown'] == ['& ROOM']
+    assert words(cz.solve(data, b, extra={(data.id('ball'), '& room'): 3.0})) == ['BALL']
 
 
 # --- solving --------------------------------------------------------------------

@@ -699,6 +699,29 @@ def test_a_tile_with_digits_is_logged_served_approved_and_paired(client, boards,
     assert 'success=' in resp.headers['Location'] and ('ball', 'room 101') in boards.pairs
 
 
+def test_a_tile_with_symbols_is_logged_served_approved_and_paired(client, boards, monkeypatch):
+    # "& BLUES" as the game prints it (2026-12-03), here a made-up & ROOM:
+    # the & stays all the way, a board of its own.
+    import routes.circuits as rc
+    auth = _admin_headers(monkeypatch)
+    cells, arrows = ['SNOW', B, '& ROOM', '', '100%'] + [''] * 10, [[0, 1], [1, 2], [1, 4]]
+    assert _key(cells) != _key(['SNOW', B, 'ROOM', '', '100'] + [''] * 10)
+    for p in (1, 2):
+        _log(client, p, cells=cells, arrows=arrows)
+    assert {row[rc.CELLS] for row in boards.mine()} == {'|'.join(cells)}
+    assert _todays(client) == [_served(cells=cells, arrows=arrows)]
+    resp = _approve_typed(client, auth, answers=['BALL'], cells=cells, arrows=arrows)
+    assert 'success=' in resp.headers['Location']
+    for side in ('& Room', '100%', 'R&B'):
+        resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': 'ball', 'second': side})
+        assert 'success=' in resp.headers['Location'] and ('ball', side.lower()) in boards.pairs
+    reply = _solve(client, cells=['SNOW', B, '& ROOM'] + [''] * 12, arrows=[[0, 1], [1, 2]])
+    assert reply['boxes'][0]['word'] == 'BALL' and reply['unknown'] == []
+    for side in ('a|b', '<b>', '&&?'):
+        resp = client.post('/circuits_admin/add_pair', headers=auth, data={'first': 'ball', 'second': side})
+        assert 'error=' in resp.headers['Location']
+
+
 def test_a_tile_that_starts_with_an_apostrophe_can_be_added(client, boards, monkeypatch):
     # Typed on a phone, with its curly apostrophe; stored with a plain one.
     auth = _admin_headers(monkeypatch)
@@ -819,6 +842,11 @@ def test_the_writes_say_what_they_mean(monkeypatch):
     assert 'AS new ON DUPLICATE KEY UPDATE arrows = new.arrows' in sql
     assert params[0] == DAY and params[4] == '4x4' and params[6] == '0-1'
     assert sql.count('%s') == len(params)
+    # A tile's & and % are data in a parameter, never part of the SQL.
+    rc.store_board(DAY, 'v' * 32, 'p' * 32, _key(), 'SNOW|?|& ROOM|100%', [(0, 1)], 'typed', None, None,
+                   'abcd1234')
+    sql, params = db.statements('INSERT INTO circuits_boards')[-1]
+    assert 'SNOW|?|& ROOM|100%' in params and '& ROOM' not in sql and sql.count('%s') == len(params)
     rc.store_approval(DAY, 'yahoo', _key(), '|'.join(CELLS), [(0, 1)], shape='4x4')
     sql, params = db.statements('INSERT INTO circuits_boards')[-1]
     assert 'COALESCE(new.answers, circuits_boards.answers)' in sql and params[1] == 'admin:yahoo'

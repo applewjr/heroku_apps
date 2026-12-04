@@ -1313,3 +1313,116 @@ def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards,
     html = client.get('/ribbit').get_data(as_text=True)
     for hook in ('rb-paste-board', 'rb-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
         assert hook not in html, f"players got {hook}"
+
+
+# ---------------------------------------------------------------------------
+# A square the game starts as a frog: no letter, no links (2026-12-03)
+# ---------------------------------------------------------------------------
+
+# LETTERS with its bottom-left square a frog, and the links that never touch it.
+FROG_LETTERS = LETTERS[:12] + "*" + LETTERS[13:]
+FROG_LINKS = [p for p in LINKS if 12 not in p]
+
+
+def _frog_body(letters):
+    """The page's board: nodes for the lettered squares, frogs for the rest."""
+    return {"nodes": [{"id": i, "letter": ch} for i, ch in enumerate(letters) if ch != "*"],
+            "frogs": [i for i, ch in enumerate(letters) if ch == "*"]}
+
+
+def _log_frog(client, player, letters=FROG_LETTERS, links=FROG_LINKS, status=200):
+    body = {"action": "log_board", "edges": [list(p) for p in links],
+            "played_on": DAY.isoformat(), "source": "typed", **_frog_body(letters)}
+    resp = client.post("/ribbit", headers=_player(player), json=body)
+    assert resp.status_code == status
+    return resp
+
+
+def test_a_board_that_starts_with_a_frog_is_logged_and_served(client, boards):
+    import routes.ribbit as ribbit
+    _log_frog(client, 1)
+    _log_frog(client, 2)
+    # Turned a quarter, the frog turns with the board: still one board.
+    _log_frog(client, 3, *_turned(FROG_LETTERS, FROG_LINKS))
+    canon = ribbit.canonical(FROG_LETTERS, tuple(FROG_LINKS))[0]
+    assert canon.count("*") == 1 and len(canon) == 16
+    assert {row[ribbit.LETTERS] for row in boards.rows.values()} == {canon}
+    result = ribbit.consensus(boards.with_letters(canon))
+    assert result["players"] == 3 and result["half_drawn"] == 0
+    assert _todays(client) == [_as_board(FROG_LETTERS, FROG_LINKS)]
+    # Typing those 15 letters and the frog fills in the links.
+    links = client.post("/ribbit", headers=_player(9), json={
+        "action": "board_links", **_frog_body(FROG_LETTERS)}).get_json()["edges"]
+    assert links == [list(p) for p in FROG_LINKS]
+
+
+def test_a_frog_board_with_an_unlinked_letter_is_half_drawn(client, boards):
+    import routes.ribbit as ribbit
+    links = [p for p in FROG_LINKS if 15 not in p]
+    for player in (1, 2, 3):
+        _log_frog(client, player, links=links)
+    canon = ribbit.canonical(FROG_LETTERS)[0]
+    result = ribbit.consensus(boards.with_letters(canon))
+    assert result["players"] == 0 and result["half_drawn"] == 3
+    assert _todays(client) == []
+
+
+@pytest.mark.parametrize("patch", [
+    {"edges": [list(p) for p in FROG_LINKS] + [[12, 13]]},         # a link to the frog
+    {"frogs": [12, 13]},                                            # a frog on a letter
+    {"frogs": [12, 12]},
+    {"frogs": [16]},
+    {"frogs": [True]},
+    {"frogs": "12"},
+    {"frogs": list(range(13))},                                     # fewer than 4 letters left
+    {"frogs": []},                                                  # a square left empty
+], ids=["link", "onletter", "twice", "offgrid", "bool", "string", "toomany", "missing"])
+def test_malformed_frog_boards_are_a_400_and_store_nothing(client, boards, patch):
+    body = {"action": "log_board", "edges": [list(p) for p in FROG_LINKS],
+            "played_on": DAY.isoformat(), "source": "typed", **_frog_body(FROG_LETTERS)}
+    body.update(patch)
+    assert client.post("/ribbit", headers=_player(1), json=body).status_code == 400
+    assert boards.rows == {}
+
+
+def test_you_can_approve_a_board_with_a_frog(client, boards, monkeypatch):
+    import routes.ribbit as ribbit
+    resp = _typed(client, monkeypatch, cells=FROG_LETTERS, links=FROG_LINKS)
+    assert "success=Approved+your+board" in resp.headers["Location"]
+    [row] = boards.approvals()
+    assert row[ribbit.LETTERS] == ribbit.canonical(FROG_LETTERS)[0]
+    assert _todays(client) == [_as_board(FROG_LETTERS, FROG_LINKS)]
+    # The Shared boards tab shows the frog, and the editor opens the board.
+    html = client.get("/ribbit_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert "🐸" in html
+    page = client.get("/ribbit_admin/board?letters=" + row[ribbit.LETTERS],
+                      headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert "No board has those letters" not in page and "Not a board" not in page
+
+
+@pytest.mark.parametrize("form, error", [
+    ({"links": FROG_LINKS + [(12, 13)]}, "Not+a+board"),               # links the frog
+    ({"links": [p for p in FROG_LINKS if 15 not in p]}, "Every+tile+needs+a+link"),
+    ({"cells": "*" * 13 + "abc"}, "Not+a+board"),                       # 3 letters
+], ids=["link", "unlinked", "toofew"])
+def test_typed_approve_refuses_a_bad_frog_board(client, boards, monkeypatch, form, error):
+    form = {"cells": FROG_LETTERS, "links": FROG_LINKS, **form}
+    resp = _typed(client, monkeypatch, **form)
+    assert f"error={error}" in resp.headers["Location"]
+    assert boards.approvals() == []
+
+
+def test_board_letters_may_hold_frogs():
+    import routes.ribbit as ribbit
+    assert ribbit._is_letters(FROG_LETTERS) and ribbit._is_letters(LETTERS)
+    assert not ribbit._is_letters("*" * 13 + "abc")
+    assert not ribbit._is_letters(LETTERS[:15] + ".")
+    assert not ribbit._is_letters(LETTERS.upper())
+    assert ribbit._every_tile_linked(tuple(FROG_LINKS), FROG_LETTERS)
+    assert not ribbit._every_tile_linked(tuple(FROG_LINKS), LETTERS)
+
+
+def test_the_page_knows_frog_squares(client):
+    html = client.get("/ribbit").get_data(as_text=True)
+    assert 'data-tool="frog"' in html and "const FROG = '*';" in html
+    assert "frogs: frogCells()" in html

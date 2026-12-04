@@ -120,6 +120,7 @@
         <nav class="top-nav">
             <a href="/jj_admin" class="btn btn-secondary">Back to JJ Admin</a>
             <a href="/ribbit" target="_blank" rel="noopener" class="btn btn-primary">Back to Ribbit Solver</a>
+            <a href="/ribbit_dev" target="_blank" rel="noopener" class="btn btn-primary">Ribbit Dev (Frenzy)</a>
             <a href="https://www.puzzmo.com/puzzle/ribbit" target="_blank" rel="noopener" class="btn btn-success puzzmo-ribbit-link">Puzzmo Ribbit</a>
             <a href="https://www.yahoo.com/games/play/ribbit/" target="_blank" rel="noopener" class="btn btn-success">Yahoo Ribbit</a>
         </nav>
@@ -198,7 +199,7 @@
                 {% for b in card.boards %}
                 <div class="repeat-board">
                     <a class="board-open" href="/ribbit_admin/board?letters={{ b.letters }}&amp;day={{ card.day.strftime('%Y-%m-%d') }}"
-                       title="Open this board in the board editor to check it"><span class="mini-grid">{% for row in b.grid %}{{ row }}<br>{% endfor %}</span><span class="board-open-label">Open in editor</span></a>
+                       title="Open this board in the board editor to check it"><span class="mini-grid">{% for row in b.grid %}{{ row|replace('*', '🐸') }}<br>{% endfor %}</span><span class="board-open-label">Open in editor</span></a>
                     <form method="POST" action="/ribbit_admin/approve_repeat" class="remove-form">
                         <input type="hidden" name="letters" value="{{ b.letters }}">
                         <input type="hidden" name="played_on" value="{{ card.day.strftime('%Y-%m-%d') }}">
@@ -234,7 +235,7 @@
                 {% for g in d.groups %}
                 <tr>
                     <td><a class="board-open" href="/ribbit_admin/board?letters={{ g.letters }}&amp;day={{ d.day.strftime('%Y-%m-%d') }}"
-                           title="Open this board in the board editor to check, fix and approve it"><span class="mini-grid">{% for row in g.grid %}{{ row }}<br>{% endfor %}</span><span class="board-open-label">Open in editor</span></a></td>
+                           title="Open this board in the board editor to check, fix and approve it"><span class="mini-grid">{% for row in g.grid %}{{ row|replace('*', '🐸') }}<br>{% endfor %}</span><span class="board-open-label">Open in editor</span></a></td>
                     <td>{{ g.players }}</td>
                     <td>{{ g.half_drawn }}</td>
                     <td>{{ g.agreed }} / {{ g.tied }}</td>
@@ -323,7 +324,7 @@
                         {{ r[5].strftime('%m-%d %H:%M') if r[5] else 'N/A' }}<br>
                         {{ r[3].strftime('%m-%d %H:%M') if r[3] else 'N/A' }}
                     </td>
-                    <td class="mini-grid">{% if r[6] %}{% for row in r[6].split(':') %}{{ row|upper }}<br>{% endfor %}{% else %}<span class="crowd-note">not recorded</span>{% endif %}</td>
+                    <td class="mini-grid">{% if r[6] %}{% for row in r[6].split(':') %}{{ row|upper|replace('*', '🐸') }}<br>{% endfor %}{% else %}<span class="crowd-note">not recorded</span>{% endif %}</td>
                     <td>{{ r[7].strftime('%m-%d') if r[7] else 'N/A' }}</td>
                     <td class="result-{{ 'waiting' if r[4] == 'waiting' else 'done' }}">{{ r[4] }}</td>
                     <td>

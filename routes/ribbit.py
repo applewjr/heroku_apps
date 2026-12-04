@@ -34,7 +34,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 import crowd
 from data import words
 from extensions import auth, db_cursor, pst_now_str
-from functions import all_words
+from functions import all_words, ribbit_frenzy
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, parse_iso_day, parse_letters, parse_played_on
 # _pacific_today is a name of this module's own so tests can set the day.
@@ -48,6 +48,13 @@ bp = Blueprint('ribbit', __name__)
 # neighbouring cells, diagonals included.
 N = 4
 CELLS = N * N
+# A square the game starts as a frog: no letter and no links (Puzzmo's
+# 2026-12-03 board had one in a corner). It stands in the board's letters in
+# its place, so it turns and flips with the board, and nothing can link to
+# it: a link joins two lettered tiles. A board keeps at least MIN_LETTERS
+# lettered tiles, a word's worth.
+FROG = '*'
+MIN_LETTERS = 4
 
 
 def _adjacent(a, b):
@@ -237,10 +244,17 @@ def _parse_links(text):
                         for pair in (text or '').split(',') if pair))
 
 
-def _every_tile_linked(links):
-    """What a finished Ribbit board looks like: each tile is in some word,
-    so each has a link. A board short of that is still being drawn."""
-    return len({cell for pair in links for cell in pair}) == CELLS
+def _lettered(letters):
+    """The cells of a board's letters that hold a letter: not a frog the
+    game starts with, and not a square still to type ('.')."""
+    return {i for i, ch in enumerate(letters) if ch not in (FROG, '.')}
+
+
+def _every_tile_linked(links, letters):
+    """What a finished Ribbit board looks like: each lettered tile is in some
+    word, so each has a link (a starting frog has none). A board short of
+    that is still being drawn."""
+    return {cell for pair in links for cell in pair} == _lettered(letters)
 
 
 # The columns every read of ribbit_boards returns, in this order. prefix_hash
@@ -272,7 +286,7 @@ def consensus(rows):
     player_rows = [row for row in rows if row[SOURCE] != APPROVAL]
     networks = crowd.one_per_network(player_rows, VOTER, PREFIX, UPDATED)
     boards = [(row, _parse_links(row[LINKS])) for row in networks.values()]
-    finished = [(row, links) for row, links in boards if _every_tile_linked(links)]
+    finished = [(row, links) for row, links in boards if _every_tile_linked(links, row[LETTERS])]
     players = len(finished)
 
     votes = Counter(pair for _row, links in finished for pair in links)
@@ -284,7 +298,7 @@ def consensus(rows):
     if approval is not None:
         links = _parse_links(approval[LINKS])
     elif players >= SERVE_MAJORITY:
-        if _every_tile_linked(agreed):
+        if _every_tile_linked(agreed, rows[0][LETTERS]):
             links = agreed
         else:
             why = 'links disagree, needs another board'
@@ -320,7 +334,7 @@ def consensus(rows):
         'approved_at': approval[UPDATED] if approval is not None else None,
         'latest_at': newest[UPDATED] if newest is not None else None,
         'latest_finished': (newest is not None
-                            and _every_tile_linked(_parse_links(newest[LINKS]))),
+                            and _every_tile_linked(_parse_links(newest[LINKS]), newest[LETTERS])),
     }
 
 
@@ -530,14 +544,33 @@ def _played_on(data):
     return parse_played_on(data.get('played_on'), _pacific_today())
 
 
+def _parse_frogs(data, nodes):
+    """The squares the game started as frogs (FROG), from the body's
+    optional `frogs` list: cells of the grid that hold no letter. A page from
+    before frogs never sends it."""
+    raw = data.get('frogs', [])
+    if not (isinstance(raw, list) and len(raw) <= CELLS - MIN_LETTERS):
+        raise ValidationError(f'frogs must be a list of at most {CELLS - MIN_LETTERS} cells')
+    frogs = set()
+    for cell in raw:
+        if not (isinstance(cell, int) and not isinstance(cell, bool) and 0 <= cell < CELLS):
+            raise ValidationError('frogs must be cells of the 4x4 grid')
+        if cell in nodes or cell in frogs:
+            raise ValidationError('a frog square holds no letter, and is listed once')
+        frogs.add(cell)
+    return frogs
+
+
 def _grid_board(data, whole=True):
     """(letters, links) for a board (see parse_ribbit_board), in the player's
-    view: 16 letters with '.' for an empty cell, and each link once. `whole`
-    needs all 16 cells filled."""
+    view: 16 characters, a letter, FROG for a square the game started as a
+    frog, or '.' for an empty cell, and each link once. `whole` needs every
+    cell filled, a letter or a frog."""
     nodes, edges, _disabled = parse_ribbit_board(data)
-    if whole and len(nodes) != CELLS:
+    frogs = _parse_frogs(data, nodes)
+    if whole and len(nodes) + len(frogs) != CELLS:
         raise ValidationError('a shared board needs all 16 cells of the 4x4 grid')
-    letters = ''.join(nodes.get(i, '.') for i in range(CELLS))
+    letters = ''.join(nodes.get(i, FROG if i in frogs else '.') for i in range(CELLS))
     links = {(a, b) if a < b else (b, a) for a, b in edges}
     return letters, tuple(sorted(links))
 
@@ -646,8 +679,9 @@ RIBBIT_CROWD = crowd.CrowdList('ribbit', on_change=_forget_ribbit_words)
 # Ribbit's word lengths: 4 letters up, and the solver stops at 15.
 RIBBIT_MIN_LEN, RIBBIT_MAX_LEN = 4, 15
 VOTE_ACTIONS = ('reject', 'restore', 'suggest_missing')
-# The page's sort chips (sortChipsHtml in ribbit.html), kept in the vote log.
-RIBBIT_SORT_MODES = ('len', 'pop')
+# The page's sort chips (sortChipsHtml in ribbit.html), kept in the vote log;
+# 'frenzy' only on /ribbit_dev, whose votes log as 'dev_' + the chip.
+RIBBIT_SORT_MODES = ('len', 'pop', 'frenzy')
 
 
 def _parse_word(value):
@@ -658,12 +692,14 @@ def _parse_word(value):
     return word
 
 
-def _vote_mode(data):
-    """The sort chip the player voted from, for the vote log only. None when
-    the page didn't say or said something else - never a reason to refuse
-    the vote."""
+def _vote_mode(data, dev=False):
+    """The sort chip the player voted from, for the vote log only ("dev_"
+    before it from /ribbit_dev). None when the page didn't say or said
+    something else - never a reason to refuse the vote."""
     chip = data.get('mode')
-    return chip if chip in RIBBIT_SORT_MODES else None
+    if chip not in RIBBIT_SORT_MODES:
+        return None
+    return 'dev_' + chip if dev else chip
 
 
 def puzzle_tag(letters):
@@ -677,18 +713,18 @@ def puzzle_tag(letters):
 
 def _traceable(word, letters, links):
     """Can `word` be traced on this board as the player has it?"""
-    nodes = {i: ch for i, ch in enumerate(letters) if ch != '.'}
+    nodes = {i: letters[i] for i in _lettered(letters)}
     found, _ = all_words.ribbit_solver(nodes, links, [word], min_len=RIBBIT_MIN_LEN)
     return bool(found)
 
 
-def handle_vote(data):
-    """A crowd vote posted to /ribbit. Every reply is the same whether or not
-    the vote changed the list (see crowd.py)."""
+def handle_vote(data, dev=False):
+    """A crowd vote posted to /ribbit (or /ribbit_dev: `dev`). Every reply is
+    the same whether or not the vote changed the list (see crowd.py)."""
     action = data.get('action')
     word = _parse_word(data.get('word'))
     letters, links = _grid_board(data, whole=False)
-    tag, mode = puzzle_tag(letters), _vote_mode(data)
+    tag, mode = puzzle_tag(letters), _vote_mode(data, dev)
 
     if action == 'reject':
         # Only a word actually on offer, on a board it can be traced on:
@@ -712,13 +748,45 @@ def handle_vote(data):
     return jsonify(status='success', result='recorded')
 
 
-def handle_action(data, serve_dark=False):
+##### Frog Frenzy #####
+
+def frenzy_order(data, nodes, disabled, results):
+    """(results in Frenzy order, the plan for the page) for a solve with
+    `frenzy` on (see functions/ribbit_frenzy.plan). The frogs so far are the
+    tiles the player cleared and any square the game started as a frog;
+    `frenzy_side` is the side the page was told before."""
+    frogs = set(disabled) | _parse_frogs(data, nodes)
+    side = data.get('frenzy_side')
+    plan = ribbit_frenzy.plan(results, frogs, side if side in ribbit_frenzy.SIDES else None)
+    rank = {word: i for i, word in enumerate(plan['order'])}
+    ordered = sorted(results, key=lambda r: rank[r['word']])
+    return ordered, {key: value for key, value in plan.items() if key != 'order'}
+
+
+def frog_clear(data):
+    """The order to tap the frogs in the bonus round, from the colors the
+    player painted: {'clearable', 'steps'} (see
+    functions/ribbit_frenzy.clear_order). Never solves, logs or votes."""
+    grid = data.get('grid')
+    if not (isinstance(grid, list) and len(grid) == CELLS
+            and all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= ribbit_frenzy.COLORS
+                    for c in grid)):
+        raise ValidationError(f'grid must be {CELLS} numbers from 0 to {ribbit_frenzy.COLORS}')
+    steps = ribbit_frenzy.clear_order(grid)
+    return jsonify(clearable=steps is not None, steps=steps or [])
+
+
+def handle_action(data, serve_dark=False, dev=False):
     """A JSON body posted to /ribbit carrying an `action`: a shared board or
-    a crowd vote, not a solve. `serve_dark` (only /ribbit_admin/board) serves
-    boards even while SHARED_BOARDS_LIVE is off."""
+    a crowd vote, not a solve. `serve_dark` (only /ribbit_admin/board)
+    serves boards even while SHARED_BOARDS_LIVE is off. `dev` (only
+    /ribbit_dev) also takes the Frenzy tap order, and tags its votes dev_ in
+    the vote log."""
     action = data.get('action')
     if action == 'log_board':
         return log_board(data)
+    if action == 'frog_clear' and dev:
+        return frog_clear(data)
     if action in ('shared_board', 'board_links'):
         if not (serve_dark or SHARED_BOARDS_LIVE):
             # The dark launch: /ribbit logs boards but serves none yet, even
@@ -726,7 +794,7 @@ def handle_action(data, serve_dark=False):
             return jsonify(boards=[]) if action == 'shared_board' else jsonify(edges=None)
         return shared_board(data) if action == 'shared_board' else board_links(data)
     if action in VOTE_ACTIONS:
-        return handle_vote(data)
+        return handle_vote(data, dev)
     raise ValidationError('unknown action')
 
 
@@ -820,7 +888,7 @@ def editor_board(letters):
         newest = max((row for row in rows if row[SOURCE] != APPROVAL), key=lambda row: row[UPDATED])
         links = _parse_links(newest[LINKS])
         note = f"the latest player's board, from {newest[UPDATED]:%m-%d %H:%M}"
-        if not _every_tile_linked(links):
+        if not _every_tile_linked(links, letters):
             note += ', half-drawn'
         if result['players'] >= 2:
             note += "; the players' links differ"
@@ -892,8 +960,11 @@ def ribbit_admin_board():
 
 
 def _is_letters(value):
-    """A canonical board's letters, as the Shared boards tab's forms send them."""
-    return len(value) == CELLS and value.isalpha() and value.islower()
+    """A canonical board's letters, as the Shared boards tab's forms send
+    them: lower-case letters a-z, and FROG for a square the game started as
+    a frog."""
+    return (len(value) == CELLS and all(ch == FROG or 'a' <= ch <= 'z' for ch in value)
+            and len(_lettered(value)) >= MIN_LETTERS)
 
 
 @bp.route(ADMIN + '/remove_board', methods=['POST'])
@@ -937,7 +1008,7 @@ def ribbit_approve_board():
         if newest[UPDATED].strftime(_STAMP) != request.form.get('latest'):
             return _back(error='A newer board came in since the page loaded. Check it, then approve again')
         links = _parse_links(newest[LINKS])
-        if not _every_tile_linked(links):
+        if not _every_tile_linked(links, letters):
             return _back(error="The latest board isn't finished: every tile needs a link")
         store_approval(day, letters, links, newest[ORIENTATION])
     except Exception as e:
@@ -952,20 +1023,22 @@ def ribbit_approve_typed_board():
     """Serve a board James entered on /ribbit_admin/board, letters and
     links, to every player whose date is `played_on`, straight away: the
     same approval as Add, with no solving on /ribbit first (James asked,
-    2026-10-24). `cells` is the 16 letters row by row and `links` the links
-    as _links_text writes them, in the view on his screen; any turn or flip
-    of his game's board is the same board."""
+    2026-10-24). `cells` is the 16 letters row by row (FROG for a square the
+    game starts as a frog) and `links` the links as _links_text writes them,
+    in the view on his screen; any turn or flip of his game's board is the
+    same board."""
     cells = request.form.get('cells', '').strip().lower()
     day = parse_iso_day(request.form.get('played_on', ''))
-    if not (len(cells) == CELLS and cells.isascii() and cells.isalpha() and day is not None):
-        return _back(error='Not a board: 16 letters a-z, and a date')
+    if not (_is_letters(cells) and day is not None):
+        return _back(error='Not a board: 16 letters a-z (* for a frog square), and a date')
     try:
         letters, links = _grid_board({
-            'nodes': [{'id': i, 'letter': ch} for i, ch in enumerate(cells)],
+            'nodes': [{'id': i, 'letter': ch} for i, ch in enumerate(cells) if ch != FROG],
+            'frogs': [i for i, ch in enumerate(cells) if ch == FROG],
             'edges': [list(pair) for pair in _parse_links(request.form.get('links', ''))]})
     except (ValueError, ValidationError):
-        return _back(error='Not a board: links can only join neighbouring tiles')
-    if not _every_tile_linked(links):
+        return _back(error='Not a board: links can only join neighbouring lettered tiles')
+    if not _every_tile_linked(links, letters):
         return _back(error='Every tile needs a link: draw the rest, then approve again')
     canon_letters, canon_links, t = canonical(letters, links)
     try:
