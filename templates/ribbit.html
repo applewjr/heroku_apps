@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
 
-{% block title %}{% if approve %}Approve your Ribbit board{% else %}Ribbit Solver - Today's Answers for Puzzmo & Yahoo Ribbit{% endif %}{% endblock %}
+{% block title %}{% if approve %}Approve your Ribbit board{% elif frenzy_dev %}Ribbit Dev: Frog Frenzy{% else %}Ribbit Solver - Today's Answers for Puzzmo & Yahoo Ribbit{% endif %}{% endblock %}
 
 {% block meta %}
 <meta name="description" content="Today's Ribbit answers for Puzzmo or Yahoo: type the 4x4 board, draw the connections, and see every word you can trace, longest first.">
@@ -43,7 +43,7 @@
       "name": "How do I enter the board?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "The board is a fixed 4x4 grid. Tap a square and type its letter - it advances to the next square automatically. Then draw connections by dragging a line across the connected tiles: a straight drag across a row, column, or diagonal links every tile it crosses in one motion. Connections can run up, down, left, right, or diagonally. Switch on Erase links and drag across a connection to remove it. Use Rotate to spin the board to match the game's orientation."
+        "text": "The board is a fixed 4x4 grid. Tap a square and type its letter - it advances to the next square automatically. If the game starts a square as a frog, with no letter, type a space there or use the Frog tool. Then draw connections by dragging a line across the connected tiles: a straight drag across a row, column, or diagonal links every tile it crosses in one motion. Connections can run up, down, left, right, or diagonally. Switch on Erase links and drag across a connection to remove it. Use Rotate to spin the board to match the game's orientation."
       }
     },{% if shared_boards %}
     {
@@ -77,7 +77,15 @@
         "@type": "Answer",
         "text": "In Ribbit a tile turns into a frog once you have found every word that uses it - there is no fixed number of uses. Because Puzzmo keeps the exact rule private, the solver leaves clearing in your hands: when the game frogs a tile, tap that tile to clear it here too. Any word that could only be traced through a cleared tile drops out of the list, keeping your remaining suggestions accurate."
       }
-    },
+    },{% if frenzy_dev %}
+    {
+      "@type": "Question",
+      "name": "How do I get Frog Frenzy in Ribbit?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Frog Frenzy is Ribbit's bonus: once every tile is a frog, you tap groups of two or more frogs of one color to pop them, and clearing them all is Frog Frenzy. Whether that's possible depends on the order you found the words in, because the frogs' colors are handed out in the order the tiles turn. Pick Frenzy order above the word list: it has you clear one side of the board, its two left or two right columns, before the other, which leaves each half with two frogs of each color. On past boards that made the frogs clearable about twice as often as a random order. Then paint the frogs' colors into the Frog Frenzy helper under the board, and it shows which group to tap, step by step."
+      }
+    },{% endif %}
     {
       "@type": "Question",
       "name": "About this tool",
@@ -206,6 +214,7 @@
     font-weight: 700;
     text-transform: uppercase;
 }
+.rb-mini span.frog { background-color: #e9edec; font-size: 14px; }
 .rb-shared-btn {
     background-color: #02484d;
     border-radius: 8px;
@@ -447,7 +456,7 @@
     margin-bottom: 10px;
 }
 .results-count { font-size: 14px; color: #6b7280; }
-.sort-chips { display: flex; gap: 6px; }
+.sort-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .sort-chip {
     background-color: #fff;
     border: 1px solid #cdd8d7;
@@ -461,6 +470,106 @@
     transition: all 0.15s ease;
 }
 .sort-chip.active, .sort-chip:hover { background-color: #02484d; color: #fff; border-color: #02484d; }
+
+{% if frenzy_dev %}
+/* ---------- Frog Frenzy (/ribbit_dev only) ---------- */
+/* The side to clear first, tinted behind the tiles; tiles at risk of
+   turning early get a dashed gold ring. */
+.rb-side-band {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 50%;
+    background-color: rgba(255, 215, 0, 0.16);
+    pointer-events: none;
+    z-index: 0;
+}
+.rb-side-band.left { left: 0; }
+.rb-side-band.right { right: 0; }
+.rb-node.weak { border-color: #d4a017; border-style: dashed; }
+.fz-banner {
+    background-color: #fffbe6;
+    border: 1px solid #f0d98a;
+    border-radius: 8px;
+    color: #374151;
+    font-size: 13px;
+    line-height: 1.5;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    text-align: left;
+}
+.fz-banner strong { color: #02484d; }
+.fz-note { color: #6b7280; }
+.fz-then { color: #6b7280; font-size: 12px; font-weight: 600; margin: 14px 0 4px; text-align: left; }
+.next-badge {
+    background-color: #ffd700;
+    border-radius: 999px;
+    color: #02484d;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+}
+.rb-fz { max-width: 440px; margin: 12px auto 0; text-align: left; }
+.rb-fz-toggle { width: 100%; text-align: left; }
+.rb-fz-body {
+    background-color: #fff;
+    border: 1px solid #cdd8d7;
+    border-radius: 10px;
+    margin-top: 8px;
+    padding: 12px;
+}
+.rb-fz-body p { color: #374151; font-size: 13px; line-height: 1.5; margin: 0 0 8px; }
+.rb-fz-palette, .rb-fz-actions, .fz-step-nav { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.fz-swatch {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    color: #fff;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 7px 12px;
+}
+.fz-swatch.active { border-color: #02484d; box-shadow: 0 0 0 2px #ffd700; }
+.fz-c0 { background-color: #fff; border: 2px dashed #cdd8d7; color: #02484d; }
+.fz-c1 { background-color: #2f8f5b; }
+.fz-c2 { background-color: #d6457f; }
+.fz-c3 { background-color: #e07b1f; }
+.fz-c4 { background-color: #6c4bb6; }
+.rb-fz-grid, .fz-step-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin: 10px auto;
+    max-width: 220px;
+}
+.fz-cell {
+    aspect-ratio: 1;
+    border-radius: 8px;
+    color: #02484d;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 0;
+}
+.fz-cell.fz-c1, .fz-cell.fz-c2, .fz-cell.fz-c3, .fz-cell.fz-c4 { border: 2px solid transparent; }
+.fz-step-grid .fz-cell { cursor: default; display: flex; align-items: center; justify-content: center; font-size: 11px; }
+.fz-cell.tap { border-color: #02484d; box-shadow: 0 0 0 3px #ffd700; color: #fff; }
+.rb-fz-counts { color: #6b7280; font-size: 12px; text-align: center; }
+.rb-fz-counts.warn { color: #a55; }
+.fz-step-text { font-weight: 600; text-align: center; }
+.fz-none { color: #a55 !important; }
+/* Read out, not shown: where a step's group is on the grid. */
+.fz-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+{% endif %}
 
 .word-result {
     background-color: #f8f9fa;
@@ -726,12 +835,15 @@
 
 <center>
 <br>
-<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">{% if approve %}Approve your game's board{% else %}Ribbit Solver &amp; Answers{% endif %}</h1>
+<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">{% if approve %}Approve your game's board{% elif frenzy_dev %}Ribbit Dev: Frog Frenzy{% else %}Ribbit Solver &amp; Answers{% endif %}</h1>
+{% if frenzy_dev %}
+<p class="rb-dev-note">/ribbit plus Frog Frenzy, password-only until it's ready for players: the <strong>🐸 Frenzy order</strong> sort above the words, and the Frog Frenzy helper under the board. Your boards log and your ✗ votes count as on /ribbit; this page keeps its own saved game. <a href="/ribbit_admin">Ribbit admin</a></p>
+{% endif %}
 {% if approve %}
 <p class="rb-dev-note">Enter your game's board: paste it below and tap Fill the board, or type it, drag the links, rotate it to match. Then press Approve under the board: it's served exactly as you see it to every player whose date you pick, first of the day's boards. Nothing here solves or counts as a player. <a href="/ribbit_admin?tab=boards">Back to Ribbit admin</a></p>
 {% if load_error %}<p class="rb-dev-note rb-load-error" role="alert">{{ load_error }}.</p>{% endif %}
 {{ paste_box('rb', 'rb-ctrl rb-approve-btn', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
-    'The 16 letters, row by row, top row first',
+    'The 16 letters, row by row, top row first (* for a square that starts as a frog)',
     'The links, like 0-4,1-6 (tiles counted from 0, left to right, top to bottom)',
     'The words the game took, split by | (if you have them: not used yet)'], rows=4) }}
 {% endif %}
@@ -745,7 +857,8 @@
     <div class="instructions-body">
         <strong>1. Type the board.</strong> The grid is a fixed 4x4. Tap a square and type its
         letter - it hops to the next square automatically, so you can type the board left to right,
-        top to bottom.{% if shared_boards %} Once other players have entered today's board, you can
+        top to bottom. If the game starts a square as a frog, with no letter, type a space there, or
+        tap <strong>🐸 Frog</strong> and then that square.{% if shared_boards %} Once other players have entered today's board, you can
         skip this: tap it above the board and its letters, links and words fill in for you. If more
         than one board is offered, pick the one that matches your game. Picked the wrong one? Tap
         <strong>↩ Not my board</strong> to go back.{% endif %}
@@ -770,6 +883,13 @@
         clears a tile into a frog,
         <strong>tap that tile</strong> to clear it here too - words that could only run through it drop
         out. The small number on each tile is how many suggested words still use it.
+        {% if frenzy_dev %}
+        <br><br>
+        <strong>5. Frog Frenzy.</strong> Pick <strong>🐸 Frenzy order</strong> above the words to play them
+        in the order that makes Frog Frenzy likeliest: one side of the board first, then the other. Keep
+        tapping tiles here as the game turns them into frogs. Once every tile is a frog, paint their colors
+        in the <strong>Frog Frenzy helper</strong> under the board, and it shows which group to tap, step by step.
+        {% endif %}
     </div>
 </div>
 
@@ -784,6 +904,7 @@
     <button type="button" class="rb-tool active" data-tool="type">⌨️ Type</button>
     <button type="button" class="rb-tool" data-tool="link">🔗 Link</button>
     <button type="button" class="rb-tool" data-tool="erase">🗑 Erase</button>
+    <button type="button" class="rb-tool" data-tool="frog">🐸 Frog</button>
 </div>
 
 <div class="rb-hint" id="rb-hint"></div>
@@ -797,6 +918,7 @@
 {% endif %}
 
 <div class="rb-board-wrap" id="rb-board-wrap">
+    {% if frenzy_dev %}<div class="rb-side-band" id="rb-side-band" hidden></div>{% endif %}
     <svg class="rb-edges" id="rb-edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
     <div class="rb-nodes" id="rb-nodes"></div>
 </div>
@@ -804,6 +926,26 @@
 <div class="rb-board-controls">
     <button type="button" class="rb-ctrl" id="rotate-btn">↻ Rotate</button>
 </div>
+
+{% if frenzy_dev %}
+{# Frog Frenzy's bonus round (/ribbit_dev only): the player paints the frogs'
+   colors, and the server (action frog_clear) finds the order to tap them.
+   Solve phase only. #}
+<div class="rb-fz" id="rb-fz" hidden>
+    <button type="button" class="rb-ctrl rb-fz-toggle" id="rb-fz-toggle" aria-expanded="false" aria-controls="rb-fz-body">🐸 Frog Frenzy helper: the order to tap the frogs</button>
+    <div class="rb-fz-body" id="rb-fz-body" hidden>
+        <p>Once every tile is a frog, paint each one the color your game shows: pick a color, then tap its squares. Then tap <strong>Find the order</strong>.</p>
+        <div class="rb-fz-palette" id="rb-fz-palette" role="group" aria-label="Frog color to paint"></div>
+        <div class="rb-fz-grid" id="rb-fz-grid" role="group" aria-label="The frogs, as your game shows them"></div>
+        <p class="rb-fz-counts" id="rb-fz-counts" aria-live="polite"></p>
+        <div class="rb-fz-actions">
+            <button type="button" class="rb-ctrl" id="rb-fz-find">Find the order</button>
+            <button type="button" class="rb-ctrl" id="rb-fz-reset">Start over</button>
+        </div>
+        <div id="rb-fz-steps" aria-live="polite"></div>
+    </div>
+</div>
+{% endif %}
 
 {% if approve %}
 {# The board as it stands goes in cells and links when Approve is pressed
@@ -876,7 +1018,7 @@
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">How do I enter the board?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">The board is a fixed 4x4 grid. Tap a square and type its letter - it advances to the next square automatically. Then draw connections by dragging a line across the connected tiles: a straight drag across a row, column, or diagonal links every tile it crosses in one motion. Connections can run up, down, left, right, or diagonally. Switch on Erase links and drag across a connection to remove it, or use Rotate to spin the board to match the game.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">The board is a fixed 4x4 grid. Tap a square and type its letter - it advances to the next square automatically. If the game starts a square as a frog, with no letter, type a space there or use the Frog tool. Then draw connections by dragging a line across the connected tiles: a straight drag across a row, column, or diagonal links every tile it crosses in one motion. Connections can run up, down, left, right, or diagonally. Switch on Erase links and drag across a connection to remove it, or use Rotate to spin the board to match the game.</p>
     </div>
     {% if shared_boards %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
@@ -896,6 +1038,12 @@
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">How does clearing tiles work in the solver?</p>
       <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">In Ribbit a tile turns into a frog once you've found every word that uses it - there's no fixed number of uses. Because Puzzmo keeps the exact rule private, the solver leaves clearing in your hands: when the game frogs a tile, tap that tile to clear it here too. Any word that could only be traced through a cleared tile drops out of the list, keeping your remaining suggestions accurate.</p>
     </div>
+    {% if frenzy_dev %}
+    <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
+      <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">How do I get Frog Frenzy in Ribbit?</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Frog Frenzy is Ribbit's bonus: once every tile is a frog, you tap groups of two or more frogs of one color to pop them, and clearing them all is Frog Frenzy. Whether that's possible depends on the order you found the words in, because the frogs' colors are handed out in the order the tiles turn. Pick Frenzy order above the word list: it has you clear one side of the board, its two left or two right columns, before the other, which leaves each half with two frogs of each color. On past boards that made the frogs clearable about twice as often as a random order. Then paint the frogs' colors into the Frog Frenzy helper under the board, and it shows which group to tap, step by step.</p>
+    </div>
+    {% endif %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">About this tool</p>
       <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">This is an unofficial solver for the Ribbit word game, provided for assistance and entertainment purposes only. The word list comes from an <a href="https://github.com/MagicOctopusUrn/wordListsByLength" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">open-source GitHub repository</a> and may not always align with the official game. Not affiliated with or endorsed by Puzzmo. Play the real game at <a href="https://www.puzzmo.com/puzzle/ribbit" class="puzzmo-ribbit-link" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">puzzmo.com</a>.</p>
@@ -916,7 +1064,9 @@ document.addEventListener('DOMContentLoaded', () => {
     {# James's board entry (approve: /ribbit_admin/board) saves a board of its
        own, so it never touches his game on /ribbit. Jinja comments here and
        below keep that page's address out of the public page. #}
-    const STORAGE_KEY = {% if approve %}'ribbitApproveState_v1'{% else %}'ribbitSolverState_v2'{% endif %};
+    const STORAGE_KEY = {% if approve %}'ribbitApproveState_v1'{% elif frenzy_dev %}'ribbitDevState_v1'{% else %}'ribbitSolverState_v2'{% endif %};
+    {# Frog Frenzy's sort and helper: /ribbit_dev only, until it's ready. #}
+    const SORTS = {% if frenzy_dev %}['len', 'pop', 'frenzy']{% else %}['len', 'pop']{% endif %};
     // Set by the route: whether this copy of the page offers shared boards
     // (it always logs them), and where it posts.
     const SHARED_BOARDS = {{ 'true' if shared_boards else 'false' }};
@@ -924,8 +1074,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- state ---------- */
     let phase = 'edit';           // 'edit' | 'solve'
-    let tool = 'type';            // edit tool: 'type' | 'link' | 'erase'
-    let cells = Array(N * N).fill('');   // letters, index = row*4 + col
+    let tool = 'type';            // edit tool: 'type' | 'link' | 'erase' | 'frog'
+    // A square the game starts as a frog: no letter, no links (routes/ribbit.py FROG).
+    const FROG = '*';
+    let cells = Array(N * N).fill('');   // letters (or FROG), index = row*4 + col
     let edges = [];               // {a, b} cell-index pairs (undirected)
     let disabled = new Set();     // cell indices cleared into frogs
     let played = [];              // words found  [{word}]
@@ -938,7 +1090,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let lastResults = [];
     let totalPlayable = 0;
-    let sortMode = 'len';         // 'len' | 'pop'
+    let sortMode = 'len';         // 'len' | 'pop' | 'frenzy'
+    // Frog Frenzy (functions/ribbit_frenzy.py): the server's plan for the
+    // last solve in Frenzy order, and the side it picked, sent back while
+    // the frogs don't settle it.
+    let frenzy = null;
+    let frenzySide = null;        // 'left' | 'right'
+    // The helper's bonus-round grid as the player painted it: 0 no frog,
+    // 1-4 green, pink, orange, purple. Not the board: the game shows it in
+    // its own start view.
+    let frogColors = Array(N * N).fill(0);
+    let fzPaint = 1;              // the color a tap paints
+    let fzSteps = null;           // the tap order found: a list, false if none, null before asking
+    let fzStep = 0;               // which step is shown (fzSteps.length: all done)
+    let fzAutoOpened = false;     // opened by itself once every tile turned
+    // Every edit of the painted grid, and every Find, bumps these: a tap
+    // order that comes back for an older grid or an older Find is dropped.
+    let fzRev = 0, fzAsk = 0;
     let visibleCount = WORDS_STEP;
     let activeWord = null;        // word whose path is lit on the board
     let cover = {};               // cell index -> how many suggested words reach it
@@ -963,9 +1131,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const phaseClear = document.getElementById('phase-clear');
 
     const HINTS = {
-        type: 'Tap a square and type its letter - it hops to the next square automatically.',
+        type: 'Tap a square and type its letter - it hops to the next square automatically. A square that starts as a frog: type a space.',
         link: 'Drag across tiles to link them - a straight drag links a whole row, column, or diagonal. Slide back a tile to undo.',
         erase: 'Drag across a connection to remove it. Switch to Type or Link when you\'re done.',
+        frog: 'Tap a square the game starts as a frog, with no letter. Tap it again to undo.',
         solve: 'Tap a word to light up its path. Tap a tile to clear it into a frog once the game does.'
     };
 
@@ -979,7 +1148,17 @@ document.addEventListener('DOMContentLoaded', () => {
         return Math.max(Math.abs(ra - rb), Math.abs(ca - cb)) === 1;
     };
     const inGrid = i => Number.isInteger(i) && i >= 0 && i < N * N;
+    // Every square filled: a letter, or a frog the game starts with.
     const isFull = () => cells.every(c => c);
+    const isLetter = ch => Boolean(ch) && ch !== FROG;
+    const frogCells = () => cells.reduce((out, ch, i) => (ch === FROG ? out.concat(i) : out), []);
+    // The next square to type in from i, going dir (+1 or -1): a frog has
+    // nothing to type, so it's skipped. -1 or N*N past either end.
+    function typableFrom(i, dir) {
+        let j = i + dir;
+        while (j >= 0 && j < N * N && cells[j] === FROG) j += dir;
+        return j;
+    }
     // The player's own date: Puzzmo dates each daily puzzle by it.
     const localISO = () => {
         const d = new Date();
@@ -1004,12 +1183,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const input = el.querySelector('input');
         input.addEventListener('input', () => onLetterInput(i, input));
         input.addEventListener('keydown', e => {
-            if (e.key === 'Backspace' && input.value === '' && i > 0) focusCell(i - 1);
+            if (e.key === 'Backspace' && input.value === '' && i > 0) focusCell(typableFrom(i, -1));
         });
         // Frogging is a hit-test on the wrap, so the tile needs its own keyboard
         // path (renderCells makes it the tab stop in solve phase).
         el.addEventListener('keydown', e => {
-            if (phase !== 'solve' || !cells[i]) return;
+            if (phase !== 'solve' || !isLetter(cells[i])) return;
             if (e.key !== 'Enter' && e.key !== ' ') return;
             e.preventDefault();
             toggleDisabled(i);
@@ -1087,8 +1266,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     /* ---------- board mutations ---------- */
+    // A frog the game starts with is never linked, so a drag across a row
+    // links the tiles either side of it and skips it.
     function addEdge(a, b) {
-        if (!areAdjacent(a, b)) return;
+        if (!areAdjacent(a, b) || cells[a] === FROG || cells[b] === FROG) return;
         const k = edgeKey(a, b);
         if (!edges.some(e => edgeKey(e.a, e.b) === k)) edges.push({a, b});
     }
@@ -1104,25 +1285,51 @@ document.addEventListener('DOMContentLoaded', () => {
         afterChange();
     }
 
+    // Make square i a frog the game starts with (its letter and links go), or
+    // an empty square again.
+    function setFrog(i, on) {
+        const was = cells[i];
+        cells[i] = on ? FROG : '';
+        if (cells[i] !== was) markEdited();
+        if (on) edges = edges.filter(e => e.a !== i && e.b !== i);
+        disabled.delete(i);
+        renderAll();
+        renderShared();
+        persist();
+        if (on && isFull() && !edges.length) fetchBoardLinks();
+        if (phase === 'solve') scheduleFetch();
+    }
+
     /* ---------- rendering ---------- */
     function renderAll() { renderCells(); renderEdges(); }
 
     function renderCells() {
         const highlight = activeWordPath();
+        // Frenzy order's marks: the side to clear first, and tiles at risk.
+        const fz = phase === 'solve' && sortMode === 'frenzy' && frenzy
+            && ['first', 'missing', 'slipped'].includes(frenzy.stage) ? frenzy : null;
+        {% if frenzy_dev %}
+        const band = document.getElementById('rb-side-band');
+        band.hidden = !fz;
+        if (fz) band.className = 'rb-side-band ' + fz.side;
+        {% endif %}
         for (let i = 0; i < N * N; i++) {
             const el = cellEls[i], ch = cells[i], input = el.querySelector('input');
-            const isFrog = phase === 'solve' && disabled.has(i);
+            // A frog the game starts with shows in both phases; one the
+            // player cleared only while solving.
+            const isFrog = ch === FROG || (phase === 'solve' && disabled.has(i));
             el.classList.toggle('empty', !ch);
             el.classList.toggle('frog', isFrog);
             el.classList.toggle('hl', highlight.nodeSet.has(i));
             el.classList.toggle('unreachable', phase === 'solve' && !isFrog && !!ch && cover[i] === 0);
-            if (document.activeElement !== input) input.value = (ch || '').toUpperCase();
+            el.classList.toggle('weak', Boolean(fz) && !isFrog && fz.weak.includes(i));
+            if (document.activeElement !== input) input.value = (isLetter(ch) ? ch : '').toUpperCase();
             el.querySelector('.rb-frog').hidden = !isFrog;
 
             // In solve phase the tile is the control (a frogged tile hides its
             // input, so the input can't be the tab stop); in edit phase the
             // input is the control and the tile is inert.
-            if (phase === 'solve' && ch) {
+            if (phase === 'solve' && isLetter(ch)) {
                 const c = cover[i] || 0;
                 el.tabIndex = 0;
                 el.setAttribute('role', 'button');
@@ -1135,6 +1342,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 input.setAttribute('aria-hidden', 'true');
             } else {
                 ['tabindex', 'role', 'aria-pressed', 'aria-label'].forEach(a => el.removeAttribute(a));
+                if (ch === FROG) {
+                    el.setAttribute('role', 'img');
+                    el.setAttribute('aria-label', 'Square ' + (i + 1) + ', a frog');
+                }
                 input.tabIndex = 0;
                 input.removeAttribute('aria-hidden');
             }
@@ -1178,6 +1389,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- letter entry ---------- */
     function onLetterInput(i, input) {
+        // A space (or . or *) makes the square a frog the game starts with,
+        // and typing goes on to the next square.
+        if (/^[ .*]$/.test(input.value.slice(-1))) {
+            input.value = '';
+            setFrog(i, true);
+            const next = typableFrom(i, 1);
+            if (next < N * N) focusCell(next);
+            else input.blur();
+            return;
+        }
         const ch = (input.value.replace(/[^A-Za-z]/g, '').slice(-1) || '').toLowerCase();
         if (ch !== cells[i]) markEdited();
         cells[i] = ch;
@@ -1185,7 +1406,8 @@ document.addEventListener('DOMContentLoaded', () => {
         renderCells();
         renderShared();
         persist();
-        if (ch && i < N * N - 1) focusCell(i + 1);   // auto-advance while typing the board
+        // Auto-advance while typing the board, past any frog square.
+        if (ch && typableFrom(i, 1) < N * N) focusCell(typableFrom(i, 1));
         if (ch && isFull() && !edges.length) fetchBoardLinks();
         if (phase === 'solve') scheduleFetch();
     }
@@ -1200,10 +1422,23 @@ document.addEventListener('DOMContentLoaded', () => {
         if (cell < 0) return;
         if (phase === 'solve') {
             e.preventDefault();
-            if (cells[cell]) toggleDisabled(cell);
+            if (isLetter(cells[cell])) toggleDisabled(cell);
             return;
         }
-        if (tool === 'type') return;   // let the input focus natively
+        if (tool === 'frog') {
+            e.preventDefault();
+            setFrog(cell, cells[cell] !== FROG);
+            return;
+        }
+        if (tool === 'type') {
+            // A frog square has no box to type in: a tap empties it for a letter.
+            if (cells[cell] === FROG) {
+                e.preventDefault();
+                setFrog(cell, false);
+                focusCell(cell);
+            }
+            return;   // else let the input focus natively
+        }
         e.preventDefault();
         // path: tiles visited, ending on the current one; added: edge keys this
         // drag created (the only ones sliding back may undo); pt: last pointer
@@ -1295,7 +1530,7 @@ document.addEventListener('DOMContentLoaded', () => {
         tool = t;
         toolsBar.querySelectorAll('.rb-tool').forEach(b =>
             b.classList.toggle('active', b.dataset.tool === t));
-        ['mode-type', 'mode-link', 'mode-erase'].forEach(c => wrap.classList.remove(c));
+        ['mode-type', 'mode-link', 'mode-erase', 'mode-frog'].forEach(c => wrap.classList.remove(c));
         wrap.classList.add('mode-' + t);
         hint.textContent = HINTS[t];
     }
@@ -1316,18 +1551,19 @@ document.addEventListener('DOMContentLoaded', () => {
             resultsContainer.innerHTML = '';
             cover = {};
         } else {
-            ['mode-type', 'mode-link', 'mode-erase'].forEach(c => wrap.classList.remove(c));
+            ['mode-type', 'mode-link', 'mode-erase', 'mode-frog'].forEach(c => wrap.classList.remove(c));
             hint.textContent = HINTS.solve;
             scheduleFetch();
         }
         renderAll();
         renderShared();
+        renderFrenzyHelper();
         persist();
     }
 
     document.getElementById('phase-edit').addEventListener('click', () => setPhase('edit'));
     document.getElementById('phase-solve').addEventListener('click', () => {
-        if (!cells.some(c => c)) { toast('Type some letters into the board first', true); return; }
+        if (!cells.some(isLetter)) { toast('Type some letters into the board first', true); return; }
         setPhase('solve');
     });
     toolsBar.querySelectorAll('.rb-tool').forEach(b =>
@@ -1395,6 +1631,8 @@ document.addEventListener('DOMContentLoaded', () => {
         lastResults = []; totalPlayable = 0; activeWord = null;
         cover = {};
         boardSource = 'typed'; loggedSig = ''; offerClear = false;
+        frenzy = null; frenzySide = null; frogColors = Array(N * N).fill(0); fzRev++;
+        fzSteps = null; fzStep = 0; fzAutoOpened = false; openFrenzyHelper(false);
         suggestInput.value = ''; suggestStatus.textContent = '';
         tool = 'type';
         renderPiles();
@@ -1438,7 +1676,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function fetchResults(seq) {
         const placed = [];
-        cells.forEach((ch, i) => { if (ch) placed.push(i); });
+        cells.forEach((ch, i) => { if (isLetter(ch)) placed.push(i); });
         if (!placed.length) {
             resultsContainer.innerHTML = '<div class="no-results">Type letters into the board, then solve.</div>';
             return;
@@ -1452,8 +1690,10 @@ document.addEventListener('DOMContentLoaded', () => {
             played: played.map(p => p.word),
             rejected: rejected,
             min_len: 4,
-            first_solve: firstSolve
+            first_solve: firstSolve,
+            frogs: frogCells()
         };
+        if (sortMode === 'frenzy') { payload.frenzy = true; payload.frenzy_side = frenzySide; }
         firstSolve = false;
         fetch(POST_URL, {
             method: 'POST',
@@ -1470,6 +1710,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (seq !== fetchSeq) return;
             lastResults = data.results || [];
             totalPlayable = data.total_playable || 0;
+            frenzy = data.frenzy || null;
+            if (frenzy) { frenzySide = frenzy.side; persist(); }
             visibleCount = WORDS_STEP;
             computeCover();
             renderStatus();
@@ -1497,38 +1739,73 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('chip-found').textContent = played.length;
         document.getElementById('chip-suggestions').textContent = totalPlayable;
         document.getElementById('chip-cleared').textContent =
-            [...disabled].filter(i => cells[i]).length;
-        document.getElementById('chip-total').textContent = cells.filter(c => c).length;
+            [...disabled].filter(i => isLetter(cells[i])).length;
+        document.getElementById('chip-total').textContent = cells.filter(isLetter).length;
+        renderFrenzyHelper();
     }
 
     function isRare(r) { return typeof r.pop === 'number' && r.pop < RARE_ZIPF; }
 
     function sortedResults() {
         const r = lastResults.slice();
+        if (sortMode === 'frenzy') return r;   // the server's plan order
         if (sortMode === 'pop') r.sort((a, b) => b.pop - a.pop || b.len - a.len || (a.word < b.word ? -1 : 1));
         else r.sort((a, b) => b.len - a.len || b.pop - a.pop || (a.word < b.word ? -1 : 1));
         return r;
     }
 
     function sortChipsHtml() {
-        const chips = [['len', 'Longest'], ['pop', 'Common first']];
+        const chips = [['len', 'Longest'], ['pop', 'Common first']{% if frenzy_dev %}, ['frenzy', '🐸 Frenzy order']{% endif %}];
         return '<span class="sort-chips" role="group" aria-label="Sort results">' +
             chips.map(([k, label]) =>
                 '<button type="button" class="sort-chip ' + (sortMode === k ? 'active' : '') +
                 '" data-sort="' + k + '">' + label + '</button>').join('') + '</span>';
     }
 
-    function wordRowHtml(r) {
+    {% if frenzy_dev %}
+    // In Frenzy order: what the plan says to do now (stage names from
+    // functions/ribbit_frenzy.plan).
+    function frenzyBannerHtml() {
+        const f = frenzy, side = f.side, other = side === 'left' ? 'right' : 'left';
+        let msg;
+        if (f.stage === 'first') {
+            msg = '<strong>Clear the ' + side + ' side first</strong> (its two columns, tinted): ' +
+                  f.frogs + ' of ' + f.of + ' frogs so far. Play the words in this order, and tap each tile here ' +
+                  'when the game turns it into a frog.' +
+                  (f.weak.length ? ' Words through the tiles with a dashed ring come last on purpose.' : '');
+        } else if (f.stage === 'missing') {
+            msg = '<strong>The ' + side + " side isn't clear yet, but no word on our list is left there.</strong> " +
+                  "Ribbit has a word we don't list, or a tile here needs a tap to match a frog in your game.";
+        } else if (f.stage === 'slipped') {
+            msg = '<strong>A tile on the ' + other + ' side turned into a frog early.</strong> ' +
+                  'Frenzy can still happen: keep clearing the ' + side + ' side first.';
+        } else if (f.stage === 'second') {
+            msg = '<strong>The ' + side + ' side is clear.</strong> Now the ' + other + ' side, in any order.';
+        } else {
+            msg = '<strong>Every tile is a frog.</strong> Paint their colors in the Frog Frenzy helper ' +
+                  'under the board to get the order to tap them.';
+        }
+        const turned = f.stage === 'first' || f.stage === 'slipped'
+            ? ' <span class="fz-note">Left and right are as Ribbit first shows the board, so keep this board turned the same way.</span>'
+            : '';
+        return '<div class="fz-banner">' + msg + turned + '</div>';
+    }
+    {% else %}
+    function frenzyBannerHtml() { return ''; }
+    {% endif %}
+
+    function wordRowHtml(r, next) {
         const rare = isRare(r)
             ? '<button type="button" class="rare-flag" data-rare="' + r.word +
               '" title="Rare word - Ribbit may not accept it" aria-label="' + r.word.toUpperCase() +
               ' is rare, tap for details">⚠</button>' : '';
+        const nextBadge = next ? '<span class="next-badge">Next</span>' : '';
         return '<div class="word-result' + (activeWord === r.word ? ' active' : '') +
                '" data-word="' + r.word + '">' +
                '<button type="button" class="word-text" data-word="' + r.word +
                '" aria-pressed="' + (activeWord === r.word) + '" aria-label="' +
                r.word.toUpperCase() + ', light up its path">' + r.word.toUpperCase() + '</button>' +
-               '<span class="word-meta"><span class="len-badge">' + r.len + '</span>' + rare + '</span>' +
+               '<span class="word-meta">' + nextBadge + '<span class="len-badge">' + r.len + '</span>' + rare + '</span>' +
                '<button type="button" class="played-btn" data-play="' + r.word + '" aria-label="Mark ' + r.word.toUpperCase() + ' as found">✓ Found</button>' +
                '<button type="button" class="reject-btn" data-reject="' + r.word + '" title="Ribbit didn\'t accept this - hide it and let us know" aria-label="Hide ' + r.word.toUpperCase() + ', not accepted by Ribbit">✗</button>' +
                '<a class="define-link" href="https://en.wiktionary.org/wiki/' + r.word + '" target="_blank" rel="noopener noreferrer" title="View definition" onclick="event.stopPropagation()">↗</a>' +
@@ -1542,7 +1819,10 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (lastResults.length === 0) {
-            resultsContainer.innerHTML = '<div class="no-results">No traceable words left.<br>' +
+            // Frenzy order still says what's next: the other side's words
+            // ran out, or every tile is a frog and the helper is up.
+            resultsContainer.innerHTML = (sortMode === 'frenzy' && frenzy ? frenzyBannerHtml() : '') +
+                '<div class="no-results">No traceable words left.<br>' +
                 'Check the board is connected the way the game shows, or you may have found them all. 🐸</div>';
             return;
         }
@@ -1552,7 +1832,14 @@ document.addEventListener('DOMContentLoaded', () => {
             totalPlayable + ' word' + (totalPlayable === 1 ? '' : 's') +
             (capped ? ' (top ' + lastResults.length + ' shown)' : '') + '</span>' +
             sortChipsHtml() + '</div>';
-        r.slice(0, visibleCount).forEach(w => { html += wordRowHtml(w); });
+        const fz = sortMode === 'frenzy' ? frenzy : null;
+        if (fz) html += frenzyBannerHtml();
+        r.slice(0, visibleCount).forEach((w, i) => {
+            if (fz && i === fz.first && i > 0) {
+                html += '<div class="fz-then">Then the ' + (fz.side === 'left' ? 'right' : 'left') + ' side:</div>';
+            }
+            html += wordRowHtml(w, Boolean(fz) && i === 0 && fz.stage !== 'done');
+        });
         resultsContainer.innerHTML = html;
 
         const remaining = r.length - visibleCount;
@@ -1569,7 +1856,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function wireResults() {
         resultsContainer.querySelectorAll('.sort-chip').forEach(chip =>
-            chip.addEventListener('click', () => { sortMode = chip.dataset.sort; visibleCount = WORDS_STEP; renderResults(); }));
+            chip.addEventListener('click', () => {
+                const was = sortMode;
+                sortMode = chip.dataset.sort;
+                visibleCount = WORDS_STEP;
+                persist();
+                // Frenzy order comes from the server; the other two sort here.
+                if ((was === 'frenzy') !== (sortMode === 'frenzy')) { renderCells(); scheduleFetch(); }
+                else renderResults();
+            }));
         resultsContainer.querySelectorAll('.played-btn').forEach(btn =>
             btn.addEventListener('click', e => { e.stopPropagation(); markFound(btn.dataset.play); }));
         resultsContainer.querySelectorAll('.reject-btn').forEach(btn =>
@@ -1668,13 +1963,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // view (kept in the server's vote log only).
     function postVote(payload) {
         const placed = [];
-        cells.forEach((ch, i) => { if (ch) placed.push(i); });
+        cells.forEach((ch, i) => { if (isLetter(ch)) placed.push(i); });
         const idset = new Set(placed);
         return fetch(POST_URL, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(Object.assign(payload, {
                 nodes: placed.map(i => ({id: i, letter: cells[i]})),
+                frogs: frogCells(),
                 edges: edges.filter(e => idset.has(e.a) && idset.has(e.b)).map(e => [e.a, e.b]),
                 mode: sortMode
             }))
@@ -1747,16 +2043,22 @@ document.addEventListener('DOMContentLoaded', () => {
     // it; an empty board can be offered today's, and a fully typed one gets
     // its links. Nothing here is a guess - every link served was drawn by
     // players.
-    const boardNodes = () => cells.map((ch, i) => ({id: i, letter: ch}));
+    // The board as the server takes it: the lettered tiles, and the squares
+    // the game started as frogs.
+    const boardNodes = () => cells.reduce((out, ch, i) => (isLetter(ch) ? out.concat({id: i, letter: ch}) : out), []);
     const boardSig = () => cells.join('') + '|' + edges.map(e => edgeKey(e.a, e.b)).sort().join(',');
-    function everyTileLinked() {
+    // How many lettered tiles have no link yet (a frog square needs none).
+    function unlinkedTiles() {
         const linked = new Set();
         edges.forEach(e => { linked.add(e.a); linked.add(e.b); });
-        return linked.size === N * N;
+        return cells.filter((ch, i) => isLetter(ch) && !linked.has(i)).length;
     }
-    // Links from the server, kept only if they're links this grid can draw.
+    const everyTileLinked = () => unlinkedTiles() === 0;
+    // Links from the server, kept only if they're links this grid can draw
+    // (call it once cells holds the board they belong to).
     const toEdges = list => (Array.isArray(list) ? list : [])
-        .filter(p => Array.isArray(p) && inGrid(p[0]) && inGrid(p[1]) && areAdjacent(p[0], p[1]))
+        .filter(p => Array.isArray(p) && inGrid(p[0]) && inGrid(p[1]) && areAdjacent(p[0], p[1])
+                     && cells[p[0]] !== FROG && cells[p[1]] !== FROG)
         .map(([a, b]) => ({a, b}));
 
     function postBoard(payload) {
@@ -1796,7 +2098,8 @@ document.addEventListener('DOMContentLoaded', () => {
             mini.setAttribute('aria-hidden', 'true');
             b.letters.forEach(ch => {
                 const tile = document.createElement('span');
-                tile.textContent = ch;
+                tile.textContent = ch === FROG ? '🐸' : ch;
+                if (ch === FROG) tile.className = 'frog';
                 mini.appendChild(tile);
             });
             const label = document.createElement('span');
@@ -1808,7 +2111,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const isSharedBoard = b => b && Array.isArray(b.letters) && b.letters.length === N * N
-        && b.letters.every(ch => typeof ch === 'string' && /^[a-z]$/i.test(ch));
+        && b.letters.every(ch => typeof ch === 'string' && /^[a-z*]$/i.test(ch));
 
     function fetchShared() {
         if (!SHARED_BOARDS) return;
@@ -1853,7 +2156,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function fetchBoardLinks() {
         if (!SHARED_BOARDS) return;
         const asked = cells.join('');
-        postBoard({action: 'board_links', nodes: boardNodes()})
+        postBoard({action: 'board_links', nodes: boardNodes(), frogs: frogCells()})
             .then(data => {
                 // Only onto the letters it was asked about, and never over
                 // links the player has started drawing meanwhile.
@@ -1877,21 +2180,20 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sig === loggedSig) return;
         loggedSig = sig;
         persist();
-        postBoard({action: 'log_board', nodes: boardNodes(), edges: edges.map(e => [e.a, e.b]),
+        postBoard({action: 'log_board', nodes: boardNodes(), frogs: frogCells(), edges: edges.map(e => [e.a, e.b]),
                    played_on: localISO(), source: boardSource}).catch(() => {});
     }
 
     {% if approve %}
     /* ---------- approve ---------- */
-    // Approve is ready once the board is whole: 16 letters, every tile
-    // linked, the same rule a player's board needs to count. Called from
-    // renderCells and renderEdges, so it follows typing and every drag.
+    // Approve is ready once the board is whole: 16 squares filled (a letter,
+    // or a frog the game starts with), every lettered tile linked, the same
+    // rule a player's board needs to count. Called from renderCells and
+    // renderEdges, so it follows typing and every drag.
     const approveForm = document.getElementById('rb-approve');
     function renderApprove() {
         const missing = cells.filter(c => !c).length;
-        const linked = new Set();
-        edges.forEach(e => { linked.add(e.a); linked.add(e.b); });
-        const unlinked = N * N - linked.size;
+        const unlinked = unlinkedTiles();
         document.getElementById('rb-approve-status').textContent =
             missing ? missing + (missing === 1 ? ' letter' : ' letters') + ' to go.'
             : unlinked ? unlinked + (unlinked === 1 ? ' tile has' : ' tiles have') + ' no link yet.'
@@ -1948,11 +2250,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     + lines.length + '.'};
         }
         const letters = lines[1].replace(/\s+/g, '').toLowerCase();
-        const odd = letters.replace(/[a-z]/g, '');
-        if (odd) return {error: 'Line 2: letters only, one per tile. "' + odd[0] + '" isn\'t one.'};
+        const odd = letters.replace(/[a-z*]/g, '');
+        if (odd) return {error: 'Line 2: letters only, one per tile (* for a frog square). "' + odd[0] + '" isn\'t one.'};
         if (letters.length !== N * N) {
             return {error: 'Line 2 needs ' + N * N + ' letters, one per tile. It has ' + letters.length + '.'};
         }
+        const frogAt = i => letters[i] === FROG;
         const list = [], seen = new Set();
         for (const a of lines[2].split(',').map(x => x.trim()).filter(Boolean)) {
             const m = a.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
@@ -1962,12 +2265,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 return {error: 'Line 3: ' + a + " doesn't join neighbouring tiles (counted from 0 to " + (N * N - 1)
                         + ', left to right, then the next row).'};
             }
+            if (frogAt(x) || frogAt(y)) {
+                return {error: 'Line 3: ' + a + ' touches tile ' + (frogAt(x) ? x : y) + ', a frog square. Nothing links to it.'};
+            }
             if (seen.has(edgeKey(x, y))) return {error: 'Line 3: ' + a + ' is there twice.'};
             seen.add(edgeKey(x, y));
             list.push([x, y]);
         }
         const linked = new Set(list.flat());
-        const alone = [...Array(N * N).keys()].filter(i => !linked.has(i));
+        const alone = [...Array(N * N).keys()].filter(i => !frogAt(i) && !linked.has(i));
         if (alone.length) {
             return {error: 'Line 3: no link touches tile ' + alone.join(', ') + '. Every tile needs one.'};
         }
@@ -1980,7 +2286,9 @@ document.addEventListener('DOMContentLoaded', () => {
         boardSource = 'typed'; loggedSig = boardSig(); offerClear = false;
         setPhase('edit');   // renders and saves it as the draft
         pasteKeepDay(document.getElementById('rb-approve-date'), got.day, ['letters']);
-        return 'Filled ' + got.day + ': 16 letters, ' + got.links.length
+        const frogs = frogCells().length;
+        return 'Filled ' + got.day + ': ' + (N * N - frogs) + ' letters, '
+            + (frogs ? frogs + (frogs === 1 ? ' frog, ' : ' frogs, ') : '') + got.links.length
             + ' links. Check it against your game (Rotate turns it), then approve it.';
     });
     {% else %}
@@ -1988,12 +2296,151 @@ document.addEventListener('DOMContentLoaded', () => {
     function preloaded() { return false; }
     {% endif %}
 
+    {% if frenzy_dev %}
+    /* ---------- Frog Frenzy helper (/ribbit_dev only) ---------- */
+    // The bonus round: the player paints the frogs' colors as the game shows
+    // them, and the server finds the order to tap them in (action
+    // frog_clear, functions/ribbit_frenzy.clear_order).
+    const FZ_NAMES = ['no frog', 'green', 'pink', 'orange', 'purple'];
+    const fzCard = document.getElementById('rb-fz');
+    const fzToggle = document.getElementById('rb-fz-toggle');
+    const fzBody = document.getElementById('rb-fz-body');
+    const fzCounts = document.getElementById('rb-fz-counts');
+    const fzStepsEl = document.getElementById('rb-fz-steps');
+    const fzSwatches = [1, 2, 3, 4, 0].map(c => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fz-swatch fz-c' + c;
+        b.dataset.color = String(c);
+        b.textContent = c ? FZ_NAMES[c][0].toUpperCase() + FZ_NAMES[c].slice(1) : 'No frog';
+        b.addEventListener('click', () => { fzPaint = c; renderFrenzyHelper(); });
+        document.getElementById('rb-fz-palette').appendChild(b);
+        return b;
+    });
+    const fzCells = [...Array(N * N).keys()].map(i => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.addEventListener('click', () => {
+            // Tapping a square already that color clears it, for slips.
+            frogColors[i] = frogColors[i] === fzPaint ? 0 : fzPaint;
+            fzRev++;
+            fzSteps = null;
+            renderFrenzyHelper();
+            persist();
+        });
+        document.getElementById('rb-fz-grid').appendChild(b);
+        return b;
+    });
+
+    function openFrenzyHelper(open) {
+        fzBody.hidden = !open;
+        fzToggle.setAttribute('aria-expanded', String(open));
+    }
+    fzToggle.addEventListener('click', () => openFrenzyHelper(fzBody.hidden));
+
+    function fzGridHtml(grid, group) {
+        return '<div class="fz-step-grid" aria-hidden="true">' + grid.map((c, i) =>
+            '<span class="fz-cell fz-c' + c + (group.includes(i) ? ' tap' : '') + '">' +
+            (group.includes(i) ? 'TAP' : '') + '</span>').join('') + '</div>';
+    }
+
+    function renderFrenzyHelper() {
+        // Every lettered tile cleared: the bonus round is next, so the helper
+        // opens by itself, once a board. Otherwise it shows only to players
+        // after Frenzy, so it never pushes the words down for the rest.
+        const allFrogs = cells.some(isLetter) && cells.every((ch, i) => !isLetter(ch) || disabled.has(i));
+        fzCard.hidden = phase !== 'solve' || !(sortMode === 'frenzy' || allFrogs || frogColors.some(c => c));
+        if (phase === 'solve' && allFrogs && !fzAutoOpened) {
+            fzAutoOpened = true;
+            openFrenzyHelper(true);
+            persist();
+            fzCard.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+        }
+        fzSwatches.forEach(b => b.classList.toggle('active', Number(b.dataset.color) === fzPaint));
+        fzCells.forEach((b, i) => {
+            b.className = 'fz-cell fz-c' + frogColors[i];
+            b.setAttribute('aria-label', 'Square ' + (i + 1) + ', ' + FZ_NAMES[frogColors[i]]);
+        });
+        const counts = [1, 2, 3, 4].map(c => frogColors.filter(x => x === c).length);
+        const painted = counts.reduce((a, b) => a + b, 0);
+        fzCounts.textContent = painted
+            ? counts.map((n, k) => n + ' ' + FZ_NAMES[k + 1]).join(', ') +
+              (counts.every(n => n === 4) ? '.' : '. The game usually has 4 of each.')
+            : '';
+        fzCounts.classList.toggle('warn', painted > 0 && !counts.every(n => n === 4));
+
+        if (fzSteps === null) {
+            fzStepsEl.innerHTML = '';
+        } else if (fzSteps === false) {
+            fzStepsEl.innerHTML = '<p class="fz-none">No tap order clears these frogs, so Frenzy can\'t happen with them. ' +
+                'Check each color matches your game. (Reloading the game brings back the same frogs.)</p>';
+        } else if (fzStep >= fzSteps.length) {
+            fzStepsEl.innerHTML = '<p class="fz-step-text">That clears every frog: Frog Frenzy! 🐸</p>' +
+                '<div class="fz-step-nav"><button type="button" class="rb-ctrl" data-fz="back">Back</button>' +
+                '<button type="button" class="rb-ctrl" data-fz="first">From the start</button></div>';
+        } else {
+            const s = fzSteps[fzStep];
+            // The grid under it is a picture (aria-hidden): screen readers
+            // get the group's squares by row and column instead.
+            const where = s.group.map(i => 'row ' + (Math.floor(i / N) + 1) + ' column ' + (i % N + 1)).join(', ');
+            fzStepsEl.innerHTML = '<p class="fz-step-text">Tap ' + (fzStep + 1) + ' of ' + fzSteps.length +
+                ': the ' + FZ_NAMES[s.grid[s.group[0]]] + ' group of ' + s.group.length +
+                '<span class="fz-sr">, at ' + where + '</span></p>' +
+                fzGridHtml(s.grid, s.group) +
+                '<div class="fz-step-nav"><button type="button" class="rb-ctrl" data-fz="back"' +
+                (fzStep ? '' : ' disabled') + '>Back</button>' +
+                '<button type="button" class="rb-ctrl" data-fz="next">Next</button></div>';
+        }
+    }
+
+    fzStepsEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-fz]');
+        if (!btn || !Array.isArray(fzSteps)) return;
+        const act = btn.dataset.fz;
+        fzStep = act === 'first' ? 0 : Math.max(0, Math.min(fzSteps.length, fzStep + (act === 'next' ? 1 : -1)));
+        renderFrenzyHelper();
+    });
+
+    document.getElementById('rb-fz-find').addEventListener('click', () => {
+        if (!frogColors.some(c => c)) {
+            fzStepsEl.innerHTML = '<p class="fz-none">Paint the frogs first: pick a color, then tap its squares.</p>';
+            return;
+        }
+        fzStepsEl.innerHTML = '<p class="fz-step-text">Finding the order…</p>';
+        const rev = fzRev, ask = ++fzAsk;
+        const current = () => rev === fzRev && ask === fzAsk;
+        postBoard({action: 'frog_clear', grid: frogColors})
+            .then(data => {
+                if (!current()) return;
+                fzSteps = data && data.clearable && Array.isArray(data.steps) ? data.steps : false;
+                fzStep = 0;
+                renderFrenzyHelper();
+            })
+            .catch(() => {
+                if (current()) fzStepsEl.innerHTML = '<p class="fz-none">Could not work it out. Please try again.</p>';
+            });
+    });
+
+    document.getElementById('rb-fz-reset').addEventListener('click', () => {
+        frogColors = Array(N * N).fill(0);
+        fzRev++;
+        fzSteps = null;
+        fzStep = 0;
+        renderFrenzyHelper();
+        persist();
+    });
+    {% else %}
+    function renderFrenzyHelper() {}
+    function openFrenzyHelper() {}
+    {% endif %}
+
     /* ---------- persistence ---------- */
     function persist() {
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify({
                 phase, cells, edges, disabled: [...disabled],
-                played, rejected, boardSource, loggedSig, offerClear, savedAt: Date.now()
+                played, rejected, boardSource, loggedSig, offerClear,
+                sortMode, frenzySide, frogColors, fzAutoOpened, savedAt: Date.now()
             }));
         } catch (_) {}
     }
@@ -2016,14 +2463,15 @@ document.addEventListener('DOMContentLoaded', () => {
             toast("Cleared yesterday's board - build today's 🐸");
             return false;
         }
-        cells = s.cells.map(c => (typeof c === 'string' ? c : ''));
+        cells = s.cells.map(c => (typeof c === 'string' && (c === FROG || /^[a-z]$/.test(c)) ? c : ''));
         // restore() runs during boot outside any try/catch, so anything that
         // throws here leaves the board blank on every load - and the bad value
         // is in localStorage, so it sticks. Check the shape of each collection
         // (a truthy non-array has no .filter) and the range of each index: an
         // out-of-range id survives rotation as undefined and draws NaN edges.
         edges = (Array.isArray(s.edges) ? s.edges : [])
-            .filter(e => e && inGrid(e.a) && inGrid(e.b) && areAdjacent(e.a, e.b));
+            .filter(e => e && inGrid(e.a) && inGrid(e.b) && areAdjacent(e.a, e.b)
+                         && cells[e.a] !== FROG && cells[e.b] !== FROG);
         disabled = new Set((Array.isArray(s.disabled) ? s.disabled : []).filter(inGrid));
         // renderPiles() calls .toUpperCase() on these, so entries need types too.
         played = (Array.isArray(s.played) ? s.played : [])
@@ -2034,8 +2482,14 @@ document.addEventListener('DOMContentLoaded', () => {
         loggedSig = typeof s.loggedSig === 'string' ? s.loggedSig : '';
         // Phones often reload the tab after a trip to the game to compare.
         offerClear = s.offerClear === true;
+        sortMode = SORTS.includes(s.sortMode) ? s.sortMode : 'len';
+        frenzySide = ['left', 'right'].includes(s.frenzySide) ? s.frenzySide : null;
+        frogColors = Array.isArray(s.frogColors) && s.frogColors.length === N * N
+            && s.frogColors.every(c => Number.isInteger(c) && c >= 0 && c <= 4)
+            ? s.frogColors.slice() : Array(N * N).fill(0);
+        fzAutoOpened = s.fzAutoOpened === true;
         renderPiles();
-        setPhase(s.phase === 'solve' && cells.some(c => c) ? 'solve' : 'edit');
+        setPhase(s.phase === 'solve' && cells.some(isLetter) ? 'solve' : 'edit');
         return true;
     }
 

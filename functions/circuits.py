@@ -41,13 +41,24 @@ COLS = 3
 MAX_SIDE = 8
 BOX = '?'
 MAX_CELL_LEN = 24
-# A tile starts and ends with a letter or digit ("AS 123", 2026-11-30: a
-# digit counts as a letter), or an apostrophe before or after one ('TIS BUT
+# A tile starts and ends with a letter, a digit ("AS 123", 2026-11-30) or a
+# symbol clues print ("& BLUES" after RHYTHM, 2026-12-03; 100%, ST. LOUIS,
+# YAHOO!, A+, C#, $5, 24/7), or an apostrophe before or after one ('TIS BUT
 # A, ROCKIN'), or a hyphen at either end: the box's word joins it with a
-# hyphen (-THINKING after FORWARD). clean_cell checks the length. The word
-# data has no digits, so a tile with them solves by the word that touches
-# the box (_given_id), or by a pair James adds for the whole tile.
-_GIVEN = re.compile(r"-?'?[A-Z0-9](?:[A-Z0-9 '\-]*[A-Z0-9])?'?-?")
+# hyphen (-THINKING after FORWARD; see plain). It has a letter, a digit or
+# one of & % $ # + somewhere. Never '|', which joins a board's stored
+# cells, or '?', which makes a box; nothing that is markup. clean_cell
+# checks the length. The word data has no digits or & %, so such a tile
+# solves by the word that touches the box (_given_id), or by a pair James
+# adds for the whole tile.
+_TILE_CHAR = r"[A-Z0-9&%.,!$#+/]"
+TILE_PATTERN = (r"(?=.*[A-Z0-9&%$#+])-?'?" + _TILE_CHAR
+                + r"(?:[A-Z0-9&%.,!$#+/ '\-]*" + _TILE_CHAR + r")?'?-?")
+_GIVEN = re.compile(TILE_PATTERN)
+# What the word data leaves out of a tile's text when it looks it up: it has
+# no apostrophes ('tis is tis, don't is dont) and no full stops, commas or
+# exclamation marks (ST. LOUIS is st louis, YAHOO! is yahoo).
+_UNSPELLED = str.maketrans('', '', "'.,!")
 # Curly quotes a phone keyboard types for an apostrophe.
 CURLY_QUOTES = str.maketrans(dict.fromkeys(map(chr, (0x2018, 0x2019, 0x02BC)), "'"))
 _WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_CELL_LEN)
@@ -124,9 +135,10 @@ class Data:
 
     def id(self, word):
         """A word's (or two-word unit's) id, or -1 if the data doesn't know it.
-        The data has no apostrophes ('tis is tis, don't is dont), so a tile's
-        are dropped, and no hyphen at a word's end (see plain)."""
-        key = ' '.join(plain(str(word).lower().replace("'", '')).split()).encode('ascii', 'ignore')
+        The data spells no apostrophes, full stops, commas or exclamation
+        marks (_UNSPELLED), so a tile's are dropped, and no hyphen at a
+        word's end (see plain)."""
+        key = ' '.join(plain(str(word).lower().translate(_UNSPELLED)).split()).encode('ascii', 'ignore')
         if not key:
             return -1
         i = int(np.searchsorted(self.vocab, key))
@@ -329,7 +341,7 @@ def clean_cell(value):
     if text in ('', BOX):
         return text
     if len(text) > MAX_CELL_LEN or not _GIVEN.fullmatch(text):
-        raise BoardError('a tile holds letters, digits, spaces, hyphens or apostrophes')
+        raise BoardError("a tile holds letters, digits, spaces and ' - & % . , ! $ # + /")
     return text
 
 

@@ -3,7 +3,7 @@
 from flask import Blueprint, jsonify, render_template, request
 
 from data import df, word_pop, words
-from extensions import INTERACTIVE_LIMITS, limiter, log_page_visit, log_solve
+from extensions import INTERACTIVE_LIMITS, auth, limiter, log_page_visit, log_solve
 from functions import all_words, wordle
 from helpers import ValidationError, json_object, make_schema_data, parse_int
 from routes import chainle
@@ -356,6 +356,35 @@ def run_smush():
                                ice_new=ice_live and smush_ice.is_new())
 
 
+def _ribbit_solve(data, dev=False):
+    """A Ribbit solve's reply. `dev` (only /ribbit_dev) can ask for Frenzy
+    order: the words in the order that makes Frog Frenzy likeliest
+    (functions/ribbit_frenzy.py)."""
+    nodes, edges, disabled = parse_ribbit_board(data)
+
+    # rejected: words Ribbit refused; played: words already found. Both
+    # are simply dropped from suggestions - Ribbit has no per-letter
+    # budget, so a found word costs nothing beyond not being suggested
+    # again.
+    rejected = parse_smush_word_list(data, 'rejected')
+    played = parse_smush_word_list(data, 'played')
+
+    min_len = parse_int(data.get('min_len'), 'min_len',
+                        default=4, min_value=3, max_value=15)
+    frenzy = dev and data.get('frenzy') is True
+
+    # Ribbit's own list: the dictionary with Ribbit's crowd corrections,
+    # never Smush's or Blossom's - those are about their games' lists.
+    results, total_playable = all_words.ribbit_solver(
+        nodes, edges, ribbit.get_ribbit_words(), min_len=min_len,
+        exclude=set(rejected) | set(played), disabled=disabled,
+        popularity=word_pop, list_len=None if frenzy else 500)
+    reply = {}
+    if frenzy:
+        results, reply['frenzy'] = ribbit.frenzy_order(data, nodes, disabled, results)
+    return jsonify(results=results[:500], total_playable=total_playable, **reply)
+
+
 @bp.route("/ribbit", methods=["POST", "GET"])
 @limiter.limit(INTERACTIVE_LIMITS)
 def run_ribbit():
@@ -367,27 +396,9 @@ def run_ribbit():
         if 'action' in data:
             return ribbit.handle_action(data)
 
-        nodes, edges, disabled = parse_ribbit_board(data)
-
-        # rejected: words Ribbit refused; played: words already found. Both
-        # are simply dropped from suggestions - Ribbit has no per-letter
-        # budget, so a found word costs nothing beyond not being suggested
-        # again.
-        rejected = parse_smush_word_list(data, 'rejected')
-        played = parse_smush_word_list(data, 'played')
-
-        min_len = parse_int(data.get('min_len'), 'min_len',
-                            default=4, min_value=3, max_value=15)
-
-        # Ribbit's own list: the dictionary with Ribbit's crowd corrections,
-        # never Smush's or Blossom's - those are about their games' lists.
-        results, total_playable = all_words.ribbit_solver(
-            nodes, edges, ribbit.get_ribbit_words(), min_len=min_len,
-            exclude=set(rejected) | set(played), disabled=disabled,
-            popularity=word_pop, list_len=500)
-
+        reply = _ribbit_solve(data)
         log_solve('ribbit.html', data)
-        return jsonify(results=results, total_playable=total_playable)
+        return reply
 
     schema_data = make_schema_data(
         "Ribbit Solver - Today's Answers for Puzzmo & Yahoo Ribbit",
@@ -397,6 +408,23 @@ def run_ribbit():
     log_page_visit('ribbit.html')
     return render_template("ribbit.html", schema_data=schema_data,
                            shared_boards=ribbit.SHARED_BOARDS_LIVE, post_url='/ribbit')
+
+
+@bp.route("/ribbit_dev", methods=["POST", "GET"])
+@auth.login_required
+def ribbit_dev():
+    """/ribbit plus Frog Frenzy (the Frenzy order sort and the tap-order
+    helper), password-only until it's ready for players (James, 2026-12-03).
+    Boards log and votes count as on /ribbit, its votes tagged dev_ in the
+    vote log; its solves and visits aren't counted in the usage stats."""
+    if request.method == "POST":
+        data = json_object()
+        if 'action' in data:
+            return ribbit.handle_action(data, dev=True)
+        return _ribbit_solve(data, dev=True)
+    return render_template("ribbit.html", schema_data=None,
+                           shared_boards=ribbit.SHARED_BOARDS_LIVE, post_url='/ribbit_dev',
+                           frenzy_dev=True)
 
 
 @bp.route("/guess_the_phrase", methods=["POST", "GET"])
