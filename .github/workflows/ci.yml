@@ -2,31 +2,25 @@ name: CI
 
 # Run the test suite on every push to any branch (feature branches included),
 # so you get a green/red signal right after `git push`, before you deploy.
+# Deploy reuses this result for the same commit instead of testing it again.
 on:
   push:
   workflow_dispatch:   # manual "Run" button
+  # Weekly run on main, Saturdays 13:00 UTC (5am PST / 6am PDT). Deploys trust
+  # the pass from whenever a commit was pushed, so this catches what breaks
+  # without a commit: the date, GitHub's runner image, a new pip.
+  schedule:
+    - cron: "0 13 * * 6"
+
+# A newer push to the same branch cancels the older, still-running test run.
+# If a deploy picks a commit whose run was cancelled, it runs the tests itself.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-
-    env:
-      # secret_pass.py does not exist in CI; config.py falls back to these.
-      SESSION_KEY: ci-test-session-key
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-dev.txt
-
-      - name: Run tests
-        run: pytest
+    uses: ./.github/workflows/tests.yml

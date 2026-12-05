@@ -68,7 +68,8 @@ days. Left running, a second app holds a second connection pool against the
 15-connection JawsDB cap, burns dyno hours, and - if staging drains to the same
 Papertrail - mixes its alerts into yours during the exact window you are
 learning what normal traffic looks like. `stop-staging.yml` is a standalone
-manual dispatch, so it can run the moment prod is verified.
+manual dispatch, so it can run the moment prod is verified. It also runs every
+night at 10:00 UTC, in case staging was left on.
 
 ### Not on the list, deliberately
 
@@ -178,6 +179,7 @@ idle checks depend on.
 | `alerts.py` | `alert()`, `pulse()`, `alert_throttled()`. Scrubbing and rate limiting. No import side effects. |
 | `run_job.py` | Runs an existing scheduled script under `runpy`, adding a failure alert. No edits to the script. |
 | `run_checks.py` | Hourly checks against JawsDB and the live site. Refuses any check SQL that is not a SELECT. |
+| `deploy_check.py` | Run by the Deploy workflow after the push: confirms Heroku's latest release runs the deployed commit, waits for its web dynos to be up, then loads the pages in `health_web.yaml`. Fails the deploy run (red, emailed) if a dyno crashed or a page is broken. |
 | `daily_digest.py` | Email, twice a day: every check value, latency, storage, feedback, what players changed in the word lists. A second notification channel that does not depend on Papertrail. |
 | `../datasets/health_checks.yaml` | The SQL checks: SQL, threshold, severity, active window. |
 | `../datasets/health_web.yaml` | The web probes: path, latency ceiling, expected content. |

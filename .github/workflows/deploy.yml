@@ -1,8 +1,14 @@
 name: Deploy
 
 # Manual, gated deploy. You trigger it from the Actions tab -> Deploy ->
-# "Run workflow", pick the branch (top dropdown) and the environment. The tests
-# run first; the deploy job only runs if they pass (see `needs: test` below).
+# "Run workflow", pick the branch (top dropdown) and the environment.
+#
+#   ci-check  Did CI already pass on this exact commit? If so, the tests are
+#             not run again: same code, same pinned packages, same result.
+#   test      Runs only when CI has no passing run for this commit (it failed,
+#             is still running, or never ran). Deploy waits for it.
+#   deploy    Pushes to Heroku, then monitoring/deploy_check.py waits for the
+#             new release to be running and loads the hourly probe's pages.
 on:
   workflow_dispatch:
     inputs:
@@ -14,36 +20,59 @@ on:
           - prod
         default: staging
 
+# Two deploys to the same app wait in line instead of racing two force-pushes.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read     # lets ci-check look up CI's runs
+
 jobs:
-  # ---- Gate: this mirrors ci.yml. If it fails, deploy never starts. ----
-  test:
+  # ---- Has this commit already passed CI? ----
+  ci-check:
     runs-on: ubuntu-latest
-
-    env:
-      SESSION_KEY: ci-test-session-key
-
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
+      - name: Look for a passing CI run on this commit
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-dev.txt
+          if ! url=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+                       --commit "$GITHUB_SHA" --status success --limit 1 \
+                       --json url --jq '.[0].url // empty'); then
+            echo "::warning::Could not look up CI runs, so the tests run here."
+            url=""
+          fi
+          if [ -n "$url" ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo "Tests: reused the passing CI run on ${GITHUB_SHA::7}: $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+            echo "Tests: no passing CI run on ${GITHUB_SHA::7}, so the tests run here first." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - name: Run tests
-        run: pytest
+  # ---- Gate: only when CI hasn't already passed this commit. ----
+  test:
+    needs: ci-check
+    if: needs.ci-check.outputs.passed != 'true'
+    uses: ./.github/workflows/tests.yml
 
-  # ---- Deploy: only reachable when `test` is green. ----
+  # ---- Deploy: only when the tests passed, here or in CI. ----
   deploy:
-    needs: test                              # <-- the gate
+    needs: [ci-check, test]
+    # A skipped job normally skips everything that needs it, so this spells
+    # out the two ways in: the tests ran here and passed, or they were skipped
+    # because CI already passed on this commit.
+    if: >-
+      !cancelled() && needs.ci-check.result == 'success' &&
+      (needs.test.result == 'success' ||
+      (needs.test.result == 'skipped' && needs.ci-check.outputs.passed == 'true'))
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}   # lets you add a prod approval later
+    environment: ${{ inputs.environment }}   # holds SITE_URL; lets you add a prod approval later
     env:
       HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
 
@@ -72,8 +101,24 @@ jobs:
       - name: Start staging web dyno
         if: ${{ inputs.environment == 'staging' }}
         run: |
-          curl -sS -X PATCH "https://api.heroku.com/apps/apple-apps-staging/formation/web" \
+          curl -sS --fail-with-body -X PATCH "https://api.heroku.com/apps/apple-apps-staging/formation/web" \
             -H "Content-Type: application/json" \
             -H "Accept: application/vnd.heroku+json; version=3" \
             -H "Authorization: Bearer ${HEROKU_API_KEY}" \
             -d '{"quantity": 1}'
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install the check's two packages
+        run: pip install -c requirements.txt requests PyYAML
+
+      # Red here means the release is live but crashed or a page is broken.
+      - name: Check the new release
+        env:
+          HEROKU_APP: ${{ steps.app.outputs.name }}
+          # A secret, not a variable: run logs of a public repo are public, and
+          # a secret is masked there, so staging's address stays out of them.
+          SITE_URL: ${{ secrets.SITE_URL }}
+        run: python -m monitoring.deploy_check
