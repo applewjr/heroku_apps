@@ -56,16 +56,6 @@
 .dgh-board-wrap { grid-area: board; min-width: 0; }
 .dgh-controls { grid-area: controls; }
 
-.dgh-eyebrow {
-    min-height: 18px;
-    margin: 0 0 8px;
-    color: var(--jj-muted);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 1.5px;
-    text-transform: uppercase;
-}
-
 .dgh-page h1 {
     margin: 0 0 10px;
     font-size: clamp(2rem, 4.5vw, 2.75rem);
@@ -75,52 +65,24 @@
     color: var(--jj-teal);
 }
 
+/* The puzzle's number, beside the name. */
+.dgh-number {
+    color: var(--jj-muted);
+    font-weight: 500;
+}
+
 .dgh-lead {
     margin: 0 0 16px;
     font-size: 17px;
     line-height: 1.55;
 }
 
-.dgh-hint {
-    margin: -6px 0 16px;
+.dgh-progress {
+    min-height: 21px;
+    margin: 0;
     color: var(--jj-muted);
     font-size: 14px;
-    line-height: 1.5;
-}
-
-.dgh-progress {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    color: var(--jj-muted);
-    font-size: 13px;
     font-weight: 600;
-}
-
-.dgh-dots {
-    display: flex;
-    gap: 7px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.dgh-dots li {
-    width: 10px;
-    height: 10px;
-    border: 1px solid var(--jj-border);
-    border-radius: 50%;
-}
-
-.dgh-dots li.is-current {
-    border: 2px solid var(--jj-teal);
-    box-shadow: 0 0 0 3px rgba(2, 72, 77, 0.12);
-}
-
-.dgh-dots li.is-done {
-    border-color: var(--jj-teal);
-    background: var(--jj-teal);
 }
 
 .dgh-test-note {
@@ -147,23 +109,12 @@
     overflow: hidden;
     border-radius: 26px;
     background-color: #173e32;
-    background-image: radial-gradient(ellipse at 20% 15%, #315b45 0, transparent 65%),
-                      radial-gradient(#73987c40 0.8px, transparent 0.8px);
-    background-size: auto, 24px 24px;
-    box-shadow: 0 18px 45px #15392d18, inset 0 0 0 1px #ffffff0a;
+    background-image: radial-gradient(ellipse at 20% 15%, #315b45 0, transparent 65%);
+    box-shadow: 0 18px 45px #15392d18;
     isolation: isolate;
     user-select: none;
     -webkit-user-select: none;
     transition: background-color 0.3s, box-shadow 0.3s;
-}
-
-.dgh-board::after {
-    content: "";
-    position: absolute;
-    inset: 18px;
-    border: 1px solid #c2deb015;
-    border-radius: 14px;
-    pointer-events: none;
 }
 
 .dgh-board.is-perfect {
@@ -366,10 +317,9 @@
 
 .dgh-score-value {
     color: var(--jj-teal);
-    font-size: 64px;
+    font-size: 44px;
     font-weight: 700;
     line-height: 1;
-    letter-spacing: -1px;
     font-variant-numeric: tabular-nums;
 }
 
@@ -435,36 +385,19 @@
 
 .dgh-btn-quiet:hover { background: #eef4f4; }
 
+/* Each round's score so far, one line. */
 .dgh-rounds {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin: 18px 0 0;
-    padding: 0;
-    list-style: none;
-}
-
-.dgh-rounds li {
-    padding: 9px 6px 8px;
-    border: 1px solid #e9ecef;
-    border-radius: 10px;
-    background: #f8f9fa;
+    min-height: 23px;
+    margin: 16px 0 0;
     color: var(--jj-muted);
-    font-size: 12px;
+    font-size: 15px;
     text-align: center;
 }
 
-.dgh-rounds li strong {
-    display: block;
-    margin-top: 2px;
+.dgh-rounds strong {
     color: var(--jj-teal);
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1.2;
     font-variant-numeric: tabular-nums;
 }
-
-.dgh-rounds li.is-current { border-color: var(--jj-teal); }
 
 .dgh-stats {
     margin: 12px 0 0;
@@ -523,7 +456,7 @@
     .dgh-lead { font-size: 16px; margin-bottom: 12px; }
     .dgh-board { border-radius: 21px; }
     .dgh-label { padding: 6px 10px; }
-    .dgh-score-value { font-size: 52px; }
+    .dgh-score-value { font-size: 40px; }
 }
 
 @media (max-width: 380px) {
@@ -543,14 +476,9 @@
             {% if test %}
             <p class="dgh-test-note">Test play: {{ test.label }}. Nothing is saved, and your own game on /doghorse isn't touched. <a href="/doghorse_admin">Back to the admin page</a></p>
             {% endif %}
-            <p class="dgh-eyebrow" id="dgh-number"></p>
-            <h1>DogHorse</h1>
+            <h1>DogHorse <span class="dgh-number" id="dgh-number"></span></h1>
             <p class="dgh-lead">Drag related words closer and unrelated words apart.</p>
-            <p class="dgh-hint">The gold key word belongs near the words it really goes with, not in the middle of them all.</p>
-            <div class="dgh-progress">
-                <span id="dgh-round" aria-live="polite"></span>
-                <ol class="dgh-dots" id="dgh-dots" aria-hidden="true"><li></li><li></li><li></li></ol>
-            </div>
+            <p class="dgh-progress" id="dgh-round" aria-live="polite"></p>
         </section>
 
         <section class="dgh-board-wrap">
@@ -577,13 +505,14 @@
             <button type="button" class="dgh-btn" id="dgh-share" hidden>Share</button>
             <button type="button" class="dgh-btn-quiet" id="dgh-toggle" hidden>Show my map</button>
             <button type="button" class="dgh-btn-quiet" id="dgh-again" hidden>Play again</button>
-            <ol class="dgh-rounds" id="dgh-rounds" aria-label="Round scores"></ol>
+            <p class="dgh-rounds" id="dgh-rounds"></p>
             <p class="dgh-stats" id="dgh-stats" hidden></p>
 
             <details class="dgh-how">
                 <summary>How to play</summary>
                 <ul>
                     <li>Each round, the day&rsquo;s key word, in gold, meets new words: two, then three, then four. Drag each word. Put words that go together close and words that don't far apart: DOG goes right next to PUPPY, near HORSE, and far from ROCKET.</li>
+                    <li>The key word belongs near the words it really goes with, not in the middle of them all.</li>
                     <li>Only the order of the line lengths counts, not the board's size, a turn or a flip. While you hold a word, its lines show their lengths, the longest on the board being 100.</li>
                     <li>After a round, the words slide into the answer&rsquo;s shape. Show my map brings yours back: a line marked &rarr;&larr; should be shorter and one marked &larr;&rarr; longer, with your length and the answer&rsquo;s beside it.</li>
                     <li>Two words that make a common phrase, like DOG and HOUSE, can sit anywhere: that line isn&rsquo;t scored.</li>
@@ -967,31 +896,27 @@
                 // arrow shows alone rather than a pair of numbers against it.
                 const agree = mineLen && (mark === 'shorter' ? ansLen[k] < mineLen[k] : ansLen[k] > mineLen[k]);
                 pill.textContent = (mark === 'shorter' ? '→←' : '←→')
-                    + (agree ? ` ${mineLen[k]}·${ansLen[k]}` : '');
+                    + (agree ? ` ${mineLen[k]} vs ${ansLen[k]}` : '');
             }
         });
         board.classList.toggle('is-locked', !canMove());
         const keepClear = placeLabels(pts, visible(), box.width, box.height);
         placePills(pts, box.width, box.height, keepClear);
+        // A caption only for what the board can't say itself: the marks.
         const anyMark = marks.some(m => m === 'shorter' || m === 'longer');
-        const free = marks.some(m => m === 'free') ? ' Dotted: a phrase, never scored.' : '';
-        $('dgh-legend').textContent = holding !== null ? 'Line lengths, the longest on the board = 100. Smaller means closer.'
-            : answer ? 'The answer map. Show my map compares it with yours.'
-            : mineView ? (anyMark ? '→← shorter, ←→ longer: your line · the answer\'s (your longest = 100).' : 'Your map.') + free
-            : anyMark ? '→← should be shorter · ←→ should be longer.' + free
-            : free.trim();
+        const free = marks.some(m => m === 'free') ? 'Dotted lines are phrases, never scored.' : '';
+        $('dgh-legend').textContent = [
+            anyMark ? '→← should be shorter, ←→ longer. Your line vs the answer\'s, your longest line as 100.' : '',
+            free,
+        ].filter(Boolean).join(' ');
     }
 
     function status() {
         const done = state.phase === 'done';
-        $('dgh-number').textContent = TEST ? `Test play · key word ${keyWord()}`
-            : (puzzle.number ? `Puzzle #${puzzle.number}` : 'Daily word game') + (puzzle.replay ? ' · a replay' : '');
-        $('dgh-round').textContent = done ? 'Done for today'
-            : `Round ${state.round} of ${ROUNDS} · ${keyWord()} and ${onBoard() - 1} words`;
-        [...$('dgh-dots').children].forEach((dot, r) => {
-            dot.classList.toggle('is-done', state.scores[r] !== undefined);
-            dot.classList.toggle('is-current', !done && r === state.round - 1);
-        });
+        // Test play says what it is in its note at the top.
+        $('dgh-number').textContent = !TEST && puzzle.number ? `#${puzzle.number}` : '';
+        $('dgh-round').textContent = (done ? 'Done for today' : `Round ${state.round} of ${ROUNDS}`)
+            + (puzzle.replay ? ' (a replay of an earlier puzzle)' : '');
         // The big number: the round just scored, or the day's total.
         const last = state.scores[state.round - 1];
         const showScore = done || (state.phase === 'scored' && last !== undefined);
@@ -1001,11 +926,10 @@
             $('dgh-score-total').textContent = done ? `/ ${ROUNDS * 100}` : '/ 100';
         }
         board.classList.toggle('is-perfect', state.phase === 'scored' && last === 100);
-        $('dgh-rounds').innerHTML = CFG.sizes.map((size, r) => {
-            const s = state.scores[r];
-            const cur = !done && r === state.round - 1 ? ' class="is-current"' : '';
-            return `<li${cur}>Round ${r + 1}<strong>${s === undefined ? '-' : s}</strong></li>`;
-        }).join('');
+        // Every round scored so far, in order.
+        const scored = state.scores.filter(s => s !== undefined);
+        $('dgh-rounds').innerHTML = scored.length
+            ? 'Rounds: ' + scored.map(s => `<strong>${Number(s)}</strong>`).join(', ') : '';
         lockBtn.hidden = done;
         lockBtn.textContent = state.phase === 'scored' ? 'Next round' : 'Lock in';
         lockBtn.disabled = busy;
@@ -1072,16 +996,16 @@
         // A streak lasts while the last day played is today or yesterday.
         const streak = s.last === state.day || s.last === dayBefore(state.day) ? s.streak : 0;
         const average = Math.round(totals.reduce((a, b) => a + b, 0) / totals.length);
-        el.textContent = `Played ${totals.length} · Streak ${streak} · Best ${s.best} · Average ${average}`;
+        el.textContent = `Played ${totals.length}, streak ${streak}, best streak ${s.best}, average ${average}`;
     }
 
     // What Share copies: the game, the puzzle and each round's score.
-    //   DogHorse #12 · DOG
+    //   DogHorse #12 (DOG)
     //   84 + 71 + 90 = 245/300
     //   jamesapplewhite.com/doghorse
     function shareText() {
         const total = state.scores.reduce((a, b) => a + b, 0);
-        const head = 'DogHorse' + (puzzle.number ? ` #${puzzle.number}` : '') + ` · ${keyWord()}`;
+        const head = 'DogHorse' + (puzzle.number ? ` #${puzzle.number}` : '') + ` (${keyWord()})`;
         return [head, `${state.scores.join(' + ')} = ${total}/${ROUNDS * 100}`, 'jamesapplewhite.com/doghorse'].join('\n');
     }
 
@@ -1234,7 +1158,9 @@
         save();
         status();
         draw();
-        say(`Round ${state.round}: ${keyWord()} and ${onBoard() - 1} new words.`);
+        // The line at the top says which round; screen readers hear the words.
+        say('');
+        $('dgh-announce').textContent = `Round ${state.round}: ${wordsNow().join(', ').toUpperCase()}.`;
     }
 
     // Both maps on one scale, filling the board: the answer map can reach
