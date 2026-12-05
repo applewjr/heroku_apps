@@ -278,10 +278,32 @@
                         </form>
                     </td>
                 </tr>
+                {% else %}
+                <tr><td colspan="8" class="crowd-note">Only boards entered partway through the game, below.</td></tr>
                 {% endfor %}
             </tbody>
         </table>
         </div>
+        {% if d.partway %}
+        <details class="admin-help partway">
+            <summary>{{ d.partway|length }} board{{ '' if d.partway|length == 1 else 's' }} entered partway through the game, hidden</summary>
+            <p class="crowd-note">Each is a board above (or from a day either side) with the tiles the player's game had already cleared typed as frogs. They're never served, and a new one isn't stored once the board it copies is known.</p>
+            <div class="repeat-boards">
+                {% for g in d.partway %}
+                <div class="repeat-board">
+                    <span class="mini-grid">{% for row in g.grid %}{{ row|replace('*', '🐸') }}<br>{% endfor %}</span>
+                    <form method="POST" action="/ribbit_admin/remove_board" class="remove-form"
+                          onsubmit="return confirm('Delete every entry of this board on {{ d.day.strftime('%Y-%m-%d') }}?')">
+                        <input type="hidden" name="letters" value="{{ g.letters }}">
+                        <input type="hidden" name="played_on" value="{{ d.day.strftime('%Y-%m-%d') }}">
+                        {{ keep_view() }}
+                        <button type="submit" class="btn btn-danger">Remove</button>
+                    </form>
+                </div>
+                {% endfor %}
+            </div>
+        </details>
+        {% endif %}
         {% else %}
         {% if not load_error %}<p>No boards logged in the last few days.</p>{% endif %}
         {% endfor %}

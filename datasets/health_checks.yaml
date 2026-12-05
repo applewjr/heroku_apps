@@ -57,26 +57,6 @@ youtube_grouped_today:
 # digest that goes out at 12:00 UTC falls inside the window, so its subject
 # counts a breach as well.
 
-youtube_backup:
-    sev: warn
-    description: "Rows youtube_trending has that its nightly copy lacks (below 0: rows gone from the live table)"
-    compare: "=="
-    threshold: 0
-    only_between_pst: [4, 5]
-    sql: |
-        SELECT (SELECT COUNT(*) FROM youtube_trending)
-             - (SELECT COUNT(*) FROM youtube_trending_backup);
-
-youtube_revamp_backup:
-    sev: warn
-    description: "Rows youtube_trending_revamp has that its nightly copy lacks (below 0: rows gone from the live table)"
-    compare: "=="
-    threshold: 0
-    only_between_pst: [4, 5]
-    sql: |
-        SELECT (SELECT COUNT(*) FROM youtube_trending_revamp)
-             - (SELECT COUNT(*) FROM youtube_trending_revamp_backup);
-
 # Every import replaces all three tables, so their age is the import's.
 espresso_import:
     sev: warn

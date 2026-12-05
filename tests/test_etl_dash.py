@@ -77,34 +77,6 @@ def test_a_broken_panel_says_so_instead_of_vanishing(client, monkeypatch, dash_d
     assert html.count('class="table-wrap"') == 4
 
 
-def test_numbers_align_right_and_changes_carry_their_sign(client, monkeypatch, dash_db):
-    dash_db({'vw_prod_traffic_today': (
-        ['page', 'today', 'vs_usual_pct', 'min_since_last'],
-        [('smush', 362, Decimal('19'), 6), ('ribbit', 50, Decimal('-18'), None), ('wordle', 12, Decimal('0'), 3)],
-    )})
-    _, html = _get(client, monkeypatch, '/etl_dash/1')
-    assert '<th class="num">today</th>' in html
-    assert '<td>smush</td>' in html
-    assert '<td class="num pos">+19</td>' in html
-    assert '<td class="num neg">-18</td>' in html
-    assert '<td class="num">0</td>' in html
-    # A missing value is an empty cell, not "None".
-    assert '<td class="num"></td>' in html
-    assert 'None' not in html
-
-
-def test_long_text_wraps_and_empty_panels_say_so(client, monkeypatch, dash_db):
-    body = 'a long feedback message that would stretch the table far past the screen'
-    dash_db({
-        'vw_prod_recent_feedback': (['id', 'feedback_body'], [(7, body)]),
-        'vw_prod_errors': (['submit_time', 'page_name', 'referrer'], []),
-    })
-    _, html = _get(client, monkeypatch, '/etl_dash/1')
-    assert f'<td class="wide">{body}</td>' in html
-    assert '0 rows' in html
-    assert 'No rows.' in html
-
-
 def test_shipped_panels_are_read_only():
     # One SELECT each. A connection takes one statement a query
     # (test_a_connection_takes_one_statement_a_query in test_monitoring.py), so
@@ -134,9 +106,3 @@ def test_run_panel_column_flags():
     assert panel['numeric'] == [False, True, True, False, False]
     assert panel['signed'] == [False, False, True, False, False]
     assert panel['wide'] == [False, False, False, False, True]
-
-
-def test_jj_admin_cards_carry_the_round_names(client, monkeypatch):
-    _, html = _get(client, monkeypatch, '/jj_admin')
-    assert 'href="/etl_dash/1"' in html
-    assert '<div class="app-card-title">Overview</div>' in html

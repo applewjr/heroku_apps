@@ -244,15 +244,15 @@ raises prints a traceback into the log and nobody is told. The wrapper turns tha
 an alert.
 
 Until 2026-11-25 six of them also emailed after every run, and a missing email
-was the only sign of a job that never started. Those emails are off. What took
-their place:
+was the only sign of a job that never started. Those emails are off. Two of
+them, the nightly YouTube backup copies (youtube_backup_v2 and
+youtube_backup_revamp_v3), were retired in December 2026. What took the
+others' place:
 
 | Job | It fails | It never ran, or did only part of its work |
 |---|---|---|
 | youtube_trending_v2 | `job:youtube_trending_v2` | `youtube_trending_today` |
 | youtube_trending_revamp_v3 | `job:youtube_trending_revamp_v3` | `youtube_grouped_today` |
-| youtube_backup_v2 | `job:youtube_backup_v2` | `youtube_backup` |
-| youtube_backup_revamp_v3 | `job:youtube_backup_revamp_v3` | `youtube_revamp_backup` |
 | espresso_data_import | `job:espresso_data_import` | `espresso_import` |
 | mtg_prices_bsky | its own `FAILED:` / `WARNING:` email, and `job:mtg_prices_bsky` | its daily email, which it still sends |
 
@@ -274,8 +274,6 @@ as the command, so there is no flag-parsing ambiguity to protect against. (The
 |---|---|
 | youtube_trending_v2 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_trending_v2.py` |
 | youtube_trending_revamp_v3 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_trending_revamp_v3.py` |
-| youtube_backup_v2 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_backup_v2.py` |
-| youtube_backup_revamp_v3 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_backup_revamp_v3.py` |
 | espresso_data_import | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_espresso/espresso_data_import.py` |
 | mtg_prices_bsky | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_mtg/mtg_prices_bsky.py` |
 
@@ -477,10 +475,9 @@ trivially until error rows accumulate.
 
 #### What gets checked
 
-Ten checks come from `datasets/health_checks.yaml`: `youtube_trending_today`,
-`youtube_grouped_today`, `youtube_backup`, `youtube_revamp_backup`,
-`espresso_import`, `blossom_idle`, `site_idle`, `blossom_errors_today`,
-`db_size_mb`, `db_connections`.
+Eight checks come from `datasets/health_checks.yaml`: `youtube_trending_today`,
+`youtube_grouped_today`, `espresso_import`, `blossom_idle`, `site_idle`,
+`blossom_errors_today`, `db_size_mb`, `db_connections`.
 
 Fourteen are web probes from `datasets/health_web.yaml`, reported as `web:<name>`:
 `home`, `blossom`, `smush`, `guess_the_phrase`, `chainle`, `circuits`, `typeshift`,

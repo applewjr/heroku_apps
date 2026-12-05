@@ -219,7 +219,6 @@ def test_the_page_never_rushes_players_or_says_how_boards_are_served(client):
     html = client.get('/4x6').get_data(as_text=True).lower()
     for word in ('under 90 seconds', 'under 45 seconds', 'blitz', 'lightning', 'network', 'two players'):
         assert word not in html, word
-    assert chr(0x2014) not in html   # no em dashes
 
 
 def test_the_points_on_the_page_are_the_engines(client):

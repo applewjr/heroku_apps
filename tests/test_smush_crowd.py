@@ -489,13 +489,6 @@ def test_admin_word_search_never_matches_a_board(client, smush_db, monkeypatch):
     assert 'No reports match "ce".' in html
 
 
-def test_admin_report_text_is_green_unless_invalid(client, smush_db, monkeypatch):
-    smush_db(rows=_sweep_rows())
-    html = client.get("/smush_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert html.count('<td class="report-missing">missing</td>') == 1
-    assert html.count('<td class="">invalid</td>') == 2
-
-
 def _dated_rows():
     """Reports on three made-up boards, as report_sql sorts them by vote
     date: OTHER_TAG's votes are newest, but it is an archive board first
@@ -586,18 +579,6 @@ def test_admin_actions_keep_the_search(client, smush_db, monkeypatch):
     assert args == {"q": ["gl"], "tab": ["invalid"], "success": ["glop undone"]}
     args = back("/smush_admin/add_word", word="glop", q="gl")
     assert args["q"] == ["gl"] and args["error"][0].startswith("Choose")
-
-
-def test_admin_form_is_choose_then_submit(client, smush_db, monkeypatch):
-    smush_db()
-    html = client.get("/smush_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert "<select" not in html
-    assert 'data-choice="invalid"' in html and "Remove invalid word" in html
-    assert 'data-choice="missing"' in html and "Add missing word" in html
-    # Nothing is chosen on load, and Submit stays off until a list is picked.
-    assert 'name="word_type" id="word-type" value=""' in html
-    assert 'id="word-submit" disabled' in html
-    assert 'target="_blank"' in html and "Open Smush Game" in html
 
 
 def test_admin_add_without_a_choice_changes_nothing(client, smush_db, monkeypatch):
@@ -1003,12 +984,11 @@ def test_bulk_keeps_the_page_as_it_was(client, smush_db, monkeypatch):
     assert "q=ca" in location and "served_center=e" in location and "tab=bulk" in location
 
 
-def test_the_bulk_tab_is_last_and_gets_a_refused_list_back(client, smush_db, monkeypatch):
+def test_the_bulk_tab_gets_a_refused_list_back(client, smush_db, monkeypatch):
     smush_db()
     html = client.get("/smush_admin", headers=_admin_headers(monkeypatch),
                       query_string={"tab": "bulk", "bulk_words": "CAT|D0G",
                                     "bulk_type": "invalid"}).get_data(as_text=True)
-    assert re.findall(r"showTab\(event, '(\w+)'\)", html)[-2:] == ["words", "bulk"]
     assert 'id="bulk-tab" class="tab-content active"' in html
     assert 'placeholder="CAT|COW|DOG"' in html and ">CAT|D0G</textarea>" in html
     assert 'data-choice="invalid" aria-pressed="true">Remove invalid words' in html

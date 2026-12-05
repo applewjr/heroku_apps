@@ -2152,11 +2152,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // All 16 letters typed and nothing linked yet: if other players have
     // linked a board with these letters (on any day, so archive puzzles
-    // too), draw their links.
+    // too), draw their links. A board typed partway through the game, with
+    // frogs where tiles have gone, gets the whole board's links around the
+    // player's date.
     function fetchBoardLinks() {
         if (!SHARED_BOARDS) return;
         const asked = cells.join('');
-        postBoard({action: 'board_links', nodes: boardNodes(), frogs: frogCells()})
+        postBoard({action: 'board_links', nodes: boardNodes(), frogs: frogCells(), played_on: localISO()})
             .then(data => {
                 // Only onto the letters it was asked about, and never over
                 // links the player has started drawing meanwhile.

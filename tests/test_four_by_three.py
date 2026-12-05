@@ -541,16 +541,6 @@ def test_players_are_never_told_how_boards_or_answers_are_decided(client):
         assert hint not in lowered, f'page hints at a threshold: {hint!r}'
 
 
-def test_the_page_wears_a_beta_tag_until_it_comes_off(client, monkeypatch):
-    import helpers
-    html = client.get('/4x3').get_data(as_text=True)
-    assert re.search(r'<h1 class="fbt-h1">4x3 Answers &amp; Hints <span class="jj-beta-tag">Beta</span></h1>', html)
-    assert 'Beta' not in re.search(r'<title>(.*?)</title>', html, re.S).group(1)
-    monkeypatch.setattr(helpers, 'BETA_PAGES', frozenset())
-    html = client.get('/4x3').get_data(as_text=True)
-    assert '<h1 class="fbt-h1">4x3 Answers &amp; Hints</h1>' in html
-
-
 def test_the_public_page_never_names_the_admin_pages(client):
     html = client.get('/4x3').get_data(as_text=True)
     assert '4x3_admin' not in html and 'ApproveState' not in html

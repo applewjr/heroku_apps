@@ -399,6 +399,40 @@
     </div>
 </div>
 
+<script>
+/* Which puzzle the player is on, and whether a saved board is still theirs:
+   one rule for the offer's first paint below and the main script's restore(). */
+const FST_LAUNCH_EPOCH_DAY = {{ launch_epoch_day }};
+// Boards the offer shows (the newest and the ones before it) clear with the
+// day; one older than that, picked from the list or the No. box, is kept.
+const FST_OFFER_NUMBERS = {{ offer_numbers }};
+// A board touched this recently is kept past the day's end: the player is
+// still on it (across midnight, say).
+const FST_KEEP_TOUCHED_MS = 3 * 3600 * 1000;
+// The newest puzzle the player can have: their own date's, or the game's
+// today if that's later. A date no clock on Earth can show now is ignored,
+// as on the server (routes/firsts.py todays_reply).
+function fstNewestN() {
+    const d = new Date();
+    const localN = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000) - FST_LAUNCH_EPOCH_DAY;
+    const today = {{ today_n }};
+    return localN <= today + {{ local_ahead }} ? Math.max(today, localN) : today;
+}
+// A save (see persist()) is kept while its puzzle, or the one that was the
+// player's newest when they last changed it (`cur`), is still current or
+// ahead; or while they changed it in the last FST_KEEP_TOUCHED_MS; or for an
+// older puzzle they picked (`archive`). A save from before `cur` was kept
+// (2026-12-04) can't tell an older puzzle from one the offer gave, so its
+// `archive` doesn't count.
+function fstSaveKept(s) {
+    if (!s || !Number.isInteger(s.n)) return false;
+    const hasCur = Number.isInteger(s.cur);
+    if (s.archive && hasCur) return true;
+    if (Math.max(s.n, hasCur ? s.cur : s.n) >= fstNewestN()) return true;
+    return typeof s.savedAt === 'number' && Date.now() - s.savedAt < FST_KEEP_TOUCHED_MS;
+}
+</script>
+
 {% if boards_on %}
 <div class="fst-shared" id="fst-shared" hidden>
     <p class="fst-shared-text" id="fst-shared-text">Today's board is in. Tap it to load it.</p>
@@ -410,7 +444,6 @@
    so it's in the first paint: drawn later, it would push the board down, a
    layout shift. The main script draws the offer with this same function, and
    still asks for the newest boards. */
-const FST_LAUNCH_EPOCH_DAY = {{ launch_epoch_day }};
 function fstLabel(k) {
     return k >= 0 ? String(k).padStart(3, '0') : '-' + String(-k).padStart(2, '0');
 }
@@ -447,17 +480,13 @@ function fstShowOffer(boards) {
     document.getElementById('fst-shared').hidden = false;
 }
 // The offer from {number: board} (the server's, as routes/firsts.py
-// todays_reply picks them): the newest puzzle the player can have (their
-// own date's, or the game's today if that's later) and the ones before it.
-// A date no clock on Earth can show now is ignored, as on the server.
+// todays_reply picks them): the newest puzzle the player can have
+// (fstNewestN) and the ones before it.
 function fstPickOffer(byN) {
     if (!byN || typeof byN !== 'object') return [];
-    const d = new Date();
-    const localN = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000) - FST_LAUNCH_EPOCH_DAY;
-    const today = {{ today_n }};
-    const newest = localN <= today + {{ local_ahead }} ? Math.max(today, localN) : today;
+    const newest = fstNewestN();
     const out = [];
-    for (let k = newest; k > newest - {{ offer_numbers }}; k--) {
+    for (let k = newest; k > newest - FST_OFFER_NUMBERS; k--) {
         const b = byN[String(k)];
         if (b && b.n === k) out.push(b);
     }
@@ -466,10 +495,11 @@ function fstPickOffer(byN) {
 (function () {
     const boards = fstPickOffer({{ first_boards | default(none) | tojson }});
     if (!boards.length) return;
-    // A saved board of the player's own comes back instead (restore).
+    // A saved board of the player's own comes back instead (restore), unless
+    // its day is over: restore() clears that one.
     try {
         const s = JSON.parse(localStorage.getItem('firstsState_v1'));
-        if (s && Array.isArray(s.tiles) && s.tiles.some(t => t)) return;
+        if (s && Array.isArray(s.tiles) && s.tiles.some(t => t) && fstSaveKept(s)) return;
     } catch (_) {}
     fstShowOffer(boards);
 })();
@@ -614,9 +644,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // weeks ahead for James.
     const LAST_N = {{ ahead_n if approve else today_n + local_ahead }};
     // A board picked or matched can be weeks ahead (the game opens puzzles
-    // early). One up to PICK_AHEAD past today is the current one, not an
-    // older puzzle kept: the game's day may turn over before the solver's.
-    const AHEAD_N = {{ ahead_n }}, PICK_AHEAD = {{ pick_ahead }};
+    // early).
+    const AHEAD_N = {{ ahead_n }};
     const LOG_BOARDS = !APPROVE;
     const MODE_KEY = 'firstsMode_v1';
     // A board the player has looked at this long, untouched, counts as used
@@ -634,7 +663,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let green = Array(N).fill(false), gone = Array(N).fill(false);
     let clues = Array.from({length: CLUES}, () => ({text: '', spec: ''}));
     let title = '', names = {}, readings = {};
-    let n = {{ approve_n if approve else 'TODAY_N' }};   // the puzzle number
+    // The puzzle number: a player's own newest (fstNewestN), which runs up
+    // to two days past the game's today by their own date.
+    let n = {{ approve_n if approve else 'fstNewestN()' }};
     let archive = false;                 // an older puzzle, kept past its day
     let cursor = 0, editing = true, markMode = false, cluesOpen = true;
     let yours = {}, solved = [], marks = {}, refusedHere = {};
@@ -1013,7 +1044,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 try { history.replaceState(null, '', location.pathname + '?n=' + v); } catch (_) {}
             }
             n = v;
-            archive = v < TODAY_N;
+            archive = isOlderPuzzle(v);
         }
         numEl.value = labelOf(n);
         persist();
@@ -1458,7 +1489,7 @@ document.addEventListener('DOMContentLoaded', () => {
         names = Object.assign({}, d.names || {});
         readings = Object.assign({}, b.readings || {});
         n = num;
-        archive = num < TODAY_N || num > TODAY_N + PICK_AHEAD;
+        archive = isOlderPuzzle(num);
         yours = Object.assign({}, b.answers || {});
         solved = []; marks = {}; refusedHere = {}; reveal = {}; more = {}; focus = null; typedDraft = {};
         startKey = b.key; boardSource = source; loggedSig = ''; marksSig = '';
@@ -1573,7 +1604,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // since, so is left alone; a device clock that's off reloads at most
     // once per STALE_RELOAD_MS.
     const ROLLOVER_MS = {{ rollover_ms }}, LAUNCH_EPOCH_DAY = {{ launch_epoch_day }};
-    const STALE_RELOAD_MS = 3 * 3600 * 1000;
+    const STALE_RELOAD_MS = FST_KEEP_TOUCHED_MS;
     const PAGE_LOADED_AT = Date.now();
     const gameNumberNow = () => Math.floor((Date.now() - ROLLOVER_MS) / 86400000) - LAUNCH_EPOCH_DAY;
     // The offer's newest puzzle also follows the player's own midnight.
@@ -1747,23 +1778,35 @@ document.addEventListener('DOMContentLoaded', () => {
     {% endif %}
 
     /* ---------- saving ---------- */
+    // An older puzzle than the offer's oldest button is kept until the
+    // player clears it (fstSaveKept); the offer's own clear with the day.
+    const isOlderPuzzle = num => num <= fstNewestN() - FST_OFFER_NUMBERS;
+
+    // savedAt and cur (fstSaveKept) move only when the player changes the
+    // board: saving at page load, or after a solve or a log, isn't playing,
+    // so it doesn't keep yesterday's board.
+    let savedSig = '', savedAt = 0, savedCur = null;
+    const playSig = () => JSON.stringify([tiles, green, gone, clues, title, names, n, yours, solved, marks, refusedHere, reveal]);
     function persist() {
-        touchedAt = Date.now();
+        const sig = playSig();
+        if (sig !== savedSig || savedCur === null) {
+            savedSig = sig; savedAt = Date.now(); savedCur = fstNewestN();
+            touchedAt = savedAt;
+        }
         try {
             localStorage.setItem(storeKey(n), JSON.stringify({tiles, green, gone, clues, title, names, readings, n, archive,
-                yours, solved, marks, refusedHere, reveal, startKey, boardSource, loggedSig, marksSig, cluesOpen, savedAt: Date.now()}));
+                yours, solved, marks, refusedHere, reveal, startKey, boardSource, loggedSig, marksSig, cluesOpen,
+                savedAt, cur: savedCur}));
         } catch (_) {}
     }
 
-    // A save from an earlier puzzle (today's moved on) starts fresh, unless
-    // it's an older puzzle the player picked. One up to PICK_AHEAD past
-    // today is today's, early. James's drafts (one per number, so this one
-    // is No. n's) never run out.
+    // A save whose day is over (fstSaveKept) starts fresh. James's drafts
+    // (one per number, so this one is No. n's) never run out.
     function restore() {
         let s = null;
         try { s = JSON.parse(localStorage.getItem(storeKey(n))); } catch (_) {}
         if (!s || !Array.isArray(s.tiles) || s.tiles.length !== N) return false;
-        if (!APPROVE && !s.archive && !(s.n >= TODAY_N && s.n <= TODAY_N + PICK_AHEAD)) {
+        if (!APPROVE && !fstSaveKept(s)) {
             try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
             if (s.tiles.some(t => t)) toast("Cleared yesterday's board: enter today's");
             return false;
@@ -1780,8 +1823,8 @@ document.addEventListener('DOMContentLoaded', () => {
             .filter(([k, v]) => typeof v === 'string').map(([k, v]) => [k, v.slice(0, max)]));
         title = typeof s.title === 'string' ? s.title.slice(0, 80) : '';
         names = strMap(s.names, 40); readings = strMap(s.readings, 8); yours = strMap(s.yours, 20);
-        if (!APPROVE) n = Number.isInteger(s.n) && s.n >= FIRST_N && s.n <= AHEAD_N ? s.n : TODAY_N;
-        archive = !!s.archive;
+        if (!APPROVE) n = Number.isInteger(s.n) && s.n >= FIRST_N && s.n <= AHEAD_N ? s.n : fstNewestN();
+        archive = !!s.archive && Number.isInteger(s.cur);
         solved = Array.isArray(s.solved) ? s.solved.filter(i => Number.isInteger(i) && i >= 0 && i < CLUES) : [];
         marks = s.marks && typeof s.marks === 'object' ? s.marks : {};
         refusedHere = s.refusedHere && typeof s.refusedHere === 'object' ? s.refusedHere : {};
@@ -1794,6 +1837,10 @@ document.addEventListener('DOMContentLoaded', () => {
         editing = !full();
         cursor = Math.max(0, tiles.findIndex((t, i) => needsLetter(i)));
         titleEl.value = title;
+        // The save's own touch, so loading the page doesn't count as one.
+        savedSig = playSig();
+        savedAt = typeof s.savedAt === 'number' ? s.savedAt : 0;
+        savedCur = Number.isInteger(s.cur) ? s.cur : (Number.isInteger(s.n) ? s.n : null);
         return true;
     }
 
@@ -1802,7 +1849,7 @@ document.addEventListener('DOMContentLoaded', () => {
         tiles = Array(N).fill(''); green = Array(N).fill(false); gone = Array(N).fill(false);
         clues = Array.from({length: CLUES}, () => ({text: '', spec: ''}));
         try { localStorage.removeItem(storeKey(n)); } catch (_) {}
-        title = ''; names = {}; readings = {}; if (!APPROVE) n = TODAY_N; archive = false;
+        title = ''; names = {}; readings = {}; if (!APPROVE) n = fstNewestN(); archive = false;
         yours = {}; solved = []; marks = {}; refusedHere = {}; reveal = {}; more = {}; focus = null; typedDraft = {};
         startKey = ''; boardSource = 'typed'; loggedSig = ''; marksSig = '';
         cursor = 0; editing = true; markMode = false; cluesOpen = true;

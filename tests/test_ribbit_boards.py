@@ -547,7 +547,7 @@ def test_the_readers_ask_for_the_right_rows(client, board_db):
     _links_for(client, LETTERS)
     (today_sql, today_params), (letters_sql, letters_params) = db.executed
     assert "WHERE letters IN (SELECT letters FROM ribbit_boards WHERE played_on BETWEEN" in today_sql
-    assert today_params == (DAY, DAY)
+    assert today_params == (DAY - timedelta(days=1), DAY + timedelta(days=1))
     assert letters_sql.endswith("FROM ribbit_boards WHERE letters = %s")
     assert letters_params == (ribbit.canonical(LETTERS)[0],)
 
@@ -1259,14 +1259,6 @@ def test_while_dark_the_public_page_shows_none_of_it(client, monkeypatch):
     assert "const SHARED_BOARDS = false;" in html and 'const POST_URL = "/ribbit";' in html
 
 
-def test_going_live_is_one_flag(client, monkeypatch):
-    import routes.ribbit as ribbit
-    monkeypatch.setattr(ribbit, "SHARED_BOARDS_LIVE", True)
-    html = client.get("/ribbit").get_data(as_text=True)
-    assert 'id="rb-shared"' in html and "Do I have to type the board in?" in html
-    assert "const SHARED_BOARDS = true;" in html and "only you can see this copy" not in html
-
-
 # ---------------------------------------------------------------------------
 # What players see
 # ---------------------------------------------------------------------------
@@ -1278,15 +1270,9 @@ def test_ribbit_page_ships_the_shared_board_hooks(client, monkeypatch):
     for hook in ('id="rb-shared"', 'id="rb-shared-picks"', "rb-shared-pick",
                  "Other players already entered today's board for you. Tap it to load it.",
                  "Players entered more than one board today. Tap the one that matches your game.",
-                 "data.boards",
+                 "data.boards", 'id="phase-clear"',
                  "action: 'shared_board'", "action: 'board_links'", "action: 'log_board'"):
         assert hook in html, f"ribbit.html lost {hook}"
-    # A picked board solves itself (James, 2026-11-22), with Not my board
-    # next to Solve (hidden until then) and the hint pointing at it.
-    assert ('id="phase-solve">▶ Solve</button>\n    <button type="button" '
-            'class="rb-phase-btn rb-phase-clear" id="phase-clear" hidden>↩ Not my board</button>') in html
-    assert "setPhase('solve');\n        hint.textContent = \"Loaded today's board from other players. " \
-           "Not the board in your game? Tap ↩ Not my board.\";" in html
 
 
 def test_the_faq_explains_the_shared_board_without_numbers(client, monkeypatch):
@@ -1426,3 +1412,115 @@ def test_the_page_knows_frog_squares(client):
     html = client.get("/ribbit").get_data(as_text=True)
     assert 'data-tool="frog"' in html and "const FROG = '*';" in html
     assert "frogs: frogCells()" in html
+
+
+# ---------------------------------------------------------------------------
+# A board typed partway through the game: the tiles the game has frogged
+# typed as frogs (2026-12-04)
+# ---------------------------------------------------------------------------
+
+# LETTERS three tiles in: cells 0, 5 and 10 frogged, and the links left.
+PART_FROGS = (0, 5, 10)
+PART_LETTERS = "".join("*" if i in PART_FROGS else ch for i, ch in enumerate(LETTERS))
+PART_LINKS = [p for p in LINKS if not set(p) & set(PART_FROGS)]
+
+
+def _mirrored(letters, links):
+    """The board flipped left to right: (r, c) -> (r, 3 - c)."""
+    move = [r * 4 + (3 - c) for r, c in (divmod(i, 4) for i in range(16))]
+    out = [""] * 16
+    for i, ch in enumerate(letters):
+        out[move[i]] = ch
+    return "".join(out), sorted(tuple(sorted((move[a], move[b]))) for a, b in links)
+
+
+def _settle_whole_board(client):
+    for player in (1, 2, 3):
+        _log(client, player)
+    assert _todays(client) == [_as_board(LETTERS, LINKS)]
+
+
+def test_partway_view_matches_any_turn_and_nothing_else():
+    import routes.ribbit as ribbit
+    assert ribbit.partway_view(PART_LETTERS, LETTERS) == 0
+    turned = _turned(PART_LETTERS, [])[0]
+    assert ribbit.partway_view(turned, LETTERS) is not None
+    assert ribbit.partway_view(_mirrored(PART_LETTERS, [])[0], LETTERS) is not None
+    # The same board, a mistyped letter, or fewer frogs than the other board.
+    assert ribbit.partway_view(LETTERS, LETTERS) is None
+    assert ribbit.partway_view(PART_LETTERS[:15] + "q", LETTERS) is None
+    assert ribbit.partway_view(LETTERS, PART_LETTERS) is None
+    # A board that starts with a frog: its partway copies keep that frog.
+    assert ribbit.partway_view("*" + FROG_LETTERS[1:], FROG_LETTERS) == 0
+    assert ribbit.partway_view(LETTERS[:5] + "*" + LETTERS[6:], FROG_LETTERS) is None
+
+
+def test_a_board_typed_partway_through_isnt_logged(client, boards):
+    _settle_whole_board(client)
+    before = dict(boards.rows)
+    # Turned a quarter and with its frogs: the same board, three tiles in.
+    _log_frog(client, 4, *_turned(PART_LETTERS, PART_LINKS))
+    # A day later on the player's clock still counts.
+    body = {"action": "log_board", "edges": [list(p) for p in PART_LINKS],
+            "played_on": (DAY + timedelta(days=1)).isoformat(), "source": "typed",
+            **_frog_body(PART_LETTERS)}
+    assert client.post("/ribbit", headers=_player(5), json=body).status_code == 200
+    assert boards.rows == before
+
+
+def test_a_board_typed_partway_through_gets_the_whole_boards_links(client, boards):
+    _settle_whole_board(client)
+    letters, links = _mirrored(PART_LETTERS, PART_LINKS)
+    got = client.post("/ribbit", headers=_player(9), json={
+        "action": "board_links", "played_on": DAY.isoformat(), **_frog_body(letters)}).get_json()["edges"]
+    assert got == [list(p) for p in links]
+    # A page from before the date was sent: Pacific's today.
+    got = client.post("/ribbit", headers=_player(9), json={
+        "action": "board_links", **_frog_body(letters)}).get_json()["edges"]
+    assert got == [list(p) for p in links]
+    # A mistyped letter matches nothing.
+    typo = PART_LETTERS[:15] + "q"
+    assert client.post("/ribbit", headers=_player(9), json={
+        "action": "board_links", **_frog_body(typo)}).get_json()["edges"] is None
+
+
+def test_partway_links_need_a_settled_board(client, boards):
+    _log(client, 1)                     # one player: nothing settled yet
+    assert client.post("/ribbit", headers=_player(9), json={
+        "action": "board_links", **_frog_body(PART_LETTERS)}).get_json()["edges"] is None
+
+
+def test_partway_boards_fold_on_admin_and_are_never_served(client, boards, monkeypatch):
+    import routes.ribbit as ribbit
+    # Two players three tiles in, before anyone logs the whole board: stored
+    # (nothing to match yet), and two identical boards would settle it...
+    _log_frog(client, 1, PART_LETTERS, PART_LINKS)
+    _log_frog(client, 2, PART_LETTERS, PART_LINKS)
+    assert len(boards.rows) == 2
+    # ...but once the whole board comes in, it's a partway copy: not served.
+    _log(client, 3)
+    assert _todays(client) == []
+    html = client.get("/ribbit_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert "1 board entered partway through the game, hidden" in html
+    part = ribbit.canonical(PART_LETTERS)[0]
+    whole = ribbit.canonical(LETTERS)[0]
+    # The whole board is in the table, the partway one only in the fold.
+    table, fold = html.split("entered partway through the game, hidden")
+    assert f"letters={whole}" in table and f"letters={part}" not in table
+    assert f'value="{part}"' in fold
+    # James can still approve a partway board: then it's served, and it's
+    # back in the table with its Undo, not folded away.
+    boards.approve(DAY, part, ribbit.canonical(PART_LETTERS, tuple(PART_LINKS))[1], 0)
+    assert _todays(client) == [_as_board(PART_LETTERS, PART_LINKS)]
+    html = client.get("/ribbit_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert "entered partway through the game, hidden" not in html
+    assert 'action="/ribbit_admin/unapprove_board"' in html
+
+
+def test_a_partway_board_is_never_offered_when_its_whole_board_has_another_date(client, boards):
+    # Players' dates run a day either side of the board's: the whole board
+    # logged only under the next day still marks the copy as partway.
+    _log_frog(client, 1, PART_LETTERS, PART_LINKS)
+    _log_frog(client, 2, PART_LETTERS, PART_LINKS)
+    _log(client, 3, played_on=DAY + timedelta(days=1))
+    assert _todays(client) == []

@@ -206,9 +206,9 @@ def test_bad_requests_are_400s(client, change):
     assert client.post('/firsts', json=dict(_body(), **change)).status_code == 400
 
 
-def test_the_page_renders_with_its_marker_and_beta_tag(client):
+def test_the_page_renders_with_its_marker(client):
     html = client.get('/firsts').get_data(as_text=True)
-    assert 'id="fst-ok"' in html and 'jj-beta-tag' in html
+    assert 'id="fst-ok"' in html
     assert 'Firsts Answers &amp; Hints' in html and 'Not affiliated with or endorsed by Bleppo Games' in html
 
 
@@ -590,7 +590,8 @@ def test_the_board_entry_page_takes_numbers_weeks_ahead(client, boards, monkeypa
     html = client.get(f'/firsts_admin/board?n={TODAY_N + rt.AHEAD_DAYS + 1}', headers=auth).get_data(as_text=True)
     assert f'let n = {TODAY_N};' in html and 'id="fst-paste-text"' in html
     html = client.get('/firsts').get_data(as_text=True)
-    assert 'let n = TODAY_N;' in html and f'const LAST_N = {TODAY_N + rt.LOCAL_AHEAD_DAYS};' in html
+    # A player starts on their own newest puzzle (the offer's, by their date).
+    assert 'let n = fstNewestN();' in html and f'const LAST_N = {TODAY_N + rt.LOCAL_AHEAD_DAYS};' in html
     assert 'id="fst-paste-text"' not in html and "'fst-paste-text'" not in html, "players don't get the paste box"
     for hook in ('fst-paste-board', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText', 'checkPasted'):
         assert hook not in html, f"players got {hook}"

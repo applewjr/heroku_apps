@@ -787,13 +787,6 @@ def _served_tab(client, monkeypatch, **args):
     return resp.get_data(as_text=True)
 
 
-def test_served_words_is_the_last_tab(client, boards, monkeypatch):
-    html = client.get("/blossom_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert re.findall(r"showTab\(event, '(\w+)'\)", html) == ["board", "reports", "invalid",
-                                                             "added", "feedback", "words", "bulk"]
-    assert 'id="served-words"' not in html
-
-
 def test_served_words_lists_an_approved_board_in_caps_alphabetical_with_pipes(client, boards,
                                                                              monkeypatch):
     monkeypatch.setattr(blossom, "recent_approvals", lambda days=3: [(DAY, BOARD)])

@@ -22,13 +22,6 @@ from monitoring import alerts, run_job
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 YOUTUBE = 'scheduled_tasks_youtube/'
-NO_EMAIL_JOBS = (
-    YOUTUBE + 'youtube_trending_v2.py',
-    YOUTUBE + 'youtube_trending_revamp_v3.py',
-    YOUTUBE + 'youtube_backup_v2.py',
-    YOUTUBE + 'youtube_backup_revamp_v3.py',
-    'scheduled_tasks_espresso/espresso_data_import.py',
-)
 
 
 class FakeMySQL:
@@ -111,14 +104,6 @@ def _alerted(code, out, name):
     assert code == 1, out
     assert f'JJ_ALERT check=job:{name} sev=crit' in out
     assert alerts.PULSE_TOKEN not in out
-
-
-@pytest.mark.parametrize('script', NO_EMAIL_JOBS)
-def test_the_script_has_no_email_code(script):
-    with open(os.path.join(ROOT, *script.split('/')), encoding='utf-8') as handle:
-        source = handle.read()
-    for word in ('smtplib', 'MIMEText', 'GMAIL', 'gmail', '@gmail.com'):
-        assert word not in source
 
 
 ##### the YouTube loads #####
@@ -219,30 +204,6 @@ def test_a_youtube_failure_alerts(monkeypatch, run):
     monkeypatch.setattr(discovery, 'build', down)
     code, out = run(YOUTUBE + 'youtube_trending_v2.py', FakeMySQL())
     _alerted(code, out, 'youtube_trending_v2')
-
-
-##### the in-database copies #####
-
-COPIES = [('youtube_backup_v2', 'youtube_trending'), ('youtube_backup_revamp_v3', 'youtube_trending_revamp')]
-
-
-@pytest.mark.parametrize('name,table', COPIES)
-def test_a_copy_is_made(run, name, table):
-    server = FakeMySQL()
-    code, out = run(YOUTUBE + name + '.py', server)
-    _ok(code, out, name)
-    assert server.statements(f'CREATE TABLE IF NOT EXISTS {table}_backup')
-    assert f'complete: backup of {table}' in out
-
-
-@pytest.mark.parametrize('name,table', COPIES)
-def test_a_copy_that_fails_alerts(run, name, table):
-    def full(sql, params):
-        if 'CREATE TABLE' in sql:
-            raise mysql.connector.DatabaseError('The table is full')
-
-    code, out = run(YOUTUBE + name + '.py', FakeMySQL(full))
-    _alerted(code, out, name)
 
 
 ##### espresso #####

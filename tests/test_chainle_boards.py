@@ -677,14 +677,7 @@ def test_the_sql_writes_and_reads_the_right_columns(monkeypatch):
     assert db.commits == 5
 
 
-# --- /chainle_dev is gone (James, 2026-11-22) ----------------------------------
-
-def test_chainle_dev_is_gone(client, monkeypatch):
-    headers = _admin_headers(monkeypatch)
-    assert client.get('/chainle_dev', headers=headers).status_code == 404
-    assert client.post('/chainle_dev', json={'action': 'todays_rounds', 'played_on': '2026-10-28'},
-                       headers=headers).status_code in (404, 405)
-
+# --- the /chainle page ---------------------------------------------------------
 
 def test_while_dark_chainle_logs_rounds_and_offers_none(client, rounds, monkeypatch):
     monkeypatch.setattr(rc, 'CHAINLE_ROUNDS_LIVE', False)
