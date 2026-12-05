@@ -28,7 +28,7 @@ A daily AWS pipeline tracks prices for about 100K cards and has built up 30M+ pr
 
 [Trending page](https://www.jamesapplewhite.com/youtube_trending)
 
-A daily job pulls trending videos from the YouTube Data API into MySQL (it began as a web scraper), and a second job keeps a backup copy of the table. The page shows today's top videos and channels, the biggest climbers, and 30-day trends by category.
+A daily job pulls trending videos from the YouTube Data API into MySQL (it began as a web scraper). The page shows today's top videos and channels, the biggest climbers, and 30-day trends by category.
 
 ### Espresso optimizer (private)
 

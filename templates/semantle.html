@@ -94,7 +94,7 @@
 .sem-head { font-size: 13px; color: #374151; margin: 0 0 8px; line-height: 1.5; }
 .sem-rows { display: flex; flex-direction: column; gap: 6px; }
 .sem-row {
-    display: grid; grid-template-columns: 24px minmax(0, 1fr) 92px 36px; align-items: center; gap: 6px;
+    display: grid; grid-template-columns: 24px minmax(0, 1fr) 36px 84px 36px; align-items: center; gap: 6px;
     padding: 6px; border: 1px solid #e9ecef; border-radius: 10px; background-color: #f8f9fa;
 }
 .sem-row.odd { border-color: #e55555; background-color: #fbf0f0; }
@@ -109,7 +109,14 @@
     font-family: inherit; font-size: 16px;
 }
 .sem-row .sem-word { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 1px; }
-.sem-row .sem-score { text-align: right; font-variant-numeric: tabular-nums; }
+.sem-row .sem-score { text-align: right; font-variant-numeric: tabular-nums; padding: 6px 8px; }
+/* The minus sign, for phones whose number keypad has none (iPhone's). */
+.sem-row-sign {
+    width: 36px; min-height: 42px; margin: 0; padding: 0; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 20px; font-weight: 700;
+    line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.sem-row-sign[aria-pressed="true"] { background-color: #02484d; border-color: #02484d; color: #fff; }
 .sem-row .sem-input:focus { outline: none; border-color: #02484d; box-shadow: 0 0 0 2px rgba(2, 72, 77, 0.2); }
 .sem-row-x {
     width: 36px; min-height: 36px; margin: 0; padding: 0; border: 1px solid #cdd8d7; border-radius: 8px;
@@ -234,7 +241,8 @@
 
 @media (max-width: 480px) {
     .sem-card { margin: 12px 8px; padding: 12px; }
-    .sem-row { grid-template-columns: 22px minmax(0, 1fr) 80px 34px; gap: 5px; }
+    .sem-row { grid-template-columns: 22px minmax(0, 1fr) 34px 72px 34px; gap: 5px; }
+    .sem-row-sign { width: 34px; }
     .sem-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
 }
 </style>
@@ -329,6 +337,7 @@ function semShowOffer(offers) {
         <div class="sem-row" data-i="{{ k }}">
             <span class="sem-row-n">{{ k + 1 }}</span>
             <input type="text" class="sem-input sem-word" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="guess" aria-label="Guess {{ k + 1 }}">
+            <button type="button" class="sem-row-sign" tabindex="-1" aria-pressed="false" aria-label="Minus sign for score {{ k + 1 }}">&minus;</button>
             <input type="text" class="sem-input sem-score" maxlength="8" inputmode="decimal" autocomplete="off" placeholder="score" aria-label="Score for guess {{ k + 1 }}">
             <button type="button" class="sem-row-x" aria-label="Remove guess {{ k + 1 }}">&#10005;</button>
             <div class="sem-row-note"></div>
@@ -400,7 +409,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const MAX_ROWS = {{ max_rows }};
     const STORAGE_KEY = 'semantleSolverState_v1';
     const MODE_KEY = 'semantleMode_v1';
-    const SCORE_RE = /^-?\d{1,3}(\.\d{1,4})?$/;
+    // As functions/semantle.py _SCORE: the point may come first or last.
+    const SCORE_RE = /^-?(\d{1,3}(\.\d{0,4})?|\.\d{1,4})$/;
 
     /* ---------- state ---------- */
     let rows = [{word: '', score: ''}, {word: '', score: ''}];
@@ -465,7 +475,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- the guesses ---------- */
     const cleanWord = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 20);
-    const cleanScore = v => String(v || '').replace(',', '.').replace(/[^0-9.\-]/g, '').slice(0, 8);
+    const cleanScore = v => String(v || '').replace(',', '.').replace(/[−–]/g, '-')
+        .replace(/[^0-9.\-]/g, '').slice(0, 8);
     const scored = r => r.word && SCORE_RE.test(r.score);
     const filled = () => rows.filter(r => r.word);
 
@@ -476,6 +487,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el.innerHTML =
             '<span class="sem-row-n">' + (k + 1) + '</span>' +
             '<input type="text" class="sem-input sem-word" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="guess" aria-label="Guess ' + (k + 1) + '">' +
+            '<button type="button" class="sem-row-sign" tabindex="-1" aria-pressed="false" aria-label="Minus sign for score ' + (k + 1) + '">&minus;</button>' +
             '<input type="text" class="sem-input sem-score" maxlength="8" inputmode="decimal" autocomplete="off" placeholder="score" aria-label="Score for guess ' + (k + 1) + '">' +
             '<button type="button" class="sem-row-x" aria-label="Remove guess ' + (k + 1) + '">&#10005;</button>' +
             '<div class="sem-row-note"></div>';
@@ -507,7 +519,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const j = sent.findIndex(x => x.k === k);
             const info = reply && j >= 0 ? reply.rows[j] : null;
             const odd = reply && reply.status === 'no_fit' && reply.odd_row === j && j >= 0;
-            if (r.score && !SCORE_RE.test(r.score)) {
+            // A sign or point on its own is a score still being typed.
+            if (r.score && !SCORE_RE.test(r.score) && !/^-?\.?$/.test(r.score)) {
                 text = 'A score is a number such as 23.45'; cls = 'warn';
             } else if (info && !info.known) {
                 text = 'Not in our word list, so this guess is skipped.'; cls = 'warn';
@@ -521,6 +534,7 @@ document.addEventListener('DOMContentLoaded', () => {
             note.textContent = text;
             note.className = 'sem-row-note' + (cls ? ' ' + cls : '');
             el.classList.toggle('odd', !!odd);
+            el.querySelector('.sem-row-sign').setAttribute('aria-pressed', r.score.startsWith('-') ? 'true' : 'false');
         });
     }
 
@@ -560,6 +574,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (nextRow) nextRow.querySelector('.sem-word').focus();
     });
 
+    // The minus button flips the score's sign and leaves the typing in the
+    // score box: pressing it doesn't take focus, so a phone keypad stays up.
+    rowsEl.addEventListener('pointerdown', e => {
+        if (e.target.closest('.sem-row-sign')) e.preventDefault();
+    });
+    rowsEl.addEventListener('click', e => {
+        const sign = e.target.closest('.sem-row-sign');
+        if (!sign) return;
+        const el = sign.closest('.sem-row'), k = Number(el.dataset.i);
+        const v = rows[k].score;
+        rows[k].score = v.startsWith('-') ? v.slice(1) : cleanScore('-' + v);
+        el.querySelector('.sem-score').value = rows[k].score;
+        if (document.activeElement !== el.querySelector('.sem-score')) el.querySelector('.sem-score').focus();
+        changed();
+    });
+
     rowsEl.addEventListener('click', e => {
         const x = e.target.closest('.sem-row-x');
         if (!x) return;
@@ -574,7 +604,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Semantle's list) is read as the whole list.
     rowsEl.addEventListener('paste', e => {
         const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-        if (!/\d\.\d/.test(text) || !/[A-Za-z]/.test(text)) return;
+        if (!/\.\d/.test(text) || !/[A-Za-z]/.test(text)) return;
         e.preventDefault();
         fillFromText(text);
     });

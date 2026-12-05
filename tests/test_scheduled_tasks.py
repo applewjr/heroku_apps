@@ -25,8 +25,6 @@ YOUTUBE = 'scheduled_tasks_youtube/'
 NO_EMAIL_JOBS = (
     YOUTUBE + 'youtube_trending_v2.py',
     YOUTUBE + 'youtube_trending_revamp_v3.py',
-    YOUTUBE + 'youtube_backup_v2.py',
-    YOUTUBE + 'youtube_backup_revamp_v3.py',
     'scheduled_tasks_espresso/espresso_data_import.py',
 )
 
@@ -219,30 +217,6 @@ def test_a_youtube_failure_alerts(monkeypatch, run):
     monkeypatch.setattr(discovery, 'build', down)
     code, out = run(YOUTUBE + 'youtube_trending_v2.py', FakeMySQL())
     _alerted(code, out, 'youtube_trending_v2')
-
-
-##### the in-database copies #####
-
-COPIES = [('youtube_backup_v2', 'youtube_trending'), ('youtube_backup_revamp_v3', 'youtube_trending_revamp')]
-
-
-@pytest.mark.parametrize('name,table', COPIES)
-def test_a_copy_is_made(run, name, table):
-    server = FakeMySQL()
-    code, out = run(YOUTUBE + name + '.py', server)
-    _ok(code, out, name)
-    assert server.statements(f'CREATE TABLE IF NOT EXISTS {table}_backup')
-    assert f'complete: backup of {table}' in out
-
-
-@pytest.mark.parametrize('name,table', COPIES)
-def test_a_copy_that_fails_alerts(run, name, table):
-    def full(sql, params):
-        if 'CREATE TABLE' in sql:
-            raise mysql.connector.DatabaseError('The table is full')
-
-    code, out = run(YOUTUBE + name + '.py', FakeMySQL(full))
-    _alerted(code, out, name)
 
 
 ##### espresso #####

@@ -143,7 +143,7 @@ def page_context():
     never touches the database."""
     today = number_of(_game_today())
     return {'cells': fz.hex_cells(), 'clue_count': fz.CLUES, 'today_n': today, 'today_label': label_of(today),
-            'first_n': FIRST_NUMBER, 'ahead_n': today + AHEAD_DAYS, 'pick_ahead': PICK_AHEAD_DAYS,
+            'first_n': FIRST_NUMBER, 'ahead_n': today + AHEAD_DAYS,
             'local_ahead': LOCAL_AHEAD_DAYS, 'offer_numbers': OFFER_NUMBERS,
             'max_letters': fz.MAX_LETTERS, 'max_pictures': fz.MAX_PICTURES,
             # The game's calendar, for a tab left open past the turnover.

@@ -70,12 +70,16 @@ def test_lookup_reads_an_unlisted_british_spelling_as_the_american(data):
 @pytest.mark.parametrize('text, want', [
     ('23.45', (23.45, 2)), ('-3.1', (-3.1, 1)), ('100', (100.0, 0)), ('7.0005', (7.0005, 4)),
     (' 12.50 ', (12.5, 2)),
+    # The 0 left off, or a point with nothing after it (James, 2026-12-04:
+    # ".42" was refused).
+    ('.42', (0.42, 2)), ('-.42', (-0.42, 2)), ('.5', (0.5, 1)), ('12.', (12.0, 0)),
 ])
 def test_parse_score(text, want):
     assert s.parse_score(text) == want
 
 
-@pytest.mark.parametrize('text', ['', 'abc', '101', '-100.5', '1.2.3', '12.', '.5', '12.34567', None, 5])
+@pytest.mark.parametrize('text', ['', 'abc', '101', '-100.5', '1.2.3', '.', '-', '-.', '.12345',
+                                  '12.34567', None, 5])
 def test_parse_score_refuses(text):
     assert s.parse_score(text) is None
 
@@ -239,6 +243,13 @@ def test_paste_with_the_first_word_cut_off():
 
 def test_paste_typed_scores_first():
     assert s.parse_guesses("41.2 pebble, 12.03 window") == [('pebble', '41.2'), ('window', '12.03')]
+
+
+def test_paste_scores_typed_without_their_0():
+    assert s.parse_guesses("pebble .42\nwindow -.5") == [('pebble', '.42'), ('window', '-.5')]
+    assert s.parse_guesses(".42 pebble, -.5 window") == [('pebble', '.42'), ('window', '-.5')]
+    # Not a number of its own straight after a letter or another number.
+    assert s.parse_guesses("pebble.42 window 1.5.42") == [('window', '1.5')]
 
 
 def test_paste_junk():

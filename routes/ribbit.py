@@ -383,6 +383,12 @@ def todays_boards(rows, day):
     groups.sort(key=lambda g: (-g['players'], g['letters']))
 
     settled = [g for g in groups if g['links'] is not None]
+    # A board partway through the game (see partway_view) is no one's
+    # starting board, even if two players stopped at the same point.
+    for g in settled[:]:
+        if not g['approved'] and partway_match(g['letters'], rows) is not None:
+            g['why'] = 'entered partway through the game'
+            settled.remove(g)
     approved = sorted((g for g in settled if g['approved']), key=lambda g: g['approved_at'])
     offered = approved + [g for g in settled if not g['approved']]
     for g in offered[TODAYS_BOARDS_MAX:]:
@@ -575,6 +581,66 @@ def _grid_board(data, whole=True):
     return letters, tuple(sorted(links))
 
 
+##### boards entered partway through the game #####
+
+# The game turns a tile into a frog once every word through it is found, so
+# a player who types their board mid-game types those tiles as frogs (the
+# Frog tool or a space, since 2026-12-03). That's the day's board with some
+# tiles gone, not a board of its own: on 12-04, 9 of the 10 player boards
+# with frogs were the day's two real boards partway through (James asked why
+# his Shared boards tab filled with them). A frog the board starts with
+# (12-03's) stays a frog all game, so a partway copy has the real board's
+# frogs and more. Such a board is solved as typed, gets the real board's
+# links, isn't logged, and is folded away on the admin tab. One entered
+# before anyone logged the whole board is still logged, and folds once the
+# whole board comes in.
+
+
+def partway_view(letters, whole):
+    """The view t in which board `whole` (16 letters, any view), turned by
+    TRANSFORMS[t], is `letters` partway through the game: every letter of
+    `letters` agrees, and `letters` has `whole`'s frogs and more. None when
+    no view fits. An untyped square ('.') never matches."""
+    if letters.count(FROG) <= whole.count(FROG) or '.' in whole:
+        return None
+    for t, perm in enumerate(TRANSFORMS):
+        view = _apply(perm, whole, ())[0]
+        if all(a == b or a == FROG for a, b in zip(letters, view)):
+            return t
+    return None
+
+
+def partway_match(letters, rows, need_links=False):
+    """(whole, t, result) for the board among `rows` that a board with frogs
+    is a partway copy of (see partway_view): `whole` its canonical letters,
+    `result` its consensus. Approved boards first, then most players, then
+    fewest frogs. `need_links` takes only a board whose links are settled.
+    None if there's no such board."""
+    if FROG not in letters:
+        return None
+    by_letters = {}
+    for row in rows:
+        by_letters.setdefault(row[LETTERS], []).append(row)
+    best = None
+    for whole, group in by_letters.items():
+        t = partway_view(letters, whole)
+        if t is None:
+            continue
+        result = consensus(group)
+        if need_links and result['links'] is None:
+            continue
+        rank = (result['approved'], result['players'], -whole.count(FROG))
+        if best is None or rank > best[0]:
+            best = (rank, whole, t, result)
+    return best[1:] if best else None
+
+
+def _near(day):
+    """Every row for the boards logged the day before `day` to the day after:
+    a player's date can run a day either side of the board's."""
+    return rows_logged_between(day - timedelta(days=1), day + timedelta(days=1))
+
+
 def _links_to_log(links, rows, voter, day, source):
     """The canonical links to store for a player's board, or None to store
     nothing: a logged board only ever gains links.
@@ -620,6 +686,10 @@ def log_board(data):
         canon_letters, canon_links, t = canonical(letters, links)
         voter = crowd.player_hash('ribbit')
         try:
+            # A known board partway through the game adds nothing (see
+            # partway_view).
+            if FROG in letters and partway_match(canon_letters, _near(day)) is not None:
+                return jsonify(status='success')
             rows = rows_with_letters(canon_letters)
         except Exception as e:
             alerts.alert_throttled('ribbit_board_log_failed', exc=type(e).__name__, msg=e)
@@ -647,18 +717,37 @@ def shared_board(data):
 
 def board_links(data):
     """The links other players drew for these letters, any date (so an
-    archive puzzle too), in the player's own view - or null."""
+    archive puzzle too), in the player's own view - or null. A board typed
+    partway through the game (frogs where tiles have gone) gets the links of
+    the whole board around the player's date, between the tiles still left."""
     letters, _links = _grid_board(data)
+    # A page from before 2026-12-04 doesn't send the date.
+    day = _played_on(data) if data.get('played_on') is not None else None
     canon_letters, _none, t = canonical(letters)
     try:
         rows = rows_with_letters(canon_letters)
+        result = consensus(rows) if rows else None
+        if (result is None or result['links'] is None) and FROG in letters:
+            return jsonify(edges=_partway_links(letters, _near(day or _pacific_today())))
     except Exception as e:
         alerts.alert_throttled('ribbit_board_read_failed', exc=type(e).__name__, msg=e)
         return jsonify(edges=None)
-    result = consensus(rows) if rows else None
     if result is None or result['links'] is None:
         return jsonify(edges=None)
     return jsonify(edges=in_view(canon_letters, result['links'], t)['edges'])
+
+
+def _partway_links(letters, rows):
+    """The edges, in the view `letters` was typed in, of the settled board
+    among `rows` that `letters` is partway through (partway_match), kept to
+    the tiles still lettered; None if there's none."""
+    match = partway_match(letters, rows, need_links=True)
+    if match is None:
+        return None
+    whole, t, result = match
+    _view, links = _apply(TRANSFORMS[t], whole, result['links'])
+    left = _lettered(letters)
+    return [list(pair) for pair in links if pair[0] in left and pair[1] in left] or None
 
 
 ##### crowd corrections #####
@@ -839,8 +928,13 @@ def _admin_days(by_day):
             g['grid'] = _grid_rows(g['letters'], g['orientation'])
             g['latest_stamp'] = g['latest_at'].strftime(_STAMP) if g['latest_at'] else ''
             g['repeat_of'] = earlier if g['letters'] in by_day.get(earlier, {}) else None
+            # A board typed partway through the game (see partway_view)
+            # folds away under the table: James asked why the tab filled
+            # with them.
+            g['partway'] = partway_match(g['letters'], rows) is not None
         if groups:
-            days.append({'day': day, 'groups': groups})
+            days.append({'day': day, 'groups': [g for g in groups if not g['partway']],
+                         'partway': [g for g in groups if g['partway']]})
         day -= timedelta(days=1)
     return days, None
 

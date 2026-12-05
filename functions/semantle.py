@@ -61,8 +61,9 @@ OPENERS = ('house', 'water', 'music', 'animal', 'money', 'family', 'science', 'p
 
 MAX_WORD = 20
 _WORD = re.compile(r'[a-z]{1,%d}' % MAX_WORD)
-# A score as typed: up to 100 either side of zero, up to 4 decimals.
-_SCORE = re.compile(r'-?\d{1,3}(?:\.(\d{1,4}))?')
+# A score as typed: up to 100 either side of zero, up to 4 decimals. The
+# point may come first (.42, -.42) or last (42.), as people type them.
+_SCORE = re.compile(r'-?(?:\d{1,3}(?:\.(\d{0,4}))?|\.(\d{1,4}))')
 
 
 class Data:
@@ -183,7 +184,7 @@ def parse_score(text):
     value = float(text)
     if not -100.0 <= value <= 100.0:
         return None
-    return value, len(m.group(1) or '')
+    return value, len(m.group(1) or m.group(2) or '')
 
 
 # --- fitting the scores -----------------------------------------------------------
@@ -369,7 +370,9 @@ def expected(data, answer, ids):
 _HEADER = re.compile(r'nearest\s+word\s+has\s+a\s+similarity\s+of.*?thousandth\s+nearest\s+word\s+has\s+a\s+'
                      r'similarity\s+of\s*-?\d+(?:\.\d+)?', re.I | re.S)
 _NOT_SCORES = re.compile(r'#\s*\d+|\d+\s*/\s*1000|\((?:cold|tepid|far)\)|similarity\s+of\s*-?\d+(?:\.\d+)?', re.I)
-_TOKEN = re.compile(r'[A-Za-z]+|-?\d+\.\d+')
+# A score may be typed without its 0 (.42), but not straight after a letter
+# or another number.
+_TOKEN = re.compile(r'[A-Za-z]+|-?\d+\.\d+|(?<![\w.])-?\.\d+')
 MAX_PASTED = 200
 
 
