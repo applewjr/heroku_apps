@@ -1,0 +1,35 @@
+name: Tests
+
+# The test suite, defined once. Nothing triggers this file by itself: ci.yml
+# calls it on every push (and weekly), and deploy.yml calls it only when CI has
+# no passing run for the commit being deployed.
+#
+# It lives in its own file rather than inside ci.yml so that CI's
+# "cancel the older run" rule can never cancel a deploy's tests.
+on:
+  workflow_call:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+
+    env:
+      # secret_pass.py does not exist in CI; config.py falls back to these.
+      SESSION_KEY: ci-test-session-key
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: pytest
