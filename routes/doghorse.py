@@ -2,18 +2,20 @@
 /doghorse_admin, where James queues puzzles.
 
 The game is James's own; functions/doghorse.py has its rules and math. One
-puzzle a day, the same for everyone on the same date. The day is the
-player's own, sent by the page from its device clock, and a puzzle is served
-for any date that is today somewhere on Earth, never a day further ahead.
-Scores are worked out here, so the answer map never reaches the page before
-the last round.
+puzzle a day, the same for everyone on the same date: a key word with two,
+then three, then four new words, a board of its own each round. The day is
+the player's own, sent by the page from its device clock, and a puzzle is
+served for any date that is today somewhere on Earth, never a day further
+ahead. Scores are worked out here, so a round's answer map reaches the page
+only once the player locks that round in.
 
 Puzzles live in doghorse_puzzles (mysql_tables/doghorse_puzzles.sql), one
-per day. James pastes sets of five words on /doghorse_admin. Each is checked
-again here before it's queued, by default into the first free day after
-every date that is already today somewhere, so a day being played never
-changes under its players. A day with no puzzle replays an older one, so
-the page keeps working if the queue runs dry.
+per day. James pastes puzzle lines (`key | two | three | four`) on
+/doghorse_admin. Each is checked again here before it's queued, by default
+into the first free day after every date that is already today somewhere,
+so a day being played never changes under its players. A day with no
+puzzle replays an older one, so the page keeps working if the queue runs
+dry.
 """
 
 import json
@@ -36,8 +38,8 @@ PATH = '/doghorse'
 ADMIN = '/doghorse_admin'
 URL = 'https://www.jamesapplewhite.com/doghorse'
 TITLE = 'DogHorse - Daily Word Association Game'
-DESCRIPTION = ('DogHorse is a daily word association game. Drag five words so related words sit close '
-               'together and unrelated words far apart, one more word each round.')
+DESCRIPTION = ("DogHorse is a daily word association game. Drag the day's key word and its new words so "
+               "related words sit close and unrelated words far apart.")
 
 # While False, /doghorse is a playtest: noindex, and off the menu, the home
 # page and the sitemap. Launching is True here plus those three entries.
@@ -101,8 +103,19 @@ def _fetch(sql, params=()):
 
 
 def _decode(row):
-    day, words, puzzle = row
-    return {'day': day, 'words': words.split(), 'puzzle': json.loads(puzzle)}
+    """A stored row as it's served: {day, line, rounds, puzzle}, rounds being
+    each round's words, the key word first. None for a row that isn't a
+    key-word puzzle (the five-word sets queued before the game took this
+    shape): that day has no puzzle."""
+    day, line, puzzle = row
+    try:
+        puzzle = json.loads(puzzle)
+        rounds = [rp['words'] for rp in puzzle['rounds']]
+    except (ValueError, TypeError, KeyError):
+        return None
+    if len(rounds) != len(dh.ROUND_SIZES):
+        return None
+    return {'day': day, 'line': line, 'rounds': rounds, 'puzzle': puzzle}
 
 
 def _clear_cache():
@@ -124,6 +137,11 @@ def first_day():
     return _first['value']
 
 
+def _row_for(day):
+    rows = _fetch(f"SELECT {_COLUMNS} FROM doghorse_puzzles WHERE play_day = %s", (day,))
+    return _decode(rows[0]) if rows else None
+
+
 def puzzle_for(day):
     """The puzzle served on `day`: its own, or, with none queued, an older
     one picked the same way for every player ('replay' says which). None
@@ -132,16 +150,17 @@ def puzzle_for(day):
     hit = _puzzle_cache.get(day)
     if hit and hit[0] > time.time():
         return hit[1]
-    rows = _fetch(f"SELECT {_COLUMNS} FROM doghorse_puzzles WHERE play_day = %s", (day,))
-    value = dict(_decode(rows[0]), replay=False) if rows else None
-    if value is None:
+    value = _row_for(day)
+    if value is not None:
+        value['replay'] = False
+    else:
         older = [r[0] for r in _fetch("SELECT play_day FROM doghorse_puzzles WHERE play_day < %s "
                                       "ORDER BY play_day", (day,))]
         settled = [d for d in older if d <= day - timedelta(days=REPLAY_AFTER_DAYS)] or older
         if settled:
-            pick = settled[day.toordinal() % len(settled)]
-            rows = _fetch(f"SELECT {_COLUMNS} FROM doghorse_puzzles WHERE play_day = %s", (pick,))
-            value = dict(_decode(rows[0]), replay=True) if rows else None
+            value = _row_for(settled[day.toordinal() % len(settled)])
+            if value is not None:
+                value['replay'] = True
     own = value is not None and not value['replay']
     _puzzle_cache[day] = (time.time() + (CACHE_SECONDS if own else MISS_SECONDS), value)
     return value
@@ -178,32 +197,47 @@ def doghorse_page():
 @bp.route(PATH + '/puzzle')
 @limiter.limit(INTERACTIVE_LIMITS)
 def doghorse_puzzle():
-    """The words of the player's day's puzzle, in the order they arrive.
-    Nothing else: the scores come one round at a time."""
+    """The words of the player's day's puzzle, round by round, the key word
+    first, and its line (what a score request names it by). Nothing else:
+    the scores and answer maps come one round at a time."""
     day = _player_day(request.args.get('day'))
     p, error = _served(day)
     if error:
         return error
-    return jsonify(day=day.isoformat(), number=number_of(day, first_day()), words=p['words'], replay=p['replay'])
+    return jsonify(day=day.isoformat(), number=number_of(day, first_day()), line=p['line'],
+                   rounds=p['rounds'], replay=p['replay'])
 
 
 @bp.route(PATH + '/score', methods=['POST'])
 @limiter.limit(INTERACTIVE_LIMITS)
 def doghorse_score():
-    """Score one round: {day, round, words, points} -> {score, marks}, and on
-    the last round the reference map laid over the player's own, and the
-    closest and farthest pairs. `words` must be the day's puzzle as the page
-    shows it; a 409 says it changed (James queued that day's own puzzle
-    after the page loaded a replay), so the page starts over."""
+    """Score one round: {day, round, line, points} -> {score, marks, v}, the
+    round's answer map laid over the player's own, and its closest and
+    farthest pairs. `line` must be the day's puzzle as the page shows it; a
+    409 says it changed (James queued that day's own puzzle after the page
+    loaded a replay), so the page starts over."""
     data = json_object()
     day = _player_day(data.get('day'))
     rnd, points = _round_from(data)
     p, error = _served(day)
     if error:
         return error
-    if data.get('words') != p['words']:
+    if data.get('line') != p['line']:
         return jsonify(error='changed'), 409
+    if not _version_ok(p['puzzle']):
+        return jsonify(error='unavailable'), 503
     return jsonify(_scored(p['puzzle'], rnd, points))
+
+
+def _version_ok(puzzle):
+    """Is this stored puzzle of the scoring version this code scores
+    (functions/doghorse.SCORING_VERSION)? One of another version is never
+    scored by these rules: that would change its scores silently."""
+    if dh.puzzle_version(puzzle) == dh.SCORING_VERSION:
+        return True
+    alerts.alert_throttled('doghorse_unknown_version', msg=f'puzzle v{dh.puzzle_version(puzzle)}, '
+                           f'scoring v{dh.SCORING_VERSION}')
+    return False
 
 
 def _round_from(data):
@@ -218,13 +252,15 @@ def _round_from(data):
 
 
 def _scored(puzzle, rnd, points):
-    """A round's reply: {score, marks}, and on the last round the reference
-    map laid over the player's own, and the closest and farthest pairs."""
-    n = dh.ROUND_SIZES[rnd - 1]
-    reply = dh.score(points, puzzle['nb'], puzzle['w2v'], n, puzzle['refs'][rnd - 1])
-    if rnd == len(dh.ROUND_SIZES):
-        reply['reference'] = dh.align(puzzle['refs'][-1], points)
-        reply['closest'], reply['farthest'] = dh.extremes(puzzle['nb'])
+    """A round's reply: {score, marks, v}, its answer map laid over the
+    player's with the key word exactly on theirs, and the board's closest
+    and farthest pairs. Each round is a board of its own, so each shows its
+    answer once it's locked in."""
+    rp = puzzle['rounds'][rnd - 1]
+    reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'], rp['free'])
+    reply['v'] = dh.puzzle_version(puzzle)
+    reply['reference'] = dh.align(rp['ref'], points, anchor=0)
+    reply['closest'], reply['farthest'] = dh.extremes(rp['nb'])
     return reply
 
 
@@ -235,6 +271,7 @@ def _scored(puzzle, rnd, points):
 MAX_LINES = 40
 # Fewer queued days than this from the latest live day on, and the page says so.
 LOW_QUEUE_DAYS = 14
+FORMAT_HELP = 'key word | two words | three words | four words'
 
 
 def _word_data():
@@ -245,48 +282,45 @@ def _word_data():
 
 
 def queued_rows(first):
-    """Every queued puzzle from `first` on, oldest first: (day, words)."""
-    return [(row[0], row[1].split())
+    """Every queued puzzle from `first` on, oldest first: (day, line)."""
+    return [(row[0], row[1])
             for row in _fetch("SELECT play_day, words FROM doghorse_puzzles WHERE play_day >= %s "
                               "ORDER BY play_day", (first,))]
 
 
 def _recent_words(rows, today):
-    return {w for day, words in rows if day >= today - timedelta(days=dh.REPEAT_DAYS) for w in words}
+    return {w for day, line in rows if day >= today - timedelta(days=dh.REPEAT_DAYS)
+            for w in line.replace('|', ' ').split()}
 
 
 def check_lines(text, rows):
     """Check each pasted line: (results, error). A result is the checker's
-    verdict plus the line, its pinned day (or None) and a refusal of that
-    day, if any."""
+    verdict plus its pinned day (or None), a refusal of that day, if any,
+    and `entry`, the line as the Add form sends it back."""
     lines = [line for line in (text or '').splitlines() if line.strip()]
     if not lines:
-        return [], 'Paste one set of five words per line.'
+        return [], f'Paste one puzzle per line: {FORMAT_HELP}.'
     if len(lines) > MAX_LINES:
         return [], f'Up to {MAX_LINES} lines at a time, please (that was {len(lines)}).'
     cd, sd = _word_data()
     if cd is None:
         return [], "The word data didn't load, so nothing can be checked."
     earliest, _latest = live_days()
-    taken = {day for day, _words in rows}
+    taken = {day for day, _line in rows}
     recent = _recent_words(rows, earliest)
     results = []
     for line in lines:
-        master = dh.parse_master(line)
-        if master is not None:
-            # A key-word line: checked and playable in test play, never
-            # queued (the daily game is five words for now).
-            _day_text, word, groups = master
-            verdict = dh.check_master(word, groups, cd, sd, recent)
-            verdict.update(line=dh.master_line(word, groups), day=None, day_error=None, is_master=True)
-            results.append(verdict)
+        parsed = dh.parse_line(line)
+        if parsed is None:
+            results.append({'ok': False, 'errors': [f'not a puzzle line: {FORMAT_HELP}'], 'warnings': [],
+                            'line': line.strip(), 'entry': line.strip(), 'day': None, 'day_error': None,
+                            'summary': None, 'puzzle': None})
             continue
-        day_text, words = dh.parse_line(line)
-        verdict = dh.check(words, cd, sd, recent)
-        verdict['line'] = line.strip()
+        day_text, key, groups = parsed
+        verdict = dh.check(key, groups, cd, sd, recent)
         verdict['day'] = day_text
         verdict['day_error'] = None
-        verdict['is_master'] = False
+        verdict['entry'] = f"{day_text} {verdict['line']}" if day_text else verdict['line']
         if day_text is not None:
             day = parse_iso_day(day_text)
             if day is None:
@@ -303,7 +337,7 @@ def place(results, rows):
     """The day each passing result goes to: its pinned day, or else the
     first free day after every live day. Returns [(day, verdict)]."""
     _earliest, latest = live_days()
-    taken = {day for day, _words in rows}
+    taken = {day for day, _line in rows}
     pinned = {parse_iso_day(v['day']) for v in results if v['day']}
     out = []
     day = latest + timedelta(days=1)
@@ -319,8 +353,8 @@ def place(results, rows):
 
 
 def store_puzzles(placed):
-    """Queue these puzzles, all or none. Raises (a taken day or a set queued
-    already): the admin page says what happened."""
+    """Queue these puzzles, all or none. Raises (a taken day or a puzzle
+    queued already): the admin page says what happened."""
     now = pst_now_str()
     with db_cursor() as (conn, cursor):
         cursor.execute("START TRANSACTION")
@@ -328,7 +362,7 @@ def store_puzzles(placed):
             for day, v in placed:
                 cursor.execute(
                     "INSERT INTO doghorse_puzzles (play_day, words, puzzle, created_at) VALUES (%s, %s, %s, %s)",
-                    (day, ' '.join(v['words']), json.dumps(v['puzzle'], separators=(',', ':')), now))
+                    (day, v['line'], json.dumps(v['puzzle'], separators=(',', ':')), now))
             conn.commit()
         except Exception:
             try:
@@ -383,7 +417,7 @@ def _admin_view(results=None, text='', check_error=None):
     except Exception as e:
         print(f"Error loading doghorse admin queue: {e}")
         rows, load_error = [], f'{type(e).__name__}: {e}'
-    ahead = [day for day, _words in rows if day > latest]
+    ahead = [day for day, _line in rows if day > latest]
     first = first_day()
     return render_template('doghorse_admin.html', rows=rows, load_error=load_error, results=results,
                            text=text, check_error=check_error, earliest=earliest, latest=latest,
@@ -420,7 +454,7 @@ def doghorse_admin_add():
     form is never trusted); any that fails now is left out and named."""
     picked = request.form.getlist('line')
     if not picked:
-        return _back(error='Tick at least one set to add.')
+        return _back(error='Tick at least one puzzle to add.')
     earliest, _latest = live_days()
     try:
         rows = queued_rows(earliest - timedelta(days=dh.REPEAT_DAYS))
@@ -429,9 +463,8 @@ def doghorse_admin_add():
     results, error = check_lines('\n'.join(picked), rows)
     if error:
         return _back(error=error)
-    good = [v for v in results if v['ok'] and not v['day_error'] and not v['is_master']]
-    bad = [v['line'] + (' (key-word: test play only)' if v['is_master'] else '')
-           for v in results if v not in good]
+    good = [v for v in results if v['ok'] and not v['day_error']]
+    bad = [v['line'] for v in results if v not in good]
     if not good:
         return _back(error='None of those passed the check: ' + '; '.join(bad))
     placed = place(good, rows)
@@ -519,61 +552,31 @@ def doghorse_admin_swap():
 ##### test play #####
 
 TRY = ADMIN + '/try'
-# Typed sets already checked for test play, so a round doesn't check again.
+# Typed lines already checked for test play, so a round doesn't check again.
 _try_checked = OrderedDict()
 TRY_CHECKED_KEEP = 16
 
 
-def _checked_words(text):
-    """(words, puzzle, error) for five typed words: the checker's puzzle,
-    or why they fail."""
-    _day, words = dh.parse_line(text or '')
-    key = tuple(words)
-    if key in _try_checked:
-        return words, _try_checked[key], None
-    cd, sd = _word_data()
-    if cd is None:
-        return words, None, "The word data didn't load."
-    verdict = dh.check(words, cd, sd)
-    if not verdict['ok']:
-        return words, None, 'Those words fail the check: ' + '; '.join(verdict['errors'])
-    _try_checked[key] = verdict['puzzle']
-    while len(_try_checked) > TRY_CHECKED_KEEP:
-        _try_checked.popitem(last=False)
-    return verdict['words'], verdict['puzzle'], None
-
-
-def _checked_master(text):
-    """(line, puzzle, error) for a key-word line: the checker's puzzle,
-    or why it fails. Kept like _checked_words."""
-    parsed = dh.parse_master(text)
+def _checked_line(text):
+    """(line, puzzle, error) for a typed puzzle line: the checker's puzzle,
+    or why it fails."""
+    parsed = dh.parse_line(text)
     if parsed is None:
-        return None, None, 'A key-word line is: word | two words | three words | four words.'
-    _day, master, groups = parsed
-    line = dh.master_line(master, groups)
+        return None, None, f'A puzzle line is: {FORMAT_HELP}.'
+    _day, key, groups = parsed
+    line = dh.line_of(key, groups)
     if line in _try_checked:
         return line, _try_checked[line], None
     cd, sd = _word_data()
     if cd is None:
         return line, None, "The word data didn't load."
-    verdict = dh.check_master(master, groups, cd, sd)
+    verdict = dh.check(key, groups, cd, sd)
     if not verdict['ok']:
-        return line, None, 'That key-word puzzle fails the check: ' + '; '.join(verdict['errors'])
+        return line, None, 'That puzzle fails the check: ' + '; '.join(verdict['errors'])
     _try_checked[line] = verdict['puzzle']
     while len(_try_checked) > TRY_CHECKED_KEEP:
         _try_checked.popitem(last=False)
     return line, verdict['puzzle'], None
-
-
-def _scored_master(puzzle, rnd, points):
-    """A key-word round's reply: each round is a board of its own, so every
-    round shows its answer map, laid over the player's with its key word
-    exactly on theirs."""
-    rp = puzzle['rounds'][rnd - 1]
-    reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'])
-    reply['reference'] = dh.align(rp['ref'], points, anchor=0)
-    reply['closest'], reply['farthest'] = dh.extremes(rp['nb'])
-    return reply
 
 
 def _day_puzzle(value):
@@ -582,44 +585,36 @@ def _day_puzzle(value):
     day = parse_iso_day(value) if isinstance(value, str) and ISO_DATE.fullmatch(value) else None
     if day is None:
         return None, None, 'Not a date.'
-    rows = _fetch(f"SELECT {_COLUMNS} FROM doghorse_puzzles WHERE play_day = %s", (day,))
-    if not rows:
+    row = _row_for(day)
+    if row is None:
         return day, None, f'{day.isoformat()} has no puzzle.'
-    return day, _decode(rows[0]), None
+    return day, row, None
 
 
 @bp.route(TRY)
 @auth.login_required
 def doghorse_try():
     """Test play: any queued day (?day=, past, live or still to come) or any
-    five words that pass the check (?words=), as often as James likes.
+    puzzle line that passes the check (?line=), as often as James likes.
     Nothing is saved, and his own game on /doghorse is never touched. With
     neither, the current or next queued puzzle; with nothing queued, the
-    page says so (it's linked from /jj_admin, so it always opens). A
-    key-word line (word | two | three | four) plays that format."""
-    text = request.args.get('words')
-    if text and dh.parse_master(text) is not None:
-        line, puzzle, error = _checked_master(text)
-        if error:
-            return _back(error=error)
-        master = puzzle['master']
-        return _test_page({'format': 'master', 'key': {'master': line}, 'master': master,
-                           'rounds': [rp['words'] for rp in puzzle['rounds']],
-                           'words': puzzle['rounds'][0]['words'],
-                           'label': f"key word {master.upper()}"})
+    page says so (it's linked from /jj_admin, so it always opens)."""
+    text = request.args.get('line')
     if text:
-        words, _puzzle, error = _checked_words(text)
+        line, puzzle, error = _checked_line(text)
         if error:
             return _back(error=error)
-        return _test_page({'key': {'words': words}, 'words': words, 'label': 'your five words'})
+        return _test_page({'send': {'line': line}, 'line': line,
+                           'rounds': [rp['words'] for rp in puzzle['rounds']],
+                           'label': f"key word {puzzle['key'].upper()}"})
     value = request.args.get('day')
     try:
         if not value:
             ahead = queued_rows(live_days()[0])
             if not ahead:
-                return _test_page({'key': None, 'words': None, 'label': 'nothing to play',
+                return _test_page({'send': None, 'line': None, 'rounds': None, 'label': 'nothing to play',
                                    'empty': 'Nothing is queued to play yet. Add puzzles on the admin page, '
-                                            'or test five words of your own there.'})
+                                            'or test a puzzle line of your own there.'})
             value = ahead[0][0].isoformat()
         day, row, error = _day_puzzle(value)
     except Exception as e:
@@ -627,7 +622,7 @@ def doghorse_try():
     if error:
         return _back(error=error)
     number = number_of(day, first_day())
-    return _test_page({'key': {'day': day.isoformat()}, 'words': row['words'],
+    return _test_page({'send': {'day': day.isoformat()}, 'line': row['line'], 'rounds': row['rounds'],
                        'label': day.isoformat() + (f' (#{number})' if number else '')})
 
 
@@ -638,22 +633,14 @@ def _test_page(test):
 @bp.route(TRY + '/score', methods=['POST'])
 @auth.login_required
 def doghorse_try_score():
-    """Score a test-play round: {day or words, round, points}, the same reply
+    """Score a test-play round: {line or day, round, points}, the same reply
     as /doghorse/score. Reads only; nothing is written."""
     data = json_object()
     rnd, points = _round_from(data)
-    if data.get('master') is not None:
-        if not isinstance(data['master'], str):
-            raise ValidationError('master must be a key-word line')
-        _line, puzzle, error = _checked_master(data['master'])
-        if error:
-            return jsonify(error=error), 400
-        return jsonify(_scored_master(puzzle, rnd, points))
-    words = data.get('words')
-    if words is not None:
-        if not (isinstance(words, list) and all(isinstance(w, str) for w in words)):
-            raise ValidationError('words must be a list of five words')
-        _words, puzzle, error = _checked_words(' '.join(words))
+    if data.get('line') is not None:
+        if not isinstance(data['line'], str):
+            raise ValidationError('line must be a puzzle line')
+        _line, puzzle, error = _checked_line(data['line'])
     else:
         try:
             _day, row, error = _day_puzzle(data.get('day'))
@@ -663,4 +650,6 @@ def doghorse_try_score():
         puzzle = row['puzzle'] if row else None
     if error:
         return jsonify(error=error), 400
+    if not _version_ok(puzzle):
+        return jsonify(error='unavailable'), 503
     return jsonify(_scored(puzzle, rnd, points))
