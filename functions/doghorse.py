@@ -288,15 +288,19 @@ def fit_flat(nb, w2v, n, seed=0):
     return best
 
 
-def align(ref, points):
+def align(ref, points, anchor=None):
     """The reference map turned, mirrored and moved to lie over the player's
     points as closely as it can (2D Procrustes), so the reveal reads as the
     player's own map, corrected. It's sized to match the player's map, not
     by least squares: that would shrink the answer to a dot under a map
-    that looks nothing like it."""
+    that looks nothing like it. With `anchor` (a point's index), that point
+    lands exactly on the player's, as the pinned master word does."""
     a = np.asarray(ref, dtype=float)
     b = np.asarray(points, dtype=float)
-    a0, b0, cb = a - a.mean(axis=0), b - b.mean(axis=0), b.mean(axis=0)
+    if anchor is None:
+        a0, b0, cb = a - a.mean(axis=0), b - b.mean(axis=0), b.mean(axis=0)
+    else:
+        a0, b0, cb = a - a[anchor], b - b[anchor], b[anchor]
     size = math.sqrt(float((b0 ** 2).sum()) / (float((a0 ** 2).sum()) or 1.0))
     best = None
     for flip in (1.0, -1.0):
@@ -356,19 +360,20 @@ def _vector(cd, i):
 
 
 def pair_cosines(cd, ids):
-    """Numberbatch cosines of the 10 lines, in PAIRS order."""
+    """Numberbatch cosines of the lines joining these words, in PAIRS order
+    (3, 6 or 10 lines for 3, 4 or 5 words)."""
     vecs = [_vector(cd, i) for i in ids]
-    return [round(float(vecs[a] @ vecs[b]), 4) for a, b in PAIRS]
+    return [round(float(vecs[a] @ vecs[b]), 4) for a, b in PAIRS[:lines_for(len(ids))]]
 
 
 def second_opinion(sd, words):
-    """word2vec cosines of the 10 lines (None for a line with a word it
-    doesn't know), or None without the Semantle data."""
+    """word2vec cosines of the lines joining these words (None for a line
+    with a word it doesn't know), or None without the Semantle data."""
     if sd is None:
         return None
     ids = [sd.index(w) for w in words]
     return [round(sm.score(sd, ids[a], ids[b]) / 100.0, 4) if ids[a] >= 0 and ids[b] >= 0 else None
-            for a, b in PAIRS]
+            for a, b in PAIRS[:lines_for(len(words))]]
 
 
 def _linked(cd, a, b):
@@ -380,6 +385,75 @@ def _linked(cd, a, b):
         if hit.size and float(weights[hit].max()) >= PHRASE_LINK:
             return True
     return False
+
+
+def _word_checks(words, cd, sd, errors, warnings):
+    """The checks each word must pass, whatever the puzzle's format. Returns
+    the words' ids, or None when one can't be used at all."""
+    for w in words:
+        if not WORD_RE.fullmatch(w):
+            errors.append(f'{w.upper()}: 3 to 8 letters a-z')
+    if len(set(words)) < len(words):
+        errors.append('a word is in twice')
+    if errors:
+        return None
+    ids = [cd.id(w) for w in words]
+    for w, i in zip(words, ids):
+        if i < 0:
+            errors.append(f"{w.upper()} isn't in the word data")
+    if errors:
+        return None
+    for w, i in zip(words, ids):
+        zipf = float(cd.zipf[i])
+        if zipf < MIN_ZIPF:
+            errors.append(f'{w.upper()} is too rare (Zipf {zipf:.1f})')
+        elif zipf < COMMON_ZIPF:
+            warnings.append(f'{w.upper()} is uncommon (Zipf {zipf:.1f})')
+        if cd.s_forms[i]:
+            errors.append(f'{w.upper()} is a plural')
+        if not cd.pos[i] & ch.NOUN:
+            warnings.append(f'{w.upper()} is not a noun')
+    if sd is None:
+        warnings.append("no second opinion: the word2vec data didn't load")
+    else:
+        for w in words:
+            if sd.index(w) < 0:
+                warnings.append(f"word2vec doesn't know {w.upper()}: its lines have no second opinion")
+    return ids
+
+
+def _pair_checks(words, ids, cd, errors, warnings):
+    """The checks each pair of words on one board must pass."""
+    up = [w.upper() for w in words]
+    for a, b in combinations(range(len(words)), 2):
+        ia, ib = ids[a], ids[b]
+        if (_row(cd.base_ptr, cd.base_ids, ia) | {ia}) & (_row(cd.base_ptr, cd.base_ids, ib) | {ib}):
+            errors.append(f'{up[a]} and {up[b]} share a root')
+        elif words[a] in words[b] or words[b] in words[a]:
+            warnings.append(f'{up[a]} and {up[b]} look alike')
+        if ib in _row(cd.ant_ptr, cd.ant_ids, ia) or ia in _row(cd.ant_ptr, cd.ant_ids, ib):
+            # WordNet's opposites run from HOT/COLD, which players push apart
+            # while the data keeps them close, to KING/QUEEN, which both keep
+            # close: James decides.
+            warnings.append(f'{up[a]} and {up[b]} are listed as opposites: the data puts them close. '
+                            'Would players?')
+
+
+def _triangle_check(nb, errors, where='the first three'):
+    """Round 1's three words need one clearly unrelated pair and one clearly
+    closer (TRIANGLE_FAR, TRIANGLE_SPREAD)."""
+    far, close = min(nb[:3]), max(nb[:3])
+    if far > TRIANGLE_FAR or close - far < TRIANGLE_SPREAD:
+        errors.append(f'round 1: {where} need one clearly unrelated pair and one clearly closer '
+                      f'(closest {close:.2f}, farthest {far:.2f}); try another order or word')
+
+
+def _phrase_checks(words, ids, nb, cd, warnings):
+    up = [w.upper() for w in words]
+    for k, (a, b) in enumerate(PAIRS[:lines_for(len(words))]):
+        if nb[k] < PHRASE_COSINE and _linked(cd, ids[a], ids[b]):
+            warnings.append(f'{up[a]}-{up[b]} make a phrase, but the data puts them far apart: '
+                            'players may pull them together')
 
 
 def check(words, cd, sd=None, recent=()):
@@ -398,54 +472,14 @@ def check(words, cd, sd=None, recent=()):
     if len(words) != WORDS:
         errors.append(f'needs {WORDS} words, not {len(words)}')
         return verdict
-    for w in words:
-        if not WORD_RE.fullmatch(w):
-            errors.append(f'{w.upper()}: 3 to 8 letters a-z')
-    if len(set(words)) < WORDS:
-        errors.append('a word is in twice')
-    if errors:
-        return verdict
-    ids = [cd.id(w) for w in words]
-    for w, i in zip(words, ids):
-        if i < 0:
-            errors.append(f"{w.upper()} isn't in the word data")
-    if errors:
+    ids = _word_checks(words, cd, sd, errors, warnings)
+    if ids is None:
         return verdict
     up = [w.upper() for w in words]
-    for w, i in zip(up, ids):
-        zipf = float(cd.zipf[i])
-        if zipf < MIN_ZIPF:
-            errors.append(f'{w} is too rare (Zipf {zipf:.1f})')
-        elif zipf < COMMON_ZIPF:
-            warnings.append(f'{w} is uncommon (Zipf {zipf:.1f})')
-        if cd.s_forms[i]:
-            errors.append(f'{w} is a plural')
-        if not cd.pos[i] & ch.NOUN:
-            warnings.append(f'{w} is not a noun')
-    for a, b in combinations(range(WORDS), 2):
-        ia, ib = ids[a], ids[b]
-        if (_row(cd.base_ptr, cd.base_ids, ia) | {ia}) & (_row(cd.base_ptr, cd.base_ids, ib) | {ib}):
-            errors.append(f'{up[a]} and {up[b]} share a root')
-        elif words[a] in words[b] or words[b] in words[a]:
-            warnings.append(f'{up[a]} and {up[b]} look alike')
-        if ib in _row(cd.ant_ptr, cd.ant_ids, ia) or ia in _row(cd.ant_ptr, cd.ant_ids, ib):
-            # WordNet's opposites run from HOT/COLD, which players push apart
-            # while the data keeps them close, to KING/QUEEN, which both keep
-            # close: James decides.
-            warnings.append(f'{up[a]} and {up[b]} are listed as opposites: the data puts them close. '
-                            'Would players?')
+    _pair_checks(words, ids, cd, errors, warnings)
     nb = pair_cosines(cd, ids)
-    far, close = min(nb[:3]), max(nb[:3])
-    if far > TRIANGLE_FAR or close - far < TRIANGLE_SPREAD:
-        errors.append(f'round 1: the first three need one clearly unrelated pair and one clearly closer '
-                      f'(closest {close:.2f}, farthest {far:.2f}); try another order or word')
+    _triangle_check(nb, errors)
     w2v = second_opinion(sd, words)
-    if w2v is None:
-        warnings.append("no second opinion: the word2vec data didn't load")
-    else:
-        for w in words:
-            if sd.index(w) < 0:
-                warnings.append(f"word2vec doesn't know {w.upper()}: its lines have no second opinion")
     counts, refs = [], []
     for r, n in enumerate(ROUND_SIZES, start=1):
         ref = fit_flat(nb, w2v, n)
@@ -468,10 +502,7 @@ def check(words, cd, sd=None, recent=()):
         if flat:
             warnings.append(f"{flat} comparison{'s' * (flat != 1)} can't show on a flat board; "
                             f"{'they' if flat != 1 else 'it'} won't be scored")
-    for k, (a, b) in enumerate(PAIRS):
-        if nb[k] < PHRASE_COSINE and _linked(cd, ids[a], ids[b]):
-            warnings.append(f'{up[a]}-{up[b]} make a phrase, but the data puts them far apart: '
-                            'players may pull them together')
+    _phrase_checks(words, ids, nb, cd, warnings)
     for w in words:
         if w in recent:
             warnings.append(f'{w.upper()} is in another puzzle: queued, or played in the last {REPEAT_DAYS} days')
@@ -486,8 +517,105 @@ def check(words, cd, sd=None, recent=()):
 
 
 def extremes(nb):
-    """The closest and the farthest pair of the day's five words, as word
+    """The closest and the farthest pair among a board's words, as word
     index pairs, for the reveal."""
-    close = max(range(len(PAIRS)), key=lambda k: nb[k])
-    far = min(range(len(PAIRS)), key=lambda k: nb[k])
+    close = max(range(len(nb)), key=lambda k: nb[k])
+    far = min(range(len(nb)), key=lambda k: nb[k])
     return list(PAIRS[close]), list(PAIRS[far])
+
+
+##### key-word puzzles (test play only for now) #####
+
+# James calls the word that stays all three rounds the key word, and the page
+# does too; the code calls it master.
+
+# A master-word puzzle keeps one word, the day's word, on the board all
+# three rounds (pinned in the middle), with new words round it each round:
+# MASTER_GROUPS of them, so 3, 4 and 5 words on the board. Each round is a
+# map of its own, scored and revealed on its own.
+MASTER_GROUPS = (2, 3, 4)
+
+
+def parse_master(text):
+    """A master-word line, `master | two | three | four`: the master word,
+    then each round's new words (split by spaces or commas), optionally
+    after a YYYY-MM-DD day. Returns (day text or None, master, [groups]),
+    lower case and unchecked, or None when the line isn't one (a five-word
+    line split by | has five one-word groups)."""
+    text = (text or '').strip()
+    day = None
+    m = _DAY.fullmatch(text)
+    if m:
+        day, text = m.group(1), m.group(2)
+    groups = [[w.lower() for w in re.split(r'[\s,]+', part) if w] for part in text.split('|')]
+    if [len(g) for g in groups] != [1, *MASTER_GROUPS]:
+        return None
+    return day, groups[0][0], groups[1:]
+
+
+def master_line(master, groups):
+    """The line parse_master reads, as the page and the admin pass it on."""
+    return ' | '.join([master] + [' '.join(g) for g in groups])
+
+
+def check_master(master, groups, cd, sd=None, recent=()):
+    """Whether a master-word puzzle is fair: the master word, then two new
+    words in round 1, three in round 2 and four in round 3, each round a
+    board of its own with the master word on it. Returns a dict like
+    check()'s, with `rounds` (each round's words, master first) and, when
+    ok, puzzle = {format, master, rounds: [{words, nb, w2v, ref}]}."""
+    master = master.strip().lower()
+    groups = [[w.strip().lower() for w in g] for g in groups]
+    rounds_words = [[master] + g for g in groups]
+    every = [master] + [w for g in groups for w in g]
+    errors, warnings = [], []
+    verdict = {'ok': False, 'errors': errors, 'warnings': warnings, 'words': every, 'master': master,
+               'rounds': rounds_words, 'summary': None, 'puzzle': None}
+    if [len(g) for g in groups] != list(MASTER_GROUPS):
+        errors.append('needs the master word, then 2, 3 and 4 new words')
+        return verdict
+    ids = _word_checks(every, cd, sd, errors, warnings)
+    if ids is None:
+        return verdict
+    id_of = dict(zip(every, ids))
+    rounds, counts, closest, farthest = [], [], [], []
+    disputed = flat = 0
+    for r, words in enumerate(rounds_words, start=1):
+        n, rids = len(words), [id_of[w] for w in words]
+        _pair_checks(words, rids, cd, errors, warnings)
+        nb = pair_cosines(cd, rids)
+        if r == 1:
+            _triangle_check(nb, errors, where='the key word and its first two')
+        w2v = second_opinion(sd, words)
+        _phrase_checks(words, rids, nb, cd, warnings)
+        disputed += len(rules(nb, None, n)) - len(rules(nb, w2v, n))
+        ref = fit_flat(nb, w2v, n)
+        if ref is None:
+            errors.append(f'round {r}: no flat map keeps the words apart')
+            counts.append(0)
+            continue
+        ref = [[round(float(x), 4), round(float(y), 4)] for x, y in ref]
+        found = len(rules(nb, w2v, n, ref))
+        counts.append(found)
+        flat += len(rules(nb, w2v, n)) - found
+        if found < MIN_RULES[n]:
+            errors.append(f'round {r}: only {found} clear comparisons (it needs {MIN_RULES[n]})')
+        close, far = extremes(nb)
+        closest.append('-'.join(words[i].upper() for i in close))
+        farthest.append('-'.join(words[i].upper() for i in far))
+        rounds.append({'words': words, 'nb': nb, 'w2v': w2v, 'ref': ref})
+    if disputed:
+        warnings.append(f"word2vec disagrees on {disputed} comparison{'s' * (disputed != 1)}; "
+                        f"{'they' if disputed != 1 else 'it'} won't be scored")
+    if flat:
+        warnings.append(f"{flat} comparison{'s' * (flat != 1)} can't show on a flat board; "
+                        f"{'they' if flat != 1 else 'it'} won't be scored")
+    for w in every:
+        if w in recent:
+            warnings.append(f'{w.upper()} is in another puzzle: queued, or played in the last {REPEAT_DAYS} days')
+    verdict['summary'] = {'comparisons': counts, 'disputed': disputed,
+                          'closest': ' / '.join(closest), 'farthest': ' / '.join(farthest)}
+    if not errors:
+        verdict['ok'] = True
+        verdict['puzzle'] = {'format': 'master', 'master': master, 'rounds': rounds}
+    return verdict

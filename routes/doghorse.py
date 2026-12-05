@@ -272,11 +272,21 @@ def check_lines(text, rows):
     recent = _recent_words(rows, earliest)
     results = []
     for line in lines:
+        master = dh.parse_master(line)
+        if master is not None:
+            # A key-word line: checked and playable in test play, never
+            # queued (the daily game is five words for now).
+            _day_text, word, groups = master
+            verdict = dh.check_master(word, groups, cd, sd, recent)
+            verdict.update(line=dh.master_line(word, groups), day=None, day_error=None, is_master=True)
+            results.append(verdict)
+            continue
         day_text, words = dh.parse_line(line)
         verdict = dh.check(words, cd, sd, recent)
         verdict['line'] = line.strip()
         verdict['day'] = day_text
         verdict['day_error'] = None
+        verdict['is_master'] = False
         if day_text is not None:
             day = parse_iso_day(day_text)
             if day is None:
@@ -419,8 +429,9 @@ def doghorse_admin_add():
     results, error = check_lines('\n'.join(picked), rows)
     if error:
         return _back(error=error)
-    good = [v for v in results if v['ok'] and not v['day_error']]
-    bad = [v['line'] for v in results if not (v['ok'] and not v['day_error'])]
+    good = [v for v in results if v['ok'] and not v['day_error'] and not v['is_master']]
+    bad = [v['line'] + (' (key-word: test play only)' if v['is_master'] else '')
+           for v in results if v not in good]
     if not good:
         return _back(error='None of those passed the check: ' + '; '.join(bad))
     placed = place(good, rows)
@@ -532,6 +543,39 @@ def _checked_words(text):
     return verdict['words'], verdict['puzzle'], None
 
 
+def _checked_master(text):
+    """(line, puzzle, error) for a key-word line: the checker's puzzle,
+    or why it fails. Kept like _checked_words."""
+    parsed = dh.parse_master(text)
+    if parsed is None:
+        return None, None, 'A key-word line is: word | two words | three words | four words.'
+    _day, master, groups = parsed
+    line = dh.master_line(master, groups)
+    if line in _try_checked:
+        return line, _try_checked[line], None
+    cd, sd = _word_data()
+    if cd is None:
+        return line, None, "The word data didn't load."
+    verdict = dh.check_master(master, groups, cd, sd)
+    if not verdict['ok']:
+        return line, None, 'That key-word puzzle fails the check: ' + '; '.join(verdict['errors'])
+    _try_checked[line] = verdict['puzzle']
+    while len(_try_checked) > TRY_CHECKED_KEEP:
+        _try_checked.popitem(last=False)
+    return line, verdict['puzzle'], None
+
+
+def _scored_master(puzzle, rnd, points):
+    """A key-word round's reply: each round is a board of its own, so every
+    round shows its answer map, laid over the player's with its key word
+    exactly on theirs."""
+    rp = puzzle['rounds'][rnd - 1]
+    reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'])
+    reply['reference'] = dh.align(rp['ref'], points, anchor=0)
+    reply['closest'], reply['farthest'] = dh.extremes(rp['nb'])
+    return reply
+
+
 def _day_puzzle(value):
     """(day, row, error) for one queued day's own puzzle: any day, past,
     live or still to come. Raises when the table can't be read."""
@@ -551,9 +595,20 @@ def doghorse_try():
     five words that pass the check (?words=), as often as James likes.
     Nothing is saved, and his own game on /doghorse is never touched. With
     neither, the current or next queued puzzle; with nothing queued, the
-    page says so (it's linked from /jj_admin, so it always opens)."""
-    if request.args.get('words'):
-        words, _puzzle, error = _checked_words(request.args['words'])
+    page says so (it's linked from /jj_admin, so it always opens). A
+    key-word line (word | two | three | four) plays that format."""
+    text = request.args.get('words')
+    if text and dh.parse_master(text) is not None:
+        line, puzzle, error = _checked_master(text)
+        if error:
+            return _back(error=error)
+        master = puzzle['master']
+        return _test_page({'format': 'master', 'key': {'master': line}, 'master': master,
+                           'rounds': [rp['words'] for rp in puzzle['rounds']],
+                           'words': puzzle['rounds'][0]['words'],
+                           'label': f"key word {master.upper()}"})
+    if text:
+        words, _puzzle, error = _checked_words(text)
         if error:
             return _back(error=error)
         return _test_page({'key': {'words': words}, 'words': words, 'label': 'your five words'})
@@ -587,6 +642,13 @@ def doghorse_try_score():
     as /doghorse/score. Reads only; nothing is written."""
     data = json_object()
     rnd, points = _round_from(data)
+    if data.get('master') is not None:
+        if not isinstance(data['master'], str):
+            raise ValidationError('master must be a key-word line')
+        _line, puzzle, error = _checked_master(data['master'])
+        if error:
+            return jsonify(error=error), 400
+        return jsonify(_scored_master(puzzle, rnd, points))
     words = data.get('words')
     if words is not None:
         if not (isinstance(words, list) and all(isinstance(w, str) for w in words)):

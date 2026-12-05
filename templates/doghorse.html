@@ -17,20 +17,24 @@
 
 {% block head %}
 <style>
-/* The look follows James's demo (wordtether-demo.html): a deep green board
+/* The board follows James's demo (wordtether-demo.html): a deep green board
    with a soft light and a dot grid, small ringed points, white word cards,
-   lime for the word in hand, gold for the answer map. */
+   lime for the word in hand, gold for the answer map and the key word. The
+   panel round it is the site's own: Inter, teal, the solver pages' buttons. */
 .dgh-page {
-    --dgh-ink: #173e32;
-    --dgh-muted: #5d7269;
+    --dgh-ink: #173e32;      /* text on the board's word cards */
     --dgh-lime: #d8f29c;
     --dgh-gold: #ffcd80;
     --dgh-rose: #f4a59a;
-    --dgh-line: #dbe4dd;
+    --jj-teal: #02484d;
+    --jj-teal-dark: #03595f;
+    --jj-text: #374151;
+    --jj-muted: #6b7280;
+    --jj-border: #cdd8d7;
     max-width: 1100px;
     margin: 0 auto;
     padding: 18px 20px 44px;
-    color: var(--dgh-ink);
+    color: var(--jj-text);
     text-align: left;
 }
 
@@ -54,24 +58,26 @@
 
 .dgh-eyebrow {
     min-height: 18px;
-    margin: 0 0 10px;
-    color: var(--dgh-muted);
+    margin: 0 0 8px;
+    color: var(--jj-muted);
     font-size: 12px;
     font-weight: 700;
-    letter-spacing: 2px;
+    letter-spacing: 1.5px;
     text-transform: uppercase;
 }
 
 .dgh-page h1 {
-    margin: 0 0 14px;
-    font: normal clamp(42px, 5vw, 60px)/1.02 Georgia, "Times New Roman", serif;
-    letter-spacing: -2px;
-    color: var(--dgh-ink);
+    margin: 0 0 10px;
+    font-size: clamp(2rem, 4.5vw, 2.75rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.5px;
+    color: var(--jj-teal);
 }
 
 .dgh-lead {
-    margin: 0 0 18px;
-    font-size: 18px;
+    margin: 0 0 16px;
+    font-size: 17px;
     line-height: 1.55;
 }
 
@@ -80,7 +86,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 14px;
-    color: var(--dgh-muted);
+    color: var(--jj-muted);
     font-size: 13px;
     font-weight: 600;
 }
@@ -96,32 +102,33 @@
 .dgh-dots li {
     width: 10px;
     height: 10px;
-    border: 1px solid #a9b9aa;
+    border: 1px solid var(--jj-border);
     border-radius: 50%;
 }
 
 .dgh-dots li.is-current {
-    border: 2px solid var(--dgh-ink);
-    box-shadow: 0 0 0 3px #173e3210;
+    border: 2px solid var(--jj-teal);
+    box-shadow: 0 0 0 3px rgba(2, 72, 77, 0.12);
 }
 
 .dgh-dots li.is-done {
-    border-color: #517a47;
-    background: #517a47;
+    border-color: var(--jj-teal);
+    background: var(--jj-teal);
 }
 
 .dgh-test-note {
     margin: 0 0 16px;
-    padding: 11px 14px;
-    border: 1px solid #c7d9af;
-    border-radius: 12px;
-    background: #eaf2df;
+    padding: 12px 14px;
+    border: 1px solid #cfe0e0;
+    border-radius: 10px;
+    background: #f4f8f8;
+    color: var(--jj-teal);
     font-size: 14px;
-    line-height: 1.55;
+    line-height: 1.5;
 }
 
 .dgh-test-note a {
-    color: var(--dgh-ink);
+    color: var(--jj-teal);
     text-decoration: underline;
 }
 
@@ -281,6 +288,20 @@
 
 .dgh-board.is-locked .dgh-word:hover .dgh-label { background: #f7faf3; }
 
+/* Key-word play: the key word keeps its gold so it reads as the key, and
+   moves like any word (in hand, a lime ring as well). */
+.dgh-word.is-master .dgh-label,
+.dgh-word.is-master:hover .dgh-label,
+.dgh-word.is-master:focus-visible .dgh-label,
+.dgh-board.is-locked .dgh-word.is-master:hover .dgh-label {
+    background: var(--dgh-gold);
+    border-color: #ffe2b0;
+}
+
+.dgh-word.is-master .dgh-dot { background: var(--dgh-gold); }
+
+.dgh-word.is-master.is-dragging .dgh-label { box-shadow: 0 3px 0 #0c281d40, 0 0 0 3px var(--dgh-lime); }
+
 /* One pill per line: its length (longest = 100) while its word is in hand,
    or a round's mark: shorter or longer. */
 .dgh-pill {
@@ -318,7 +339,7 @@
 .dgh-legend {
     min-height: 22px;
     margin: 14px 0 0;
-    color: var(--dgh-muted);
+    color: var(--jj-muted);
     font-size: 13px;
     text-align: center;
 }
@@ -331,87 +352,91 @@
     margin: 0 0 4px;
 }
 
-/* Scores in the page's own font: Georgia's old-style figures make 0 read as o. */
 .dgh-score-value {
-    font-size: 80px;
-    font-weight: 300;
+    color: var(--jj-teal);
+    font-size: 64px;
+    font-weight: 700;
     line-height: 1;
-    letter-spacing: -3px;
+    letter-spacing: -1px;
     font-variant-numeric: tabular-nums;
 }
 
 .dgh-score-total {
-    color: var(--dgh-muted);
-    font-size: 19px;
+    color: var(--jj-muted);
+    font-size: 18px;
 }
 
 .dgh-result {
     min-height: 26px;
     margin: 0 0 16px;
-    color: var(--dgh-muted);
     font-size: 15px;
     line-height: 1.6;
 }
 
-.dgh-result.dgh-error { color: #a33f27; }
+.dgh-result.dgh-error { color: #a55; }
 
+/* The solver pages' buttons: teal for the main one, white with a pale
+   border for the rest. */
 .dgh-btn {
     display: block;
     width: 100%;
-    padding: 17px 24px;
-    border: 0;
-    border-radius: 13px;
-    background: var(--dgh-lime);
-    color: var(--dgh-ink);
+    min-height: 48px;
+    padding: 13px 20px;
+    border: 1px solid var(--jj-teal);
+    border-radius: 10px;
+    background: var(--jj-teal);
+    color: #fff;
     font: inherit;
-    font-size: 17px;
-    font-weight: 750;
-    box-shadow: 0 3px 0 #b9d47b;
+    font-size: 16px;
+    font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s, transform 0.15s;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease;
 }
 
-.dgh-btn:hover { background: #cce98b; transform: translateY(-1px); }
+.dgh-btn:hover { background: var(--jj-teal-dark); }
 
 .dgh-btn:disabled {
-    background: #e3e9df;
-    box-shadow: none;
-    color: #7b8f84;
+    border-color: #9ca3af;
+    background: #9ca3af;
     cursor: default;
-    transform: none;
 }
 
 .dgh-btn-quiet {
     display: block;
     width: 100%;
-    margin-top: 12px;
-    padding: 14px 20px;
-    border: 1px solid #b8c6b7;
-    border-radius: 13px;
-    background: transparent;
-    color: var(--dgh-ink);
+    min-height: 48px;
+    margin-top: 10px;
+    padding: 12px 20px;
+    border: 1px solid var(--jj-border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--jj-teal);
     font: inherit;
-    font-weight: 650;
+    font-size: 16px;
+    font-weight: 600;
     cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease;
 }
 
-.dgh-btn-quiet:hover { background: #e9f0e5; }
+.dgh-btn-quiet:hover { background: #eef4f4; }
 
 .dgh-rounds {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
-    margin: 20px 0 0;
+    gap: 8px;
+    margin: 18px 0 0;
     padding: 0;
     list-style: none;
 }
 
 .dgh-rounds li {
-    padding: 10px 6px 9px;
-    border: 1px solid var(--dgh-line);
-    border-radius: 12px;
-    background: #ffffff70;
-    color: var(--dgh-muted);
+    padding: 9px 6px 8px;
+    border: 1px solid #e9ecef;
+    border-radius: 10px;
+    background: #f8f9fa;
+    color: var(--jj-muted);
     font-size: 12px;
     text-align: center;
 }
@@ -419,38 +444,39 @@
 .dgh-rounds li strong {
     display: block;
     margin-top: 2px;
-    color: var(--dgh-ink);
-    font-size: 26px;
-    font-weight: 500;
-    line-height: 1.15;
+    color: var(--jj-teal);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
 }
 
-.dgh-rounds li.is-current { border-color: var(--dgh-ink); }
+.dgh-rounds li.is-current { border-color: var(--jj-teal); }
 
 .dgh-how {
-    margin-top: 24px;
-    padding-top: 16px;
-    border-top: 1px solid var(--dgh-line);
+    margin-top: 22px;
+    padding-top: 14px;
+    border-top: 1px solid #e5e7eb;
     font-size: 15px;
     line-height: 1.6;
 }
 
 .dgh-how summary {
+    color: var(--jj-teal);
     cursor: pointer;
-    font-weight: 650;
+    font-weight: 600;
 }
 
 .dgh-how ul { padding-left: 20px; }
 .dgh-how li { margin-bottom: 8px; }
 
 .dgh-credit {
-    color: var(--dgh-muted);
+    color: var(--jj-muted);
     font-size: 13px;
 }
 
 .dgh-credit a {
-    color: var(--dgh-ink);
+    color: var(--jj-teal);
     text-decoration: underline;
 }
 
@@ -473,11 +499,11 @@
         margin: 0 auto;
     }
     .dgh-intro { padding-top: 0; }
-    .dgh-page h1 { font-size: 42px; margin-bottom: 8px; letter-spacing: -1.6px; }
+    .dgh-page h1 { font-size: 2rem; margin-bottom: 6px; }
     .dgh-lead { font-size: 16px; margin-bottom: 12px; }
     .dgh-board { border-radius: 21px; }
     .dgh-label { padding: 6px 10px; }
-    .dgh-score-value { font-size: 62px; letter-spacing: -2px; }
+    .dgh-score-value { font-size: 52px; }
 }
 
 @media (max-width: 380px) {
@@ -551,6 +577,11 @@
     // Test play (/doghorse_admin/try): James's puzzle of choice, scored by
     // the admin's own endpoint, never saved, no GA4 events.
     const TEST = CFG.test;
+    // The key-word format (test play only for now; the code calls the key
+    // word `master`): TEST.rounds holds each round's words, the key word
+    // first. It starts in the middle in gold and moves like any word; each
+    // round is a board of its own, and each round shows its answer map.
+    const MASTER = !!(TEST && TEST.format === 'master');
     // Lines in the order the words arrive (functions/doghorse.PAIRS).
     const PAIRS = [[0, 1], [0, 2], [1, 2], [0, 3], [1, 3], [2, 3], [0, 4], [1, 4], [2, 4], [3, 4]];
     const ROUNDS = CFG.sizes.length;
@@ -586,14 +617,37 @@
     let shown = null;           // points drawn now (the reveal animates these)
 
     function fresh(p) {
-        const pos = [null, null, null, null, null];
-        // Round 1 starts as an even triangle: every line the same length.
-        [-90, 30, 150].forEach((deg, i) => {
-            const a = deg * Math.PI / 180;
-            pos[i] = [0.5 + 0.28 * Math.cos(a), 0.52 + 0.28 * Math.sin(a)];
-        });
+        let pos = [null, null, null, null, null];
+        if (MASTER) {
+            pos = around(CFG.sizes[0]);
+        } else {
+            // Round 1 starts as an even triangle: every line the same length.
+            [-90, 30, 150].forEach((deg, i) => {
+                const a = deg * Math.PI / 180;
+                pos[i] = [0.5 + 0.28 * Math.cos(a), 0.52 + 0.28 * Math.sin(a)];
+            });
+        }
         return {day: p.day, words: p.words, round: 1, phase: 'playing', pos: pos,
                 marks: new Array(PAIRS.length).fill(null), scores: [], final: null, isNew: null};
+    }
+
+    // A key-word round's start: the key word in the middle and the
+    // others evenly round it (with three words, an even triangle).
+    function around(n) {
+        const pos = [[0.5, 0.5], null, null, null, null];
+        const angles = n === 3 ? [-120, -60] : [...Array(n - 1).keys()].map(k => -90 + 360 * k / (n - 1));
+        angles.forEach((deg, k) => {
+            const a = deg * Math.PI / 180;
+            pos[k + 1] = [0.5 + 0.3 * Math.cos(a), 0.5 + 0.3 * Math.sin(a)];
+        });
+        return pos;
+    }
+
+    // The words on the board this round, and whether one is the key word.
+    const wordsNow = () => MASTER ? TEST.rounds[state.round - 1] : state.words;
+    const isKey = i => MASTER && i === 0;
+    function setLabels() {
+        wordsNow().forEach((w, i) => { labelEls[i].textContent = w; });
     }
 
     function save() {
@@ -768,7 +822,7 @@
         if (box.width < 1) return;
         const pts = shown || state.pos;
         const n = onBoard();
-        const answer = state.phase === 'done' && showing === 'reference';
+        const answer = showing === 'reference' && (state.phase === 'done' || (MASTER && state.phase === 'scored'));
         const marks = answer ? [] : state.marks;
         const holding = canMove() && active !== null ? active : null;
         const lengths = holding !== null ? relative(pts, n) : null;
@@ -781,8 +835,9 @@
             btn.style.top = (pts[i][1] * 100) + '%';
             btn.classList.toggle('is-dragging', drag !== null && drag.i === i);
             btn.classList.toggle('is-new', state.phase === 'playing' && state.isNew === i);
+            btn.classList.toggle('is-master', isKey(i));
             btn.disabled = state.phase === 'done';
-            btn.setAttribute('aria-label', `Move ${state.words[i].toUpperCase()}`);
+            btn.setAttribute('aria-label', `Move ${wordsNow()[i].toUpperCase()}` + (isKey(i) ? ', the key word' : ''));
         });
         PAIRS.forEach(([a, b], k) => {
             const el = lineEls[k], pill = pillEls[k];
@@ -818,9 +873,12 @@
 
     function status() {
         const done = state.phase === 'done';
-        $('dgh-number').textContent = TEST ? 'Test play'
+        $('dgh-number').textContent = MASTER ? `Test play · key word ${TEST.master.toUpperCase()}`
+            : TEST ? 'Test play'
             : (puzzle.number ? `Puzzle #${puzzle.number}` : 'Daily word game') + (puzzle.replay ? ' · a replay' : '');
-        $('dgh-round').textContent = done ? 'Done for today' : `Round ${state.round} of ${ROUNDS} · ${onBoard()} words`;
+        $('dgh-round').textContent = done ? 'Done for today'
+            : `Round ${state.round} of ${ROUNDS} · `
+              + (MASTER ? `${TEST.master.toUpperCase()} and ${onBoard() - 1} words` : `${onBoard()} words`);
         [...$('dgh-dots').children].forEach((dot, r) => {
             dot.classList.toggle('is-done', state.scores[r] !== undefined);
             dot.classList.toggle('is-current', !done && r === state.round - 1);
@@ -840,9 +898,9 @@
             return `<li${cur}>Round ${r + 1}<strong>${s === undefined ? '-' : s}</strong></li>`;
         }).join('');
         lockBtn.hidden = done;
-        lockBtn.textContent = state.phase === 'scored' ? 'Next word' : 'Lock in';
+        lockBtn.textContent = state.phase === 'scored' ? (MASTER ? 'Next round' : 'Next word') : 'Lock in';
         lockBtn.disabled = busy;
-        toggleBtn.hidden = !done;
+        toggleBtn.hidden = !(done || (MASTER && state.phase === 'scored'));
         toggleBtn.textContent = showing === 'reference' ? 'Show my map' : 'Show the answer map';
         againBtn.hidden = !TEST;
     }
@@ -857,11 +915,18 @@
         return score === 100 ? 'Every line is right.' : 'Marked lines show what to change.';
     }
 
+    // What the reveal says: the closest and farthest pair, and the score.
     function summary() {
         const f = state.final;
-        const w = i => state.words[i].toUpperCase();
-        return `Closest pair: ${w(f.closest[0])} and ${w(f.closest[1])}. Farthest: ${w(f.farthest[0])} and `
-            + `${w(f.farthest[1])}. Round 3 scored ${state.scores[ROUNDS - 1]}. A new puzzle comes at midnight.`;
+        const w = i => wordsNow()[i].toUpperCase();
+        const r = state.round;
+        const pairs = `Closest pair: ${w(f.closest[0])} and ${w(f.closest[1])}. Farthest: ${w(f.farthest[0])} and `
+            + `${w(f.farthest[1])}.`;
+        if (state.phase !== 'done') {
+            return `Round ${r} scored ${state.scores[r - 1]} out of 100. This is its answer map; `
+                + `Show my map has yours, marked. ${pairs}`;
+        }
+        return `${pairs} Round ${r} scored ${state.scores[r - 1]}.` + (TEST ? '' : ' A new puzzle comes at midnight.');
     }
 
     // ---------- moving words ----------
@@ -913,8 +978,8 @@
         // Screen readers hear the lengths the pills show.
         const lengths = relative(state.pos, onBoard());
         const parts = PAIRS.slice(0, linesFor(onBoard())).map(([a, b], k) => (a === i || b === i)
-            ? `${state.words[a === i ? b : a].toUpperCase()} ${lengths[k]}` : null).filter(Boolean);
-        $('dgh-announce').textContent = `${state.words[i].toUpperCase()}: ${parts.join(', ')}.`;
+            ? `${wordsNow()[a === i ? b : a].toUpperCase()} ${lengths[k]}` : null).filter(Boolean);
+        $('dgh-announce').textContent = `${wordsNow()[i].toUpperCase()}: ${parts.join(', ')}.`;
     }
 
     // The new word's spot: as far from the words already down as the board allows.
@@ -974,10 +1039,12 @@
         busy = false;
         state.scores[state.round - 1] = reply.score;
         reply.marks.forEach((m, k) => { state.marks[k] = m; });
-        if (state.round === ROUNDS) {
-            state.phase = 'done';
+        if (reply.reference) {
             state.final = {reference: reply.reference, closest: reply.closest, farthest: reply.farthest,
                            mine: pts.map(p => p.slice())};
+        }
+        if (state.round === ROUNDS) {
+            state.phase = 'done';
             gaOnce('doghorse_complete');
             save();
             reveal(true);
@@ -985,12 +1052,33 @@
         }
         state.phase = 'scored';
         save();
+        if (MASTER) {
+            reveal(true);   // each key-word round is a board of its own: show its answer now
+            return;
+        }
         status();
         draw();
         say(`Round ${state.round} scored ${reply.score} out of 100. ${verdict(reply.score)}`);
     }
 
     function nextWord() {
+        if (MASTER) {
+            // A fresh board: the key word in the middle, the next words round it.
+            state.round += 1;
+            state.phase = 'playing';
+            state.pos = around(onBoard());
+            state.marks = new Array(PAIRS.length).fill(null);
+            state.final = null;
+            shown = null;
+            offsets = [];
+            showing = 'reference';
+            setLabels();
+            save();
+            status();
+            draw();
+            say(`Round ${state.round}: ${TEST.master.toUpperCase()} and ${onBoard() - 1} new words.`);
+            return;
+        }
         const n = CFG.sizes[state.round];
         state.round += 1;
         state.phase = 'playing';
@@ -999,7 +1087,7 @@
         save();
         status();
         draw();
-        say(`${state.words[n - 1].toUpperCase()} joins the board.`);
+        say(`${wordsNow()[n - 1].toUpperCase()} joins the board.`);
         wordEls[n - 1].focus({preventScroll: true});
     }
 
@@ -1017,7 +1105,10 @@
     }
 
     function animateTo(target, then) {
-        const start = (shown || state.pos).map(p => p.slice());
+        // Only the words on the board: in a key-word round the later
+        // slots are still empty.
+        const from = shown || state.pos;
+        const start = target.map((_, i) => from[i].slice());
         if (reduceMotion) {
             shown = target;
             draw();
@@ -1048,7 +1139,7 @@
     }
 
     toggleBtn.addEventListener('click', () => {
-        if (state.phase !== 'done') return;
+        if (!(state.phase === 'done' || (MASTER && state.phase === 'scored')) || !state.final) return;
         const [mine, ref] = fitBoth(state.final.mine, state.final.reference);
         showing = showing === 'reference' ? 'mine' : 'reference';
         status();
@@ -1062,6 +1153,7 @@
         shown = null;
         offsets = [];
         showing = 'reference';
+        setLabels();
         say('');
         status();
         draw();
@@ -1098,7 +1190,7 @@
         state = restore(p) || fresh(p);
         offsets = [];
         shown = null;
-        state.words.forEach((w, i) => { labelEls[i].textContent = w; });
+        setLabels();
         note.hidden = true;
         status();
         if (state.phase === 'done' && state.final) {

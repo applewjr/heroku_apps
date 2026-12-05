@@ -142,9 +142,12 @@
         <p class="dgh-admin-note">
             Play any queued day (the Play button on each row below) or any five words that pass the check, as often
             as you like. Nothing is saved, and your own game on /doghorse isn't touched.
+            To try the key-word format, give a line like <code>bat | ball cave | vampire wing night | glove pitcher cricket swing</code>:
+            the key word, in gold, is on the board all three rounds, with 2, 3 and 4 new words round it.
+            The Check box above takes those lines too, but they can't be queued yet.
         </p>
         <form method="GET" action="/doghorse_admin/try" target="_blank" class="dgh-try-form">
-            <input type="text" name="words" class="dgh-try-words" placeholder="five words, in order" aria-label="Five words to test, in the order they arrive">
+            <input type="text" name="words" class="dgh-try-words" placeholder="five words, or a key-word line" aria-label="Five words, or a key-word line, to test">
             <button type="submit" class="btn btn-primary">Play these</button>
         </form>
     </div>
@@ -160,11 +163,11 @@
                 </thead>
                 <tbody>
                 {% for v in results %}
-                    {% set good = v.ok and not v.day_error %}
+                    {% set good = v.ok and not v.day_error and not v.is_master %}
                     <tr>
-                        <td><input type="checkbox" name="line" value="{{ v.line }}" {% if good %}checked{% else %}disabled{% endif %} aria-label="Add {{ v.line }}"></td>
-                        <td><span class="dgh-words">{{ v.words | join(' ') }}</span>{% if v.day %}<br><span class="dgh-live">for {{ v.day }}</span>{% endif %}
-                            {% if v.ok %}<br><a href="/doghorse_admin/try?words={{ v.words | join(' ') | urlencode }}" target="_blank" rel="noopener">Play</a>{% endif %}</td>
+                        <td>{% if v.is_master %}<span class="dgh-live">test play only</span>{% else %}<input type="checkbox" name="line" value="{{ v.line }}" {% if good %}checked{% else %}disabled{% endif %} aria-label="Add {{ v.line }}">{% endif %}</td>
+                        <td><span class="dgh-words">{{ v.line if v.is_master else v.words | join(' ') }}</span>{% if v.day %}<br><span class="dgh-live">for {{ v.day }}</span>{% endif %}
+                            {% if v.ok %}<br><a href="/doghorse_admin/try?words={{ (v.line if v.is_master else v.words | join(' ')) | urlencode }}" target="_blank" rel="noopener">Play</a>{% endif %}</td>
                         <td>
                             {% if good %}<span class="dgh-ok">OK</span>{% endif %}
                             {% if v.errors or v.day_error %}

@@ -492,3 +492,68 @@ def test_a_bad_test_play_score_is_a_400(client, table, monkeypatch):
                  {'words': 'dog puppy', 'round': 1, 'points': points},
                  {'round': 1, 'points': points}):
         assert client.post('/doghorse_admin/try/score', json=body, headers=headers).status_code == 400, body
+
+
+##### master-word puzzles (test play only for now) #####
+
+MASTER = 'dog | puppy rocket | cat kitten leash | horse saddle wolf barn'
+
+
+@pytest.fixture(scope='module')
+def master_verdict(word_data):
+    _day, word, groups = dh.parse_master(MASTER)
+    return dh.check_master(word, groups, *word_data)
+
+
+def test_a_master_line_reads_its_word_and_each_rounds_new_words():
+    assert dh.parse_master(MASTER) == (None, 'dog', [['puppy', 'rocket'], ['cat', 'kitten', 'leash'],
+                                                     ['horse', 'saddle', 'wolf', 'barn']])
+    # A five-word line split by | is still a five-word line.
+    assert dh.parse_master('dog | puppy | horse | saddle | rocket') is None
+    assert dh.parse_master('dog | puppy rocket | cat kitten | horse saddle wolf barn') is None
+
+
+def test_a_fair_master_puzzle_passes_and_each_round_can_score_100(master_verdict):
+    assert master_verdict['ok'], master_verdict['errors']
+    rounds = master_verdict['puzzle']['rounds']
+    assert [rp['words'][0] for rp in rounds] == ['dog'] * 3
+    assert [len(rp['words']) for rp in rounds] == [3, 4, 5]
+    for rp in rounds:
+        n = len(rp['words'])
+        assert dh.score(rp['ref'], rp['nb'], rp['w2v'], n, rp['ref'])['score'] == 100
+
+
+def test_a_master_puzzle_with_a_word_twice_is_turned_down(word_data):
+    v = dh.check_master('dog', [['puppy', 'rocket'], ['cat', 'kitten', 'puppy'],
+                                ['horse', 'saddle', 'wolf', 'barn']], *word_data)
+    assert not v['ok'] and 'a word is in twice' in v['errors']
+
+
+def test_the_answer_map_keeps_the_master_word_where_the_player_has_it(master_verdict):
+    ref = master_verdict['puzzle']['rounds'][2]['ref']
+    mine = [(0.5, 0.5), (0.2, 0.3), (0.8, 0.2), (0.7, 0.8), (0.3, 0.75)]
+    assert dh.align(ref, mine, anchor=0)[0] == pytest.approx([0.5, 0.5], abs=1e-3)
+
+
+def test_test_play_runs_a_master_word_puzzle_round_by_round(client, table, master_verdict, monkeypatch):
+    headers = _admin_headers(monkeypatch)
+    html = client.get(f'/doghorse_admin/try?words={MASTER}', headers=headers).get_data(as_text=True)
+    test = _config_of(html)['test']
+    assert test['format'] == 'master' and test['master'] == 'dog'
+    assert test['rounds'] == [['dog', 'puppy', 'rocket'], ['dog', 'cat', 'kitten', 'leash'],
+                              ['dog', 'horse', 'saddle', 'wolf', 'barn']]
+    for rnd, rp in enumerate(master_verdict['puzzle']['rounds'], start=1):
+        # Every round is a board of its own, so every round shows its answer.
+        reply = client.post('/doghorse_admin/try/score', headers=headers,
+                            json={'master': test['key']['master'], 'round': rnd, 'points': rp['ref']}).get_json()
+        assert reply['score'] == 100 and len(reply['reference']) == len(rp['words'])
+        assert reply['reference'][0] == pytest.approx(rp['ref'][0], abs=1e-3)
+    assert table.rows == {}
+
+
+def test_master_lines_are_checked_but_never_queued(client, table, monkeypatch):
+    headers = _admin_headers(monkeypatch)
+    html = client.post('/doghorse_admin/check', data={'lines': MASTER}, headers=headers).get_data(as_text=True)
+    assert 'test play only' in html and 'name="line"' not in html
+    client.post('/doghorse_admin/add', data={'line': [MASTER]}, headers=headers)
+    assert table.rows == {}
