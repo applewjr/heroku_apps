@@ -604,7 +604,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Semantle's list) is read as the whole list.
     rowsEl.addEventListener('paste', e => {
         const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-        if (!/\.\d/.test(text) || !/[A-Za-z]/.test(text)) return;
+        if (!/\.\d|\d\./.test(text) || !/[A-Za-z]/.test(text)) return;
         e.preventDefault();
         fillFromText(text);
     });

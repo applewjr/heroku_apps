@@ -252,6 +252,14 @@ def test_paste_scores_typed_without_their_0():
     assert s.parse_guesses("pebble.42 window 1.5.42") == [('window', '1.5')]
 
 
+def test_paste_scores_typed_without_their_decimals():
+    assert s.parse_guesses("pebble 42.\nwindow -5.") == [('pebble', '42.'), ('window', '-5.')]
+    assert s.parse_guesses("42. pebble, -5. window") == [('pebble', '42.'), ('window', '-5.')]
+    # A guess number or rank is still never a score, nor a number past 100.
+    assert s.parse_guesses("1 pebble 42.\n2 window 12.03 452/1000") == [('pebble', '42.'), ('window', '12.03')]
+    assert s.parse_guesses("puzzle 812. pebble 41.20") == [('pebble', '41.20')]
+
+
 def test_paste_junk():
     assert s.parse_guesses('') == [] and s.parse_guesses(None) == []
     assert s.parse_guesses('no numbers here at all') == []

@@ -370,9 +370,11 @@ def expected(data, answer, ids):
 _HEADER = re.compile(r'nearest\s+word\s+has\s+a\s+similarity\s+of.*?thousandth\s+nearest\s+word\s+has\s+a\s+'
                      r'similarity\s+of\s*-?\d+(?:\.\d+)?', re.I | re.S)
 _NOT_SCORES = re.compile(r'#\s*\d+|\d+\s*/\s*1000|\((?:cold|tepid|far)\)|similarity\s+of\s*-?\d+(?:\.\d+)?', re.I)
-# A score may be typed without its 0 (.42), but not straight after a letter
-# or another number.
-_TOKEN = re.compile(r'[A-Za-z]+|-?\d+\.\d+|(?<![\w.])-?\.\d+')
+# A score may be typed without its 0 (.42) or its decimals (42.), but not
+# straight after a letter or another number. A whole number with no point is
+# a guess number or a rank, and one with a point past 100 (no score is) is a
+# number ending a sentence.
+_TOKEN = re.compile(r'[A-Za-z]+|-?\d+\.\d+|(?<![\w.])-?\.\d+|(?<![\w.])-?(?:100|\d{1,2})\.(?![\w.])')
 MAX_PASTED = 200
 
 

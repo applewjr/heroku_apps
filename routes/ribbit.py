@@ -707,7 +707,10 @@ def shared_board(data):
     if day is None:
         return jsonify(boards=[])
     try:
-        rows = rows_logged_between(day, day)
+        # A day either side too, as log_board and the admin tab read them, so
+        # a partway copy of a board logged under a neighbouring date is never
+        # offered. Only boards logged on `day` are (todays_boards).
+        rows = _near(day)
     except Exception as e:
         alerts.alert_throttled('ribbit_board_read_failed', exc=type(e).__name__, msg=e)
         return jsonify(boards=[])
@@ -930,8 +933,9 @@ def _admin_days(by_day):
             g['repeat_of'] = earlier if g['letters'] in by_day.get(earlier, {}) else None
             # A board typed partway through the game (see partway_view)
             # folds away under the table: James asked why the tab filled
-            # with them.
-            g['partway'] = partway_match(g['letters'], rows) is not None
+            # with them. Not one he approved: that's served (todays_boards),
+            # so it keeps its row, with Approved and Undo.
+            g['partway'] = not g['approved'] and partway_match(g['letters'], rows) is not None
         if groups:
             days.append({'day': day, 'groups': [g for g in groups if not g['partway']],
                          'partway': [g for g in groups if g['partway']]})

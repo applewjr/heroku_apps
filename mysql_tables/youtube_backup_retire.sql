@@ -15,7 +15,11 @@
 --   3. Deploy, staging then prod, before 4am Pacific: until then the old
 --      checks still run, and the next night's YouTube load would make them
 --      warn.
---   4. Run this file. Prod and staging share the JawsDB, so it runs once.
+--   4. Run this file. It only runs the checks in section 1: the DROPs in
+--      section 2 are commented out, so nothing is dropped before you've read
+--      the results. If every list comes back empty, run section 2's two
+--      DROP statements on their own. Prod and staging share the JawsDB, so
+--      they run once.
 --
 -- NOT REVERSIBLE. A DROP frees the space at once and leaves no copy. These
 -- tables are copies of live tables that stay, so a copy of them is optional.
@@ -53,6 +57,8 @@ SELECT TABLE_NAME, CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
 WHERE TABLE_SCHEMA = DATABASE()
   AND REFERENCED_TABLE_NAME IN ('youtube_trending_backup', 'youtube_trending_revamp_backup');
 
--- 2. Drop them.
-DROP TABLE youtube_trending_backup;
-DROP TABLE youtube_trending_revamp_backup;
+-- 2. Drop them, only once every list above came back empty. Commented out so
+-- running this file can't drop anything: run these two lines on their own,
+-- without the leading "-- ".
+-- DROP TABLE youtube_trending_backup;
+-- DROP TABLE youtube_trending_revamp_backup;

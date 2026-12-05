@@ -547,7 +547,7 @@ def test_the_readers_ask_for_the_right_rows(client, board_db):
     _links_for(client, LETTERS)
     (today_sql, today_params), (letters_sql, letters_params) = db.executed
     assert "WHERE letters IN (SELECT letters FROM ribbit_boards WHERE played_on BETWEEN" in today_sql
-    assert today_params == (DAY, DAY)
+    assert today_params == (DAY - timedelta(days=1), DAY + timedelta(days=1))
     assert letters_sql.endswith("FROM ribbit_boards WHERE letters = %s")
     assert letters_params == (ribbit.canonical(LETTERS)[0],)
 
@@ -1508,6 +1508,19 @@ def test_partway_boards_fold_on_admin_and_are_never_served(client, boards, monke
     table, fold = html.split("entered partway through the game, hidden")
     assert f"letters={whole}" in table and f"letters={part}" not in table
     assert f'value="{part}"' in fold
-    # James can still approve a partway board: then it's served.
+    # James can still approve a partway board: then it's served, and it's
+    # back in the table with its Undo, not folded away.
     boards.approve(DAY, part, ribbit.canonical(PART_LETTERS, tuple(PART_LINKS))[1], 0)
     assert _todays(client) == [_as_board(PART_LETTERS, PART_LINKS)]
+    html = client.get("/ribbit_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert "entered partway through the game, hidden" not in html
+    assert 'action="/ribbit_admin/unapprove_board"' in html
+
+
+def test_a_partway_board_is_never_offered_when_its_whole_board_has_another_date(client, boards):
+    # Players' dates run a day either side of the board's: the whole board
+    # logged only under the next day still marks the copy as partway.
+    _log_frog(client, 1, PART_LETTERS, PART_LINKS)
+    _log_frog(client, 2, PART_LETTERS, PART_LINKS)
+    _log(client, 3, played_on=DAY + timedelta(days=1))
+    assert _todays(client) == []
