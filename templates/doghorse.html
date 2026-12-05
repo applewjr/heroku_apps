@@ -642,10 +642,75 @@
     let offsets = [];
     let shown = null;           // points drawn now (the reveal animates these)
 
+    // play: the log's id for this day's game; moves and began: the current
+    // round's moves and start; moved: whether the game has had a move yet.
     function fresh(p) {
-        return {day: p.day, line: p.line, round: 1, phase: 'playing', pos: around(CFG.sizes[0]),
-                marks: new Array(PAIRS.length).fill(null), scores: [], final: null,
+        return {day: p.day, line: p.line, play: p.play || newPlayId(), round: 1, phase: 'playing',
+                pos: around(CFG.sizes[0]), marks: new Array(PAIRS.length).fill(null), scores: [], final: null,
+                moves: 0, began: Date.now(), moved: false,
                 history: []};   // per round: {score, marks, v}
+    }
+
+    // ---------- the log (doghorse_log) ----------
+    // What players do goes with requests the game makes anyway (the puzzle,
+    // each round), and two moments only the page sees (the first move, Share)
+    // go as a POST nothing waits on. None of it can slow the game down.
+    const PLAY_ID = /^[0-9a-f]{12}$/;
+    function newPlayId() {
+        try {
+            return [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // A browser that has opened test play is James's: its rows are marked so
+    // player counts can leave them out.
+    let isAdmin = false;
+    try {
+        if (TEST) localStorage.setItem('doghorseAdmin', '1');
+        isAdmin = localStorage.getItem('doghorseAdmin') === '1';
+    } catch (e) { /* private mode */ }
+
+    // Whether this browser played an earlier day: 0 no, 1 yes, 2 yesterday
+    // too. It's how returning players are counted, since the log's ids change
+    // every day. Set when the puzzle loads.
+    let playedBefore = null;
+    function playedBeforeNow() {
+        const today = localDay(), days = Object.keys(readStats().days).filter(d => d < today);
+        return !days.length ? 0 : days.includes(dayBefore(today)) ? 2 : 1;
+    }
+
+    const logFields = () => ({play: state.play, played_before: playedBefore, admin: isAdmin ? 1 : 0});
+
+    function logMoment(kind) {
+        if (TEST || !state) return;
+        try {
+            fetch('/doghorse/log', {
+                method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(Object.assign({kind: kind, day: state.day, line: state.line,
+                                                    replay: !!puzzle.replay}, logFields()))
+            }).catch(() => {});
+        } catch (e) { /* best effort */ }
+    }
+
+    // A move: counted for the round, and the game's first goes to the log.
+    function countMove() {
+        state.moves = (state.moves || 0) + 1;
+        if (!state.moved) {
+            state.moved = true;
+            logMoment('move');
+        }
+    }
+
+    // The saved game's play id, when it's today's: a reload keeps its id.
+    function savedPlay(day) {
+        try {
+            const s = JSON.parse(localStorage.getItem(STORE) || 'null');
+            return s && s.day === day && PLAY_ID.test(s.play || '') ? s.play : null;
+        } catch (e) {
+            return null;
+        }
     }
 
     // A round's start: every word evenly round a circle, the key word at the
@@ -689,6 +754,10 @@
             if (!Array.isArray(s.marks) || s.marks.length !== PAIRS.length) return null;
             if (!Array.isArray(s.scores) || !s.scores.every(v => Number.isInteger(v))) return null;
             if (!Array.isArray(s.history)) s.history = [];
+            if (!PLAY_ID.test(s.play || '')) s.play = p.play || newPlayId();
+            if (!Number.isInteger(s.moves) || s.moves < 0) s.moves = 0;
+            if (!Number.isFinite(s.began)) s.began = Date.now();
+            s.moved = s.moved === true;
             // A round locked in shows its answer again, so it must have one.
             if (s.phase !== 'playing' && !(s.final && Array.isArray(s.final.reference)
                     && s.final.reference.length === n && Array.isArray(s.final.mine) && s.final.mine.length === n
@@ -1020,6 +1089,7 @@
     // it, the text shows below the score to copy by hand.
     async function share() {
         const text = shareText();
+        logMoment('share');
         try {
             await navigator.clipboard.writeText(text);
             say('Copied. Paste it anywhere.');
@@ -1051,6 +1121,7 @@
         if (!drag || e.pointerId !== drag.id || !canMove()) return;
         const box = board.getBoundingClientRect();
         setPoint(drag.i, (e.clientX - box.left - drag.dx) / box.width, (e.clientY - box.top - drag.dy) / box.height);
+        drag.moved = true;
         draw();
     }
 
@@ -1060,6 +1131,7 @@
         drag = null;
         active = null;
         if (wordEls[d.i].hasPointerCapture(d.id)) wordEls[d.i].releasePointerCapture(d.id);
+        if (d.moved) countMove();
         draw();
         save();
     }
@@ -1070,6 +1142,7 @@
         e.preventDefault();
         const step = e.shiftKey ? 0.05 : 0.01;
         setPoint(i, state.pos[i][0] + dir[0] * step, state.pos[i][1] + dir[1] * step);
+        countMove();
         active = i;
         draw();
         save();
@@ -1101,11 +1174,14 @@
         let reply;
         try {
             const sent = pts.map(p => [+p[0].toFixed(4), +p[1].toFixed(4)]);
+            // For the log: the round's time on the board and its moves.
+            const seconds = Math.max(0, Math.round((Date.now() - state.began) / 1000));
             const resp = await fetch(TEST ? '/doghorse_admin/try/score' : '/doghorse/score', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(TEST ? Object.assign({round: state.round, points: sent}, TEST.send)
-                                          : {day: state.day, round: state.round, line: state.line, points: sent})
+                body: JSON.stringify(Object.assign({round: state.round, points: sent, seconds: seconds,
+                                                    moves: state.moves || 0}, logFields(),
+                                                   TEST ? TEST.send : {day: state.day, line: state.line}))
             });
             if (resp.status === 409) {
                 localStorage.removeItem(STORE);
@@ -1147,6 +1223,8 @@
         state.pos = around(onBoard());
         state.marks = new Array(PAIRS.length).fill(null);
         state.final = null;
+        state.moves = 0;
+        state.began = Date.now();
         stopAnimation();
         shown = null;
         fitted = null;
@@ -1257,13 +1335,20 @@
             p = {day: 'test', number: null, line: TEST.line, rounds: TEST.rounds, replay: false};
         } else {
             try {
-                const resp = await fetch('/doghorse/puzzle?day=' + localDay());
+                // A reload keeps the day's play id; the log fields ride along.
+                const play = savedPlay(localDay()) || newPlayId();
+                playedBefore = playedBeforeNow();
+                const query = new URLSearchParams({day: localDay(), played_before: playedBefore,
+                                                   admin: isAdmin ? 1 : 0});
+                if (play) query.set('play', play);
+                const resp = await fetch('/doghorse/puzzle?' + query);
                 if (resp.status === 404) {
                     note.textContent = "There's no puzzle for today yet. Check back soon.";
                     return;
                 }
                 if (!resp.ok) throw new Error('status ' + resp.status);
                 p = await resp.json();
+                p.play = play;
             } catch (e) {
                 note.textContent = "Today's puzzle couldn't load. Try again in a minute.";
                 return;

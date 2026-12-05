@@ -615,3 +615,98 @@ def test_a_puzzle_of_another_or_no_version_is_never_scored(client, table, verdic
     table.add(TODAY, PUZZLES[0], puzzle)
     resp = _score(client, TODAY, 1, puzzle['rounds'][0]['ref'], PUZZLES[0])
     assert resp.status_code == 503
+
+
+##### the log #####
+
+LIVE = 'https://www.jamesapplewhite.com'
+PAGE = {'play': '0123456789ab', 'played_before': 2}
+
+
+def _logged():
+    """The doghorse_log rows queued so far, by column (conftest keeps the
+    write-behind queue empty and undrained for every test)."""
+    import extensions
+    import routes.doghorse as rt
+    columns = re.search(r'\((.*?)\) VALUES', rt.LOG_SQL).group(1).split(', ')
+    return [dict(zip(columns, params)) for sql, params in list(extensions._log_queue.queue) if sql == rt.LOG_SQL]
+
+
+def test_a_puzzle_load_is_logged_with_the_pages_game_id(client, table, verdicts):
+    _queue(table, verdicts, TODAY)
+    client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}&play=0123456789ab&played_before=1&admin=0', base_url=LIVE)
+    [row] = _logged()
+    assert (row['kind'], row['mode'], row['admin'], row['play_day'], row['puzzle'], row['play'],
+            row['played_before']) == ('load', 'daily', 0, TODAY, PUZZLES[0], '0123456789ab', 1)
+    assert re.fullmatch(r'[0-9a-f]{16}', row['visitor'])
+
+
+def test_every_round_is_logged_with_its_map_score_and_marks(client, table, verdicts):
+    _queue(table, verdicts, TODAY)
+    for rnd, rp in enumerate(verdicts[PUZZLES[0]]['puzzle']['rounds'], start=1):
+        resp = client.post('/doghorse/score', base_url=LIVE,
+                           json=dict(PAGE, day=TODAY.isoformat(), round=rnd, line=PUZZLES[0], points=rp['ref'],
+                                     seconds=30 + rnd, moves=rnd))
+        assert resp.status_code == 200
+    rows = _logged()
+    assert [r['round_no'] for r in rows] == [1, 2, 3] and {r['kind'] for r in rows} == {'round'}
+    last = rows[-1]
+    assert (last['score'], last['scoring_version'], last['marks']) == (100, dh.SCORING_VERSION, 'o' * 10)
+    ref = _last_round(verdicts)['ref']
+    assert [c for p in json.loads(last['points']) for c in p] == pytest.approx([c for p in ref for c in p])
+    assert (last['seconds'], last['moves'], last['admin'], last['play']) == (33, 3, 0, '0123456789ab')
+
+
+def test_odd_page_fields_log_as_nothing_and_never_cost_the_score(client, table, verdicts):
+    _queue(table, verdicts, TODAY)
+    for odd in ({'play': 'NOT-AN-ID', 'played_before': 7, 'seconds': -4, 'moves': True},
+                {'seconds': 99999, 'moves': 10 ** 6}):
+        resp = client.post('/doghorse/score', json=dict(odd, day=TODAY.isoformat(), round=1, line=PUZZLES[0],
+                                                        points=ROUND_1))
+        assert resp.status_code == 200
+    first, second = _logged()
+    assert (first['play'], first['played_before'], first['seconds'], first['moves']) == (None, None, None, None)
+    assert (second['seconds'], second['moves']) == (3600, 9999)   # capped
+
+
+def test_james_and_runs_off_the_live_site_are_marked_admin(client, table, verdicts, monkeypatch):
+    _queue(table, verdicts, TODAY)
+    url = f'/doghorse/puzzle?day={TODAY.isoformat()}'
+    client.get(url, base_url=LIVE)                  # a player
+    client.get(url + '&admin=1', base_url=LIVE)     # a browser that has opened test play
+    client.get(url)                                 # a local or staging run
+    assert [r['admin'] for r in _logged()] == [0, 1, 1]
+    # His test play is kept too, as mode 'test'.
+    client.post('/doghorse_admin/try/score', headers=_admin_headers(monkeypatch),
+                json={'line': PUZZLES[1], 'round': 1, 'points': ROUND_1})
+    row = _logged()[-1]
+    assert (row['kind'], row['mode'], row['admin'], row['puzzle'], row['play_day']) == \
+        ('round', 'test', 1, PUZZLES[1], None)
+
+
+def test_bots_and_the_health_probe_are_never_logged(client, table, verdicts):
+    _queue(table, verdicts, TODAY)
+    for agent in ('Mozilla/5.0 (compatible; Googlebot/2.1)', 'jj-healthcheck', 'python-requests/2.32'):
+        resp = client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}', headers={'User-Agent': agent}, base_url=LIVE)
+        assert resp.status_code == 200
+    assert _logged() == []
+
+
+def test_the_first_move_and_share_are_logged(client, table):
+    for kind in ('move', 'share'):
+        resp = client.post('/doghorse/log', base_url=LIVE,
+                           json=dict(PAGE, kind=kind, day=TODAY.isoformat(), line=PUZZLES[0], replay=False))
+        assert resp.status_code == 204
+    assert [(r['kind'], r['play'], r['puzzle']) for r in _logged()] == \
+        [('move', '0123456789ab', PUZZLES[0]), ('share', '0123456789ab', PUZZLES[0])]
+
+
+@pytest.mark.parametrize('body', [
+    {'kind': 'drop'}, {'line': 'dog puppy horse saddle rocket'}, {'line': PUZZLES[0] + ' ' * 60},
+    {'line': None}, {'day': '2026-12-25'},
+])
+def test_a_bad_log_body_is_a_400_and_logs_nothing(client, table, body):
+    sent = dict(PAGE, kind='share', day=TODAY.isoformat(), line=PUZZLES[0])
+    sent.update(body)
+    assert client.post('/doghorse/log', json=sent).status_code == 400
+    assert _logged() == []

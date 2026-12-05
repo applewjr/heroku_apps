@@ -19,6 +19,7 @@ dry.
 """
 
 import json
+import re
 import time
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
@@ -26,9 +27,10 @@ from datetime import date, datetime, timedelta, timezone
 from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
-from extensions import INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, pst_now_str
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, enqueue_write, limiter, log_page_visit, pst_now_str,
+                        real_site)
 from functions import doghorse as dh
-from helpers import ISO_DATE, ValidationError, json_object, make_schema_data, parse_iso_day
+from helpers import PACIFIC, ISO_DATE, ValidationError, json_object, make_schema_data, parse_iso_day, visitor_hash
 from monitoring import alerts
 
 bp = Blueprint('doghorse', __name__)
@@ -178,6 +180,76 @@ def _served(day):
     return p, None
 
 
+##### the log #####
+
+# What players do, for counting them and for tuning the puzzles and their
+# scoring later: a doghorse_log row (mysql_tables/doghorse_log.sql) per puzzle
+# loaded, first move, round locked in and Share pressed. Rows go through
+# extensions.enqueue_write, so a request never waits on the database, and a
+# database that's down costs rows, never a page. No names or addresses: the
+# visitor id is app_visits' (helpers.visitor_hash), which changes every day,
+# and the play id is the page's own, new each day.
+LOG_SQL = ("INSERT INTO doghorse_log (logged_at, kind, mode, admin, play_day, puzzle, replay, visitor, play, "
+           "played_before, round_no, score, scoring_version, seconds, moves, points, marks) "
+           "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)")
+# The user agents vw_prod_traffic_today leaves out, and the health probe:
+# not players, so not logged.
+_NOT_PLAYERS = re.compile(r'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|'
+                          r'preview|monitor|lighthouse|jj-healthcheck')
+_PLAY_ID = re.compile(r'[0-9a-f]{12}')
+_MARK_LETTERS = {'ok': 'o', 'shorter': 's', 'longer': 'l', 'free': 'f'}
+SECONDS_MAX = 3600
+MOVES_MAX = 9999
+
+
+def _whole(value, top):
+    """A count from the page, capped at `top`; None if it isn't one."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return min(value, top)
+
+
+def _page_fields(data):
+    """What the page adds to a log row, each None (or 0) when missing or odd,
+    so a log row never fails the request it rides on: `play`, its id for the
+    day's game; `played_before`, 0 for the browser's first day, 1 played an
+    earlier day, 2 played yesterday too; `admin`, set by a browser that has opened test play."""
+    play, before = data.get('play'), data.get('played_before')
+    if isinstance(before, str) and before in ('0', '1', '2'):
+        before = int(before)
+    return {'play': play if isinstance(play, str) and _PLAY_ID.fullmatch(play) else None,
+            'played_before': before if before in (0, 1, 2) and not isinstance(before, bool) else None,
+            'admin': data.get('admin') in (1, True, '1')}
+
+
+def _log(kind, mode, line, page, play_day=None, replay=False, round_no=None, reply=None, points=None,
+         seconds=None, moves=None):
+    """Queue one doghorse_log row for this request; never blocks or raises."""
+    user_agent = (request.user_agent.string or 'No User-Agent')[:250]
+    if _NOT_PLAYERS.search(user_agent.lower()):
+        return
+    now = datetime.now(PACIFIC)
+    try:
+        # As log_page_visit makes it, so the two tables' ids match.
+        visitor = visitor_hash(now.date(), user_agent)
+    except Exception:
+        visitor = None
+    admin = mode == 'test' or page['admin'] or not real_site()
+    score = version = point_text = marks = None
+    if reply is not None:
+        score, version = reply['score'], reply['v']
+        marks = ''.join(_MARK_LETTERS.get(m, '?') for m in reply['marks'])
+        point_text = json.dumps([[round(x, 4), round(y, 4)] for x, y in points], separators=(',', ':'))
+    enqueue_write(LOG_SQL, (pst_now_str(now), kind, mode, int(admin), play_day, line[:100], int(bool(replay)),
+                            visitor, page['play'], page['played_before'], round_no, score, version, seconds, moves,
+                            point_text, marks))
+
+
+def _log_round(mode, line, rnd, points, reply, data, play_day=None, replay=False):
+    _log('round', mode, line, _page_fields(data), play_day=play_day, replay=replay, round_no=rnd, reply=reply,
+         points=points, seconds=_whole(data.get('seconds'), SECONDS_MAX), moves=_whole(data.get('moves'), MOVES_MAX))
+
+
 ##### the page #####
 
 def _render_game(test=None, **extra):
@@ -199,11 +271,14 @@ def doghorse_page():
 def doghorse_puzzle():
     """The words of the player's day's puzzle, round by round, the key word
     first, and its line (what a score request names it by). Nothing else:
-    the scores and answer maps come one round at a time."""
+    the scores and answer maps come one round at a time. The page's play,
+    played_before and admin fields (?play=, ?played_before=, ?admin=) go to
+    the log."""
     day = _player_day(request.args.get('day'))
     p, error = _served(day)
     if error:
         return error
+    _log('load', 'daily', p['line'], _page_fields(request.args), play_day=day, replay=p['replay'])
     return jsonify(day=day.isoformat(), number=number_of(day, first_day()), line=p['line'],
                    rounds=p['rounds'], replay=p['replay'])
 
@@ -215,7 +290,8 @@ def doghorse_score():
     round's answer map laid over the player's own, and its closest and
     farthest pairs. `line` must be the day's puzzle as the page shows it; a
     409 says it changed (James queued that day's own puzzle after the page
-    loaded a replay), so the page starts over."""
+    loaded a replay), so the page starts over. The round goes to the log,
+    with the page's seconds, moves, play, played_before and admin fields."""
     data = json_object()
     day = _player_day(data.get('day'))
     rnd, points = _round_from(data)
@@ -226,7 +302,24 @@ def doghorse_score():
         return jsonify(error='changed'), 409
     if not _version_ok(p['puzzle']):
         return jsonify(error='unavailable'), 503
-    return jsonify(_scored(p['puzzle'], rnd, points))
+    reply = _scored(p['puzzle'], rnd, points)
+    _log_round('daily', p['line'], rnd, points, reply, data, play_day=day, replay=p['replay'])
+    return jsonify(reply)
+
+
+@bp.route(PATH + '/log', methods=['POST'])
+@limiter.limit(INTERACTIVE_LIMITS)
+def doghorse_log():
+    """A moment only the page sees, for the log: {kind, day, line, replay,
+    play, played_before, admin}, kind 'move' (the day's game's first move) or
+    'share' (the Share button). 204, or a 400 for a body that isn't one."""
+    data = json_object()
+    kind, line = data.get('kind'), data.get('line')
+    if kind not in ('move', 'share') or not isinstance(line, str) or len(line) > 100 or dh.parse_line(line) is None:
+        raise ValidationError("kind must be 'move' or 'share', with the puzzle's line")
+    day = _player_day(data.get('day'))
+    _log(kind, 'daily', line, _page_fields(data), play_day=day, replay=data.get('replay') is True)
+    return '', 204
 
 
 def _version_ok(puzzle):
@@ -634,22 +727,27 @@ def _test_page(test):
 @auth.login_required
 def doghorse_try_score():
     """Score a test-play round: {line or day, round, points}, the same reply
-    as /doghorse/score. Reads only; nothing is written."""
+    as /doghorse/score. Nothing is saved to the queue or to James's own game;
+    the round goes to the log as mode 'test', so his tries are kept apart
+    from players'."""
     data = json_object()
     rnd, points = _round_from(data)
+    day = None
     if data.get('line') is not None:
         if not isinstance(data['line'], str):
             raise ValidationError('line must be a puzzle line')
-        _line, puzzle, error = _checked_line(data['line'])
+        line, puzzle, error = _checked_line(data['line'])
     else:
         try:
-            _day, row, error = _day_puzzle(data.get('day'))
+            day, row, error = _day_puzzle(data.get('day'))
         except Exception as e:
             alerts.alert_throttled('doghorse_puzzle_read_failed', exc=type(e).__name__, msg=e)
             return jsonify(error='unavailable'), 503
-        puzzle = row['puzzle'] if row else None
+        puzzle, line = (row['puzzle'], row['line']) if row else (None, None)
     if error:
         return jsonify(error=error), 400
     if not _version_ok(puzzle):
         return jsonify(error='unavailable'), 503
-    return jsonify(_scored(puzzle, rnd, points))
+    reply = _scored(puzzle, rnd, points)
+    _log_round('test', line, rnd, points, reply, data, play_day=day)
+    return jsonify(reply)
