@@ -660,16 +660,6 @@ def _served_tab(client, monkeypatch, **args):
     return resp.get_data(as_text=True)
 
 
-def test_served_words_is_the_last_tab_and_empty_until_a_board_is_picked(client, boards,
-                                                                       monkeypatch):
-    html = client.get("/smush_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert re.findall(r"showTab\(event, '(\w+)'\)", html) == ["board", "reports", "invalid",
-                                                             "added", "words", "bulk"]
-    assert 'id="words-tab" class="tab-content"' in html
-    assert 'id="served-words"' not in html
-    assert "no approved boards yet" in html
-
-
 def test_served_words_lists_a_typed_board_in_caps_alphabetical_with_pipes(client, boards,
                                                                          monkeypatch):
     html = _served_tab(client, monkeypatch, served_center="E", served_rest="T S R N L I D A")

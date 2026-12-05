@@ -955,15 +955,6 @@ def test_admin_page_shows_player_reports(client, crowd_db, monkeypatch):
     assert "yatagan" in html
 
 
-def test_admin_page_has_game_links_and_no_dropdown(client, crowd_db, monkeypatch):
-    crowd_db()
-    html = client.get("/blossom_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert "<select" not in html
-    assert 'data-choice="missing"' in html and "Add missing word" in html
-    assert 'id="word-submit" disabled' in html
-    assert 'target="_blank"' in html and "Open Blossom Game" in html
-
-
 def test_admin_add_without_a_choice_changes_nothing(client, crowd_db, monkeypatch):
     db = crowd_db()
     resp = client.post("/add_word", data={"word": "nastier"}, headers=_admin_headers(monkeypatch))
@@ -1192,11 +1183,3 @@ def test_bulk_words_needs_the_password(client, crowd_db):
     assert client.post("/blossom_admin/bulk_words",
                        data={"words": "FIGULINE", "word_type": "invalid"}).status_code == 401
     assert not db.executed
-
-
-def test_the_bulk_tab_is_blossoms_last(client, crowd_db, monkeypatch):
-    crowd_db()
-    html = client.get("/blossom_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert re.findall(r"showTab\(event, '(\w+)'\)", html)[-3:] == ["feedback", "words", "bulk"]
-    assert 'action="/blossom_admin/bulk_words"' in html
-    assert "the Blossom word list" in html

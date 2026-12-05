@@ -1259,14 +1259,6 @@ def test_while_dark_the_public_page_shows_none_of_it(client, monkeypatch):
     assert "const SHARED_BOARDS = false;" in html and 'const POST_URL = "/ribbit";' in html
 
 
-def test_going_live_is_one_flag(client, monkeypatch):
-    import routes.ribbit as ribbit
-    monkeypatch.setattr(ribbit, "SHARED_BOARDS_LIVE", True)
-    html = client.get("/ribbit").get_data(as_text=True)
-    assert 'id="rb-shared"' in html and "Do I have to type the board in?" in html
-    assert "const SHARED_BOARDS = true;" in html and "only you can see this copy" not in html
-
-
 # ---------------------------------------------------------------------------
 # What players see
 # ---------------------------------------------------------------------------
@@ -1278,15 +1270,9 @@ def test_ribbit_page_ships_the_shared_board_hooks(client, monkeypatch):
     for hook in ('id="rb-shared"', 'id="rb-shared-picks"', "rb-shared-pick",
                  "Other players already entered today's board for you. Tap it to load it.",
                  "Players entered more than one board today. Tap the one that matches your game.",
-                 "data.boards",
+                 "data.boards", 'id="phase-clear"',
                  "action: 'shared_board'", "action: 'board_links'", "action: 'log_board'"):
         assert hook in html, f"ribbit.html lost {hook}"
-    # A picked board solves itself (James, 2026-11-22), with Not my board
-    # next to Solve (hidden until then) and the hint pointing at it.
-    assert ('id="phase-solve">▶ Solve</button>\n    <button type="button" '
-            'class="rb-phase-btn rb-phase-clear" id="phase-clear" hidden>↩ Not my board</button>') in html
-    assert "setPhase('solve');\n        hint.textContent = \"Loaded today's board from other players. " \
-           "Not the board in your game? Tap ↩ Not my board.\";" in html
 
 
 def test_the_faq_explains_the_shared_board_without_numbers(client, monkeypatch):

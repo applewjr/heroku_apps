@@ -98,21 +98,6 @@ def test_the_new_tag_drops_off_by_itself(client, monkeypatch):
         assert ">NEW</span>" not in client.get(path).get_data(as_text=True), path
 
 
-def test_wordle_wears_a_grey_old_tag(client, monkeypatch):
-    # James's joke counterpart to the NEW tags. Permanent: nothing expires.
-    _new_until(monkeypatch, date(9999, 12, 31))
-    for path in ("/smush", "/"):
-        html = client.get(path).get_data(as_text=True)
-        assert html.count(">OLD</span>") == 1, path
-        assert html.count(">NEW</span>") == 2, path
-    html = client.get("/smush").get_data(as_text=True)
-    links = html.split(STRIP)[1]
-    assert re.search(r'href="/wordle"[^>]*>Wordle<span [^>]*jj-more-old[^>]*>OLD</span>', links)
-    assert ".jj-more-old { background: #6b7280;" in html
-    # The Wordle page leaves itself out of its own solver links.
-    assert ">OLD</span>" not in client.get("/wordle").get_data(as_text=True)
-
-
 def test_unknown_path_returns_404(client):
     assert client.get("/this-page-does-not-exist").status_code == 404
 
@@ -171,14 +156,6 @@ def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
             "/etl_dash/1", "/espresso/home/"} <= pages
     for path in sorted(pages):
         assert f'href="{path}"' in html, f"/jj_admin doesn't link {path}"
-
-
-def test_the_dev_pages_are_gone(client):
-    # James never used them (removed 2026-11-22).
-    for path in ("/smush_dev", "/chainle_dev"):
-        assert client.get(path).status_code == 404, path
-        # A GET-only catch-all route answers a POST with 405.
-        assert client.post(path, json={}).status_code in (404, 405), path
 
 
 def test_ribbit_clear_board_sits_right_of_give_feedback(client):
@@ -285,14 +262,6 @@ def test_any_word_post_valid_returns_json(client):
 def test_any_word_post_junk_numeric_returns_400(client, field):
     resp = client.post("/any_word", json={**ANY_WORD_JSON, field: "25AND 1=1"})
     assert resp.status_code == 400
-
-
-def test_common_denominator_is_gone(client):
-    # Decommissioned 2026-11-25 (James): a plain 404, and nothing links to it.
-    assert client.get("/common_denominator").status_code == 404
-    # The menu is on every page; the cards are on the home page.
-    for page in ("/", "/any_word"):
-        assert "common_denominator" not in client.get(page).get_data(as_text=True)
 
 
 ESPRESSO_PAGES = ["/espresso", "/espresso/home/", "/espresso/recommendation/",

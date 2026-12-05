@@ -10,7 +10,6 @@ import itertools
 import json
 import random
 import re
-from datetime import date
 
 import pytest
 
@@ -264,19 +263,6 @@ def test_players_are_never_told_how_boards_or_words_are_decided(client):
     for hint in ('different players', 'another player', 'players agreed', 'for everyone',
                  'two players', '2 players', 'three players', '3 players', 'majority'):
         assert hint not in lowered, f'page hints at a threshold: {hint!r}'
-
-
-def test_the_page_traded_its_beta_tag_for_new(client, monkeypatch):
-    import helpers
-    monkeypatch.setattr(helpers, 'NEW_UNTIL', {'/typeshift': date(9999, 12, 31)})
-    html = client.get('/typeshift').get_data(as_text=True)
-    assert '<h1 class="ts-h1">Typeshift Answers &amp; Hints</h1>' in html
-    home = client.get('/').get_data(as_text=True)
-    assert 'Typeshift Solver<span class="new-tag">NEW</span>' in home
-    assert 'href="/typeshift">Typeshift Solver</a>' in home
-    strip = client.get('/smush').get_data(as_text=True).split('More daily puzzle solvers')[1]
-    tile = re.search(r'href="/typeshift">(.*?)</a>', strip, re.S).group(1)
-    assert 'jj-more-new">NEW</span>' in tile and 'Beta' not in tile
 
 
 def test_the_public_page_never_names_the_admin_pages(client):

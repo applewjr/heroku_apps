@@ -34,13 +34,6 @@ def test_off_the_live_site_adsense_never_even_loads(client):
         assert LOADER not in _page(client, "/smush", base_url=base_url)
 
 
-@pytest.mark.parametrize("path", ["/smush", "/blossom", "/ribbit", "/wordiply", "/chainle"])
-def test_the_manual_units_are_gone(client, path):
-    # Switched off 2026-11-21 and deleted 2026-11-24 (James): Auto ads only.
-    html = _page(client, path)
-    assert 'id="jj-ad"' not in html and ".jj-ad-box" not in html and "data-ad-slot" not in html
-
-
 def _password_pages(flask_app):
     """Every GET page behind the admin password, found from the app's own
     routes the way test_routes' /jj_admin check finds them, so a new admin

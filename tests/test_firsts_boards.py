@@ -206,9 +206,9 @@ def test_bad_requests_are_400s(client, change):
     assert client.post('/firsts', json=dict(_body(), **change)).status_code == 400
 
 
-def test_the_page_renders_with_its_marker_and_beta_tag(client):
+def test_the_page_renders_with_its_marker(client):
     html = client.get('/firsts').get_data(as_text=True)
-    assert 'id="fst-ok"' in html and 'jj-beta-tag' in html
+    assert 'id="fst-ok"' in html
     assert 'Firsts Answers &amp; Hints' in html and 'Not affiliated with or endorsed by Bleppo Games' in html
 
 

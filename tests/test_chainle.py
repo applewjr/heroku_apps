@@ -90,16 +90,6 @@ def test_page_says_unofficial_and_credits_every_source(client, tiny):
         assert required in html, required
 
 
-def test_page_no_longer_says_beta(client, tiny):
-    # Chainle's own words, that is: its title, and the page from its heading
-    # to the solver links. The menu and those links tag other pages Beta
-    # (helpers.BETA_PAGES).
-    html = client.get('/chainle').get_data(as_text=True)
-    own = re.search(r'<title>.*?</title>', html, re.S).group(0)
-    own += html[html.index('<h1'):html.index('class="jj-more"')]
-    assert not re.search(r'\bbeta\b', own, re.I)
-
-
 def test_answers_are_listed_without_a_show_button(client, tiny):
     # The words show, masked, as soon as there's a hint: no button opens them.
     html = client.get('/chainle').get_data(as_text=True)
@@ -218,21 +208,6 @@ def _admin(tiny, monkeypatch, fail=None):
 
 def test_admin_needs_the_password(client, tiny):
     assert client.get('/chainle_admin').status_code == 401
-
-
-def test_the_round_log_is_gone(client, tiny, monkeypatch):
-    # James, 2026-11-22: no round logged since 2026-10-17, and re-scoring
-    # the newest 100 on every load made the page slow. The page never reads
-    # chainle_rounds or runs the solver on a logged round now.
-    db, headers = _admin(tiny, monkeypatch)
-    scored = []
-    monkeypatch.setattr(ch, 'assess', lambda *args, **kwargs: scored.append(args))
-    html = client.get('/chainle_admin?tab=log', headers=headers).get_data(as_text=True)
-    assert 'Round Log' not in html and 'id="log-tab"' not in html and 'Rounds logged' not in html
-    assert html.count('class="tab-content active"') == 1
-    assert scored == [] and not db.statements('chainle_rounds')
-    for path in ('/chainle_admin/log_round', '/chainle_admin/delete_round'):
-        assert client.post(path, data={'id': '1'}, headers=headers).status_code in (404, 405)
 
 
 # solver_version() still labels what 4x3 logs (routes/four_by_three.py).

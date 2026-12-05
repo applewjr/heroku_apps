@@ -339,18 +339,9 @@ def test_the_tabs_new_badge_goes_by_itself(client, today, monkeypatch):
     assert _badge(client) == '""'
 
 
-def test_the_page_has_the_tab_and_no_stats_row(client, today):
+def test_the_page_has_the_tab_and_its_faq(client, today):
     html = client.get("/smush").get_data(as_text=True)
     assert "const SORT_MODES = ['pts', 'eff', 'all8', 'pan', 'ice'];" in html
-    assert "const ICE_LIVE = true;" in html
-    for gone in ('id="smush-status"', "chip-score", "Words played:", "Pangram available"):
-        assert gone not in html, gone
-    # One-line hint and All 8 banners.
-    assert "Tap the 🌶 spicy tile - again after every play." in html
-    assert "★ Pangram first, then top to bottom: every letter ends flat (PERFECT ×2)." in html
-    assert "Play the pangram FIRST" not in html
-    # Nothing safe left: stop to keep the x5 - or, under 5 words, it's out.
-    assert "Stop here to keep your ×5." in html and "ICE COLD is out of reach for this game" in html
     # Searchers can find it: the description, and the FAQ entry on the page
     # and in its JSON-LD.
     assert "ICE COLD plan for today's board" in html

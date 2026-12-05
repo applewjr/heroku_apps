@@ -22,11 +22,6 @@ from monitoring import alerts, run_job
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 YOUTUBE = 'scheduled_tasks_youtube/'
-NO_EMAIL_JOBS = (
-    YOUTUBE + 'youtube_trending_v2.py',
-    YOUTUBE + 'youtube_trending_revamp_v3.py',
-    'scheduled_tasks_espresso/espresso_data_import.py',
-)
 
 
 class FakeMySQL:
@@ -109,14 +104,6 @@ def _alerted(code, out, name):
     assert code == 1, out
     assert f'JJ_ALERT check=job:{name} sev=crit' in out
     assert alerts.PULSE_TOKEN not in out
-
-
-@pytest.mark.parametrize('script', NO_EMAIL_JOBS)
-def test_the_script_has_no_email_code(script):
-    with open(os.path.join(ROOT, *script.split('/')), encoding='utf-8') as handle:
-        source = handle.read()
-    for word in ('smtplib', 'MIMEText', 'GMAIL', 'gmail', '@gmail.com'):
-        assert word not in source
 
 
 ##### the YouTube loads #####

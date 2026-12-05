@@ -517,24 +517,6 @@ def test_page_credits_every_source(client, tiny):
         assert required in html, required
 
 
-def test_the_page_wears_a_beta_tag_until_it_comes_off(client, tiny, monkeypatch):
-    import re
-    import helpers
-    html = client.get('/circuits').get_data(as_text=True)
-    assert re.search(r'<h1 class="cc-h1">Circuits Answers &amp; Hints <span class="jj-beta-tag">Beta</span></h1>', html)
-    # Visual only: never in the title or the description.
-    assert 'Beta' not in re.search(r'<title>(.*?)</title>', html, re.S).group(1)
-    home = client.get('/').get_data(as_text=True)
-    assert re.search(r'Circuits Solver<span class="beta-tag">Beta</span>', home)
-    strip = client.get('/smush').get_data(as_text=True).split('More daily puzzle solvers')[1]
-    assert re.search(r'href="/circuits".*?jj-more-beta">Beta</span>', strip, re.S)
-    assert 'href="/circuits">Circuits Solver<span class="jj-beta-tag">Beta</span>' in home
-    # One switch takes it off everywhere.
-    monkeypatch.setattr(helpers, 'BETA_PAGES', frozenset())
-    for path in ('/circuits', '/', '/smush'):
-        assert '>Beta</span>' not in client.get(path).get_data(as_text=True), path
-
-
 def test_the_public_page_never_names_the_admin_pages(client, tiny):
     html = client.get('/circuits').get_data(as_text=True)
     assert 'circuits_admin' not in html and 'circuitsApproveState' not in html

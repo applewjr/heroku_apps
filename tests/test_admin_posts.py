@@ -4,6 +4,8 @@ verify_password and keep_admin_out_of_frames). /4x6's own tests check what
 its forms do when they get through. Nothing here reaches a database.
 """
 
+import re
+
 import pytest
 from test_blossom import _admin_headers
 from test_routes import _needs_password
@@ -78,3 +80,27 @@ def test_only_admin_pages_refuse_other_sites_frames(client, monkeypatch):
     # The same browser on a public page, and a visitor's.
     assert 'X-Frame-Options' not in client.get('/smush', headers=headers).headers
     assert 'X-Frame-Options' not in client.get('/smush').headers
+
+
+# Paths only an admin should reach. Every route on one needs the password
+# decorator: the walks above, in test_routes and in test_ads all start from
+# the routes that already have it, so a route that forgot it would be
+# invisible to them.
+PRIVATE = re.compile(r'_admin|_dev\b|^/(jj_admin|etl_dash|espresso)')
+
+
+def test_every_private_looking_route_needs_the_password(client, flask_app):
+    private = set()
+    for rule in flask_app.url_map.iter_rules():
+        if not PRIVATE.search(rule.rule):
+            continue
+        if rule.rule == '/etl_dash':
+            # It only sends you on to round 1, which asks for the password.
+            assert client.get('/etl_dash').headers['Location'].endswith('/etl_dash/1')
+            continue
+        private.add(rule.rule)
+        assert _needs_password(flask_app.view_functions[rule.endpoint]), f'{rule.rule} works without the password'
+    # The walk has to keep finding them.
+    assert len(private) > 40
+    assert {'/jj_admin', '/smush_admin/add_word', '/4x6_admin/remove_board', '/etl_dash/<int:round>',
+            '/espresso/home/', '/ribbit_dev'} <= private

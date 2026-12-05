@@ -6,6 +6,7 @@ can be inspected directly instead of being written somewhere.
 """
 
 import datetime
+import os
 from contextlib import contextmanager
 
 import pytest
@@ -867,6 +868,27 @@ def test_shipped_web_probes_are_well_formed():
         assert spec['path'].startswith('/'), name
         assert isinstance(spec['max_ms'], int), name
         assert spec.get('sev', 'warn') in ('crit', 'warn', 'info'), name
+
+
+# The one probed page that reads the database on every load, so the test
+# client can't draw it here: its probe text is checked in its template.
+PROBE_TEMPLATES = {'/youtube_trending': os.path.join('templates', 'youtube_trending.html')}
+
+
+@pytest.mark.parametrize('name', sorted(run_checks.load_web_checks()))
+def test_every_web_probe_finds_its_text_on_its_page(client, name):
+    # A heading or menu reworded for search can take a probe's text off its
+    # page, and the probe would then alert every hour on a page that's fine.
+    spec = run_checks.load_web_checks()[name]
+    if 'expect' not in spec:
+        return
+    if spec['path'] in PROBE_TEMPLATES:
+        with open(os.path.join(run_checks.APP_ROOT, PROBE_TEMPLATES[spec['path']]), encoding='utf-8') as handle:
+            assert spec['expect'] in handle.read(), name
+        return
+    resp = client.get(spec['path'])
+    assert resp.status_code == 200, (name, resp.status_code)
+    assert spec['expect'] in resp.get_data(as_text=True), name
 
 
 def test_web_probe_passes_when_fast_and_correct(capsys, monkeypatch):

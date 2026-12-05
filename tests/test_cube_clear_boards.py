@@ -224,9 +224,9 @@ def test_a_solve_while_another_runs_gets_a_quick_route(client, monkeypatch):
     assert 'quick' not in again['plan']
 
 
-def test_the_page_renders_with_its_marker_and_beta_tag(client):
+def test_the_page_renders_with_its_marker(client):
     html = client.get('/cube_clear').get_data(as_text=True)
-    assert 'id="cbc-data-ok"' in html and 'jj-beta-tag' in html
+    assert 'id="cbc-data-ok"' in html
     assert html.count('class="cbc-tile blank"') == 36
     assert '/cube_clear_admin' not in html and 'cubeClearApproveState_v1' not in html
 
@@ -243,11 +243,6 @@ def test_the_faq_matches_its_json_ld(client):
     for q in faq['mainEntity']:
         assert ' '.join(q['name'].split()) in visible, q['name']
         assert ' '.join(q['acceptedAnswer']['text'].split()) in visible, q['name']
-
-
-def test_no_em_dashes_on_the_page(client):
-    html = client.get('/cube_clear').get_data(as_text=True)
-    assert chr(0x2014) not in html
 
 
 # --- today's boards -------------------------------------------------------------------

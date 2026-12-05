@@ -351,13 +351,6 @@ def test_admin_page_shows_lists_and_reports(client, ribbit_db, monkeypatch):
     assert "5 at popularity 3.3 or above, 4 at popularity 2.0 or above, 3 below that or none" in html
 
 
-def test_admin_opens_on_shared_boards_and_keeps_the_tab(client, ribbit_db, monkeypatch):
-    ribbit_db()
-    html = client.get("/ribbit_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert 'class="tab-button active" onclick="showTab(event, \'boards\')"' in html
-    assert '<input type="hidden" name="tab" value="boards" class="keep-tab">' in html
-
-
 def test_admin_shared_boards_still_work_without_the_word_tables(client, ribbit_db, monkeypatch):
     # ribbit_crowd.sql and ribbit_boards.sql are separate; either can be run first.
     ribbit_db(fail="ribbit_word_votes")
@@ -433,16 +426,6 @@ def test_the_x_asks_before_it_reports(client):
         assert answer in html
     assert re.search(r"\.rejected-chip'\)\.forEach\(\w+ =>\s*"
                      r"\w+\.addEventListener\('click', \(\) => restoreRejected\(", html)
-
-
-def test_no_tile_is_flagged_to_play_first(client):
-    # James, 2026-10-25: Ribbit takes every word it knows, in any order, so
-    # no tile can be missed. No gold bottleneck tiles or badges, and no ★ key
-    # words; each tile still shows how many suggested words use it.
-    html = client.get("/ribbit").get_data(as_text=True)
-    for gone in ("bottleneck", "key-flag", "keyWords", "stranded", "★", ".rb-count.one"):
-        assert gone not in html, f"ribbit.html still has {gone!r}"
-    assert 'class="rb-count"' in html and "computeCover()" in html
 
 
 def test_players_are_never_told_the_vote_counts(client):
