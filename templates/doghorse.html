@@ -606,8 +606,27 @@
     // every day. Set when the puzzle loads.
     let playedBefore = null;
     function playedBeforeNow() {
-        const today = localDay(), days = Object.keys(readStats().days).filter(d => d < today);
+        const today = localDay();
+        const days = Object.keys(readStats().days).concat(readPlayed()).filter(d => d < today);
         return !days.length ? 0 : days.includes(dayBefore(today)) ? 2 : 1;
+    }
+
+    // The days this browser started a game, finished or not: STATS keeps only
+    // finished games, for the scores and the streak. The latest 40 will do.
+    const PLAYED = 'doghorsePlayed_v1';
+    function readPlayed() {
+        try {
+            const days = JSON.parse(localStorage.getItem(PLAYED) || '[]');
+            return Array.isArray(days) ? days.filter(d => typeof d === 'string') : [];
+        } catch (e) {
+            return [];
+        }
+    }
+    function notePlayed(day) {
+        if (TEST) return;
+        const days = readPlayed();
+        if (days.includes(day)) return;
+        try { localStorage.setItem(PLAYED, JSON.stringify(days.concat(day).slice(-40))); } catch (e) { /* private mode */ }
     }
 
     const logFields = () => ({play: state.play, played_before: playedBefore, admin: isAdmin ? 1 : 0});
@@ -628,6 +647,7 @@
         state.moves = (state.moves || 0) + 1;
         if (!state.moved) {
             state.moved = true;
+            notePlayed(state.day);
             logMoment('move');
         }
     }
@@ -1108,9 +1128,16 @@
                                                    TEST ? TEST.send : {day: state.day, line: state.line}))
             });
             if (resp.status === 409) {
-                localStorage.removeItem(STORE);
-                say("Today's puzzle changed, so it's starting over.", true);
                 busy = false;
+                if (TEST) {
+                    // That day's puzzle was swapped or replaced on the admin page.
+                    status();
+                    draw();
+                    say("That day's puzzle changed on the admin page. Reload to play it.", true);
+                    return;
+                }
+                try { localStorage.removeItem(STORE); } catch (e) { /* blocked: load() starts fresh anyway */ }
+                say("Today's puzzle changed, so it's starting over.", true);
                 return load();
             }
             if (!resp.ok) throw new Error('status ' + resp.status);
@@ -1302,7 +1329,7 @@
     // round is under way.
     document.addEventListener('visibilitychange', () => {
         if (TEST || document.hidden || !state || state.day === localDay()) return;
-        if (state.phase === 'done' || (state.round === 1 && state.phase === 'playing')) location.reload();
+        if (state.phase === 'done' || (state.round === 1 && state.phase === 'playing' && !state.moved)) location.reload();
     });
     load();
 })();

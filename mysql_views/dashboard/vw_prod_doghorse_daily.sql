@@ -46,8 +46,8 @@ SELECT
 ,ROUND(AVG(score_2), 1) AS avg_round_2
 ,ROUND(AVG(score_3), 1) AS avg_round_3
 ,ROUND(AVG(CASE WHEN round_3 = 1 THEN score_1 + score_2 + score_3 END), 1) AS avg_total
-,SUM(played_before >= 1) AS played_before
-,SUM(played_before = 2) AS played_yesterday
+,COALESCE(SUM(played_before >= 1), 0) AS played_before
+,COALESCE(SUM(played_before = 2), 0) AS played_yesterday
 FROM games
 GROUP BY play_day
 ORDER BY play_day DESC;

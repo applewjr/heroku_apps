@@ -159,6 +159,7 @@ def test_random_dragging_scores_low_and_never_100_in_the_last_round(verdicts):
     [[0.1, 0.1], [0.5, 0.5], [1.2, 0.5]], [[0.1, 0.1], [0.5, 0.5], [True, 0.5]],
     [[0.1, 0.1], [0.5, 0.5], ['0.9', 0.5]], [[0.1, 0.1], [0.5, 0.5], [0.51, 0.51]],
     [[0.1, 0.1], [0.5, 0.5], [[0.9], 0.5]],
+    [[0.1, 0.1], [0.5, 0.5], [10 ** 400, 0.5]],   # too big for a float: still a ValueError
 ])
 def test_bad_points_are_refused(points):
     with pytest.raises(ValueError):
@@ -333,6 +334,20 @@ def test_a_day_with_no_puzzle_replays_an_older_one(client, table, verdicts):
     assert first['replay'] is True and first['line'] == again['line']
 
 
+def test_a_replay_stays_put_while_its_day_is_open(client, table, verdicts):
+    # Tomorrow somewhere (LATEST) replays an older puzzle. James then moves one
+    # onto today, a live day that had none: LATEST's players keep their replay.
+    import routes.doghorse as rt
+    _queue(table, verdicts, TODAY - timedelta(days=20))
+    _queue(table, verdicts, TODAY - timedelta(days=10), PUZZLES[1])
+    first = client.get(f'/doghorse/puzzle?day={LATEST.isoformat()}').get_json()
+    table.add(TODAY, 'dog | puppy rocket | cat kitten leash | horse saddle wolf house',
+              verdicts[PUZZLES[0]]['puzzle'])
+    rt._clear_cache()
+    again = client.get(f'/doghorse/puzzle?day={LATEST.isoformat()}').get_json()
+    assert again['replay'] is True and again['line'] == first['line']
+
+
 def test_no_puzzle_or_no_database_never_breaks_the_page(client, table, monkeypatch):
     assert client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').status_code == 404
     import routes.doghorse as rt
@@ -376,7 +391,7 @@ def test_the_answer_map_lies_over_the_players_with_the_key_word_on_theirs(client
 @pytest.mark.parametrize('body', [
     {'round': 4}, {'round': True}, {'round': '1'}, {'round': 1.0}, {'points': [[0.1, 0.1], [0.5, 0.5]]},
     {'points': [[0.1, 0.1], [0.5, 0.5], [0.5, 0.52]]}, {'points': [[0.1, 0.1], [0.5, 0.5], [2, 0.5]]},
-    {'day': '2026-12-25'},
+    {'points': [[0.1, 0.1], [0.5, 0.5], [10 ** 400, 0.5]]}, {'day': '2026-12-25'},
 ])
 def test_a_bad_score_request_is_a_400(client, table, verdicts, body):
     _queue(table, verdicts, TODAY)
@@ -481,6 +496,24 @@ def test_days_still_to_come_can_be_swapped_and_removed(client, table, verdicts, 
     assert a not in table.rows
 
 
+def test_two_lines_pinned_to_one_day_are_both_flagged(client, table, monkeypatch):
+    lines = f'2026-12-25 {PUZZLES[0]}\n2026-12-25 {PUZZLES[1]}'
+    html = client.post('/doghorse_admin/check', data={'lines': lines},
+                       headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    assert html.count('is pinned on more than one line') == 2 and ' checked aria-label' not in html
+
+
+def test_test_play_never_scores_a_day_whose_puzzle_changed(client, table, verdicts, monkeypatch):
+    ahead = LATEST + timedelta(days=30)
+    _queue(table, verdicts, ahead)
+    headers = _admin_headers(monkeypatch)
+    sent = {'day': ahead.isoformat(), 'round': 1, 'points': ROUND_1}
+    assert client.post('/doghorse_admin/try/score', headers=headers,
+                       json=dict(sent, line=PUZZLES[1])).status_code == 409
+    assert client.post('/doghorse_admin/try/score', headers=headers,
+                       json=dict(sent, line=PUZZLES[0])).status_code == 200
+
+
 def test_the_admin_page_lists_the_queue(client, table, verdicts, monkeypatch):
     _queue(table, verdicts, LATEST + timedelta(days=1))
     html = client.get('/doghorse_admin', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
@@ -509,7 +542,7 @@ def test_test_play_runs_any_queued_day_as_often_as_you_like(client, table, verdi
     headers = _admin_headers(monkeypatch)
     html = client.get(f'/doghorse_admin/try?day={ahead.isoformat()}', headers=headers).get_data(as_text=True)
     test = _config_of(html)['test']
-    assert test['send'] == {'day': ahead.isoformat()} and test['line'] == PUZZLES[0]
+    assert test['send'] == {'day': ahead.isoformat(), 'line': PUZZLES[0]} and test['line'] == PUZZLES[0]
     rp = _last_round(verdicts)
     for _ in range(2):   # the same round again: nothing is locked or saved
         reply = client.post('/doghorse_admin/try/score', headers=headers,
@@ -615,6 +648,8 @@ def test_a_puzzle_of_another_or_no_version_is_never_scored(client, table, verdic
     table.add(TODAY, PUZZLES[0], puzzle)
     resp = _score(client, TODAY, 1, puzzle['rounds'][0]['ref'], PUZZLES[0])
     assert resp.status_code == 503
+    # Nor served: the page says it couldn't load, before anyone plays it.
+    assert client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').status_code == 503
 
 
 ##### the log #####
@@ -701,9 +736,18 @@ def test_the_first_move_and_share_are_logged(client, table):
         [('move', '0123456789ab', PUZZLES[0]), ('share', '0123456789ab', PUZZLES[0])]
 
 
+def test_a_logged_line_is_kept_in_the_tables_own_form(client, table):
+    client.post('/doghorse/log', base_url=LIVE, json=dict(PAGE, kind='share', day=TODAY.isoformat(),
+                                                         line='DOG | puppy, rocket | cat  kitten leash | '
+                                                              'horse saddle wolf barn'))
+    assert [r['puzzle'] for r in _logged()] == [PUZZLES[0]]
+
+
 @pytest.mark.parametrize('body', [
     {'kind': 'drop'}, {'line': 'dog puppy horse saddle rocket'}, {'line': PUZZLES[0] + ' ' * 60},
     {'line': None}, {'day': '2026-12-25'},
+    {'line': 'dög | puppy rocket | cat kitten leash | horse saddle wolf barn'},   # the column is ascii
+    {'line': '2026-12-10 ' + PUZZLES[0]},
 ])
 def test_a_bad_log_body_is_a_400_and_logs_nothing(client, table, body):
     sent = dict(PAGE, kind='share', day=TODAY.isoformat(), line=PUZZLES[0])

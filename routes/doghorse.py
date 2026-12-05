@@ -96,6 +96,10 @@ _puzzle_cache = {}
 _first = {'value': None, 'expires': 0.0}
 # A day with no puzzle replays one older than this many days if there is one.
 REPLAY_AFTER_DAYS = 60
+# Replays come only from days at least this far back: they had passed
+# everywhere before `day` opened anywhere, so no puzzle can be added to them,
+# and a day's replay can't change while players are on it.
+REPLAY_FROM_DAYS = 3
 
 
 def _fetch(sql, params=()):
@@ -157,7 +161,7 @@ def puzzle_for(day):
         value['replay'] = False
     else:
         older = [r[0] for r in _fetch("SELECT play_day FROM doghorse_puzzles WHERE play_day < %s "
-                                      "ORDER BY play_day", (day,))]
+                                      "ORDER BY play_day", (day - timedelta(days=REPLAY_FROM_DAYS - 1),))]
         settled = [d for d in older if d <= day - timedelta(days=REPLAY_AFTER_DAYS)] or older
         if settled:
             value = _row_for(settled[day.toordinal() % len(settled)])
@@ -278,6 +282,10 @@ def doghorse_puzzle():
     p, error = _served(day)
     if error:
         return error
+    # A puzzle these rules can't score isn't served: the page says it couldn't
+    # load, rather than failing at the first Lock in.
+    if not _version_ok(p['puzzle']):
+        return jsonify(error='unavailable'), 503
     _log('load', 'daily', p['line'], _page_fields(request.args), play_day=day, replay=p['replay'])
     return jsonify(day=day.isoformat(), number=number_of(day, first_day()), line=p['line'],
                    rounds=p['rounds'], replay=p['replay'])
@@ -315,8 +323,12 @@ def doghorse_log():
     'share' (the Share button). 204, or a 400 for a body that isn't one."""
     data = json_object()
     kind, line = data.get('kind'), data.get('line')
-    if kind not in ('move', 'share') or not isinstance(line, str) or len(line) > 100 or dh.parse_line(line) is None:
+    parsed = dh.parse_line(line) if isinstance(line, str) and len(line) <= 100 else None
+    # The line as the table keeps puzzles: no day, words a-z only, one form.
+    if (kind not in ('move', 'share') or parsed is None or parsed[0] is not None
+            or not all(dh.WORD_RE.fullmatch(w) for w in [parsed[1], *(w for g in parsed[2] for w in g)])):
         raise ValidationError("kind must be 'move' or 'share', with the puzzle's line")
+    line = dh.line_of(parsed[1], parsed[2])
     day = _player_day(data.get('day'))
     _log(kind, 'daily', line, _page_fields(data), play_day=day, replay=data.get('replay') is True)
     return '', 204
@@ -423,6 +435,11 @@ def check_lines(text, rows):
             elif day in taken:
                 verdict['day_error'] = f'{day_text} already has a puzzle'
         results.append(verdict)
+    # Two passing lines pinned to one free day: both are flagged, to fix or untick.
+    pins = [v['day'] for v in results if v['ok'] and v['day'] and not v['day_error']]
+    for v in results:
+        if v['ok'] and v['day'] and not v['day_error'] and pins.count(v['day']) > 1:
+            v['day_error'] = f"{v['day']} is pinned on more than one line"
     return results, None
 
 
@@ -715,7 +732,8 @@ def doghorse_try():
     if error:
         return _back(error=error)
     number = number_of(day, first_day())
-    return _test_page({'send': {'day': day.isoformat()}, 'line': row['line'], 'rounds': row['rounds'],
+    return _test_page({'send': {'day': day.isoformat(), 'line': row['line']}, 'line': row['line'],
+                       'rounds': row['rounds'],
                        'label': day.isoformat() + (f' (#{number})' if number else '')})
 
 
@@ -726,14 +744,14 @@ def _test_page(test):
 @bp.route(TRY + '/score', methods=['POST'])
 @auth.login_required
 def doghorse_try_score():
-    """Score a test-play round: {line or day, round, points}, the same reply
-    as /doghorse/score. Nothing is saved to the queue or to James's own game;
-    the round goes to the log as mode 'test', so his tries are kept apart
-    from players'."""
+    """Score a test-play round: {line, or day and the line it shows, round,
+    points}, the same reply as /doghorse/score. Nothing is saved to the queue
+    or to James's own game; the round goes to the log as mode 'test', so his
+    tries are kept apart from players'."""
     data = json_object()
     rnd, points = _round_from(data)
     day = None
-    if data.get('line') is not None:
+    if data.get('line') is not None and data.get('day') is None:
         if not isinstance(data['line'], str):
             raise ValidationError('line must be a puzzle line')
         line, puzzle, error = _checked_line(data['line'])
@@ -744,6 +762,10 @@ def doghorse_try_score():
             alerts.alert_throttled('doghorse_puzzle_read_failed', exc=type(e).__name__, msg=e)
             return jsonify(error='unavailable'), 503
         puzzle, line = (row['puzzle'], row['line']) if row else (None, None)
+        # A day whose puzzle was swapped or replaced since the page opened is
+        # never scored in place of the one on the board.
+        if row and data.get('line') is not None and data['line'] != row['line']:
+            return jsonify(error='changed'), 409
     if error:
         return jsonify(error=error), 400
     if not _version_ok(puzzle):

@@ -81,7 +81,9 @@ TIE_CREDIT = 0.5
 # and keeps 100 for a map that gets everything.
 SCORE_CURVE = 1.5
 # A line gets a mark when the comparisons it's in lose more than this share
-# of their weight. Below it, the line is fine as it is.
+# of their weight in one direction (all asking it to be shorter, or all
+# longer). Below it, the line is fine as it is; so is a line pulled both
+# ways, since no arrow would help.
 MARK_SHARE = 0.15
 
 # Points are fractions of a square board (0-1 across and down), the same on
@@ -199,10 +201,11 @@ def board_points(value, n):
         if not (isinstance(p, list) and len(p) == 2
                 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p)):
             raise ValueError('each point must be an [x, y] pair of numbers')
-        x, y = float(p[0]), float(p[1])
-        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+        # Checked before float(): a JSON integer too big for a float would
+        # raise OverflowError there, not ValueError.
+        if not all(0 <= v <= 1 for v in p):
             raise ValueError('each point must be on the board, 0 to 1 across and down')
-        points.append((x, y))
+        points.append((float(p[0]), float(p[1])))
     if any(math.dist(points[a], points[b]) < MIN_SPACING for a, b in combinations(range(n), 2)):
         raise ValueError('two words are on top of each other')
     return points
