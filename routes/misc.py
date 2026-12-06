@@ -208,6 +208,7 @@ def sitemap():
         '/blossom', '/smush', '/ribbit', '/guess_the_phrase', '/chainle', '/circuits', '/typeshift', '/4x3',
         '/4x6', '/firsts', '/cube_clear', '/semantle',
         '/any_word',
+        '/doghorse',
         '/feedback',
         '/about', '/privacy-policy',
         '/mtg', '/youtube_trending', '/umbra', '/tiltconnect4', '/kintsugi',

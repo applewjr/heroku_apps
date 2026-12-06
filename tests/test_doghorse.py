@@ -372,12 +372,11 @@ def _score(client, day, rnd, points, line):
 ROUND_1 = [[0.2, 0.2], [0.5, 0.8], [0.8, 0.2]]
 
 
-def test_the_page_loads_and_stays_out_of_search_until_launch(client, monkeypatch):
-    # Not indexed yet: noindex, and never in the sitemap, where a noindex
-    # page is a Search Console error.
+def test_the_page_is_in_search_only_with_its_sitemap_entry(client, monkeypatch):
+    # In the sitemap exactly when indexed: a noindex page in the sitemap is a
+    # Search Console error, and an indexed page left out is found late.
     import routes.doghorse as rt
-    if not rt.INDEXED:
-        assert '/doghorse<' not in client.get('/sitemap.xml').get_data(as_text=True)
+    assert ('/doghorse<' in client.get('/sitemap.xml').get_data(as_text=True)) == rt.INDEXED
     monkeypatch.setattr(rt, 'INDEXED', False)
     html = client.get('/doghorse').get_data(as_text=True)
     assert '<meta name="robots" content="noindex">' in html

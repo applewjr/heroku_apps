@@ -45,10 +45,10 @@ DESCRIPTION = ("DogHorse is a daily word association game. Drag the day's key wo
                "related words sit close and unrelated words far apart.")
 
 # While False, /doghorse stays out of search: noindex, and off the sitemap.
-# It is on the menu and the home page, tagged Beta (helpers.BETA_PAGES): public
-# but not announced yet (James, 2026-12-05). Launching is True here, a
-# sitemap entry (routes/misc.py) and the Beta entry taken off.
-INDEXED = False
+# In search from 2026-12-06 (James), still tagged Beta (helpers.BETA_PAGES)
+# as the other Beta pages are. Back to False means taking its sitemap entry
+# (routes/misc.py) out too; tests/test_doghorse.py checks the two agree.
+INDEXED = True
 
 
 ##### days #####
