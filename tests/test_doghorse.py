@@ -7,6 +7,7 @@ that answers only the statements the route sends. The puzzles are the How to
 play's own examples, never ones queued for players: the repo is public.
 """
 
+import copy
 import json
 import math
 import re
@@ -64,12 +65,12 @@ def test_turning_flipping_sizing_or_moving_a_map_keeps_its_score(verdicts):
     # Not the answer: DOG and BARN swapped, so marks show too.
     mine = [tuple(pt) for pt in rp['ref']]
     mine[0], mine[4] = mine[4], mine[0]
-    base = dh.score(mine, rp['nb'], rp['w2v'], 5, rp['ref'], rp['free'])
+    base = dh.score(mine, rp['nb'], rp['w2v'], 5, rp['ref'])
     assert base['score'] < 100 and set(base['marks']) != {'ok'}
     for angle, flip, scale, shift in ((0.7, 1, 1.0, (0, 0)), (2.1, -1, 0.6, (0.05, -0.03)),
                                      (-1.2, -1, 0.35, (-0.1, 0.1))):
         turned = _turned(mine, angle, flip, scale, shift)
-        assert dh.score(turned, rp['nb'], rp['w2v'], 5, rp['ref'], rp['free']) == base
+        assert dh.score(turned, rp['nb'], rp['w2v'], 5, rp['ref']) == base
 
 
 TRIANGLE = [0.6, 0.3, 0.0]   # line 0 closest, line 2 farthest
@@ -102,10 +103,20 @@ def test_a_near_miss_earns_part_of_a_comparison():
     assert 0 < wrong < level < 100
 
 
+def test_a_line_pulled_both_ways_gets_no_arrow():
+    # Line 1 should sit between lines 0 and 2; drawn the other way round, it's
+    # both too short and too long, so no arrow would help.
+    marks = dh.score(_triangle(0.9, 0.6, 0.35), TRIANGLE, None, 3, None)['marks']
+    assert marks == ['shorter', 'ok', 'longer']
+
+
 def test_a_near_tie_is_never_scored():
     tie = [0.5, 0.46, 0.0]   # lines 0 and 1 differ by less than GAP
     assert dh.score(_triangle(0.4, 0.3, 0.65), tie, None, 3, None)['score'] == 100
     assert dh.score(_triangle(0.3, 0.4, 0.65), tie, None, 3, None)['score'] == 100
+    # Exactly GAP apart at the cosines' stored precision is a tie too; just past it isn't.
+    assert all({r.shorter, r.longer} != {0, 1} for r in dh.rules([0.38, 0.30, 0.0], None, 3))
+    assert any({r.shorter, r.longer} == {0, 1} for r in dh.rules([0.3801, 0.30, 0.0], None, 3))
 
 
 def test_a_comparison_word2vec_reverses_is_never_scored():
@@ -139,7 +150,7 @@ def test_every_reference_map_scores_100_in_its_round(verdicts):
         assert v['ok'], (line, v['errors'])
         for rp in v['puzzle']['rounds']:
             n = len(rp['words'])
-            assert dh.score(rp['ref'], rp['nb'], rp['w2v'], n, rp['ref'], rp['free'])['score'] == 100, (line, n)
+            assert dh.score(rp['ref'], rp['nb'], rp['w2v'], n, rp['ref'])['score'] == 100, (line, n)
 
 
 def test_random_dragging_scores_low_and_never_100_in_the_last_round(verdicts):
@@ -150,7 +161,7 @@ def test_random_dragging_scores_low_and_never_100_in_the_last_round(verdicts):
     for _ in range(200):
         pts = [(rng.uniform(0.06, 0.94), rng.uniform(0.06, 0.94)) for _ in range(5)]
         if min(dh.line_lengths(pts, 5)) >= dh.MIN_SPACING:
-            scores.append(dh.score(pts, rp['nb'], rp['w2v'], 5, rp['ref'], rp['free'])['score'])
+            scores.append(dh.score(pts, rp['nb'], rp['w2v'], 5, rp['ref'])['score'])
     assert sum(scores) / len(scores) < 45 and max(scores) < 100
 
 
@@ -202,6 +213,15 @@ def test_the_checker_turns_down_unfair_puzzles(word_data, line, fragment):
     v = _check(line, word_data)
     assert not v['ok'] and v['puzzle'] is None
     assert any(fragment in e for e in v['errors']), v['errors']
+
+
+def test_round_ones_spread_counts_at_the_cosines_stored_precision():
+    # 0.30 - 0.05 is exactly the 0.25 spread round 1 needs; 0.2499 isn't.
+    errors = []
+    dh._triangle_check([0.30, 0.05, 0.10], errors)
+    assert errors == []
+    dh._triangle_check([0.30, 0.0501, 0.10], errors)
+    assert len(errors) == 1
 
 
 def test_each_round_needs_its_own_number_of_new_words(word_data):
@@ -376,7 +396,7 @@ def test_every_round_scores_and_shows_its_answer_map(client, table, verdicts):
     _queue(table, verdicts, TODAY)
     for rnd, rp in enumerate(verdicts[PUZZLES[0]]['puzzle']['rounds'], start=1):
         reply = _score(client, TODAY, rnd, rp['ref'], PUZZLES[0]).get_json()
-        assert reply['score'] == 100 and set(reply['marks']) <= {'ok', 'free'}
+        assert reply['score'] == 100 and set(reply['marks']) == {'ok'}
         assert set(reply) == {'score', 'marks', 'v', 'reference', 'closest', 'farthest'}
         assert len(reply['reference']) == len(rp['words'])
 
@@ -487,6 +507,20 @@ def test_a_puzzle_can_move_onto_a_live_day_only_while_it_has_none(client, table,
     assert table.rows[later][0] == PUZZLES[1]
 
 
+def test_a_live_day_that_gets_a_puzzle_before_the_swap_writes_keeps_it(client, table, verdicts, monkeypatch):
+    # The live day is checked empty, then written: a puzzle that reached it in
+    # between (another tab's swap) is never moved off it.
+    import routes.doghorse as rt
+    later = LATEST + timedelta(days=2)
+    _queue(table, verdicts, later)
+    _queue(table, verdicts, TODAY, PUZZLES[1])
+    monkeypatch.setattr(rt, '_open_day', lambda value: (TODAY, None))   # checked while it was empty
+    resp = client.post('/doghorse_admin/swap', data={'day': later.isoformat(), 'other': TODAY.isoformat()},
+                       headers=_admin_headers(monkeypatch))
+    assert 'Nothing moved' in unquote_plus(resp.headers['Location'])
+    assert table.rows[TODAY][0] == PUZZLES[1] and table.rows[later][0] == PUZZLES[0]
+
+
 def test_days_still_to_come_can_be_swapped_and_removed(client, table, verdicts, monkeypatch):
     a, b, empty = LATEST + timedelta(days=1), LATEST + timedelta(days=2), LATEST + timedelta(days=5)
     _queue(table, verdicts, a)
@@ -514,6 +548,8 @@ def test_test_play_never_scores_a_day_whose_puzzle_changed(client, table, verdic
     sent = {'day': ahead.isoformat(), 'round': 1, 'points': ROUND_1}
     assert client.post('/doghorse_admin/try/score', headers=headers,
                        json=dict(sent, line=PUZZLES[1])).status_code == 409
+    # Without the line the board shows, a swap couldn't be told apart.
+    assert client.post('/doghorse_admin/try/score', headers=headers, json=sent).status_code == 400
     assert client.post('/doghorse_admin/try/score', headers=headers,
                        json=dict(sent, line=PUZZLES[0])).status_code == 200
 
@@ -550,7 +586,7 @@ def test_test_play_runs_any_queued_day_as_often_as_you_like(client, table, verdi
     rp = _last_round(verdicts)
     for _ in range(2):   # the same round again: nothing is locked or saved
         reply = client.post('/doghorse_admin/try/score', headers=headers,
-                            json={'day': ahead.isoformat(), 'round': 3, 'points': rp['ref']}).get_json()
+                            json=dict(test['send'], round=3, points=rp['ref'])).get_json()
         assert reply['score'] == 100 and len(reply['reference']) == 5
     assert not [s for s in table.statements if s.split()[0] in ('INSERT', 'UPDATE', 'DELETE')]
 
@@ -590,52 +626,60 @@ def test_a_bad_test_play_score_is_a_400(client, table, monkeypatch):
         assert client.post('/doghorse_admin/try/score', json=body, headers=headers).status_code == 400, body
 
 
-##### phrase lines #####
+##### phrases #####
 
-def test_a_free_line_is_never_compared_or_marked():
-    # Line 2 would have to be the longest; free, it costs nothing however short.
+def test_a_phrase_is_scored_like_any_other_pair(word_data):
+    # Every line is scored by how close the data puts its words, like
+    # Chainle's closeness (James: "all lines have to be scored"). DOG-HOUSE
+    # is a common phrase the data puts far apart (0.15): HOUSE drawn right
+    # beside DOG marks that line as one to make longer.
+    v = _check('dog | puppy rocket | cat kitten leash | horse saddle wolf house', word_data)
+    assert v['ok'], v['errors']
+    rp = v['puzzle']['rounds'][2]
+    house = dh.PAIRS.index((0, 4))
+    mine = [(0.5, 0.5), (0.2, 0.45), (0.75, 0.3), (0.25, 0.65), (0.55, 0.53)]
+    assert dh.score(mine, rp['nb'], rp['w2v'], 5, rp['ref'])['marks'][house] == 'longer'
+
+
+##### scoring versions #####
+
+def test_checked_puzzles_record_their_scoring_version(verdicts):
+    assert dh.SCORING_VERSION == 2
+    for v in verdicts.values():
+        assert v['puzzle']['v'] == dh.SCORING_VERSION
+
+
+def test_a_version_1_free_line_is_never_compared_or_marked():
+    # Version 1 left a phrase line free. Line 2 would have to be the longest;
+    # free, it costs nothing however short.
     free = [2]
     assert all(2 not in (r.shorter, r.longer) for r in dh.rules(TRIANGLE, None, 3, free=free))
     reply = dh.score(_triangle(0.4, 0.62, 0.3), TRIANGLE, None, 3, None, free)
     assert reply['marks'][2] == 'free' and reply['score'] == 100
 
 
-def test_dog_and_house_make_a_free_line(word_data):
-    # DOG-HOUSE is a common phrase the data puts far apart (0.15): free, so
-    # drawing HOUSE right beside DOG costs nothing on that line.
-    v = _check('dog | puppy rocket | cat kitten leash | horse saddle wolf house', word_data)
-    assert v['ok'], v['errors']
-    rp = v['puzzle']['rounds'][2]
-    house = dh.PAIRS.index((0, 4))
-    assert rp['free'] == [house]
-    mine = [(0.5, 0.5), (0.2, 0.45), (0.75, 0.3), (0.25, 0.65), (0.55, 0.53)]
-    assert dh.score(mine, rp['nb'], rp['w2v'], 5, rp['ref'], rp['free'])['marks'][house] == 'free'
-
-
-def test_round_one_cannot_hang_on_a_phrase(word_data):
-    # With DOG-HOUSE free, DOG HOUSE ROCKET keeps one comparison at most: no shape to find.
-    v = _check('dog | house rocket | cat kitten leash | horse saddle wolf barn', word_data)
-    assert not v['ok'] and any(e.startswith('round 1: only') for e in v['errors']), v['errors']
-
-
-##### scoring versions #####
-
-def test_checked_puzzles_record_their_scoring_version(verdicts):
-    assert dh.SCORING_VERSION == 1
-    for v in verdicts.values():
-        assert v['puzzle']['v'] == dh.SCORING_VERSION
+def test_a_version_1_puzzle_is_still_served_and_scored_by_its_own_rules(client, table, verdicts):
+    # Until every stored puzzle is checked again, a version 1 one keeps its
+    # free lines: deploying version 2 must not take today's puzzle down.
+    puzzle = copy.deepcopy(verdicts[PUZZLES[0]]['puzzle'])
+    puzzle['v'] = 1
+    puzzle['rounds'][2]['free'] = [9]
+    table.add(TODAY, PUZZLES[0], puzzle)
+    assert client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').status_code == 200
+    reply = _score(client, TODAY, 3, puzzle['rounds'][2]['ref'], PUZZLES[0]).get_json()
+    assert reply['v'] == 1 and reply['marks'][9] == 'free' and reply['score'] == 100
 
 
 def test_the_same_words_always_make_the_same_puzzle(word_data):
     # No judgment and no chance: checking a puzzle again gives the very same
-    # cosines, free lines and reference maps, so the same points score the same.
+    # cosines and reference maps, so the same points score the same.
     first = _check(PUZZLES[0], word_data)['puzzle']
     again = _check(PUZZLES[0], word_data)['puzzle']
     assert first == again
     mine = [(0.2, 0.3), (0.3, 0.35), (0.8, 0.2), (0.7, 0.7), (0.25, 0.8)]
     a, b = first['rounds'][2], again['rounds'][2]
-    assert dh.score(mine, a['nb'], a['w2v'], 5, a['ref'], a['free']) == \
-        dh.score(mine, b['nb'], b['w2v'], 5, b['ref'], b['free'])
+    assert dh.score(mine, a['nb'], a['w2v'], 5, a['ref']) == \
+        dh.score(mine, b['nb'], b['w2v'], 5, b['ref'])
 
 
 def test_a_score_says_which_version_gave_it(client, table, verdicts):
@@ -654,6 +698,13 @@ def test_a_puzzle_of_another_or_no_version_is_never_scored(client, table, verdic
     assert resp.status_code == 503
     # Nor served: the page says it couldn't load, before anyone plays it.
     assert client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').status_code == 503
+
+
+def test_test_play_never_opens_a_puzzle_of_another_version(client, table, verdicts, monkeypatch):
+    ahead = LATEST + timedelta(days=30)
+    table.add(ahead, PUZZLES[0], dict(verdicts[PUZZLES[0]]['puzzle'], v=99))
+    resp = client.get(f'/doghorse_admin/try?day={ahead.isoformat()}', headers=_admin_headers(monkeypatch))
+    assert resp.status_code == 302 and 'scoring version 99' in unquote_plus(resp.headers['Location'])
 
 
 ##### the log #####

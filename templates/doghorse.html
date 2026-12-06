@@ -166,7 +166,7 @@
     opacity: 0.7;
 }
 
-/* A phrase line (BAT-CAVE): never scored, drawn dotted and plain. */
+/* A scoring version 1 puzzle's phrase line: never scored, drawn dotted and plain. */
 .dgh-line.mark-free {
     stroke: #afc9b4;
     stroke-dasharray: 1 6;
@@ -610,7 +610,6 @@
                     <li>There are three rounds, each with the day&rsquo;s key word, in gold, and new words: two, then three, then four. The key word belongs near the words it really goes with, not in the middle of them all.</li>
                     <li>Lock in when it looks right. Your map is scored against how closely the words are linked in the word data named below. Only the order of the line lengths counts, not the board&rsquo;s size, a turn or a flip.</li>
                     <li>After a round, the words slide into the answer&rsquo;s shape. Show my map brings yours back: a line marked &rarr;&larr; should be shorter and one marked &larr;&rarr; longer, with your length and the answer&rsquo;s beside it. Once the day is done, tap a round to see it again.</li>
-                    <li>Two words that make a common phrase, like DOG and HOUSE, can sit anywhere: that line isn&rsquo;t scored.</li>
                 </ul>
                 <button type="button" class="dgh-btn-quiet" id="dgh-demo-again">Watch the example again</button>
                 <p class="dgh-credit">How close two words are comes from <a href="https://github.com/commonsense/conceptnet-numberbatch" target="_blank" rel="noopener">ConceptNet Numberbatch</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), checked against Google's <a href="https://code.google.com/archive/p/word2vec/" target="_blank" rel="noopener">word2vec</a>.</p>
@@ -1055,6 +1054,7 @@
         placePills(pts, box.width, box.height, keepClear);
         // A caption only for what the board can't say itself: the marks.
         const anyMark = marks.some(m => m === 'shorter' || m === 'longer');
+        // 'free': a scoring version 1 puzzle's phrase line.
         const free = marks.some(m => m === 'free') ? 'Dotted lines are phrases, never scored.' : '';
         $('dgh-legend').textContent = [
             anyMark ? '→← should be shorter, ←→ longer. Your line vs the answer\'s, your longest line as 100.' : '',
@@ -1150,14 +1150,21 @@
         return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
     }
 
-    // A finished day counts once; the streak runs while days follow on.
+    // A finished day counts once; the streak runs while days follow on. It's
+    // worked out from the finished days, not the order they finished in:
+    // yesterday's game can still be finished after today's.
     function record(day, total) {
         const s = readStats();
         if (s.days[day] !== undefined) return;
         s.days[day] = total;
-        s.streak = s.last === dayBefore(day) ? s.streak + 1 : 1;
-        s.best = Math.max(s.best, s.streak);
-        s.last = day;
+        const days = Object.keys(s.days).sort();
+        let run = 0;
+        days.forEach((d, i) => {
+            run = i && days[i - 1] === dayBefore(d) ? run + 1 : 1;
+            s.best = Math.max(s.best || 0, run);
+        });
+        s.streak = run;
+        s.last = days[days.length - 1];
         try { localStorage.setItem(STATS, JSON.stringify(s)); } catch (e) { /* private mode */ }
     }
 
@@ -1430,6 +1437,7 @@
         offsets = [];
         setLabels();
         reveal(false, showing);
+        $('dgh-announce').textContent = `Round ${r}: ${wordsNow().join(', ').toUpperCase()}.`;
     }
 
     toggleBtn.addEventListener('click', () => {
@@ -1526,14 +1534,15 @@
     const DEMO_START = [[0.5, 0], [0.8, 0.45], [0.5, 0.9], [0.2, 0.45]];
     const DEMO_STEPS = [
         {i: 1, to: [0.66, 0.08], say: 'PUPPY goes right next to DOG. Its lines show their lengths, the longest 100.'},
-        {i: 3, to: [0.1, 0.92], say: 'ROCKET goes far from all of them.'},
+        {i: 3, to: [0.18, 0.92], say: 'ROCKET goes far from all of them.'},
         {i: 2, to: [0.6, 0.5], say: 'HORSE goes near, but not as near as PUPPY.'},
     ];
     const DEMO_FIRST = 'An example, with DOG as the key word.';
     const DEMO_LAST = 'Only the order of the line lengths counts, not their size.';
     // A step: the word is picked up (its lines show their lengths), moves,
-    // and is put down just before the next one.
-    const LEAD_MS = 900, HOLD_MS = 350, MOVE_MS = 1100, STEP_MS = 1900;
+    // and is put down well before the next one: each line stays up long
+    // enough to read (a playtest found 1.5-2 s too quick).
+    const LEAD_MS = 1600, HOLD_MS = 450, MOVE_MS = 1200, STEP_MS = 2900;
     const DEMO_MS = LEAD_MS + DEMO_STEPS.length * STEP_MS;
     let demoRun = 0;
 
@@ -1614,6 +1623,8 @@
         board.classList.add('is-demo');
         $('dgh-demo-go').textContent = replay ? 'Back to the game' : 'Play round 1';
         $('dgh-demo').hidden = false;
+        // Lock in has nothing to say yet: kept in its place, out of sight.
+        lockBtn.style.visibility = 'hidden';
         if (state) status();
         const t0 = performance.now();
         function frame(now) {
@@ -1636,6 +1647,7 @@
         try { localStorage.setItem(INTRO, '1'); } catch (e) { /* private mode */ }
         board.classList.remove('is-demo', 'is-locked');
         $('dgh-demo').hidden = true;
+        lockBtn.style.visibility = '';
         offsets = [];
         if (state && puzzle) {
             setLabels();

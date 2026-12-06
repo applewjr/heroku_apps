@@ -8,8 +8,10 @@
 -- agents vw_prod_traffic_today leaves out aren't logged at all.
 --
 -- No names, email or IP addresses. `visitor` is app_visits' visitor_hash,
--- which changes every day, and `play` is a random id the page makes for each
--- day's game: neither connects one day to the next. `played_before` is the
+-- which changes at midnight Pacific time, and `play` is a random id the page
+-- makes for each day's game. Games on one Pacific date share `visitor`, so
+-- they can be connected (yesterday's puzzle finished this morning, then
+-- today's); games on different Pacific dates share neither. `played_before` is the
 -- page's own note of whether this browser has played before, which is how
 -- returning players are counted without that. templates/privacy_policy.html
 -- says what's kept.

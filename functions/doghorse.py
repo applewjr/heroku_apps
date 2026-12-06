@@ -90,18 +90,25 @@ MARK_SHARE = 0.15
 # every screen. No two may sit closer than MIN_SPACING.
 MIN_SPACING = 0.05
 
-# The scoring version. Version 1 is everything above that decides a score
-# (GAP, the margins and SHOWN_* caps, WEIGHT_CAP, TIE_CREDIT, SCORE_CURVE,
-# MARK_SHARE) plus what check() stores for a puzzle: the cosines from the
-# data files, the free phrase lines and each round's reference map (fit_flat,
-# its seed and settings). Change any of it in a way that moves a score and
-# that's a new version. Every stored puzzle records the version it was checked
-# under (`v`), and only a puzzle of this version is scored: an older one needs
-# its version's rules kept beside the new ones, never a silent change.
+# The scoring version: everything above that decides a score (GAP, the
+# margins and SHOWN_* caps, WEIGHT_CAP, TIE_CREDIT, SCORE_CURVE, MARK_SHARE)
+# plus what check() stores for a puzzle: the cosines from the data files and
+# each round's reference map (fit_flat, its seed and settings). Change any of
+# it in a way that moves a score and that's a new version. Every stored puzzle
+# records the version it was checked under (`v`), and only a puzzle of a
+# version in SCORED_VERSIONS is scored: an older one needs its version's rules
+# kept beside the new ones, never a silent change.
+# Version 1 left a phrase the data puts far apart (DOG-HOUSE, BAT-CAVE) out:
+# a puzzle's `free` lines, never scored and left out of the fit. Version 2
+# (2026-12-05) scores every line by the data, like Chainle's closeness (James:
+# "all lines have to be scored"). rules() and score() still honour a stored
+# `free` list, so a version 1 puzzle scores by its own rules until it's
+# checked again; once no stored puzzle is version 1, it can go.
 # Scores are a pure function of the player's points and the stored puzzle:
 # no judgment of James's or an AI's goes into a distance, only into which
 # words make a puzzle.
-SCORING_VERSION = 1
+SCORING_VERSION = 2
+SCORED_VERSIONS = (1, 2)
 
 
 def puzzle_version(puzzle):
@@ -126,8 +133,8 @@ def rules(nb, w2v, n, ref=None, free=()):
     word2vec doesn't know: those lines have no second opinion. ref is the
     round's reference map (n points), which caps each margin at what it
     shows; without it, the margins are the data's own. `free` lists lines
-    that are never compared at all: a phrase the data puts far apart
-    (phrase_lines). Each Rule says line `shorter` must be shorter than line
+    that are never compared at all: a version 1 puzzle's phrase lines (see
+    SCORING_VERSION). Each Rule says line `shorter` must be shorter than line
     `longer`; `need` is the log of the length ratio that earns it in full,
     `weight` how much it counts.
     """
@@ -139,7 +146,11 @@ def rules(nb, w2v, n, ref=None, free=()):
             if p in free or q in free:
                 continue
             gap = nb[p] - nb[q]
-            if gap <= GAP:
+            # A tie is judged at the cosines' stored precision, so a difference
+            # of exactly GAP (0.38 - 0.30) is one, never 0.08000000000000002.
+            # The weight and margin keep the raw gap: rounding it moves stored
+            # puzzles' reference maps when they're checked again.
+            if round(gap, 4) <= GAP:
                 continue
             if w2v is not None and w2v[p] is not None and w2v[q] is not None and w2v[p] < w2v[q]:
                 continue   # word2vec puts these two the other way round: never scored
@@ -162,9 +173,10 @@ def score(points, nb, w2v, n, ref, free=()):
     """A round's score (0-100) and a mark on each of its lines.
 
     points are the n words' (x, y) places, no two the same; ref is the
-    round's reference map; free its phrase lines. A mark is 'ok', 'free'
-    (a phrase line, never scored), or 'shorter' / 'longer' for a line that
-    should be shorter or longer against the lines it's compared with.
+    round's reference map; free a version 1 puzzle's phrase lines. A mark
+    is 'ok', 'free' (one of those, never scored), or 'shorter' / 'longer'
+    for a line that should be shorter or longer against the lines it's
+    compared with.
     """
     k = lines_for(n)
     log_len = np.log(line_lengths(points, n))
@@ -182,12 +194,14 @@ def score(points, nb, w2v, n, ref, free=()):
         involved[r.longer] += r.weight
     marks = []
     for i in range(k):
+        long_off = too_long[i] > MARK_SHARE * involved[i]
+        short_off = too_short[i] > MARK_SHARE * involved[i]
         if i in free:
             marks.append('free')
-        elif involved[i] == 0 or max(too_long[i], too_short[i]) <= MARK_SHARE * involved[i]:
-            marks.append('ok')
+        elif long_off == short_off:
+            marks.append('ok')   # fine as it is, or pulled both ways: no arrow would help (MARK_SHARE)
         else:
-            marks.append('shorter' if too_long[i] >= too_short[i] else 'longer')
+            marks.append('shorter' if long_off else 'longer')
     return {'score': round(100 * (earned / total) ** SCORE_CURVE) if total else 100, 'marks': marks}
 
 
@@ -263,18 +277,13 @@ def _to_board(x):
     return x * ((1 - 2 * EDGE) / extent if extent > 1e-9 else 1.0) + 0.5
 
 
-def fit_flat(nb, w2v, n, seed=0, free=()):
+def fit_flat(nb, w2v, n, seed=0):
     """A reference map for the first n words: points on the board that show
     the data's comparisons as fully as a flat board allows (each at its own
     margin), the line lengths otherwise as close to 1 - cosine as that
-    leaves room for. Free lines (phrase_lines) shape nothing. The best of
-    FIT_TRIES starts, the same every time."""
-    rs = rules(nb, w2v, n, free=free)
+    leaves room for. The best of FIT_TRIES starts, the same every time."""
+    rs = rules(nb, w2v, n)
     k = lines_for(n)
-    # Free lines don't pull toward a length either.
-    shaped = np.array([i not in free for i in range(k)], dtype=float)
-    if not shaped.any():
-        shaped[:] = 1.0
     pairs = PAIRS[:k]
     a_idx = np.array([a for a, _ in pairs])
     b_idx = np.array([b for _, b in pairs])
@@ -291,7 +300,7 @@ def fit_flat(nb, w2v, n, seed=0, free=()):
             sq = np.maximum((diff ** 2).sum(axis=1), 1e-12)
             log_len = 0.5 * np.log(sq)
             resid = log_len - log_target
-            grad_len = 2.0 * (resid - (resid * shaped).sum() / shaped.sum()) * shaped
+            grad_len = 2.0 * (resid - resid.sum() / k)
             if len(rs):
                 unmet = np.maximum(need - (log_len[l_idx] - log_len[s_idx]), 0.0)
                 pull = 2.0 * RULE_PULL * unmet
@@ -316,7 +325,7 @@ def fit_flat(nb, w2v, n, seed=0, free=()):
         log_len = np.log(lengths)
         resid = log_len - log_target
         unmet = np.maximum(need - (log_len[l_idx] - log_len[s_idx]), 0.0) if len(rs) else np.zeros(0)
-        off = (resid - (resid * shaped).sum() / shaped.sum()) * shaped
+        off = resid - resid.sum() / k
         cost = RULE_PULL * float((unmet ** 2).sum()) + float((off ** 2).sum())
         if cost < best_cost:
             best, best_cost = board, cost
@@ -366,11 +375,6 @@ MIN_RULES = {3: 2, 4: 6, 5: 15}
 # player who reads CUP as the link scored 0 (James, 2026-12-05).
 TRIANGLE_FAR = 0.25
 TRIANGLE_SPREAD = 0.25
-# A pair that makes a common phrase or compound (DOG + HOUSE: a Chainle link
-# of at least PHRASE_LINK) but sits under PHRASE_COSINE in the data is free
-# (phrase_lines): players pull it in, and the data wants it long.
-PHRASE_LINK = 2.0
-PHRASE_COSINE = 0.25
 REPEAT_DAYS = 30       # routes/doghorse.py: a word queued again this soon gets a warning
 _DAY = re.compile(r'(\d{4}-\d{2}-\d{2})\s*:?\s*(.*)')
 
@@ -420,17 +424,6 @@ def second_opinion(sd, words):
     ids = [sd.index(w) for w in words]
     return [round(sm.score(sd, ids[a], ids[b]) / 100.0, 4) if ids[a] >= 0 and ids[b] >= 0 else None
             for a, b in PAIRS[:lines_for(len(words))]]
-
-
-def _linked(cd, a, b):
-    """True when two word ids make a common phrase or compound."""
-    for x, y in ((a, b), (b, a)):
-        ids = cd.link_ids[cd.link_ptr[x]:cd.link_ptr[x + 1]]
-        weights = cd.link_w[cd.link_ptr[x]:cd.link_ptr[x + 1]]
-        hit = np.flatnonzero(ids == y)
-        if hit.size and float(weights[hit].max()) >= PHRASE_LINK:
-            return True
-    return False
 
 
 def _word_checks(words, cd, sd, errors, warnings):
@@ -489,26 +482,10 @@ def _triangle_check(nb, errors):
     """Round 1's three words need one clearly unrelated pair and one clearly
     closer (TRIANGLE_FAR, TRIANGLE_SPREAD)."""
     far, close = min(nb[:3]), max(nb[:3])
-    if far > TRIANGLE_FAR or close - far < TRIANGLE_SPREAD:
+    # At the cosines' stored precision: 0.30 - 0.05 is a spread of 0.25.
+    if far > TRIANGLE_FAR or round(close - far, 4) < TRIANGLE_SPREAD:
         errors.append(f'round 1: the key word and its first two need one clearly unrelated pair and one '
                       f'clearly closer (closest {close:.2f}, farthest {far:.2f}); try another order or word')
-
-
-def phrase_lines(cd, ids, nb):
-    """The lines whose words make a common phrase or compound the data
-    puts far apart (DOG + HOUSE, 0.15). Players pull those together while
-    the data wants them long, so they're free: never scored either way,
-    and left out of the answer map's fit (rules, fit_flat, score)."""
-    return [k for k, (a, b) in enumerate(PAIRS[:lines_for(len(ids))])
-            if nb[k] < PHRASE_COSINE and _linked(cd, ids[a], ids[b])]
-
-
-def _phrase_notes(words, free, warnings):
-    up = [w.upper() for w in words]
-    for k in free:
-        a, b = PAIRS[k]
-        warnings.append(f'{up[a]}-{up[b]} make a phrase the data puts far apart: that line is free, '
-                        'never scored either way')
 
 
 def check(key, groups, cd, sd=None, recent=()):
@@ -521,8 +498,9 @@ def check(key, groups, cd, sd=None, recent=()):
     within REPEAT_DAYS. Returns a dict: ok, errors, warnings (shown but not
     blocking), key, words (all ten), rounds (each round's words, the key word
     first), line (line_of), summary, and puzzle, what the table stores, only
-    when ok: {v, key, rounds: [{words, nb, w2v, ref, free}]}, each round's
-    cosines, reference map and free phrase lines.
+    when ok: {v, key, rounds: [{words, nb, w2v, ref}]}, each round's
+    cosines and reference map. Every line is scored, a phrase the data puts
+    far apart (DOG-HOUSE) too.
     """
     key = key.strip().lower()
     groups = [[w.strip().lower() for w in g] for g in groups]
@@ -547,24 +525,22 @@ def check(key, groups, cd, sd=None, recent=()):
         if r == 1:
             _triangle_check(nb, errors)
         w2v = second_opinion(sd, words)
-        free = phrase_lines(cd, rids, nb)
-        _phrase_notes(words, free, warnings)
-        disputed += len(rules(nb, None, n, free=free)) - len(rules(nb, w2v, n, free=free))
-        ref = fit_flat(nb, w2v, n, free=free)
+        disputed += len(rules(nb, None, n)) - len(rules(nb, w2v, n))
+        ref = fit_flat(nb, w2v, n)
         if ref is None:
             errors.append(f'round {r}: no flat map keeps the words apart')
             counts.append(0)
             continue
         ref = [[round(float(x), 4), round(float(y), 4)] for x, y in ref]
-        found = len(rules(nb, w2v, n, ref, free))
+        found = len(rules(nb, w2v, n, ref))
         counts.append(found)
-        flat += len(rules(nb, w2v, n, free=free)) - found
+        flat += len(rules(nb, w2v, n)) - found
         if found < MIN_RULES[n]:
             errors.append(f'round {r}: only {found} clear comparisons (it needs {MIN_RULES[n]})')
         close, far = extremes(nb)
         closest.append('-'.join(words[i].upper() for i in close))
         farthest.append('-'.join(words[i].upper() for i in far))
-        rounds.append({'words': words, 'nb': nb, 'w2v': w2v, 'ref': ref, 'free': free})
+        rounds.append({'words': words, 'nb': nb, 'w2v': w2v, 'ref': ref})
     if disputed:
         warnings.append(f"word2vec disagrees on {disputed} comparison{'s' * (disputed != 1)}; "
                         f"{'they' if disputed != 1 else 'it'} won't be scored")

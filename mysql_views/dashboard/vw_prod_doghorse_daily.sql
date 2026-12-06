@@ -3,7 +3,8 @@ CREATE OR REPLACE VIEW vw_prod_doghorse_daily AS
 -- DogHorse, a row a day (the players' own dates), newest first, from
 -- doghorse_log (mysql_tables/doghorse_log.sql): how many games loaded the
 -- puzzle, made a move, locked in each round and pressed Share; each round's
--- average score and the average total of the games that finished; and how
+-- average score and the average total of the games that finished (all three
+-- rounds logged, so a game missing an earlier round's row isn't one); and how
 -- many games came from a browser that had played an earlier day, or
 -- yesterday too (played_before), which is how returning players are counted
 -- while the log's ids last a day.
@@ -40,12 +41,12 @@ SELECT
 ,SUM(moved) AS moved
 ,SUM(round_1) AS round_1
 ,SUM(round_2) AS round_2
-,SUM(round_3) AS finished
+,SUM(round_1 AND round_2 AND round_3) AS finished
 ,SUM(shared) AS shared
 ,ROUND(AVG(score_1), 1) AS avg_round_1
 ,ROUND(AVG(score_2), 1) AS avg_round_2
 ,ROUND(AVG(score_3), 1) AS avg_round_3
-,ROUND(AVG(CASE WHEN round_3 = 1 THEN score_1 + score_2 + score_3 END), 1) AS avg_total
+,ROUND(AVG(CASE WHEN round_1 AND round_2 AND round_3 THEN score_1 + score_2 + score_3 END), 1) AS avg_total
 ,COALESCE(SUM(played_before >= 1), 0) AS played_before
 ,COALESCE(SUM(played_before = 2), 0) AS played_yesterday
 FROM games

@@ -337,10 +337,10 @@ def doghorse_log():
 
 
 def _version_ok(puzzle):
-    """Is this stored puzzle of the scoring version this code scores
-    (functions/doghorse.SCORING_VERSION)? One of another version is never
+    """Is this stored puzzle of a scoring version this code scores
+    (functions/doghorse.SCORED_VERSIONS)? One of another version is never
     scored by these rules: that would change its scores silently."""
-    if dh.puzzle_version(puzzle) == dh.SCORING_VERSION:
+    if dh.puzzle_version(puzzle) in dh.SCORED_VERSIONS:
         return True
     alerts.alert_throttled('doghorse_unknown_version', msg=f'puzzle v{dh.puzzle_version(puzzle)}, '
                            f'scoring v{dh.SCORING_VERSION}')
@@ -364,7 +364,8 @@ def _scored(puzzle, rnd, points):
     and farthest pairs. Each round is a board of its own, so each shows its
     answer once it's locked in."""
     rp = puzzle['rounds'][rnd - 1]
-    reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'], rp['free'])
+    # `free`: a version 1 puzzle's unscored phrase lines (dh.SCORING_VERSION).
+    reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'], rp.get('free', ()))
     reply['v'] = dh.puzzle_version(puzzle)
     reply['reference'] = dh.align(rp['ref'], points, anchor=0)
     reply['closest'], reply['farthest'] = dh.extremes(rp['nb'])
@@ -495,9 +496,12 @@ def remove_puzzle(day):
     return removed
 
 
-def swap_puzzles(first, second):
+def swap_puzzles(first, second, second_live=False):
     """Swap two days' puzzles (or move one to an empty day), both writes or
-    neither. Returns (first had a puzzle, second had a puzzle)."""
+    neither. Returns (first had a puzzle, second had a puzzle). A live
+    `second` was checked empty before; if a puzzle reached it since, the
+    write itself finds it and nothing changes (raises): a live day's
+    puzzle never moves."""
     parking = date(1000, 1, 1)
     with db_cursor() as (conn, cursor):
         cursor.execute("START TRANSACTION")
@@ -506,6 +510,8 @@ def swap_puzzles(first, second):
             had_first = cursor.rowcount > 0
             cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (first, second))
             had_second = cursor.rowcount > 0
+            if had_second and second_live:
+                raise ValueError(f'{second.isoformat()} is live and has a puzzle now')
             cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (second, parking))
             conn.commit()
         except Exception:
@@ -650,7 +656,7 @@ def doghorse_admin_swap():
     if first == second:
         return _back(error='Pick two different days.')
     try:
-        had_first, had_second = swap_puzzles(first, second)
+        had_first, had_second = swap_puzzles(first, second, second_live=second <= live_days()[1])
     except Exception as e:
         return _back(error=f'Nothing moved: {type(e).__name__}: {e}')
     if not (had_first or had_second):
@@ -733,6 +739,10 @@ def doghorse_try():
         return _back(error=f"The queue couldn't be read: {type(e).__name__}: {e}")
     if error:
         return _back(error=error)
+    # As the daily page: a puzzle these rules can't score never opens.
+    if not _version_ok(row['puzzle']):
+        return _back(error=f"{day.isoformat()}'s puzzle is scoring version {dh.puzzle_version(row['puzzle'])}, "
+                           "which this code can't score.")
     number = number_of(day, first_day())
     return _test_page({'send': {'day': day.isoformat(), 'line': row['line']}, 'line': row['line'],
                        'rounds': row['rounds'],
@@ -765,8 +775,11 @@ def doghorse_try_score():
             return jsonify(error='unavailable'), 503
         puzzle, line = (row['puzzle'], row['line']) if row else (None, None)
         # A day whose puzzle was swapped or replaced since the page opened is
-        # never scored in place of the one on the board.
-        if row and data.get('line') is not None and data['line'] != row['line']:
+        # never scored in place of the one on the board, so the page sends the
+        # line it shows (its test config's `send`).
+        if row and data.get('line') is None:
+            raise ValidationError("line must be the puzzle line the board shows")
+        if row and data['line'] != row['line']:
             return jsonify(error='changed'), 409
     if error:
         return jsonify(error=error), 400
