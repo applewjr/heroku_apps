@@ -8,10 +8,11 @@ CREATE OR REPLACE VIEW vw_prod_games_7d AS
 -- opened.
 --
 -- days is how many of the 7 the averages are over: all 7 once a game has
--- logged for a week, and fewer while it's new, counted from its first
--- logged day in the last 14, so a game that started logging midweek isn't
--- averaged over days it couldn't log. That first day is partial (it shipped
--- that day), so it reads a little low.
+-- logged for a week, and fewer while it's new, counted from since, the day
+-- of its first row on the live site (local and staging runs left out), so a
+-- game that started logging midweek isn't averaged over days it couldn't
+-- log, and a quiet start to the week doesn't shorten an older game's days.
+-- That first day is partial (it shipped that day), so it reads a little low.
 --
 -- A use is a game started. For Umbra, Tilt Connect 4, Kintsugi and Thread it's
 -- a '<page> (play)' row, logged by a page load's first move (routes/misc.py
@@ -26,18 +27,29 @@ CREATE OR REPLACE VIEW vw_prod_games_7d AS
 -- per day. Same rows and filters as vw_prod_games_today.
 
 WITH games AS (
-              SELECT 'doghorse.html' AS page_name
-    UNION ALL SELECT 'umbra.html'
-    UNION ALL SELECT 'tilt_connect4.html'
-    UNION ALL SELECT 'kintsugi.html'
-    UNION ALL SELECT 'thread.html'
+    SELECT
+     n.page_name
+    -- Walks the (page_name, submit_time) index from the oldest row.
+    ,(SELECT DATE(v.submit_time)
+        FROM app_visits AS v
+       WHERE v.page_name = n.page_name
+         AND v.referrer NOT LIKE '%127.0.0.1:5000%'
+         AND v.referrer NOT LIKE '%apple-apps-staging%'
+       ORDER BY v.submit_time
+       LIMIT 1) AS since
+    FROM (
+                  SELECT 'doghorse.html' AS page_name
+        UNION ALL SELECT 'umbra.html'
+        UNION ALL SELECT 'tilt_connect4.html'
+        UNION ALL SELECT 'kintsugi.html'
+        UNION ALL SELECT 'thread.html'
+        ) AS n
     )
 ,rows_14d AS (
     SELECT
      REPLACE(page_name, ' (play)', '') AS page_name
     ,page_name LIKE '% (play)' AS is_use
     ,submit_time >= DATE(pst_now()) - INTERVAL 7 DAY AS recent
-    ,DATE(submit_time) AS day
     ,visitor_hash
     FROM app_visits
     WHERE submit_time >= DATE(pst_now()) - INTERVAL 14 DAY
@@ -53,7 +65,6 @@ WITH games AS (
      'doghorse.html'
     ,1
     ,logged_at >= DATE(pst_now()) - INTERVAL 7 DAY
-    ,DATE(logged_at)
     ,visitor
     FROM doghorse_log
     WHERE logged_at >= DATE(pst_now()) - INTERVAL 14 DAY
@@ -66,7 +77,7 @@ WITH games AS (
     SELECT
      g.page_name
     ,GROUPING(g.page_name) AS is_total
-    ,LEAST(7, DATEDIFF(DATE(pst_now()), MIN(r.day))) AS days
+    ,LEAST(7, DATEDIFF(DATE(pst_now()), MIN(g.since))) AS days
     ,COALESCE(SUM(r.recent AND NOT r.is_use), 0) AS visits
     ,COUNT(DISTINCT CASE WHEN r.recent THEN r.visitor_hash END) AS people
     ,COALESCE(SUM(r.recent AND r.is_use), 0) AS uses
