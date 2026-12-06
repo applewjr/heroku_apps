@@ -122,6 +122,12 @@
         {% endfor %}
     </div>
 
+    <div class="section-label">My games</div>
+    <div class="card-grid">
+        {{ card('/doghorse_admin', 'DogHorse Admin', "Check key-word puzzles and queue them as daily puzzles; remove or swap days not yet live") }}
+        {{ card('/doghorse_admin/try', 'DogHorse Test Play', "Play any queued day, or any puzzle line, as often as you like; nothing is saved") }}
+    </div>
+
     <div class="section-label">Board entry</div>
     <div class="card-grid">
         {{ card('/4x3_admin/board', '4x3 Board Entry', "Enter your game's nine words and its answer on 4x3's own editor, then approve them") }}

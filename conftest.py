@@ -215,6 +215,23 @@ def no_semantle_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_doghorse_db(monkeypatch):
+    """Keep /doghorse off the database, for every test, as no_semantle_db
+    does for /semantle: every cursor in routes/doghorse.py fails here (the
+    page fails safe) and the puzzle memo starts empty.
+    tests/test_doghorse.py puts a table of its own in place of these.
+    """
+    import routes.doghorse as doghorse_route
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(doghorse_route, "db_cursor", down)
+    monkeypatch.setattr(doghorse_route, "_puzzle_cache", {})
+    monkeypatch.setattr(doghorse_route, "_first", {"value": None, "expires": 0.0})
+
+
+@pytest.fixture(autouse=True)
 def no_chainle_best_db(monkeypatch):
     """Keep /chainle's confirmed words off the database, for every test.
 

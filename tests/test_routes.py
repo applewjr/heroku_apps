@@ -35,6 +35,7 @@ GET_OK = [
     "/tiltconnect4",
     "/kintsugi",
     "/thread",
+    "/doghorse",
     "/dogs",
     "/about",
     "/privacy-policy",

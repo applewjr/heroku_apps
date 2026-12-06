@@ -417,9 +417,10 @@ def is_new(path):
 # page's card and the solver links, where NEW would go (a Beta page never
 # wears NEW too). No date: the tag stays until James says to take it off
 # (2026-11-19; /4x3 too, 2026-11-20; /firsts, 2026-11-27; /cube_clear,
-# 2026-11-28; /semantle, 2026-11-28), then the entry goes and the next deploy
-# drops it everywhere.
-BETA_PAGES = frozenset({'/circuits', '/4x3', '/firsts', '/cube_clear', '/semantle'})
+# 2026-11-28; /semantle, 2026-11-28; /doghorse, listed on the menu and home
+# page but kept out of search, 2026-12-05), then the entry goes and the next
+# deploy drops it everywhere.
+BETA_PAGES = frozenset({'/circuits', '/4x3', '/firsts', '/cube_clear', '/semantle', '/doghorse'})
 
 
 def is_beta(path):
