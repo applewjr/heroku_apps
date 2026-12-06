@@ -294,12 +294,16 @@ def _score(client, day, rnd, points, line):
 ROUND_1 = [[0.2, 0.2], [0.5, 0.8], [0.8, 0.2]]
 
 
-def test_the_page_loads_and_stays_out_of_search_while_a_playtest(client, monkeypatch):
+def test_the_page_loads_and_stays_out_of_search_until_launch(client, monkeypatch):
+    # Not indexed yet: noindex, and never in the sitemap, where a noindex
+    # page is a Search Console error.
     import routes.doghorse as rt
-    monkeypatch.setattr(rt, 'LISTED', False)
+    if not rt.INDEXED:
+        assert '/doghorse<' not in client.get('/sitemap.xml').get_data(as_text=True)
+    monkeypatch.setattr(rt, 'INDEXED', False)
     html = client.get('/doghorse').get_data(as_text=True)
     assert '<meta name="robots" content="noindex">' in html
-    monkeypatch.setattr(rt, 'LISTED', True)
+    monkeypatch.setattr(rt, 'INDEXED', True)
     assert 'content="noindex"' not in client.get('/doghorse').get_data(as_text=True)
 
 

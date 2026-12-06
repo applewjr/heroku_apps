@@ -43,9 +43,11 @@ TITLE = 'DogHorse - Daily Word Association Game'
 DESCRIPTION = ("DogHorse is a daily word association game. Drag the day's key word and its new words so "
                "related words sit close and unrelated words far apart.")
 
-# While False, /doghorse is a playtest: noindex, and off the menu, the home
-# page and the sitemap. Launching is True here plus those three entries.
-LISTED = False
+# While False, /doghorse stays out of search: noindex, and off the sitemap.
+# It is on the menu and the home page, tagged Beta (helpers.BETA_PAGES): public
+# but not announced yet (James, 2026-12-05). Launching is True here, a
+# sitemap entry (routes/misc.py) and the Beta entry taken off.
+INDEXED = False
 
 
 ##### days #####
@@ -267,7 +269,7 @@ def _render_game(test=None, **extra):
 def doghorse_page():
     """The game. Its script asks for the player's day's puzzle once loaded."""
     log_page_visit(PAGE)
-    return _render_game(schema_data=make_schema_data(TITLE, DESCRIPTION, URL), listed=LISTED)
+    return _render_game(schema_data=make_schema_data(TITLE, DESCRIPTION, URL), indexed=INDEXED)
 
 
 @bp.route(PATH + '/puzzle')
@@ -533,7 +535,7 @@ def _admin_view(results=None, text='', check_error=None):
                            text=text, check_error=check_error, earliest=earliest, latest=latest,
                            number_of=lambda day: number_of(day, first), ahead=len(ahead),
                            low=len(ahead) < LOW_QUEUE_DAYS, low_days=LOW_QUEUE_DAYS, max_lines=MAX_LINES,
-                           listed=LISTED)
+                           indexed=INDEXED)
 
 
 @bp.route(ADMIN)
@@ -738,7 +740,7 @@ def doghorse_try():
 
 
 def _test_page(test):
-    return _render_game(test=test, listed=False, schema_data=None)
+    return _render_game(test=test, indexed=False, schema_data=None)
 
 
 @bp.route(TRY + '/score', methods=['POST'])

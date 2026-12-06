@@ -119,7 +119,7 @@
     <p class="dgh-admin-note">
         Live now (today somewhere on Earth): {{ earliest.isoformat() }} to {{ latest.isoformat() }}.
         <span class="{{ 'dgh-admin-low' if low else '' }}">{{ ahead }} day{{ '' if ahead == 1 else 's' }} queued after that{% if low %}: fewer than {{ low_days }}, so add more{% endif %}.</span>
-        {% if not listed %}The page is a playtest: unlisted and noindex.{% endif %}
+        {% if not indexed %}The page is out of search: noindex and off the sitemap.{% endif %}
     </p>
 
     <div class="admin-section dgh-admin-paste">

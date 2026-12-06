@@ -9,7 +9,7 @@
 <meta property="og:description" content="{{ description }}">
 <meta property="og:url" content="{{ url }}">
 <meta property="og:type" content="website">
-{% if not listed %}<meta name="robots" content="noindex">{% endif %}
+{% if not indexed %}<meta name="robots" content="noindex">{% endif %}
 {% if schema_data %}
 <script type="application/ld+json">{{ schema_data | tojson }}</script>
 {% endif %}
@@ -135,7 +135,7 @@
     stroke: #afc9b4;
     stroke-width: 2;
     stroke-linecap: round;
-    opacity: 0.4;
+    opacity: 0.6;
     vector-effect: non-scaling-stroke;
     transition: opacity 0.15s, stroke 0.15s;
 }
@@ -299,6 +299,49 @@
     transform: translate(-50%, -50%);
 }
 
+/* The first visit's example (DOG, PUPPY, HORSE, ROCKET) plays on the board's
+   own words and lines; this panel holds its text and button at the bottom,
+   and the board's note stays out of the way meanwhile. */
+.dgh-board.is-demo .dgh-board-note { visibility: hidden; }
+
+.dgh-demo {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 6;
+    padding: 32px 6% 5%;
+    background: linear-gradient(to bottom, #173e3200, #173e32 28px);
+    color: #e8f1e4;
+    text-align: center;
+}
+
+/* Two lines' room, so a longer line doesn't move the button. */
+.dgh-demo p {
+    min-height: 2.9em;
+    margin: 0 auto 6px;
+    max-width: 26em;
+    font-size: 15px;
+    line-height: 1.45;
+}
+
+.dgh-demo-go {
+    min-height: 48px;
+    margin-top: 6px;
+    padding: 12px 26px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--dgh-lime);
+    color: var(--dgh-ink);
+    font: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.dgh-demo-go:hover { background: #e4f6b9; }
+
 .dgh-legend {
     min-height: 22px;
     margin: 14px 0 0;
@@ -365,6 +408,7 @@
     cursor: default;
 }
 
+
 .dgh-btn-quiet {
     display: block;
     width: 100%;
@@ -399,6 +443,50 @@
     font-variant-numeric: tabular-nums;
 }
 
+/* Once the day is done, each round is a button that brings its board back. */
+.dgh-rounds.is-picks {
+    display: flex;
+    gap: 8px;
+}
+
+.dgh-round-pick {
+    flex: 1;
+    min-height: 52px;
+    padding: 6px 8px;
+    border: 1px solid var(--jj-border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--jj-teal);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.dgh-round-pick strong { display: block; font-size: 18px; }
+.dgh-round-pick:hover { background: #eef4f4; }
+
+.dgh-round-pick[aria-pressed="true"],
+.dgh-round-pick[aria-pressed="true"]:hover {
+    border-color: var(--jj-teal);
+    background: var(--jj-teal);
+    color: #fff;
+}
+
+.dgh-round-pick[aria-pressed="true"] strong { color: #fff; }
+
+/* A round from a game saved before rounds could be looked at again. */
+.dgh-round-pick.is-plain,
+.dgh-round-pick.is-plain:hover {
+    border-style: dashed;
+    background: #fff;
+    cursor: default;
+}
+
+.dgh-page h1 .jj-beta-tag { font-size: 0.4em; vertical-align: 0.6em; }
+
 .dgh-stats {
     margin: 12px 0 0;
     color: var(--jj-muted);
@@ -422,6 +510,7 @@
 
 .dgh-how ul { padding-left: 20px; }
 .dgh-how li { margin-bottom: 8px; }
+.dgh-how .dgh-btn-quiet { margin: 4px 0 14px; }
 
 .dgh-credit {
     color: var(--jj-muted);
@@ -461,6 +550,8 @@
 
 @media (max-width: 380px) {
     .dgh-page { padding-left: 12px; padding-right: 12px; }
+    .dgh-demo { padding: 28px 5% 4%; }
+    .dgh-demo p { font-size: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -476,8 +567,8 @@
             {% if test %}
             <p class="dgh-test-note">Test play: {{ test.label }}. Nothing is saved, and your own game on /doghorse isn't touched. <a href="/doghorse_admin">Back to the admin page</a></p>
             {% endif %}
-            <h1>DogHorse <span class="dgh-number" id="dgh-number"></span></h1>
-            <p class="dgh-lead">Drag related words closer and unrelated words apart.</p>
+            <h1>DogHorse <span class="dgh-number" id="dgh-number"></span>{% if is_beta('/doghorse') %} <span class="jj-beta-tag">Beta</span>{% endif %}</h1>
+            <p class="dgh-lead">Drag the words so related ones sit close together and unrelated ones far apart. Every pair counts.</p>
             <p class="dgh-progress" id="dgh-round" aria-live="polite"></p>
         </section>
 
@@ -490,6 +581,10 @@
                 <div id="dgh-pills" aria-hidden="true"></div>
                 <div id="dgh-words"></div>
                 <p class="dgh-board-note" id="dgh-note">Loading today's puzzle...</p>
+                <div class="dgh-demo" id="dgh-demo" hidden>
+                    <p id="dgh-demo-say" aria-live="polite"></p>
+                    <button type="button" class="dgh-demo-go" id="dgh-demo-go">Play round 1</button>
+                </div>
             </div>
             <p class="dgh-legend" id="dgh-legend"></p>
             <p class="dgh-sr" id="dgh-announce" aria-live="polite"></p>
@@ -511,12 +606,13 @@
             <details class="dgh-how">
                 <summary>How to play</summary>
                 <ul>
-                    <li>Each round, the day&rsquo;s key word, in gold, meets new words: two, then three, then four. Drag each word. Put words that go together close and words that don't far apart: DOG goes right next to PUPPY, near HORSE, and far from ROCKET.</li>
-                    <li>The key word belongs near the words it really goes with, not in the middle of them all.</li>
-                    <li>Only the order of the line lengths counts, not the board's size, a turn or a flip. While you hold a word, its lines show their lengths, the longest on the board being 100.</li>
-                    <li>After a round, the words slide into the answer&rsquo;s shape. Show my map brings yours back: a line marked &rarr;&larr; should be shorter and one marked &larr;&rarr; longer, with your length and the answer&rsquo;s beside it.</li>
+                    <li>A line joins every two words on the board. Drag the words so two that go together are close and two that don&rsquo;t are far apart: DOG goes right next to PUPPY, near HORSE, and far from ROCKET. While you hold a word, its lines show their lengths, the longest on the board being 100.</li>
+                    <li>There are three rounds, each with the day&rsquo;s key word, in gold, and new words: two, then three, then four. The key word belongs near the words it really goes with, not in the middle of them all.</li>
+                    <li>Lock in when it looks right. Your map is scored against how closely the words are linked in the word data named below. Only the order of the line lengths counts, not the board&rsquo;s size, a turn or a flip.</li>
+                    <li>After a round, the words slide into the answer&rsquo;s shape. Show my map brings yours back: a line marked &rarr;&larr; should be shorter and one marked &larr;&rarr; longer, with your length and the answer&rsquo;s beside it. Once the day is done, tap a round to see it again.</li>
                     <li>Two words that make a common phrase, like DOG and HOUSE, can sit anywhere: that line isn&rsquo;t scored.</li>
                 </ul>
+                <button type="button" class="dgh-btn-quiet" id="dgh-demo-again">Watch the example again</button>
                 <p class="dgh-credit">How close two words are comes from <a href="https://github.com/commonsense/conceptnet-numberbatch" target="_blank" rel="noopener">ConceptNet Numberbatch</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), checked against Google's <a href="https://code.google.com/archive/p/word2vec/" target="_blank" rel="noopener">word2vec</a>.</p>
             </details>
         </section>
@@ -570,6 +666,8 @@
     let active = null;
     let offsets = [];
     let shown = null;           // points drawn now (the reveal animates these)
+    let viewing = null;         // once the day is done: the round on the board (1-3), the last if null
+    let demo = null;            // the first visit's example while it's on the board
 
     // play: the log's id for this day's game; moves and began: the current
     // round's moves and start; moved: whether the game has had a move yet.
@@ -577,7 +675,7 @@
         return {day: p.day, line: p.line, play: p.play || newPlayId(), round: 1, phase: 'playing',
                 pos: around(CFG.sizes[0]), marks: new Array(PAIRS.length).fill(null), scores: [], final: null,
                 moves: 0, began: Date.now(), moved: false,
-                history: []};   // per round: {score, marks, v}
+                history: []};   // per round: {score, marks, v, final}, final as above
     }
 
     // ---------- the log (doghorse_log) ----------
@@ -643,8 +741,10 @@
     }
 
     // A move: counted for the round, and the game's first goes to the log.
+    // The round's first wakes Lock in.
     function countMove() {
         state.moves = (state.moves || 0) + 1;
+        if (state.moves === 1) status();
         if (!state.moved) {
             state.moved = true;
             notePlayed(state.day);
@@ -674,8 +774,22 @@
         return pos;
     }
 
+    // The round on the board: the one being played, or, once the day is done,
+    // whichever round the player picked to look at again.
+    const shownRound = () => state.phase === 'done' && viewing ? viewing : state.round;
+    // That round's marks and final: the history keeps every round's.
+    function roundView() {
+        const r = shownRound();
+        if (r === state.round) return {marks: state.marks, final: state.final};
+        const h = state.history[r - 1];
+        return {marks: h.marks, final: h.final};
+    }
+    // Can the player bring round r back? Rounds saved before the history kept
+    // their answer maps can't.
+    const canView = r => r === state.round || !!(state.history[r - 1] && state.history[r - 1].final);
+
     // The words on the board this round, and whether one is the key word.
-    const wordsNow = () => puzzle.rounds[state.round - 1];
+    const wordsNow = () => puzzle.rounds[shownRound() - 1];
     const keyWord = () => puzzle.rounds[0][0].toUpperCase();
     const isKey = i => i === 0;
     function setLabels() {
@@ -689,6 +803,15 @@
 
     const isPoint = p => Array.isArray(p) && p.length === 2
         && p.every(v => typeof v === 'number' && v >= 0 && v <= 1);
+    const isXY = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+    const isPair = (p, n) => Array.isArray(p) && p.length === 2 && p.every(i => Number.isInteger(i) && i >= 0 && i < n);
+
+    // A round's final as saved: both maps of its n words, its two pairs.
+    function finalOk(f, n) {
+        return !!f && Array.isArray(f.reference) && f.reference.length === n && f.reference.every(isXY)
+            && Array.isArray(f.mine) && f.mine.length === n && f.mine.every(isXY)
+            && isPair(f.closest, n) && isPair(f.farthest, n);
+    }
 
     // The saved game for this day and this puzzle, if it's whole.
     function restore(p) {
@@ -702,22 +825,28 @@
             if (!Array.isArray(s.pos) || s.pos.length !== 5 || !s.pos.slice(0, n).every(isPoint)) return null;
             if (!Array.isArray(s.marks) || s.marks.length !== PAIRS.length) return null;
             if (!Array.isArray(s.scores) || !s.scores.every(v => Number.isInteger(v))) return null;
-            if (!Array.isArray(s.history)) s.history = [];
+            // A round's saved answer map that doesn't add up is dropped: that
+            // round just can't be looked at again (as in games saved before
+            // the history kept them).
+            s.history = (Array.isArray(s.history) ? s.history : []).slice(0, ROUNDS).map((h, i) => {
+                if (!h || typeof h !== 'object') return null;
+                if (!Array.isArray(h.marks)) h.marks = [];
+                if (!finalOk(h.final, CFG.sizes[i])) delete h.final;
+                return h;
+            });
             if (!PLAY_ID.test(s.play || '')) s.play = p.play || newPlayId();
             if (!Number.isInteger(s.moves) || s.moves < 0) s.moves = 0;
             if (!Number.isFinite(s.began)) s.began = Date.now();
             s.moved = s.moved === true;
             // A round locked in shows its answer again, so it must have one.
-            if (s.phase !== 'playing' && !(s.final && Array.isArray(s.final.reference)
-                    && s.final.reference.length === n && Array.isArray(s.final.mine) && s.final.mine.length === n
-                    && Array.isArray(s.final.closest) && Array.isArray(s.final.farthest))) return null;
+            if (s.phase !== 'playing' && !finalOk(s.final, n)) return null;
             return s;
         } catch (e) {
             return null;   // unreadable: start fresh
         }
     }
 
-    const onBoard = () => CFG.sizes[state.round - 1];
+    const onBoard = () => CFG.sizes[shownRound() - 1];
     const visible = () => [...Array(onBoard()).keys()];
 
     // ---------- GA4 ----------
@@ -772,7 +901,7 @@
     });
     const labelEls = wordEls.map(b => b.querySelector('.dgh-label'));
 
-    const canMove = () => state && state.phase === 'playing' && !busy;
+    const canMove = () => state && state.phase === 'playing' && !busy && !demo;
 
     function rectAt(x, y, w, h) {
         return {l: x - w / 2, r: x + w / 2, t: y - h / 2, b: y + h / 2};
@@ -855,6 +984,7 @@
     }
 
     function draw() {
+        if (demo) return drawDemo();
         if (!state) return;
         const box = board.getBoundingClientRect();
         if (box.width < 1) return;
@@ -862,10 +992,11 @@
         const n = onBoard();
         // Once a round is revealed: the answer map (the words slide into its
         // shape), or, toggled, your own map with its marks and numbers.
-        const revealed = !!fitted && !!state.final && state.phase !== 'playing';
+        const view = roundView();
+        const revealed = !!fitted && !!view.final && state.phase !== 'playing';
         const answer = revealed && showing === 'answer';
         const mineView = revealed && !answer;
-        const marks = answer ? [] : state.marks;
+        const marks = answer ? [] : view.marks;
         const holding = canMove() && active !== null ? active : null;
         const lengths = holding !== null ? relative(pts, n) : null;
         // On your map, a marked line's length beside the answer's, both in your
@@ -935,7 +1066,7 @@
         const done = state.phase === 'done';
         // Test play says what it is in its note at the top.
         $('dgh-number').textContent = !TEST && puzzle.number ? `#${puzzle.number}` : '';
-        $('dgh-round').textContent = (done ? 'Done for today' : `Round ${state.round} of ${ROUNDS}`)
+        $('dgh-round').textContent = (done ? 'Done for today' : `Round ${state.round} of ${ROUNDS}, key word ${keyWord()}`)
             + (puzzle.replay ? ' (a replay of an earlier puzzle)' : '');
         // The big number: the round just scored, or the day's total.
         const last = state.scores[state.round - 1];
@@ -946,13 +1077,13 @@
             $('dgh-score-total').textContent = done ? `/ ${ROUNDS * 100}` : '/ 100';
         }
         board.classList.toggle('is-perfect', state.phase === 'scored' && last === 100);
-        // Every round scored so far, in order.
-        const scored = state.scores.filter(s => s !== undefined);
-        $('dgh-rounds').innerHTML = scored.length
-            ? 'Rounds: ' + scored.map(s => `<strong>${Number(s)}</strong>`).join(', ') : '';
+        showRounds();
+        // Lock in waits for the round's first move.
+        const unmoved = state.phase === 'playing' && !state.moves;
         lockBtn.hidden = done;
-        lockBtn.textContent = state.phase === 'scored' ? 'Next round' : 'Lock in';
-        lockBtn.disabled = busy;
+        lockBtn.textContent = state.phase === 'scored' ? 'Next round'
+            : unmoved ? 'Move a word first' : 'Lock in';
+        lockBtn.disabled = busy || !!demo || unmoved;
         toggleBtn.hidden = state.phase === 'playing';
         toggleBtn.textContent = showing === 'answer' ? 'Show my map' : 'Show the answer map';
         againBtn.hidden = !TEST;
@@ -967,9 +1098,36 @@
         el.classList.toggle('dgh-error', !!isError);
     }
 
+    // Every round scored so far, in order. Once the day is done each is a
+    // button that brings its board back, the one shown pressed.
+    function showRounds() {
+        const el = $('dgh-rounds');
+        const scored = state.scores.filter(s => s !== undefined);
+        const picks = state.phase === 'done';
+        el.classList.toggle('is-picks', picks);
+        if (!picks) {
+            el.innerHTML = scored.length
+                ? 'Rounds: ' + scored.map(s => `<strong>${Number(s)}</strong>`).join(', ') : '';
+            return;
+        }
+        const had = document.activeElement && el.contains(document.activeElement)
+            ? document.activeElement.dataset.round : null;
+        const now = shownRound();
+        el.innerHTML = state.scores.map((s, i) => {
+            const r = i + 1, inner = `Round ${r}<strong>${Number(s)}</strong>`;
+            return canView(r)
+                ? `<button type="button" class="dgh-round-pick" data-round="${r}" aria-pressed="${r === now}">${inner}</button>`
+                : `<span class="dgh-round-pick is-plain">${inner}</span>`;
+        }).join('');
+        if (had) {
+            const again = el.querySelector(`[data-round="${had}"]`);
+            if (again) again.focus();
+        }
+    }
+
     // What a reveal says (the score is the big number above it).
     function summary() {
-        const f = state.final;
+        const f = roundView().final;
         const w = i => wordsNow()[i].toUpperCase();
         return `Closest: ${w(f.closest[0])} and ${w(f.closest[1])}. Farthest: ${w(f.farthest[0])} and ${w(f.farthest[1])}.`
             + (state.phase === 'done' && !TEST ? ' A new puzzle comes at midnight.' : '');
@@ -1098,18 +1256,26 @@
     }
 
     // ---------- rounds ----------
+    // Two words on one spot: the round can't be locked in.
+    function crowded(pts) {
+        for (let a = 0; a < pts.length; a++) {
+            for (let b = a + 1; b < pts.length; b++) {
+                if (Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]) < CFG.minSpacing) return true;
+            }
+        }
+        return false;
+    }
+
     async function lockIn() {
+        if (demo || !state) return;
         if (state.phase === 'scored') return nextRound();
         if (!canMove()) return;
         const n = onBoard();
         const pts = state.pos.slice(0, n);
-        for (let a = 0; a < n; a++) {
-            for (let b = a + 1; b < n; b++) {
-                if (Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]) < CFG.minSpacing) {
-                    say('Give each word its own spot, then lock in.', true);
-                    return;
-                }
-            }
+        if (crowded(pts)) {
+            say('Give each word its own spot, then lock in.', true);
+            status();
+            return;
         }
         busy = true;
         status();
@@ -1152,10 +1318,12 @@
         busy = false;
         state.scores[state.round - 1] = reply.score;
         reply.marks.forEach((m, k) => { state.marks[k] = m; });
-        // Each round's score, marks and the scoring version that gave them.
-        (state.history = state.history || [])[state.round - 1] = {score: reply.score, marks: reply.marks.slice(), v: reply.v};
         state.final = {reference: reply.reference, closest: reply.closest, farthest: reply.farthest,
                        mine: pts.map(p => p.slice())};
+        // Each round's score, marks, the scoring version that gave them and
+        // its final, so the round can be looked at again once the day is done.
+        (state.history = state.history || [])[state.round - 1] = {score: reply.score, marks: reply.marks.slice(),
+                                                                  v: reply.v, final: state.final};
         if (state.round === ROUNDS) {
             state.phase = 'done';
             gaOnce('doghorse_complete');
@@ -1234,37 +1402,56 @@
 
     // A round revealed: the words slide from the player's shape into the
     // answer's; the toggle slides them back to the player's map (marked,
-    // with numbers) and forth.
-    function reveal(animate) {
-        const [mine, ref] = fitBoth(state.final.mine, state.final.reference);
+    // with numbers) and forth. `mode` 'mine' opens on the player's map.
+    function reveal(animate, mode) {
+        const f = roundView().final;
+        const [mine, ref] = fitBoth(f.mine, f.reference);
         fitted = {mine: mine, ref: ref};
-        showing = 'answer';
+        showing = mode === 'mine' ? 'mine' : 'answer';
+        const target = showing === 'answer' ? ref : mine;
         status();
         say(summary());
         if (animate) {
-            animateTo(ref);   // from the map as the player left it
+            animateTo(target);   // from the map as the player left it
         } else {
             stopAnimation();
-            shown = ref;
+            shown = target;
             draw();
         }
     }
 
+    // Once the day is done: another round's board, answer map or the
+    // player's own as the toggle has it.
+    function viewRound(r) {
+        if (demo || !state || state.phase !== 'done' || !canView(r) || r === shownRound()) return;
+        stopAnimation();
+        viewing = r;
+        shown = null;
+        offsets = [];
+        setLabels();
+        reveal(false, showing);
+    }
+
     toggleBtn.addEventListener('click', () => {
-        if (!fitted || state.phase === 'playing') return;
+        if (demo || !fitted || state.phase === 'playing') return;
         showing = showing === 'answer' ? 'mine' : 'answer';
         status();
         animateTo(showing === 'answer' ? fitted.ref : fitted.mine);
+    });
+    $('dgh-rounds').addEventListener('click', e => {
+        const pick = e.target.closest('button[data-round]');
+        if (pick) viewRound(Number(pick.dataset.round));
     });
     shareBtn.addEventListener('click', share);
     lockBtn.addEventListener('click', lockIn);
     // Test play only: start the same puzzle over, as often as James likes.
     againBtn.addEventListener('click', () => {
-        if (!TEST || busy) return;
+        if (!TEST || busy || demo) return;
         state = fresh(puzzle);
         stopAnimation();
         shown = null;
         fitted = null;
+        viewing = null;
         offsets = [];
         showing = 'answer';
         setLabels();
@@ -1311,6 +1498,7 @@
         state = restore(p) || fresh(p);
         offsets = [];
         shown = null;
+        viewing = null;
         setLabels();
         note.hidden = true;
         status();
@@ -1324,6 +1512,159 @@
         draw();
     }
 
+    // ---------- the first visit's example ----------
+    // DOG, PUPPY, HORSE and ROCKET (How to play's own example, never a
+    // puzzle) play out on the board's own words and lines: each word in turn
+    // is picked up, its lines show their lengths, and it slides where it
+    // belongs, with a line saying why. The game underneath waits, untouched:
+    // nothing moves it and nothing is logged.
+    const INTRO = 'doghorseIntro_v1';
+    const DEMO_WORDS = ['dog', 'puppy', 'horse', 'rocket'];
+    // Points in the band above the example's text: x across the board, y from
+    // the band's top (0) to its bottom (1). drawDemo fits the band to the
+    // board, so the words keep clear of the text on any screen.
+    const DEMO_START = [[0.5, 0], [0.8, 0.45], [0.5, 0.9], [0.2, 0.45]];
+    const DEMO_STEPS = [
+        {i: 1, to: [0.66, 0.08], say: 'PUPPY goes right next to DOG. Its lines show their lengths, the longest 100.'},
+        {i: 3, to: [0.1, 0.92], say: 'ROCKET goes far from all of them.'},
+        {i: 2, to: [0.6, 0.5], say: 'HORSE goes near, but not as near as PUPPY.'},
+    ];
+    const DEMO_FIRST = 'An example, with DOG as the key word.';
+    const DEMO_LAST = 'Only the order of the line lengths counts, not their size.';
+    // A step: the word is picked up (its lines show their lengths), moves,
+    // and is put down just before the next one.
+    const LEAD_MS = 900, HOLD_MS = 350, MOVE_MS = 1100, STEP_MS = 1900;
+    const DEMO_MS = LEAD_MS + DEMO_STEPS.length * STEP_MS;
+    let demoRun = 0;
+
+    // The example at t ms: its points, the word in hand, the line to show.
+    function demoAt(t) {
+        const pts = DEMO_START.map(p => p.slice());
+        let held = null, line = DEMO_FIRST;
+        DEMO_STEPS.forEach((s, k) => {
+            const t0 = LEAD_MS + k * STEP_MS;
+            if (t < t0) return;
+            line = s.say;
+            const u = clamp((t - t0 - HOLD_MS) / MOVE_MS, 0, 1);
+            const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+            const from = DEMO_START[s.i];
+            pts[s.i] = [from[0] + (s.to[0] - from[0]) * e, from[1] + (s.to[1] - from[1]) * e];
+            if (t < t0 + 2 * HOLD_MS + MOVE_MS) held = s.i;
+        });
+        return {pts: pts, held: held, line: t >= DEMO_MS ? DEMO_LAST : line};
+    }
+
+    function drawDemo() {
+        const box = board.getBoundingClientRect();
+        if (box.width < 1) return;
+        // The band: from near the board's top down to where the text's panel
+        // starts to fade in, less room for a label under the lowest word (up
+        // to ~60px below it), so no word slips under the panel. The panel's
+        // height is its button and two lines of text, so the band holds still.
+        const panelTop = $('dgh-demo').getBoundingClientRect().top - box.top;
+        const top = 0.09, bottom = clamp((panelTop - 60) / box.height, top + 0.25, 0.8);
+        const pts = demo.pts.map(p => [p[0], top + p[1] * (bottom - top)]);
+        const held = demo.held, n = DEMO_WORDS.length;
+        const lengths = held !== null ? relative(pts, n) : null;
+        wordEls.forEach((btn, i) => {
+            const on = i < n;
+            btn.hidden = !on;
+            btn.disabled = true;
+            stemEls[i].style.display = on ? '' : 'none';
+            if (!on) return;
+            labelEls[i].textContent = DEMO_WORDS[i];
+            btn.setAttribute('aria-label', DEMO_WORDS[i].toUpperCase());
+            btn.style.left = (pts[i][0] * 100) + '%';
+            btn.style.top = (pts[i][1] * 100) + '%';
+            btn.classList.toggle('is-dragging', held === i);
+            btn.classList.toggle('is-key', isKey(i));
+        });
+        PAIRS.forEach(([a, b], k) => {
+            const el = lineEls[k], pill = pillEls[k];
+            const on = k < linesFor(n);
+            el.style.display = on ? '' : 'none';
+            pill.hidden = true;
+            if (!on) return;
+            el.setAttribute('x1', pts[a][0] * 1000);
+            el.setAttribute('y1', pts[a][1] * 1000);
+            el.setAttribute('x2', pts[b][0] * 1000);
+            el.setAttribute('y2', pts[b][1] * 1000);
+            const inHand = held !== null && (a === held || b === held);
+            el.setAttribute('class', 'dgh-line' + (inHand ? ' is-active' : ''));
+            if (inHand) {
+                pill.hidden = false;
+                pill.className = 'dgh-pill';
+                pill.textContent = String(lengths[k]);
+            }
+        });
+        board.classList.add('is-locked');
+        const keepClear = placeLabels(pts, [...Array(n).keys()], box.width, box.height);
+        placePills(pts, box.width, box.height, keepClear);
+        $('dgh-legend').textContent = '';
+    }
+
+    // `replay`: opened from How to play, so its button goes back to the game.
+    function openDemo(replay) {
+        if (busy) return;
+        if (drag) endDrag();
+        active = null;
+        const id = ++demoRun;
+        demo = {id: id, pts: DEMO_START.map(p => p.slice()), held: null};
+        offsets = [];
+        board.classList.add('is-demo');
+        $('dgh-demo-go').textContent = replay ? 'Back to the game' : 'Play round 1';
+        $('dgh-demo').hidden = false;
+        if (state) status();
+        const t0 = performance.now();
+        function frame(now) {
+            if (!demo || demo.id !== id) return;
+            const t = reduceMotion ? DEMO_MS : now - t0;
+            const at = demoAt(t);
+            demo.pts = at.pts;
+            demo.held = at.held;
+            const line = $('dgh-demo-say');
+            if (line.textContent !== at.line) line.textContent = at.line;
+            drawDemo();
+            if (t < DEMO_MS) requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+    }
+
+    function closeDemo() {
+        if (!demo) return;
+        demo = null;
+        try { localStorage.setItem(INTRO, '1'); } catch (e) { /* private mode */ }
+        board.classList.remove('is-demo', 'is-locked');
+        $('dgh-demo').hidden = true;
+        offsets = [];
+        if (state && puzzle) {
+            setLabels();
+            status();
+            draw();
+            return;
+        }
+        // The puzzle is still on its way: an empty board under its note.
+        wordEls.forEach((btn, i) => { btn.hidden = true; stemEls[i].style.display = 'none'; });
+        lineEls.forEach(el => { el.style.display = 'none'; });
+        pillEls.forEach(pill => { pill.hidden = true; });
+    }
+
+    // A browser new to DogHorse: no game started or finished, and the example
+    // never closed. Test play never opens it by itself.
+    function firstVisit() {
+        if (TEST) return false;
+        try {
+            if (localStorage.getItem(INTRO) || localStorage.getItem(STORE)) return false;
+        } catch (e) { /* no storage: show it */ }
+        return !Object.keys(readStats().days).length && !readPlayed().length;
+    }
+
+    $('dgh-demo-go').addEventListener('click', closeDemo);
+    $('dgh-demo-again').addEventListener('click', () => {
+        board.scrollIntoView({block: 'center', behavior: reduceMotion ? 'auto' : 'smooth'});
+        openDemo(true);
+    });
+
     new ResizeObserver(() => draw()).observe(board);
     // A tab left open overnight moves on to the new day's puzzle, unless a
     // round is under way.
@@ -1331,6 +1672,7 @@
         if (TEST || document.hidden || !state || state.day === localDay()) return;
         if (state.phase === 'done' || (state.round === 1 && state.phase === 'playing' && !state.moved)) location.reload();
     });
+    if (firstVisit()) openDemo(false);
     load();
 })();
 </script>
