@@ -162,6 +162,9 @@ def run_quordle_revamp():
 
 @bp.route("/fixer", methods=["POST", "GET"])
 def run_wordle_fixer():
+    # GET only: its post isn't a page view.
+    if request.method == "GET":
+        log_page_visit('fixer.html')
     if request.method == "POST":
         must_be_present = request.form["must_be_present"]
         final_out1, final_out2, final_out3, final_out4, final_out5 = wordle.find_word_with_letters(df, must_be_present)
@@ -177,6 +180,9 @@ ANY_WORD_SORTS = {'Max-Min', 'Min-Max', 'A-Z', 'Z-A', 'Random',
 @bp.route("/any_word", methods=["POST", "GET"])
 @limiter.limit(INTERACTIVE_LIMITS)
 def any_word():
+    # GET only: its post isn't a page view.
+    if request.method == "GET":
+        log_page_visit('any_word.html')
     schema_data = make_schema_data(
         "Any Word Finder - Search Words by Pattern",
         "Free word finder. Search a large dictionary by starts-with, ends-with, "

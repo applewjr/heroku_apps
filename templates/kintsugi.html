@@ -322,6 +322,7 @@
 {% endblock %}
 
 {% block content %}
+{% include '_game_play.html' %}
 
 <div class="hex-page-wrapper">
     <div class="container">
@@ -1324,6 +1325,7 @@
         const t = tiles[ti];
         rotateColors(t, dir);
         moves++;
+        window.jjGamePlayed('kintsugi');
         const now = performance.now();
         const mended = refreshCompletion(now);
         t.anim = { start: now, dur: 190, deltaDeg: dir * STEP * 60 };

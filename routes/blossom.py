@@ -322,6 +322,9 @@ BLOSSOM_FEEDBACK_TOKEN_SALT = 'blossom-feedback'
 @bp.route("/blossom_feedback", methods=["POST", "GET"])
 @limiter.limit(FEEDBACK_POST_LIMITS, methods=["POST"])
 def blossom_feedback():
+    # GET only: its post isn't a page view.
+    if request.method == "GET":
+        log_page_visit('blossom_feedback.html')
     if request.method == "POST":
         report_type = request.form['report_type']
         feedback_body = fit_text(request.form['feedback_body'], BLOSSOM_FEEDBACK_MAX)

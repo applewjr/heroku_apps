@@ -40,4 +40,4 @@ with open(os.path.join(data_folder, 'etl_dash_queries.yaml'), 'r') as file:
 
 # The /etl_dash round names. Not in the YAML: every key there is read as a
 # panel. A round missing here is called "Round <n>".
-ETL_ROUND_NAMES = {1: 'Overview', 2: 'Trends', 3: 'Blossom', 4: 'Pipelines', 5: 'Scratch'}
+ETL_ROUND_NAMES = {1: 'Overview', 2: 'Trends', 3: 'Blossom', 4: 'Games', 5: 'Pipelines', 6: 'Scratch'}
