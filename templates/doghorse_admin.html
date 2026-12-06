@@ -125,13 +125,16 @@
     <div class="admin-section dgh-admin-paste">
         <h2>Add puzzles</h2>
         <p class="dgh-admin-note">
-            One puzzle per line: the key word, then round 1's two new words, round 2's three and round 3's four,
-            the groups split by |, like <code>dog | puppy rocket | cat kitten leash | horse saddle wolf barn</code>.
+            One puzzle per line: the key word, then each round's new words (two, two, three, three, then four),
+            the groups split by |, like
+            <code>dog | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy</code>.
+            Rounds 1 and 2 need one clearly unrelated pair; from round 3 on, a word from the key word's other meaning
+            gives a board its long line.
             Put a YYYY-MM-DD date first to pin a day (today works while it has no puzzle); otherwise each puzzle goes
             to the next free day after the live days. Up to {{ max_lines }} lines per check.
         </p>
         <form method="POST" action="/doghorse_admin/check">
-            <textarea class="dgh-admin-lines" name="lines" aria-label="Puzzles, one per line" placeholder="key word | two words | three words | four words">{{ text }}</textarea>
+            <textarea class="dgh-admin-lines" name="lines" aria-label="Puzzles, one per line" placeholder="key word | two | two | three | three | four">{{ text }}</textarea>
             <button type="submit" class="btn btn-primary">Check</button>
         </form>
         {% if check_error %}<div class="alert alert-error">{{ check_error }}</div>{% endif %}
@@ -144,7 +147,7 @@
             as you like. Nothing is saved, and your own game on /doghorse isn't touched.
         </p>
         <form method="GET" action="/doghorse_admin/try" target="_blank" class="dgh-try-form">
-            <input type="text" name="line" class="dgh-try-words" placeholder="key word | two words | three words | four words" aria-label="A puzzle line to test">
+            <input type="text" name="line" class="dgh-try-words" placeholder="key word | two | two | three | three | four" aria-label="A puzzle line to test">
             <button type="submit" class="btn btn-primary">Play these</button>
         </form>
     </div>

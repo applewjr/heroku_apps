@@ -1,10 +1,10 @@
 """DogHorse: the game's math (routes/doghorse.py serves /doghorse).
 
 DogHorse is James's own daily word game. Each day has a key word, on the
-board all three rounds, with new words beside it: two in round 1, three in
-round 2 and four in round 3, each round a board of its own. The player drags
-the words so related words sit close together and unrelated words far
-apart, and each round scores 0-100.
+board all five rounds, with new words beside it: two in rounds 1 and 2,
+three in rounds 3 and 4 and four in round 5, each round a board of its own.
+The player drags the words so related words sit close together and unrelated
+words far apart, and each round scores 0-20, to one decimal: 100 a day.
 
 Scoring looks at the order of the line lengths, never their sizes. Take two
 lines whose word pairs differ clearly in closeness: the closer pair's line
@@ -18,7 +18,7 @@ Five points on a flat board can't show every comparison of their ten lines
 at full margin. So each puzzle keeps a reference map per round (fit_flat, worked out
 once when James approves it), and a comparison never asks for more than
 SHOWN_SHARE of the gap that map shows; one the map can't show at all isn't
-scored. Copying the reference always scores 100.
+scored. Copying the reference always earns the top score.
 
 Closeness is the cosine of two words' vectors in ConceptNet Numberbatch, the
 Chainle data (datasets/chainle_data.npz, CC BY-SA 4.0). Google's word2vec,
@@ -39,10 +39,12 @@ import numpy as np
 from functions import chainle as ch
 from functions import semantle as sm
 
-# New words beside the key word in rounds 1, 2 and 3. James calls it the key
+# New words beside the key word in rounds 1 to 5. James calls it the key
 # word, and so do the page and this code.
-NEW_WORDS = (2, 3, 4)
-ROUND_SIZES = tuple(1 + n for n in NEW_WORDS)   # words on the board: 3, 4 and 5
+NEW_WORDS = (2, 2, 3, 3, 4)
+ROUND_SIZES = tuple(1 + n for n in NEW_WORDS)   # words on the board: 3, 3, 4, 4 and 5
+# A round's top score: five rounds make 100 a day.
+ROUND_POINTS = 20
 # The lines joining a board's words, the key word (0) first: a board of n
 # words has the first lines_for(n) of these.
 PAIRS = ((0, 1), (0, 2), (1, 2), (0, 3), (1, 3), (2, 3), (0, 4), (1, 4), (2, 4), (3, 4))
@@ -74,11 +76,11 @@ SHOWN_SHARE = 0.7
 # a straight line from 0 (the wrong way round by the full margin) through
 # this to 1 (the right way by the full margin), so a near miss earns some.
 TIE_CREDIT = 0.5
-# A round's score is 100 x (the share of the comparisons' weight it earns)
-# to this power. Random dragging earns about half the weight, and nearly
-# any sensible map 85% or more, so a straight share would bunch every
-# player at the top; the curve spreads them out (random averages about 39)
-# and keeps 100 for a map that gets everything.
+# A round's score is ROUND_POINTS x (the share of the comparisons' weight it
+# earns) to this power, to one decimal. Random dragging earns about half the
+# weight, and nearly any sensible map 85% or more, so a straight share would
+# bunch every player at the top; the curve spreads them out (random averages
+# about 39% of the top) and keeps the top score for a map that gets everything.
 SCORE_CURVE = 1.5
 # A line gets a mark when the comparisons it's in lose more than this share
 # of their weight in one direction (all asking it to be shorter, or all
@@ -98,17 +100,17 @@ MIN_SPACING = 0.05
 # records the version it was checked under (`v`), and only a puzzle of a
 # version in SCORED_VERSIONS is scored: an older one needs its version's rules
 # kept beside the new ones, never a silent change.
-# Version 1 left a phrase the data puts far apart (DOG-HOUSE, BAT-CAVE) out:
-# a puzzle's `free` lines, never scored and left out of the fit. Version 2
-# (2026-12-05) scores every line by the data, like Chainle's closeness (James:
-# "all lines have to be scored"). rules() and score() still honour a stored
-# `free` list, so a version 1 puzzle scores by its own rules until it's
-# checked again; once no stored puzzle is version 1, it can go.
+# Version 1 left a phrase the data puts far apart (DOG-HOUSE, BAT-CAVE)
+# unscored. Version 2 (2026-12-05) scored every line by the data, like
+# Chainle's closeness (James: "all lines have to be scored"), over three
+# rounds of 0-100. Version 3 (2026-12-06) is five rounds of 0-20, to one
+# decimal, the same rules on each board. Every queued puzzle was checked
+# again as version 3, so the older versions' rules are gone.
 # Scores are a pure function of the player's points and the stored puzzle:
 # no judgment of James's or an AI's goes into a distance, only into which
 # words make a puzzle.
-SCORING_VERSION = 2
-SCORED_VERSIONS = (1, 2)
+SCORING_VERSION = 3
+SCORED_VERSIONS = (3,)
 
 
 def puzzle_version(puzzle):
@@ -125,16 +127,15 @@ def _margin(gap):
     return MARGIN_LOW + (MARGIN_HIGH - MARGIN_LOW) * t
 
 
-def rules(nb, w2v, n, ref=None, free=()):
+def rules(nb, w2v, n, ref=None):
     """The comparisons scored on a board of n words.
 
     nb and w2v are its lines' cosines (at least lines_for(n) of them), in
     PAIRS order, from Numberbatch and word2vec. w2v may be None, or hold None for a line whose words
     word2vec doesn't know: those lines have no second opinion. ref is the
     round's reference map (n points), which caps each margin at what it
-    shows; without it, the margins are the data's own. `free` lists lines
-    that are never compared at all: a version 1 puzzle's phrase lines (see
-    SCORING_VERSION). Each Rule says line `shorter` must be shorter than line
+    shows; without it, the margins are the data's own. Each Rule says line
+    `shorter` must be shorter than line
     `longer`; `need` is the log of the length ratio that earns it in full,
     `weight` how much it counts.
     """
@@ -143,8 +144,6 @@ def rules(nb, w2v, n, ref=None, free=()):
     shown = np.log(line_lengths(ref, n)) if ref is not None else None
     for p in range(k):
         for q in range(k):
-            if p in free or q in free:
-                continue
             gap = nb[p] - nb[q]
             # A tie is judged at the cosines' stored precision, so a difference
             # of exactly GAP (0.38 - 0.30) is one, never 0.08000000000000002.
@@ -169,20 +168,20 @@ def line_lengths(points, n):
     return np.array([math.dist(points[a], points[b]) for a, b in PAIRS[:lines_for(n)]])
 
 
-def score(points, nb, w2v, n, ref, free=()):
-    """A round's score (0-100) and a mark on each of its lines.
+def score(points, nb, w2v, n, ref):
+    """A round's score (0 to ROUND_POINTS, one decimal) and a mark on each
+    of its lines.
 
     points are the n words' (x, y) places, no two the same; ref is the
-    round's reference map; free a version 1 puzzle's phrase lines. A mark
-    is 'ok', 'free' (one of those, never scored), or 'shorter' / 'longer'
-    for a line that should be shorter or longer against the lines it's
-    compared with.
+    round's reference map. A mark is 'ok', or 'shorter' / 'longer' for a
+    line that should be shorter or longer against the lines it's compared
+    with: its two words belong closer, or farther apart.
     """
     k = lines_for(n)
     log_len = np.log(line_lengths(points, n))
     earned = total = 0.0
     too_long, too_short, involved = [0.0] * k, [0.0] * k, [0.0] * k
-    for r in rules(nb, w2v, n, ref, free):
+    for r in rules(nb, w2v, n, ref):
         shown = (log_len[r.longer] - log_len[r.shorter]) / r.need
         got = min(max(TIE_CREDIT + shown * (1.0 - TIE_CREDIT if shown >= 0 else TIE_CREDIT), 0.0), 1.0)
         earned += r.weight * got
@@ -196,13 +195,21 @@ def score(points, nb, w2v, n, ref, free=()):
     for i in range(k):
         long_off = too_long[i] > MARK_SHARE * involved[i]
         short_off = too_short[i] > MARK_SHARE * involved[i]
-        if i in free:
-            marks.append('free')
-        elif long_off == short_off:
-            marks.append('ok')   # fine as it is, or pulled both ways: no arrow would help (MARK_SHARE)
+        if long_off == short_off:
+            marks.append('ok')   # fine as it is, or pulled both ways: no colour would help (MARK_SHARE)
         else:
             marks.append('shorter' if long_off else 'longer')
-    return {'score': round(100 * (earned / total) ** SCORE_CURVE) if total else 100, 'marks': marks}
+    top = float(ROUND_POINTS)
+    points_won = round(float(top * (earned / total) ** SCORE_CURVE), 1) if total else top
+    if points_won < top and all(m == 'ok' for m in marks):
+        # Points lost a little on many lines, none past MARK_SHARE: the line
+        # that lost most one way is marked anyway, so a round under the top
+        # always shows why (a playtest lost 0.8 and saw nothing).
+        net = [too_long[i] - too_short[i] for i in range(k)]
+        worst = max(range(k), key=lambda i: abs(net[i]))
+        if net[worst]:
+            marks[worst] = 'shorter' if net[worst] > 0 else 'longer'
+    return {'score': points_won, 'marks': marks}
 
 
 def board_points(value, n):
@@ -334,20 +341,51 @@ def fit_flat(nb, w2v, n, seed=0):
     return best
 
 
-def align(ref, points, anchor=None):
+# The reveal slides the player's words into the answer's shape, so a line
+# marked 'shorter' should be seen to shrink and one marked 'longer' to grow.
+# Only the order of lengths is scored, so no one size of the answer map suits
+# every marked line: it's sized so as many as can move at least REVEAL_ROOM
+# of their length the way their mark says. Replaying random and near-miss
+# maps on the queued puzzles' boards (2026-12-06), 0.4-4% of marked lines
+# then move the other way, against 10-16% with the maps' spreads matched.
+REVEAL_ROOM = 0.05
+
+
+def reveal_size(points, ref, marks=()):
+    """How much to enlarge the reference map to lay it over the player's
+    points in the reveal: the size most marked lines move the right way at
+    (REVEAL_ROOM), nearest the one that makes the lines as long as the
+    player's on average (log)."""
+    n = len(points)
+    ratio = line_lengths(points, n) / line_lengths(ref, n)
+    middle = math.exp(float(np.log(ratio).mean()))
+    wants = [(float(ratio[k]), m) for k, m in enumerate(marks) if m in ('shorter', 'longer')]
+    if not wants:
+        return middle
+    ts = sorted(t for t, _ in wants)
+    tries = [middle, ts[0] * 0.8, ts[-1] * 1.25] + [math.sqrt(p * q) for p, q in zip(ts, ts[1:])]
+
+    def moved(size):
+        return sum(size * (1 + REVEAL_ROOM) < t if m == 'shorter' else size * (1 - REVEAL_ROOM) > t
+                   for t, m in wants)
+    return max(tries, key=lambda size: (moved(size), -abs(math.log(size / middle))))
+
+
+def align(ref, points, anchor=None, marks=()):
     """The reference map turned, mirrored and moved to lie over the player's
     points as closely as it can (2D Procrustes), so the reveal reads as the
-    player's own map, corrected. It's sized to match the player's map, not
-    by least squares: that would shrink the answer to a dot under a map
-    that looks nothing like it. With `anchor` (a point's index), that point
-    lands exactly on the player's, as the key word does."""
+    player's own map, corrected. It's sized so the lines the score marked
+    move the way their marks say (reveal_size), not by least squares: that
+    would shrink the answer to a dot under a map that looks nothing like it.
+    With `anchor` (a point's index), that point lands exactly on the
+    player's, as the key word does."""
     a = np.asarray(ref, dtype=float)
     b = np.asarray(points, dtype=float)
     if anchor is None:
         a0, b0, cb = a - a.mean(axis=0), b - b.mean(axis=0), b.mean(axis=0)
     else:
         a0, b0, cb = a - a[anchor], b - b[anchor], b[anchor]
-    size = math.sqrt(float((b0 ** 2).sum()) / (float((a0 ** 2).sum()) or 1.0))
+    size = reveal_size(points, ref, marks)
     best = None
     for flip in (1.0, -1.0):
         af = a0 * np.array([1.0, flip])
@@ -369,21 +407,30 @@ MIN_ZIPF = 3.0         # rarer words are turned down
 COMMON_ZIPF = 3.5      # below this, a warning: players may not know it
 # Scored comparisons a round needs, so it has a shape to find.
 MIN_RULES = {3: 2, 4: 6, 5: 15}
-# Round 1 is the warm-up: its three words need one clearly unrelated pair
-# (cosine at most TRIANGLE_FAR) and a pair at least TRIANGLE_SPREAD closer.
-# Three closely related words (TEA COFFEE CUP) make it a judgment call: a
-# player who reads CUP as the link scored 0 (James, 2026-12-05).
+# Rounds 1 and 2 are the warm-ups: each board's three words need one clearly
+# unrelated pair (cosine at most TRIANGLE_FAR) and a pair at least
+# TRIANGLE_SPREAD closer. Three closely related words (TEA COFFEE CUP) make
+# it a judgment call: a player who reads CUP as the link scored 0 (James,
+# 2026-12-05).
 TRIANGLE_FAR = 0.25
 TRIANGLE_SPREAD = 0.25
+# A bigger board whose farthest pair is closer than this gets a warning: it
+# has no line that clearly has to be long, and a long line is what gives a
+# board its shape (James, 2026-12-06: "disconnected words that warrant long
+# lines"). Words of one meaning only (BANK FISH SHORE CANOE STREAM, farthest
+# 0.07) fall short; one from the key word's other meaning (TELLER and CANOE,
+# about -0.05) clears it. Half of the 3-round puzzles' 5-word boards fell short.
+LONG_LINE_FAR = 0.05
 REPEAT_DAYS = 30       # routes/doghorse.py: a word queued again this soon gets a warning
 _DAY = re.compile(r'(\d{4}-\d{2}-\d{2})\s*:?\s*(.*)')
 
 
 def parse_line(text):
-    """One pasted puzzle, `key | two | three | four`: the key word, then each
-    round's new words (split by spaces or commas), optionally after a
-    YYYY-MM-DD day. Returns (day text or None, key, [groups]), lower case
-    and unchecked, or None when the line isn't one (five words, say)."""
+    """One pasted puzzle, `key | two | two | three | three | four`: the key
+    word, then each round's new words (split by spaces or commas), optionally
+    after a YYYY-MM-DD day. Returns (day text or None, key, [groups]), lower
+    case and unchecked, or None when the line isn't one (an older three-round
+    line, say)."""
     text = (text or '').strip()
     day = None
     m = _DAY.fullmatch(text)
@@ -478,25 +525,35 @@ def _pair_checks(words, ids, cd, errors, warnings):
                             'Would players?')
 
 
-def _triangle_check(nb, errors):
-    """Round 1's three words need one clearly unrelated pair and one clearly
+def _triangle_check(r, nb, errors):
+    """A three-word round needs one clearly unrelated pair and one clearly
     closer (TRIANGLE_FAR, TRIANGLE_SPREAD)."""
     far, close = min(nb[:3]), max(nb[:3])
     # At the cosines' stored precision: 0.30 - 0.05 is a spread of 0.25.
     if far > TRIANGLE_FAR or round(close - far, 4) < TRIANGLE_SPREAD:
-        errors.append(f'round 1: the key word and its first two need one clearly unrelated pair and one '
+        errors.append(f'round {r}: the key word and its two new words need one clearly unrelated pair and one '
                       f'clearly closer (closest {close:.2f}, farthest {far:.2f}); try another order or word')
 
 
+def _long_line_check(r, nb, warnings):
+    """A bigger round whose farthest pair isn't clearly unrelated has no
+    long line to find (LONG_LINE_FAR): a warning, since James may want it
+    anyway."""
+    far = min(nb)
+    if far > LONG_LINE_FAR:
+        warnings.append(f'round {r}: no clearly unrelated pair (farthest {far:.2f}), so no line has to be '
+                        "long; a word from the key word's other meaning would give it one")
+
+
 def check(key, groups, cd, sd=None, recent=()):
-    """Whether a puzzle is fair: the key word, then two new words in round 1,
-    three in round 2 and four in round 3, each round a board of its own with
-    the key word on it.
+    """Whether a puzzle is fair: the key word, then two new words in rounds
+    1 and 2, three in rounds 3 and 4 and four in round 5, each round a board
+    of its own with the key word on it.
 
     cd is the Chainle data (functions/chainle.Data), sd the Semantle data
     (functions/semantle.Data) or None, recent the words of puzzles queued
     within REPEAT_DAYS. Returns a dict: ok, errors, warnings (shown but not
-    blocking), key, words (all ten), rounds (each round's words, the key word
+    blocking), key, words (all fifteen), rounds (each round's words, the key word
     first), line (line_of), summary, and puzzle, what the table stores, only
     when ok: {v, key, rounds: [{words, nb, w2v, ref}]}, each round's
     cosines and reference map. Every line is scored, a phrase the data puts
@@ -510,7 +567,7 @@ def check(key, groups, cd, sd=None, recent=()):
     verdict = {'ok': False, 'errors': errors, 'warnings': warnings, 'key': key, 'words': every,
                'rounds': rounds_words, 'line': line_of(key, groups), 'summary': None, 'puzzle': None}
     if [len(g) for g in groups] != list(NEW_WORDS):
-        errors.append('needs the key word, then 2, 3 and 4 new words')
+        errors.append('needs the key word, then 2, 2, 3, 3 and 4 new words')
         return verdict
     ids = _word_checks(every, cd, sd, errors, warnings)
     if ids is None:
@@ -522,8 +579,10 @@ def check(key, groups, cd, sd=None, recent=()):
         n, rids = len(words), [id_of[w] for w in words]
         _pair_checks(words, rids, cd, errors, warnings)
         nb = pair_cosines(cd, rids)
-        if r == 1:
-            _triangle_check(nb, errors)
+        if n == 3:
+            _triangle_check(r, nb, errors)
+        else:
+            _long_line_check(r, nb, warnings)
         w2v = second_opinion(sd, words)
         disputed += len(rules(nb, None, n)) - len(rules(nb, w2v, n))
         ref = fit_flat(nb, w2v, n)
@@ -537,7 +596,7 @@ def check(key, groups, cd, sd=None, recent=()):
         flat += len(rules(nb, w2v, n)) - found
         if found < MIN_RULES[n]:
             errors.append(f'round {r}: only {found} clear comparisons (it needs {MIN_RULES[n]})')
-        close, far = extremes(nb)
+        close, far = extremes(ref)   # as players see them, on the map
         closest.append('-'.join(words[i].upper() for i in close))
         farthest.append('-'.join(words[i].upper() for i in far))
         rounds.append({'words': words, 'nb': nb, 'w2v': w2v, 'ref': ref})
@@ -558,9 +617,11 @@ def check(key, groups, cd, sd=None, recent=()):
     return verdict
 
 
-def extremes(nb):
-    """The closest and the farthest pair among a board's words, as word
-    index pairs, for the reveal."""
-    close = max(range(len(nb)), key=lambda k: nb[k])
-    far = min(range(len(nb)), key=lambda k: nb[k])
-    return list(PAIRS[close]), list(PAIRS[far])
+def extremes(ref):
+    """The closest and the farthest pair on a round's reference map, as word
+    index pairs, for the reveal. Read off the map, not the cosines, so the
+    sentence agrees with the answer map the player sees: the map leaves near
+    ties either way (a playtest read "Farthest: BUTTER and PLANET" under a
+    map whose longest line was CHEESE-PLANET)."""
+    lengths = line_lengths(ref, len(ref))
+    return list(PAIRS[int(np.argmin(lengths))]), list(PAIRS[int(np.argmax(lengths))])

@@ -20,8 +20,8 @@ import pytest
 from functions import doghorse as dh
 from test_blossom import _admin_headers
 
-PUZZLES = ['dog | puppy rocket | cat kitten leash | horse saddle wolf barn',
-           'cow | milk rocket | butter cheese cream | farm barn field grass']
+PUZZLES = ['dog | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy',
+           'cow | milk rocket | calf moon | butter cheese planet | farm barn star | field grass comet galaxy']
 # The test clock: 18:00 UTC on 2026-12-10, so the live days (today somewhere)
 # are 12-10 and 12-11, and a player may still finish 12-09's.
 NOW = datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc)
@@ -45,8 +45,11 @@ def verdicts(word_data):
 
 
 def _last_round(verdicts, line=PUZZLES[0]):
-    """The puzzle's round 3: the key word and four new words."""
-    return verdicts[line]['puzzle']['rounds'][2]
+    """The puzzle's round 5: the key word and four new words."""
+    return verdicts[line]['puzzle']['rounds'][4]
+
+
+TOP = dh.ROUND_POINTS
 
 
 ##### the math #####
@@ -62,11 +65,11 @@ def _turned(points, angle, flip, scale, shift):
 
 def test_turning_flipping_sizing_or_moving_a_map_keeps_its_score(verdicts):
     rp = _last_round(verdicts)
-    # Not the answer: DOG and BARN swapped, so marks show too.
+    # Not the answer: DOG and GALAXY swapped, so marks show too.
     mine = [tuple(pt) for pt in rp['ref']]
     mine[0], mine[4] = mine[4], mine[0]
     base = dh.score(mine, rp['nb'], rp['w2v'], 5, rp['ref'])
-    assert base['score'] < 100 and set(base['marks']) != {'ok'}
+    assert base['score'] < TOP and set(base['marks']) != {'ok'}
     for angle, flip, scale, shift in ((0.7, 1, 1.0, (0, 0)), (2.1, -1, 0.6, (0.05, -0.03)),
                                      (-1.2, -1, 0.35, (-0.1, 0.1))):
         turned = _turned(mine, angle, flip, scale, shift)
@@ -83,15 +86,15 @@ def _triangle(a, b, c):
 
 
 def test_exaggerating_costs_nothing():
-    # Lines in the data's order with room to spare score 100, however
-    # stretched; a map drawn the data's own size scores 100 too.
+    # Lines in the data's order with room to spare earn the top score, however
+    # stretched; a map drawn the data's own size does too.
     for lengths in ((0.2, 0.5, 0.68), (0.05, 0.15, 0.198), (0.4, 0.62, 0.95)):
-        assert dh.score(_triangle(*lengths), TRIANGLE, None, 3, None)['score'] == 100, lengths
+        assert dh.score(_triangle(*lengths), TRIANGLE, None, 3, None)['score'] == TOP, lengths
 
 
 def test_the_wrong_order_scores_less_and_marks_both_lines():
     reply = dh.score(_triangle(0.6, 0.4, 0.9), TRIANGLE, None, 3, None)
-    assert reply['score'] < 100
+    assert reply['score'] < TOP
     assert reply['marks'][0] == 'shorter' and reply['marks'][1] == 'longer'
 
 
@@ -100,7 +103,7 @@ def test_a_near_miss_earns_part_of_a_comparison():
     # that comparison, not nothing; drawn the wrong way by a lot, nothing.
     level = dh.score(_triangle(0.5, 0.5, 0.95), TRIANGLE, None, 3, None)['score']
     wrong = dh.score(_triangle(0.9, 0.3, 0.95), TRIANGLE, None, 3, None)['score']
-    assert 0 < wrong < level < 100
+    assert 0 < wrong < level < TOP
 
 
 def test_a_line_pulled_both_ways_gets_no_arrow():
@@ -112,8 +115,8 @@ def test_a_line_pulled_both_ways_gets_no_arrow():
 
 def test_a_near_tie_is_never_scored():
     tie = [0.5, 0.46, 0.0]   # lines 0 and 1 differ by less than GAP
-    assert dh.score(_triangle(0.4, 0.3, 0.65), tie, None, 3, None)['score'] == 100
-    assert dh.score(_triangle(0.3, 0.4, 0.65), tie, None, 3, None)['score'] == 100
+    assert dh.score(_triangle(0.4, 0.3, 0.65), tie, None, 3, None)['score'] == TOP
+    assert dh.score(_triangle(0.3, 0.4, 0.65), tie, None, 3, None)['score'] == TOP
     # Exactly GAP apart at the cosines' stored precision is a tie too; just past it isn't.
     assert all({r.shorter, r.longer} != {0, 1} for r in dh.rules([0.38, 0.30, 0.0], None, 3))
     assert any({r.shorter, r.longer} == {0, 1} for r in dh.rules([0.3801, 0.30, 0.0], None, 3))
@@ -127,16 +130,49 @@ def test_a_comparison_word2vec_reverses_is_never_scored():
 
 def test_the_answer_map_is_shown_at_the_players_size_however_far_off(verdicts):
     # Least squares would shrink the answer to a dot under a map that looks
-    # nothing like it; the reveal keeps it as big as the player's own.
+    # nothing like it; with nothing marked, the reveal's lines are as long
+    # as the player's own on average.
     ref = _last_round(verdicts)['ref']
     mine = [(0.1, 0.1), (0.9, 0.9), (0.1, 0.9), (0.9, 0.1), (0.5, 0.5)]
 
-    def spread(points):
-        cx = sum(p[0] for p in points) / len(points)
-        cy = sum(p[1] for p in points) / len(points)
-        return math.sqrt(sum((p[0] - cx) ** 2 + (p[1] - cy) ** 2 for p in points))
+    def mean_log(points):
+        return sum(math.log(x) for x in dh.line_lengths(points, 5)) / 10
 
-    assert spread(dh.align(ref, mine)) == pytest.approx(spread(mine), rel=1e-3)
+    assert mean_log(dh.align(ref, mine)) == pytest.approx(mean_log(mine), abs=1e-3)
+
+
+def test_in_the_reveal_marked_lines_shrink_or_grow_as_their_marks_say(verdicts):
+    # The words slide from the player's map into the answer's, and the
+    # colours stay on: a line to bring closer must be seen to shrink, one to
+    # push apart to grow.
+    rp = _last_round(verdicts)
+    mine = [tuple(pt) for pt in rp['ref']]
+    mine[0], mine[4] = mine[4], mine[0]
+    marks = dh.score(mine, rp['nb'], rp['w2v'], 5, rp['ref'])['marks']
+    shown = dh.line_lengths(dh.align(rp['ref'], mine, anchor=0, marks=marks), 5)
+    before = dh.line_lengths(mine, 5)
+    moves = [(m, shown[k] < before[k]) for k, m in enumerate(marks) if m != 'ok']
+    assert moves and all(shrinks == (m == 'shorter') for m, shrinks in moves), moves
+
+
+def test_a_round_under_the_top_score_always_marks_a_line(verdicts):
+    # A playtest lost 0.8 points and saw no coloured line: the loss was spread
+    # too thin for any one line to pass MARK_SHARE.
+    import random
+    rng = random.Random(7)
+    seen = 0
+    for v in verdicts.values():
+        for rp in v['puzzle']['rounds']:
+            n = len(rp['words'])
+            for _ in range(40):
+                # The answer, nudged: small losses are the case that showed nothing.
+                mine = [(min(max(x + rng.uniform(-0.08, 0.08), 0.0), 1.0), min(max(y + rng.uniform(-0.08, 0.08), 0.0), 1.0))
+                        for x, y in rp['ref']]
+                reply = dh.score(mine, rp['nb'], rp['w2v'], n, rp['ref'])
+                if reply['score'] < TOP:
+                    seen += 1
+                    assert set(reply['marks']) != {'ok'}, (rp['words'], reply)
+    assert seen > 50
 
 
 def test_the_answer_map_keeps_the_key_word_where_the_player_has_it(verdicts):
@@ -145,15 +181,15 @@ def test_the_answer_map_keeps_the_key_word_where_the_player_has_it(verdicts):
     assert dh.align(ref, mine, anchor=0)[0] == pytest.approx([0.5, 0.5], abs=1e-3)
 
 
-def test_every_reference_map_scores_100_in_its_round(verdicts):
+def test_every_reference_map_earns_the_top_score_in_its_round(verdicts):
     for line, v in verdicts.items():
         assert v['ok'], (line, v['errors'])
         for rp in v['puzzle']['rounds']:
             n = len(rp['words'])
-            assert dh.score(rp['ref'], rp['nb'], rp['w2v'], n, rp['ref'])['score'] == 100, (line, n)
+            assert dh.score(rp['ref'], rp['nb'], rp['w2v'], n, rp['ref'])['score'] == TOP, (line, n)
 
 
-def test_random_dragging_scores_low_and_never_100_in_the_last_round(verdicts):
+def test_random_dragging_scores_low_and_never_the_top_in_the_last_round(verdicts):
     import random
     rng = random.Random(4)
     rp = _last_round(verdicts)
@@ -162,7 +198,10 @@ def test_random_dragging_scores_low_and_never_100_in_the_last_round(verdicts):
         pts = [(rng.uniform(0.06, 0.94), rng.uniform(0.06, 0.94)) for _ in range(5)]
         if min(dh.line_lengths(pts, 5)) >= dh.MIN_SPACING:
             scores.append(dh.score(pts, rp['nb'], rp['w2v'], 5, rp['ref'])['score'])
-    assert sum(scores) / len(scores) < 45 and max(scores) < 100
+    assert sum(scores) / len(scores) < 0.45 * TOP and max(scores) < TOP
+    # A round scores 0 to 20 to one decimal: five make 100.
+    assert all(type(s) is float and s == round(s, 1) and 0 <= s <= TOP for s in scores)
+    assert TOP * len(dh.ROUND_SIZES) == 100
 
 
 @pytest.mark.parametrize('points', [
@@ -180,14 +219,17 @@ def test_bad_points_are_refused(points):
 ##### the checker #####
 
 def test_a_puzzle_line_reads_its_key_word_each_rounds_new_words_and_a_day():
-    groups = [['puppy', 'rocket'], ['cat', 'kitten', 'leash'], ['horse', 'saddle', 'wolf', 'barn']]
+    groups = [['puppy', 'rocket'], ['cat', 'moon'], ['kitten', 'leash', 'planet'], ['horse', 'saddle', 'comet'],
+              ['wolf', 'barn', 'bone', 'galaxy']]
     assert dh.parse_line(PUZZLES[0]) == (None, 'dog', groups)
-    assert dh.parse_line(' 2026-12-24: DOG | puppy, rocket | cat kitten leash | horse saddle wolf barn ') == \
-        ('2026-12-24', 'dog', groups)
+    assert dh.parse_line(' 2026-12-24: DOG | puppy, rocket | cat moon | kitten leash planet | horse saddle comet | '
+                         'wolf barn bone galaxy ') == ('2026-12-24', 'dog', groups)
     assert dh.line_of('dog', groups) == PUZZLES[0]
-    # Five words, or the wrong number of new words in a round, aren't a puzzle.
+    # Five words, a three-round line from before scoring version 3, or the
+    # wrong number of new words in a round, aren't a puzzle.
     for line in ('dog puppy horse saddle rocket', 'dog | puppy | horse | saddle | rocket',
-                 'dog | puppy rocket | cat kitten | horse saddle wolf barn'):
+                 'dog | puppy rocket | cat kitten leash | horse saddle wolf barn',
+                 'dog | puppy rocket | cat moon | kitten leash | horse saddle comet | wolf barn bone galaxy'):
         assert dh.parse_line(line) is None, line
 
 
@@ -196,18 +238,24 @@ def test_a_fair_puzzle_passes_and_keeps_its_key_word_on_every_board(verdicts):
     assert v['ok'], v['errors']
     assert v['line'] == PUZZLES[0] and v['key'] == 'dog'
     assert [rp['words'] for rp in v['puzzle']['rounds']] == [
-        ['dog', 'puppy', 'rocket'], ['dog', 'cat', 'kitten', 'leash'], ['dog', 'horse', 'saddle', 'wolf', 'barn']]
+        ['dog', 'puppy', 'rocket'], ['dog', 'cat', 'moon'], ['dog', 'kitten', 'leash', 'planet'],
+        ['dog', 'horse', 'saddle', 'comet'], ['dog', 'wolf', 'barn', 'bone', 'galaxy']]
 
 
 @pytest.mark.parametrize('line,fragment', [
-    ('dog | puppy rocket | cat kitten leash | horse saddle wolf lightning', '3 to 8 letters'),
-    ('dog | puppy rocket | cat kitten puppy | horse saddle wolf barn', 'in twice'),
-    ('dog | puppy rocket | cat kitten zzqxv | horse saddle wolf barn', "isn't in the word data"),
-    ('dogs | puppy rocket | cat kitten leash | horse saddle wolf barn', 'is a plural'),
-    ('run | running rocket | cat kitten leash | horse saddle wolf barn', 'share a root'),
-    # Three close words open the day: a judgment call, not a warm-up.
-    ('tea | coffee cup | milk sugar kettle | horse saddle wolf barn',
-     'round 1: the key word and its first two need one clearly unrelated pair'),
+    ('dog | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone lightning',
+     '3 to 8 letters'),
+    ('dog | puppy rocket | cat moon | kitten leash puppy | horse saddle comet | wolf barn bone galaxy', 'in twice'),
+    ('dog | puppy rocket | cat moon | kitten leash zzqxv | horse saddle comet | wolf barn bone galaxy',
+     "isn't in the word data"),
+    ('dogs | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy', 'is a plural'),
+    ('run | running rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy',
+     'share a root'),
+    # Three close words on a warm-up board: a judgment call, in round 1 or 2.
+    ('tea | coffee cup | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy',
+     'round 1: the key word and its two new words need one clearly unrelated pair'),
+    ('dog | puppy rocket | cat kitten | leash bone planet | horse saddle comet | wolf barn moon galaxy',
+     'round 2: the key word and its two new words need one clearly unrelated pair'),
 ])
 def test_the_checker_turns_down_unfair_puzzles(word_data, line, fragment):
     v = _check(line, word_data)
@@ -215,18 +263,28 @@ def test_the_checker_turns_down_unfair_puzzles(word_data, line, fragment):
     assert any(fragment in e for e in v['errors']), v['errors']
 
 
-def test_round_ones_spread_counts_at_the_cosines_stored_precision():
-    # 0.30 - 0.05 is exactly the 0.25 spread round 1 needs; 0.2499 isn't.
+def test_a_warm_up_rounds_spread_counts_at_the_cosines_stored_precision():
+    # 0.30 - 0.05 is exactly the 0.25 spread a three-word round needs; 0.2499 isn't.
     errors = []
-    dh._triangle_check([0.30, 0.05, 0.10], errors)
+    dh._triangle_check(1, [0.30, 0.05, 0.10], errors)
     assert errors == []
-    dh._triangle_check([0.30, 0.0501, 0.10], errors)
-    assert len(errors) == 1
+    dh._triangle_check(2, [0.30, 0.0501, 0.10], errors)
+    assert len(errors) == 1 and errors[0].startswith('round 2:')
+
+
+def test_a_bigger_round_with_no_clearly_unrelated_pair_is_flagged_but_allowed(word_data):
+    # DOG KITTEN LEASH COLLAR: every word goes with DOG, so no line has to be long.
+    v = _check('dog | puppy rocket | cat moon | kitten leash collar | horse saddle comet | wolf barn bone galaxy',
+               word_data)
+    assert v['ok'], v['errors']
+    assert any(w.startswith('round 3: no clearly unrelated pair') for w in v['warnings']), v['warnings']
+    assert not any('no clearly unrelated pair' in w for w in _check(PUZZLES[0], word_data)['warnings'])
 
 
 def test_each_round_needs_its_own_number_of_new_words(word_data):
-    v = dh.check('dog', [['puppy'], ['cat', 'kitten', 'leash'], ['horse', 'saddle', 'wolf', 'barn']], *word_data)
-    assert not v['ok'] and v['errors'] == ['needs the key word, then 2, 3 and 4 new words']
+    v = dh.check('dog', [['puppy'], ['cat', 'moon'], ['kitten', 'leash', 'planet'], ['horse', 'saddle', 'comet'],
+                         ['wolf', 'barn', 'bone', 'galaxy']], *word_data)
+    assert not v['ok'] and v['errors'] == ['needs the key word, then 2, 2, 3, 3 and 4 new words']
 
 
 ##### the routes #####
@@ -331,8 +389,8 @@ def test_a_puzzle_sends_its_words_and_never_the_answer(client, table, verdicts):
     _queue(table, verdicts, TODAY)
     reply = client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').get_json()
     assert reply['line'] == PUZZLES[0] and reply['replay'] is False
-    assert reply['rounds'] == [['dog', 'puppy', 'rocket'], ['dog', 'cat', 'kitten', 'leash'],
-                               ['dog', 'horse', 'saddle', 'wolf', 'barn']]
+    assert reply['rounds'] == [rp['words'] for rp in verdicts[PUZZLES[0]]['puzzle']['rounds']]
+    assert [len(r) for r in reply['rounds']] == [3, 3, 4, 4, 5]
     assert set(reply) == {'day', 'number', 'line', 'rounds', 'replay'}
 
 
@@ -365,7 +423,7 @@ def test_a_replay_stays_put_while_its_day_is_open(client, table, verdicts):
     _queue(table, verdicts, TODAY - timedelta(days=20))
     _queue(table, verdicts, TODAY - timedelta(days=10), PUZZLES[1])
     first = client.get(f'/doghorse/puzzle?day={LATEST.isoformat()}').get_json()
-    table.add(TODAY, 'dog | puppy rocket | cat kitten leash | horse saddle wolf house',
+    table.add(TODAY, 'dog | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone house',
               verdicts[PUZZLES[0]]['puzzle'])
     rt._clear_cache()
     again = client.get(f'/doghorse/puzzle?day={LATEST.isoformat()}').get_json()
@@ -385,18 +443,27 @@ def test_no_puzzle_or_no_database_never_breaks_the_page(client, table, monkeypat
     assert client.get('/doghorse').status_code == 200
 
 
-def test_a_five_word_set_queued_before_the_key_word_format_is_never_served(client, table):
-    # Such a day has no puzzle: the page says so, it never errors.
-    table.add(TODAY, 'dog puppy horse saddle rocket', {'nb': [0.5] * 10, 'w2v': None, 'refs': []})
-    assert client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').status_code == 404
-    assert _score(client, TODAY, 1, ROUND_1, 'dog puppy horse saddle rocket').status_code == 404
+def test_a_puzzle_of_an_older_shape_is_never_served(client, table, verdicts):
+    # A five-word set, or a three-round puzzle from before scoring version 3
+    # (live until the version 3 rows are saved): that day has no puzzle. The
+    # page says so, it never errors.
+    old = 'dog | puppy rocket | cat kitten leash | horse saddle wolf barn'
+    three = dict(copy.deepcopy(verdicts[PUZZLES[0]]['puzzle']), v=2)
+    three['rounds'] = three['rounds'][:3]
+    for words, puzzle in (('dog puppy horse saddle rocket', {'nb': [0.5] * 10, 'w2v': None, 'refs': []}),
+                          (old, three)):
+        table.add(TODAY, words, puzzle)
+        import routes.doghorse as rt
+        rt._clear_cache()
+        assert client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').status_code == 404
+        assert _score(client, TODAY, 1, ROUND_1, words).status_code == 404
 
 
 def test_every_round_scores_and_shows_its_answer_map(client, table, verdicts):
     _queue(table, verdicts, TODAY)
     for rnd, rp in enumerate(verdicts[PUZZLES[0]]['puzzle']['rounds'], start=1):
         reply = _score(client, TODAY, rnd, rp['ref'], PUZZLES[0]).get_json()
-        assert reply['score'] == 100 and set(reply['marks']) == {'ok'}
+        assert reply['score'] == TOP and set(reply['marks']) == {'ok'}
         assert set(reply) == {'score', 'marks', 'v', 'reference', 'closest', 'farthest'}
         assert len(reply['reference']) == len(rp['words'])
 
@@ -405,15 +472,17 @@ def test_the_answer_map_lies_over_the_players_with_the_key_word_on_theirs(client
     _queue(table, verdicts, TODAY)
     rp = _last_round(verdicts)
     mine = [[round(0.2 + 0.6 * y, 4), round(0.2 + 0.6 * x, 4)] for x, y in rp['ref']]   # a flip of the answer
-    reply = _score(client, TODAY, 3, mine, PUZZLES[0]).get_json()
-    assert reply['score'] == 100 and len(reply['marks']) == 10
+    reply = _score(client, TODAY, 5, mine, PUZZLES[0]).get_json()
+    assert reply['score'] == TOP and len(reply['marks']) == 10
     assert max(math.dist(a, b) for a, b in zip(reply['reference'], mine)) < 0.01
     assert reply['reference'][0] == pytest.approx(mine[0], abs=1e-3)
-    assert (reply['closest'], reply['farthest']) == dh.extremes(rp['nb'])
+    assert (reply['closest'], reply['farthest']) == dh.extremes(rp['ref'])
+    lengths = [math.dist(reply['reference'][a], reply['reference'][b]) for a, b in dh.PAIRS[:10]]
+    assert dh.PAIRS[lengths.index(max(lengths))] == tuple(reply['farthest'])
 
 
 @pytest.mark.parametrize('body', [
-    {'round': 4}, {'round': True}, {'round': '1'}, {'round': 1.0}, {'points': [[0.1, 0.1], [0.5, 0.5]]},
+    {'round': 6}, {'round': 0}, {'round': True}, {'round': '1'}, {'round': 1.0}, {'points': [[0.1, 0.1], [0.5, 0.5]]},
     {'points': [[0.1, 0.1], [0.5, 0.5], [0.5, 0.52]]}, {'points': [[0.1, 0.1], [0.5, 0.5], [2, 0.5]]},
     {'points': [[0.1, 0.1], [0.5, 0.5], [10 ** 400, 0.5]]}, {'day': '2026-12-25'},
 ])
@@ -438,7 +507,7 @@ def test_a_puzzle_changed_under_the_player_is_a_409(client, table, verdicts):
 ##### admin #####
 
 def test_check_shows_each_lines_verdict_and_queues_nothing(client, table, monkeypatch):
-    lines = f'{PUZZLES[0]}\ndogs | puppy rocket | cat kitten leash | horse saddle wolf barn\ndog puppy horse saddle rocket'
+    lines = f'{PUZZLES[0]}\ndogs | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy\ndog puppy horse saddle rocket'
     html = client.post('/doghorse_admin/check', data={'lines': lines},
                        headers=_admin_headers(monkeypatch)).get_data(as_text=True)
     assert 'OK' in html and 'is a plural' in html and 'not a puzzle line' in html
@@ -451,12 +520,12 @@ def test_adding_queues_the_next_free_days_after_every_live_day(client, table, ve
     assert resp.status_code == 302
     assert table.rows[LATEST + timedelta(days=2)][0] == PUZZLES[0]
     stored = json.loads(table.rows[LATEST + timedelta(days=2)][1])
-    assert set(stored) == {'v', 'key', 'rounds'} and len(stored['rounds']) == 3
+    assert set(stored) == {'v', 'key', 'rounds'} and len(stored['rounds']) == 5
     assert stored['v'] == dh.SCORING_VERSION
 
 
 def test_adding_checks_every_line_again(client, table, monkeypatch):
-    resp = client.post('/doghorse_admin/add', data={'line': ['dogs | puppy rocket | cat kitten leash | horse saddle wolf barn']},
+    resp = client.post('/doghorse_admin/add', data={'line': ['dogs | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy']},
                        headers=_admin_headers(monkeypatch))
     assert resp.status_code == 302 and table.rows == {}
 
@@ -586,8 +655,8 @@ def test_test_play_runs_any_queued_day_as_often_as_you_like(client, table, verdi
     rp = _last_round(verdicts)
     for _ in range(2):   # the same round again: nothing is locked or saved
         reply = client.post('/doghorse_admin/try/score', headers=headers,
-                            json=dict(test['send'], round=3, points=rp['ref'])).get_json()
-        assert reply['score'] == 100 and len(reply['reference']) == 5
+                            json=dict(test['send'], round=5, points=rp['ref'])).get_json()
+        assert reply['score'] == TOP and len(reply['reference']) == 5
     assert not [s for s in table.statements if s.split()[0] in ('INSERT', 'UPDATE', 'DELETE')]
 
 
@@ -609,8 +678,8 @@ def test_test_play_takes_any_puzzle_line_that_passes_the_check(client, table, ve
     for rnd, rp in enumerate(verdicts[PUZZLES[1]]['puzzle']['rounds'], start=1):
         reply = client.post('/doghorse_admin/try/score', headers=headers,
                             json={'line': PUZZLES[1], 'round': rnd, 'points': rp['ref']}).get_json()
-        assert reply['score'] == 100 and reply['reference'][0] == pytest.approx(rp['ref'][0], abs=1e-3)
-    for bad, says in (('dogs | puppy rocket | cat kitten leash | horse saddle wolf barn', 'plural'),
+        assert reply['score'] == TOP and reply['reference'][0] == pytest.approx(rp['ref'][0], abs=1e-3)
+    for bad, says in (('dogs | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy', 'plural'),
                       ('dog puppy horse saddle rocket', 'A puzzle line is')):
         resp = client.get(f'/doghorse_admin/try?line={bad}', headers=headers)
         assert resp.status_code == 302 and says in unquote_plus(resp.headers['Location']), bad
@@ -633,9 +702,10 @@ def test_a_phrase_is_scored_like_any_other_pair(word_data):
     # Chainle's closeness (James: "all lines have to be scored"). DOG-HOUSE
     # is a common phrase the data puts far apart (0.15): HOUSE drawn right
     # beside DOG marks that line as one to make longer.
-    v = _check('dog | puppy rocket | cat kitten leash | horse saddle wolf house', word_data)
+    v = _check('dog | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone house',
+               word_data)
     assert v['ok'], v['errors']
-    rp = v['puzzle']['rounds'][2]
+    rp = v['puzzle']['rounds'][4]
     house = dh.PAIRS.index((0, 4))
     mine = [(0.5, 0.5), (0.2, 0.45), (0.75, 0.3), (0.25, 0.65), (0.55, 0.53)]
     assert dh.score(mine, rp['nb'], rp['w2v'], 5, rp['ref'])['marks'][house] == 'longer'
@@ -644,30 +714,9 @@ def test_a_phrase_is_scored_like_any_other_pair(word_data):
 ##### scoring versions #####
 
 def test_checked_puzzles_record_their_scoring_version(verdicts):
-    assert dh.SCORING_VERSION == 2
+    assert dh.SCORING_VERSION == 3
     for v in verdicts.values():
         assert v['puzzle']['v'] == dh.SCORING_VERSION
-
-
-def test_a_version_1_free_line_is_never_compared_or_marked():
-    # Version 1 left a phrase line free. Line 2 would have to be the longest;
-    # free, it costs nothing however short.
-    free = [2]
-    assert all(2 not in (r.shorter, r.longer) for r in dh.rules(TRIANGLE, None, 3, free=free))
-    reply = dh.score(_triangle(0.4, 0.62, 0.3), TRIANGLE, None, 3, None, free)
-    assert reply['marks'][2] == 'free' and reply['score'] == 100
-
-
-def test_a_version_1_puzzle_is_still_served_and_scored_by_its_own_rules(client, table, verdicts):
-    # Until every stored puzzle is checked again, a version 1 one keeps its
-    # free lines: deploying version 2 must not take today's puzzle down.
-    puzzle = copy.deepcopy(verdicts[PUZZLES[0]]['puzzle'])
-    puzzle['v'] = 1
-    puzzle['rounds'][2]['free'] = [9]
-    table.add(TODAY, PUZZLES[0], puzzle)
-    assert client.get(f'/doghorse/puzzle?day={TODAY.isoformat()}').status_code == 200
-    reply = _score(client, TODAY, 3, puzzle['rounds'][2]['ref'], PUZZLES[0]).get_json()
-    assert reply['v'] == 1 and reply['marks'][9] == 'free' and reply['score'] == 100
 
 
 def test_the_same_words_always_make_the_same_puzzle(word_data):
@@ -677,7 +726,7 @@ def test_the_same_words_always_make_the_same_puzzle(word_data):
     again = _check(PUZZLES[0], word_data)['puzzle']
     assert first == again
     mine = [(0.2, 0.3), (0.3, 0.35), (0.8, 0.2), (0.7, 0.7), (0.25, 0.8)]
-    a, b = first['rounds'][2], again['rounds'][2]
+    a, b = first['rounds'][4], again['rounds'][4]
     assert dh.score(mine, a['nb'], a['w2v'], 5, a['ref']) == \
         dh.score(mine, b['nb'], b['w2v'], 5, b['ref'])
 
@@ -688,7 +737,7 @@ def test_a_score_says_which_version_gave_it(client, table, verdicts):
     assert _score(client, TODAY, 1, rp['ref'], PUZZLES[0]).get_json()['v'] == dh.SCORING_VERSION
 
 
-@pytest.mark.parametrize('version', [None, 99])
+@pytest.mark.parametrize('version', [None, 2, 99])
 def test_a_puzzle_of_another_or_no_version_is_never_scored(client, table, verdicts, version):
     puzzle = {k: v for k, v in verdicts[PUZZLES[0]]['puzzle'].items() if k != 'v'}
     if version is not None:
@@ -739,12 +788,24 @@ def test_every_round_is_logged_with_its_map_score_and_marks(client, table, verdi
                                      seconds=30 + rnd, moves=rnd))
         assert resp.status_code == 200
     rows = _logged()
-    assert [r['round_no'] for r in rows] == [1, 2, 3] and {r['kind'] for r in rows} == {'round'}
+    assert [r['round_no'] for r in rows] == [1, 2, 3, 4, 5] and {r['kind'] for r in rows} == {'round'}
     last = rows[-1]
-    assert (last['score'], last['scoring_version'], last['marks']) == (100, dh.SCORING_VERSION, 'o' * 10)
+    assert (last['score'], last['scoring_version'], last['marks']) == (TOP, dh.SCORING_VERSION, 'o' * 10)
     ref = _last_round(verdicts)['ref']
     assert [c for p in json.loads(last['points']) for c in p] == pytest.approx([c for p in ref for c in p])
-    assert (last['seconds'], last['moves'], last['admin'], last['play']) == (33, 3, 0, '0123456789ab')
+    assert (last['seconds'], last['moves'], last['admin'], last['play']) == (35, 5, 0, '0123456789ab')
+
+
+def test_the_longest_puzzle_line_fits_the_log(client, table):
+    # Fifteen words of eight letters: the tables' word columns hold LINE_MAX.
+    import routes.doghorse as rt
+    words = iter(['abcdefgh', 'bcdefghi', 'cdefghij', 'defghijk', 'efghijkl', 'fghijklm', 'ghijklmn', 'hijklmno',
+                  'ijklmnop', 'jklmnopq', 'klmnopqr', 'lmnopqrs', 'mnopqrst', 'nopqrstu', 'opqrstuv'])
+    key = next(words)
+    line = dh.line_of(key, [[next(words) for _ in range(n)] for n in dh.NEW_WORDS])
+    assert len(line) <= rt.LINE_MAX
+    resp = client.post('/doghorse/log', base_url=LIVE, json=dict(PAGE, kind='share', day=TODAY.isoformat(), line=line))
+    assert resp.status_code == 204 and [r['puzzle'] for r in _logged()] == [line]
 
 
 def test_odd_page_fields_log_as_nothing_and_never_cost_the_score(client, table, verdicts):
@@ -793,15 +854,15 @@ def test_the_first_move_and_share_are_logged(client, table):
 
 def test_a_logged_line_is_kept_in_the_tables_own_form(client, table):
     client.post('/doghorse/log', base_url=LIVE, json=dict(PAGE, kind='share', day=TODAY.isoformat(),
-                                                         line='DOG | puppy, rocket | cat  kitten leash | '
-                                                              'horse saddle wolf barn'))
+                                                         line='DOG | puppy, rocket | cat  moon | kitten leash planet | '
+                                                              'horse saddle comet | wolf barn bone galaxy'))
     assert [r['puzzle'] for r in _logged()] == [PUZZLES[0]]
 
 
 @pytest.mark.parametrize('body', [
-    {'kind': 'drop'}, {'line': 'dog puppy horse saddle rocket'}, {'line': PUZZLES[0] + ' ' * 60},
+    {'kind': 'drop'}, {'line': 'dog puppy horse saddle rocket'}, {'line': PUZZLES[0] + ' ' * 80},
     {'line': None}, {'day': '2026-12-25'},
-    {'line': 'dög | puppy rocket | cat kitten leash | horse saddle wolf barn'},   # the column is ascii
+    {'line': 'dög | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy'},   # the column is ascii
     {'line': '2026-12-10 ' + PUZZLES[0]},
 ])
 def test_a_bad_log_body_is_a_400_and_logs_nothing(client, table, body):
