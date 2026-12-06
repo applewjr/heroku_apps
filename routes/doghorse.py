@@ -363,7 +363,7 @@ def _round_from(data):
 
 
 def _scored(puzzle, rnd, points):
-    """A round's reply: {score, marks, v}, its answer map laid over the
+    """A round's reply: {score, marks, lost, v}, its answer map laid over the
     player's with the key word exactly on theirs, sized so its marked lines
     shrink or grow the way their marks say, and the board's closest and
     farthest pairs. Each round is a board of its own, so each shows its

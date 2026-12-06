@@ -175,12 +175,13 @@ def score(points, nb, w2v, n, ref):
     points are the n words' (x, y) places, no two the same; ref is the
     round's reference map. A mark is 'ok', or 'shorter' / 'longer' for a
     line that should be shorter or longer against the lines it's compared
-    with: its two words belong closer, or farther apart.
+    with: its two words belong closer, or farther apart. `lost` is each
+    line's share of the points the round lost (see _lost_by_line).
     """
     k = lines_for(n)
     log_len = np.log(line_lengths(points, n))
     earned = total = 0.0
-    too_long, too_short, involved = [0.0] * k, [0.0] * k, [0.0] * k
+    too_long, too_short, involved, missed = [0.0] * k, [0.0] * k, [0.0] * k, [0.0] * k
     for r in rules(nb, w2v, n, ref):
         shown = (log_len[r.longer] - log_len[r.shorter]) / r.need
         got = min(max(TIE_CREDIT + shown * (1.0 - TIE_CREDIT if shown >= 0 else TIE_CREDIT), 0.0), 1.0)
@@ -191,6 +192,10 @@ def score(points, nb, w2v, n, ref):
         too_short[r.longer] += miss
         involved[r.shorter] += r.weight
         involved[r.longer] += r.weight
+        # For the points each line lost: a comparison's miss is its two
+        # lines' together, so each takes half.
+        missed[r.shorter] += miss / 2
+        missed[r.longer] += miss / 2
     marks = []
     for i in range(k):
         long_off = too_long[i] > MARK_SHARE * involved[i]
@@ -209,7 +214,24 @@ def score(points, nb, w2v, n, ref):
         worst = max(range(k), key=lambda i: abs(net[i]))
         if net[worst]:
             marks[worst] = 'shorter' if net[worst] > 0 else 'longer'
-    return {'score': points_won, 'marks': marks}
+    return {'score': points_won, 'marks': marks, 'lost': _lost_by_line(top - points_won, missed)}
+
+
+def _lost_by_line(lost, missed):
+    """The round's lost points (lost, one decimal) shared out over its lines
+    in proportion to what each missed, in tenths that add up exactly to it
+    (largest remainder). The score curve makes points lost grow faster than
+    the weight missed, so no line's own share of the weight converts to
+    points by itself: a share of the round's loss is the honest split."""
+    tenths = round(lost * 10)
+    all_missed = sum(missed)
+    if tenths <= 0 or all_missed <= 0:
+        return [0.0] * len(missed)
+    raw = [tenths * m / all_missed for m in missed]
+    out = [math.floor(v) for v in raw]
+    for i in sorted(range(len(raw)), key=lambda i: out[i] - raw[i])[:tenths - sum(out)]:
+        out[i] += 1
+    return [t / 10 for t in out]
 
 
 def board_points(value, n):

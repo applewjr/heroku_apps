@@ -175,6 +175,24 @@ def test_a_round_under_the_top_score_always_marks_a_line(verdicts):
     assert seen > 50
 
 
+def test_each_lines_points_lost_add_up_to_what_the_round_lost(verdicts):
+    # Line by line shows each line's points lost: they must add up to the
+    # round's loss exactly, to the tenth, and an answer map loses none.
+    import random
+    rng = random.Random(11)
+    for v in verdicts.values():
+        for rp in v['puzzle']['rounds']:
+            n = len(rp['words'])
+            assert dh.score(rp['ref'], rp['nb'], rp['w2v'], n, rp['ref'])['lost'] == [0.0] * dh.lines_for(n)
+            for _ in range(20):
+                pts = [(rng.uniform(0.06, 0.94), rng.uniform(0.06, 0.94)) for _ in range(n)]
+                if min(dh.line_lengths(pts, n)) < dh.MIN_SPACING:
+                    continue
+                reply = dh.score(pts, rp['nb'], rp['w2v'], n, rp['ref'])
+                assert len(reply['lost']) == dh.lines_for(n) and min(reply['lost']) >= 0
+                assert round(sum(reply['lost']) * 10) == round((TOP - reply['score']) * 10), (rp['words'], reply)
+
+
 def test_the_answer_map_keeps_the_key_word_where_the_player_has_it(verdicts):
     ref = _last_round(verdicts)['ref']
     mine = [(0.5, 0.5), (0.2, 0.3), (0.8, 0.2), (0.7, 0.8), (0.3, 0.75)]
@@ -463,8 +481,10 @@ def test_every_round_scores_and_shows_its_answer_map(client, table, verdicts):
     for rnd, rp in enumerate(verdicts[PUZZLES[0]]['puzzle']['rounds'], start=1):
         reply = _score(client, TODAY, rnd, rp['ref'], PUZZLES[0]).get_json()
         assert reply['score'] == TOP and set(reply['marks']) == {'ok'}
-        assert set(reply) == {'score', 'marks', 'v', 'reference', 'closest', 'farthest'}
+        assert set(reply) == {'score', 'marks', 'lost', 'v', 'reference', 'closest', 'farthest'}
         assert len(reply['reference']) == len(rp['words'])
+        # Line by line: every line's points lost.
+        assert reply['lost'] == [0.0] * dh.lines_for(len(rp['words']))
 
 
 def test_the_answer_map_lies_over_the_players_with_the_key_word_on_theirs(client, table, verdicts):

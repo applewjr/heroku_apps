@@ -149,11 +149,10 @@
     opacity: 0.95;
 }
 
-/* After a round: a line fine as it is stays quiet; gold (solid) joins two
-   words that belong closer, blue (dashed) two that belong farther apart.
-   Gold and blue, and solid and dashed, tell them apart for colour-blind
-   players too. The colours stay on while the words slide between the
-   player's map and the answer's, so each line is seen to shrink or grow. */
+/* After a round, on the player's own map only: a line fine as it is stays
+   quiet; gold (solid) joins two words that belong closer, blue (dashed) two
+   that belong farther apart. Gold and blue, and solid and dashed, tell them
+   apart for colour-blind players too. */
 .dgh-line.mark-ok { opacity: 0.4; }
 
 .dgh-line.mark-shorter,
@@ -164,6 +163,34 @@
 
 .dgh-line.mark-shorter { stroke: var(--dgh-gold); }
 .dgh-line.mark-longer { stroke: var(--dgh-blue); stroke-dasharray: 9 7; }
+
+/* With motion on, a marked line moves: gold dots run in from both ends to
+   the middle (bring these two closer), blue dots run out from the middle
+   (push them apart). Each half is a line of its own, drawn from where its
+   dots start. Under them the line stays as a faint track of its colour, so
+   its length still reads. With reduced motion there are no dots, and the
+   solid gold and dashed blue lines above stand in. */
+.dgh-line.is-flow {
+    stroke-width: 2;
+    stroke-dasharray: none;
+    opacity: 0.45;
+}
+
+.dgh-flow {
+    fill: none;
+    stroke-width: 5.5;
+    stroke-linecap: round;
+    stroke-dasharray: 0 13;
+    vector-effect: non-scaling-stroke;
+    animation: dgh-march 0.8s linear infinite;
+}
+
+.dgh-flow.is-closer { stroke: var(--dgh-gold); }
+.dgh-flow.is-apart { stroke: var(--dgh-blue); }
+
+@keyframes dgh-march {
+    to { stroke-dashoffset: -13; }
+}
 
 .dgh-stem {
     stroke: #c6dcc0;
@@ -358,6 +385,24 @@
 .dgh-legend-key strong { white-space: nowrap; }
 .dgh-legend-key strong { flex-basis: 100%; }
 
+/* The colours' key and, on the answer map, the line that stands in for it,
+   in one grid cell: the strip is as tall as the taller of the two. */
+.dgh-legend-row {
+    display: grid;
+    flex-basis: 100%;
+}
+
+.dgh-legend-opt {
+    grid-area: 1 / 1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 2px 16px;
+}
+
+.dgh-legend-opt.is-off { visibility: hidden; }
+
 .dgh-swatch {
     display: inline-block;
     width: 22px;
@@ -368,12 +413,121 @@
 
 .dgh-swatch.is-apart { border-top: 3px dashed var(--dgh-blue); }
 
+/* The same moving dots, small, in the strip's key. */
+.dgh-swatch-flow {
+    display: inline-block;
+    width: 44px;
+    height: 10px;
+    margin-right: 6px;
+    overflow: visible;
+    vertical-align: middle;
+}
+
+.dgh-swatch-flow .dgh-flow { stroke-width: 4.5; }
+
+.dgh-swatch-track {
+    stroke-width: 2;
+    opacity: 0.45;
+}
+
+.dgh-swatch-track.is-closer { stroke: var(--dgh-gold); }
+.dgh-swatch-track.is-apart { stroke: var(--dgh-blue); }
+
+/* Line by line: each line's numbers, for those who want them. */
+.dgh-detail {
+    margin: 10px 0 0;
+    font-size: 14px;
+}
+
+.dgh-detail summary {
+    width: max-content;
+    color: var(--jj-teal);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+/* base.html gives every table, th and td a border all round and a third of
+   the width: none of that here. */
+.dgh-detail table {
+    width: 100%;
+    margin: 8px 0 0;
+    border: 0;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.dgh-detail th,
+.dgh-detail td {
+    width: auto;
+    padding: 4px 6px;
+    border: 0;
+    border-bottom: 1px solid var(--jj-border);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.dgh-detail th {
+    color: var(--jj-muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.dgh-detail th:first-child,
+.dgh-detail td:first-child { padding-left: 0; text-align: left; }
+.dgh-detail th:last-child,
+.dgh-detail td:last-child { padding-right: 0; }
+
+/* A marked line's row: still dots in the board's gold or blue, in deeper
+   tones so they show on white; with reduced motion, the board's solid and
+   dashed lines. */
+.dgh-detail-mark {
+    display: inline-block;
+    width: 36px;
+    white-space: nowrap;
+}
+
+.dgh-detail-dots {
+    display: inline-block;
+    width: 30px;
+    height: 10px;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+
+.dgh-detail-dots line {
+    stroke-width: 4;
+    stroke-linecap: round;
+    stroke-dasharray: 0 6;
+}
+
+.dgh-detail-mark .dgh-swatch { width: 18px; }
+.dgh-detail-mark .is-closer { stroke: #e0a43f; }
+.dgh-detail-mark .is-apart { stroke: #3d8fc7; }
+.dgh-detail-mark .dgh-swatch { border-top-color: #e0a43f; }
+.dgh-detail-mark .dgh-swatch.is-apart { border-top-color: #3d8fc7; }
+
+.dgh-detail-note {
+    margin: 8px 0 0;
+    color: var(--jj-muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
 /* ---------- score and controls ---------- */
 .dgh-score {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 9px;
+    gap: 0 9px;
     margin: 0 0 4px;
+}
+
+/* A word for the score, so a number says how it went. */
+.dgh-score-word {
+    margin-left: 3px;
+    color: var(--jj-teal);
+    font-size: 18px;
+    font-weight: 700;
 }
 
 .dgh-score-value {
@@ -580,6 +734,7 @@
 
 @media (prefers-reduced-motion: reduce) {
     .dgh-page * { transition: none !important; }
+    .dgh-flow { animation: none; }
 }
 </style>
 {% endblock %}
@@ -600,6 +755,7 @@
             <div class="dgh-board" id="dgh-board" role="group" aria-label="The board. Tab to a word and move it with the arrow keys; hold Shift for bigger steps.">
                 <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
                     <g id="dgh-lines"></g>
+                    <g id="dgh-flows"></g>
                     <g id="dgh-stems"></g>
                 </svg>
                 <div id="dgh-pills" aria-hidden="true"></div>
@@ -611,6 +767,16 @@
                 </div>
             </div>
             <p class="dgh-legend" id="dgh-legend"></p>
+            <details class="dgh-detail" id="dgh-detail" hidden>
+                <summary>Line by line</summary>
+                <table>
+                    <thead>
+                        <tr><th scope="col">Line</th><th scope="col">Answer</th><th scope="col">Yours</th><th scope="col">Lost</th></tr>
+                    </thead>
+                    <tbody id="dgh-detail-rows"></tbody>
+                </table>
+                <p class="dgh-detail-note">Each line&rsquo;s length on the answer map and on yours, on the one scale the board uses when you switch between them, the longest line on either being 100. Yours doesn&rsquo;t have to match: the answer is one map that scores 20, and so does any map with its lines in the same order, each clearly longer than the one before. Lost is the points that line cost you.</p>
+            </details>
             <p class="dgh-sr" id="dgh-announce" aria-live="polite"></p>
         </section>
 
@@ -618,6 +784,7 @@
             <div class="dgh-score" id="dgh-score" hidden>
                 <span class="dgh-score-value" id="dgh-score-value"></span>
                 <span class="dgh-score-total" id="dgh-score-total">/ 20</span>
+                <span class="dgh-score-word" id="dgh-score-word"></span>
             </div>
             <p class="dgh-result" id="dgh-result" aria-live="polite"></p>
             <button type="button" class="dgh-btn" id="dgh-lock" disabled>Lock in</button>
@@ -632,8 +799,8 @@
                 <ul>
                     <li>A line joins every two words on the board. Drag the words so two that go together are close and two that don&rsquo;t are far apart: DOG goes right next to PUPPY, near HORSE, and far from ROCKET. While you hold a word, its lines show their lengths, the longest on the board being 100.</li>
                     <li>There are five rounds, each with the day&rsquo;s key word, in gold, and new words: two, two, three, three, then four. The key word belongs near the words it really goes with, not in the middle of them all.</li>
-                    <li>Lock in when it looks right. Your map is scored against how closely the words are linked in the word data named below, up to 20 points a round. Only the order of the line lengths counts, not the board&rsquo;s size, a turn or a flip.</li>
-                    <li>After a round, the words slide into the answer&rsquo;s shape. A gold line joins two words you had too far apart, a dashed blue line two you had too close: watch them shrink or grow as the words move. Every round that loses points colours at least one line. Show my map brings yours back. Once the day is done, tap a round to see it again.</li>
+                    <li>Lock in when it looks right. Your map is scored against how closely the words are linked in the word data named below, up to 20 points a round. What counts is the order of the line lengths: two words more closely linked than two others need a clearly shorter line, and making it shorter still earns nothing more. The board&rsquo;s size, a turn or a flip don&rsquo;t count. A word goes with each score: Perfect at the top, Amazing from 90%, Great from 80%, Good from 65%, Not bad from 50%.</li>
+                    <li>After a round, your map shows which lines were off: a gold line joins two words you had too far apart (its dots run inward, to pull them together), a blue line two you had too close (its dots run outward). Every round that loses points colours at least one line. Then the dots pull and push the words into the answer&rsquo;s shape. Show my map brings yours back, and Line by line under the board gives each line&rsquo;s numbers. Once the day is done, tap a round to see it again.</li>
                 </ul>
                 <button type="button" class="dgh-btn-quiet" id="dgh-demo-again">Watch the example again</button>
                 <p class="dgh-credit">How close two words are comes from <a href="https://github.com/commonsense/conceptnet-numberbatch" target="_blank" rel="noopener">ConceptNet Numberbatch</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), checked against Google's <a href="https://code.google.com/archive/p/word2vec/" target="_blank" rel="noopener">word2vec</a>.</p>
@@ -675,6 +842,23 @@
     const fmt = v => tenth(Number(v)).toFixed(1);
     const dayTotal = scores => tenth(scores.reduce((a, b) => a + b, 0));
 
+    // The word beside the big number, by its share of the top score: a
+    // round's out of 20, the day's out of 100. Perfect is the top only. How
+    // to play lists these edges. Set 2026-12-06 from maps scored on the 30
+    // queued puzzles (a day's share of the top, %):
+    //   random dragging              mean 40; 79% of days under 50, 3% at 65 or more
+    //   the answer, each word nudged 0.15 of the board   mean 76; half the days 65-80
+    //   the answer, nudged 0.06      mean 93; 78% of days at 90 or more
+    //   first players' rounds (scoring v2, 9 rounds)      mean 57
+    // Recheck from doghorse_log once a couple of weeks of players are in.
+    const SCORE_WORDS = [[0.9, 'Amazing'], [0.8, 'Great'], [0.65, 'Good'], [0.5, 'Not bad'], [0, 'Better luck next time']];
+    function scoreWord(score, top) {
+        // In tenths, so an edge is never missed by a float's last digit.
+        const t = Math.round(score * 10), most = top * 10;
+        if (t >= most) return 'Perfect';
+        return SCORE_WORDS.find(([edge]) => t >= Math.round(most * edge))[1];
+    }
+
     function localDay() {
         const d = new Date();
         return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -693,6 +877,10 @@
     let busy = false;
     let showing = 'answer';     // after a reveal: 'answer' (the words slid into its shape) | 'mine'
     let fitted = null;          // once revealed: {mine, ref}, both maps on one scale
+    // Whether the revealed round's lines are coloured now: on the player's
+    // map, and while the words slide from it to the answer's shape (as if the
+    // dots pulled and pushed them into place); never once they're in it.
+    let painted = false;
     let drag = null;
     let active = null;
     let offsets = [];
@@ -896,6 +1084,15 @@
         $('dgh-lines').appendChild(el);
         return el;
     });
+    // A marked line's two halves, for its moving dots (.dgh-flow).
+    const flowEls = PAIRS.map(() => [0, 1].map(() => {
+        const el = document.createElementNS(SVG, 'line');
+        el.setAttribute('class', 'dgh-flow');
+        el.style.display = 'none';
+        $('dgh-flows').appendChild(el);
+        return el;
+    }));
+    const hideFlow = k => flowEls[k].forEach(el => { el.style.display = 'none'; });
     const stemEls = [0, 1, 2, 3, 4].map(() => {
         const el = document.createElementNS(SVG, 'line');
         el.setAttribute('class', 'dgh-stem');
@@ -1021,6 +1218,83 @@
         return lens.map(l => Math.round(l / longest * 100));
     }
 
+    // The strip's key for a colour, as the board draws it: moving dots on a
+    // faint track, or with reduced motion a still solid or dashed line.
+    function swatch(closer) {
+        if (reduceMotion) return `<i class="dgh-swatch${closer ? '' : ' is-apart'}"></i>`;
+        const tone = closer ? 'is-closer' : 'is-apart';
+        const halves = closer ? [[2, 22], [42, 22]] : [[22, 2], [22, 42]];
+        return `<svg class="dgh-swatch-flow" viewBox="0 0 44 10" aria-hidden="true">`
+            + `<line class="dgh-swatch-track ${tone}" x1="2" y1="5" x2="42" y2="5"></line>`
+            + halves.map(([x1, x2]) => `<line class="dgh-flow ${tone}" x1="${x1}" y1="5" x2="${x2}" y2="5"></line>`).join('')
+            + '</svg>';
+    }
+
+    // Line by line, under the board: the shown round's lines, shortest on the
+    // answer map first, with their lengths on the answer map and the
+    // player's, and the points each cost. Both maps are on one scale, the
+    // board's: the answer as it's laid over the player's map in the reveal
+    // (functions/doghorse.align: turned, flipped and sized, never stretched),
+    // the longest line on either being 100, so each number is a line the
+    // player sees shrink or grow. Each map scaled to its own longest misled:
+    // a player whose longest line belonged shortest had every other line
+    // squashed, and a line marked too close read 96 against the answer's 96.
+    // Rounds saved before Line by line existed have no points lost, and show
+    // no table.
+    function showDetail() {
+        const el = $('dgh-detail');
+        if (!state || demo || !fitted || state.phase === 'playing') {
+            el.hidden = true;
+            return;
+        }
+        const view = roundView(), f = view.final;
+        const n = onBoard(), k = linesFor(n);
+        const on = !!f && Array.isArray(f.lost) && f.lost.length === k && f.lost.every(Number.isFinite);
+        el.hidden = !on;
+        if (!on) return;
+        const words = wordsNow().map(w => w.toUpperCase());
+        const lengths = pts => PAIRS.slice(0, k).map(([a, b]) => Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]));
+        const raw = [lengths(f.reference), lengths(f.mine)];
+        const longest = Math.max(...raw[0], ...raw[1]) || 1;
+        const [answer, yours] = raw.map(ls => ls.map(l => Math.round(l / longest * 100)));
+        const order = [...Array(k).keys()].sort((p, q) => answer[p] - answer[q] || p - q);
+        const isMark = m => m === 'shorter' || m === 'longer';
+        // With any line marked, every row keeps the marker's room, so the
+        // pairs' names line up.
+        const anyMark = (view.marks || []).some(isMark);
+        const rows = order.map(i => {
+            const [a, b] = PAIRS[i], m = view.marks && view.marks[i];
+            const tr = document.createElement('tr');
+            const line = document.createElement('td');
+            if (anyMark && !isMark(m)) {
+                const room = document.createElement('span');
+                room.className = 'dgh-detail-mark';
+                line.appendChild(room);
+            }
+            if (isMark(m)) {
+                // The line's colour as the board draws it, still: a row of
+                // dots (James: no movement in the table), or with reduced
+                // motion the board's own solid or dashed line.
+                const mark = document.createElement('span');
+                mark.className = 'dgh-detail-mark';
+                mark.title = m === 'shorter' ? 'Too far apart' : 'Too close';
+                mark.innerHTML = reduceMotion ? swatch(m === 'shorter')
+                    : `<svg class="dgh-detail-dots" viewBox="0 0 30 10" aria-hidden="true">`
+                      + `<line class="${m === 'shorter' ? 'is-closer' : 'is-apart'}" x1="3" y1="5" x2="27" y2="5"></line></svg>`;
+                line.appendChild(mark);
+            }
+            line.append(`${words[a]} - ${words[b]}`);
+            tr.appendChild(line);
+            [answer[i], yours[i], fmt(f.lost[i])].forEach(v => {
+                const td = document.createElement('td');
+                td.textContent = String(v);
+                tr.appendChild(td);
+            });
+            return tr;
+        });
+        $('dgh-detail-rows').replaceChildren(...rows);
+    }
+
     function draw() {
         if (demo) return drawDemo();
         if (!state) return;
@@ -1028,12 +1302,13 @@
         if (box.width < 1) return;
         const pts = shown || state.pos;
         const n = onBoard();
-        // Once a round is revealed, its marks colour the lines on both maps,
-        // the player's and the answer's, so as the words slide from one to
-        // the other each marked line is seen to shrink or grow.
+        // Once a round is revealed, its marks colour the lines of the
+        // player's own map, and ride the slide from it into the answer's
+        // shape (`painted`). The answer map has nothing to fix, so the words
+        // at rest in it are never coloured (James, 2026-12-06).
         const view = roundView();
         const revealed = !!fitted && !!view.final && state.phase !== 'playing';
-        const marks = revealed ? view.marks : [];
+        const marks = revealed && painted ? view.marks : [];
         const holding = canMove() && active !== null ? active : null;
         const lengths = holding !== null ? relative(pts, n) : null;
         wordEls.forEach((btn, i) => {
@@ -1053,14 +1328,33 @@
             const on = k < linesFor(n);
             el.style.display = on ? '' : 'none';
             pill.hidden = true;
-            if (!on) return;
+            if (!on) return hideFlow(k);
             el.setAttribute('x1', pts[a][0] * 1000);
             el.setAttribute('y1', pts[a][1] * 1000);
             el.setAttribute('x2', pts[b][0] * 1000);
             el.setAttribute('y2', pts[b][1] * 1000);
             const mark = marks[k] || null;
             const held = holding !== null && (a === holding || b === holding);
-            el.setAttribute('class', 'dgh-line' + (held ? ' is-active' : mark ? ' mark-' + mark : ''));
+            const flow = !held && !reduceMotion && (mark === 'shorter' || mark === 'longer');
+            el.setAttribute('class', 'dgh-line' + (held ? ' is-active' : mark ? ' mark-' + mark : '') + (flow ? ' is-flow' : ''));
+            if (flow) {
+                // Each half runs from where its dots start: the word for a
+                // line to pull in, the middle for one to push out.
+                const mid = [(pts[a][0] + pts[b][0]) / 2, (pts[a][1] + pts[b][1]) / 2];
+                const inward = mark === 'shorter';
+                [pts[a], pts[b]].forEach((end, j) => {
+                    const [from, to] = inward ? [end, mid] : [mid, end];
+                    const half = flowEls[k][j];
+                    half.setAttribute('x1', from[0] * 1000);
+                    half.setAttribute('y1', from[1] * 1000);
+                    half.setAttribute('x2', to[0] * 1000);
+                    half.setAttribute('y2', to[1] * 1000);
+                    half.setAttribute('class', 'dgh-flow ' + (inward ? 'is-closer' : 'is-apart'));
+                    half.style.display = '';
+                });
+            } else {
+                hideFlow(k);
+            }
             if (held) {
                 pill.hidden = false;
                 pill.textContent = String(lengths[k]);
@@ -1070,14 +1364,17 @@
         const keepClear = placeLabels(pts, visible(), box.width, box.height);
         placePills(pts, box.width, box.height, keepClear);
         // Once revealed, the strip under the board says which map is showing
-        // and what the colours mean. The colours always describe the player's
-        // own map, so on the answer map they say so (a playtest read a gold
-        // line there as the answer being wrong).
-        const anyMark = marks.some(m => m === 'shorter' || m === 'longer');
-        const yours = showing === 'answer' ? ' in yours' : '';
-        const key = !revealed ? '' : `<span class="dgh-legend-key"><strong>${showing === 'answer' ? 'Answer map' : 'Your map'}</strong>`
-            + (anyMark ? `<span><i class="dgh-swatch"></i>Too far apart${yours}</span>`
-                + `<span><i class="dgh-swatch is-apart"></i>Too close${yours}</span>` : '') + '</span>';
+        // and, while the lines are coloured, what the colours mean; on the
+        // answer map at rest, a line says where the colours went. Both sit in
+        // the same spot, the other one hidden, so the strip keeps its height
+        // when they swap and the buttons below don't jump.
+        const anyMark = revealed && (view.marks || []).some(m => m === 'shorter' || m === 'longer');
+        const key = !revealed ? '' : `<span class="dgh-legend-key"><strong>${showing === 'mine' ? 'Your map' : 'Answer map'}</strong>`
+            + (anyMark ? '<span class="dgh-legend-row">'
+                + `<span class="dgh-legend-opt${painted ? '' : ' is-off'}"><span>${swatch(true)}Too far apart</span>`
+                + `<span>${swatch(false)}Too close</span></span>`
+                + `<span class="dgh-legend-opt${painted ? ' is-off' : ''}">Your map shows which lines were off.</span>`
+                + '</span>' : '') + '</span>';
         const legend = $('dgh-legend');
         if (legend.dataset.key !== key) {
             legend.dataset.key = key;
@@ -1096,9 +1393,12 @@
         const showScore = done || (state.phase === 'scored' && last !== undefined);
         $('dgh-score').hidden = !showScore;
         if (showScore) {
-            $('dgh-score-value').textContent = fmt(done ? dayTotal(state.scores) : last);
-            $('dgh-score-total').textContent = done ? `/ ${ROUNDS * POINTS}` : `/ ${POINTS}`;
+            const big = done ? dayTotal(state.scores) : last, top = done ? ROUNDS * POINTS : POINTS;
+            $('dgh-score-value').textContent = fmt(big);
+            $('dgh-score-total').textContent = `/ ${top}`;
+            $('dgh-score-word').textContent = scoreWord(big, top);
         }
+        showDetail();
         board.classList.toggle('is-perfect', state.phase === 'scored' && last === POINTS);
         showRounds();
         // Lock in waits for the round's first move.
@@ -1369,8 +1669,9 @@
         busy = false;
         state.scores[state.round - 1] = reply.score;
         reply.marks.forEach((m, k) => { state.marks[k] = m; });
+        // lost is for Line by line.
         state.final = {reference: reply.reference, closest: reply.closest, farthest: reply.farthest,
-                       mine: pts.map(p => p.slice())};
+                       mine: pts.map(p => p.slice()), lost: reply.lost};
         // Each round's score, marks, the scoring version that gave them and
         // its final, so the round can be looked at again once the day is done.
         (state.history = state.history || [])[state.round - 1] = {score: reply.score, marks: reply.marks.slice(),
@@ -1452,9 +1753,9 @@
     }
 
     // A round revealed: its marks colour the player's map for a moment, then
-    // the words slide into the answer's shape, so each coloured line is seen
-    // to shrink or grow; the toggle slides them back and forth. `mode` 'mine'
-    // opens on the player's map.
+    // the words slide into the answer's shape, which is never coloured; the
+    // toggle slides them back and forth. `mode` 'mine' opens on the player's
+    // map.
     const REVEAL_PAUSE_MS = 700;
     function reveal(animate, mode) {
         const f = roundView().final;
@@ -1464,20 +1765,26 @@
         const target = showing === 'answer' ? ref : mine;
         say(summary());
         if (animate) {
-            // From the map as the player left it, after a beat to see its
-            // marks, which is their own map until the slide starts. A tap on
-            // the toggle in that beat takes over (it starts its own animation).
+            // From the map as the player left it, coloured, after a beat to
+            // see its marks. A tap on the toggle in that beat takes over (it
+            // starts its own animation).
             const id = ++animation;
             showing = 'mine';
+            painted = true;
             status();
             draw();
+            // With reduced motion nothing slides: the round stays on the
+            // player's coloured map, and the toggle shows the answer.
+            if (reduceMotion) return;
             setTimeout(() => {
                 if (id !== animation) return;
                 showing = 'answer';
                 status();
-                animateTo(target);
-            }, reduceMotion ? 0 : REVEAL_PAUSE_MS);
+                // The colours ride the slide and go once the words are in.
+                animateTo(target, () => { painted = false; draw(); });
+            }, REVEAL_PAUSE_MS);
         } else {
+            painted = showing === 'mine';
             status();
             stopAnimation();
             shown = target;
@@ -1501,8 +1808,12 @@
     toggleBtn.addEventListener('click', () => {
         if (demo || !fitted || state.phase === 'playing') return;
         showing = showing === 'answer' ? 'mine' : 'answer';
+        const toMine = showing === 'mine';
+        // Off to the answer, the colours ride along and go on arrival; back
+        // to the player's map, they come back once the words are there.
+        if (toMine) painted = false;
         status();
-        animateTo(showing === 'answer' ? fitted.ref : fitted.mine);
+        animateTo(toMine ? fitted.mine : fitted.ref, () => { painted = toMine; draw(); });
     });
     $('dgh-rounds').addEventListener('click', e => {
         const pick = e.target.closest('button[data-round]');
@@ -1653,6 +1964,7 @@
             const on = k < linesFor(n);
             el.style.display = on ? '' : 'none';
             pill.hidden = true;
+            hideFlow(k);   // the example has no marks
             if (!on) return;
             el.setAttribute('x1', pts[a][0] * 1000);
             el.setAttribute('y1', pts[a][1] * 1000);
@@ -1718,7 +2030,7 @@
         }
         // The puzzle is still on its way: an empty board under its note.
         wordEls.forEach((btn, i) => { btn.hidden = true; stemEls[i].style.display = 'none'; });
-        lineEls.forEach(el => { el.style.display = 'none'; });
+        lineEls.forEach((el, k) => { el.style.display = 'none'; hideFlow(k); });
         pillEls.forEach(pill => { pill.hidden = true; });
     }
 
