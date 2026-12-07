@@ -235,6 +235,7 @@
 {% endblock %}
 
 {% block content %}
+{% include '_game_play.html' %}
 
 <div class="hex-page-wrapper">
     <div class="container">
@@ -627,6 +628,7 @@
                     if (pointInPolygon(mx, my, tile.corners)) {
                         toggleTileAndNeighbors(board, r, c);
                         clickCount++;
+                        window.jjGamePlayed('umbra');
                         if (checkWin(board)) {
                             won = true;
                             saveHighScore();

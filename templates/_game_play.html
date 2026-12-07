@@ -1,0 +1,17 @@
+{# The first move of a page load, logged once (POST /game-play, routes/misc.py
+   GAME_PAGES): the game calls jjGamePlayed('<its name>') when the player
+   moves. Fire and forget, so the game never waits on it or hears of a
+   failure. #}
+<script>
+window.jjGamePlayed = (function () {
+    let sent = false;
+    return function (game) {
+        if (sent) return;
+        sent = true;
+        try {
+            fetch('/game-play', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'},
+                                 body: JSON.stringify({game: game})}).catch(function () {});
+        } catch (e) { /* never in the game's way */ }
+    };
+})();
+</script>

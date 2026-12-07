@@ -250,6 +250,9 @@ def test_youtube_same_day_serves_the_held_render(client, yt):
     second = client.get("/youtube_trending").get_data(as_text=True)
     assert first == second == "page for 2026-10-11 #1"
     assert yt.renders == 1
+    # Each view is a visit row, the held render's too.
+    import extensions
+    assert [p[1] for sql, p in list(extensions._log_queue.queue) if sql == extensions.APP_VISITS_SQL] == ["youtube_trending.html"] * 2
 
 
 def test_youtube_new_etl_day_renders_again(client, yt):

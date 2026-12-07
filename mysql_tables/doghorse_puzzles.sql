@@ -19,8 +19,8 @@ SET SESSION lock_wait_timeout = 5;
 
 CREATE TABLE doghorse_puzzles (
     play_day    DATE           NOT NULL,   -- the players' own date this puzzle is for
-    words       VARCHAR(48)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,  -- the puzzle's words, lower case (VARCHAR(100), the key-word line, since doghorse_puzzles_key_word.sql)
-    puzzle      VARCHAR(1500)  NOT NULL,   -- functions/doghorse.check()'s puzzle as JSON (a key-word puzzle is about 740 characters)
+    words       VARCHAR(48)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,  -- the puzzle's words, lower case (VARCHAR(100), the key-word line, since doghorse_puzzles_key_word.sql; VARCHAR(160), fifteen words, since doghorse_v3.sql)
+    puzzle      VARCHAR(1500)  NOT NULL,   -- functions/doghorse.check()'s puzzle as JSON (a five-round puzzle is about 1,150 characters)
     created_at  DATETIME       NOT NULL,   -- Pacific time, stamped in Python
     PRIMARY KEY (play_day),
     UNIQUE KEY uq_words (words)

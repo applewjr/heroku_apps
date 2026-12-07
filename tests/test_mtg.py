@@ -84,6 +84,9 @@ def test_today_data_serves_from_cache_without_hitting_cdn(client, fake_get):
     resp = client.get("/mtg")
     assert resp.status_code == 200
     assert len(fake_get.calls) == 1  # still just the first request's call
+    # Each view is a visit row, the cached one too.
+    import extensions
+    assert [p[1] for sql, p in list(extensions._log_queue.queue) if sql == extensions.APP_VISITS_SQL] == ["mtg_prices.html"] * 2
 
 
 def test_stale_cache_revalidates_with_conditional_get(client, fake_get):

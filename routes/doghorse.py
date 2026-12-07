@@ -3,14 +3,15 @@
 
 The game is James's own; functions/doghorse.py has its rules and math. One
 puzzle a day, the same for everyone on the same date: a key word with two,
-then three, then four new words, a board of its own each round. The day is
+two, three, three and then four new words, a board of its own each round,
+each worth 20 points (functions/doghorse.ROUND_POINTS). The day is
 the player's own, sent by the page from its device clock, and a puzzle is
 served for any date that is today somewhere on Earth, never a day further
 ahead. Scores are worked out here, so a round's answer map reaches the page
 only once the player locks that round in.
 
 Puzzles live in doghorse_puzzles (mysql_tables/doghorse_puzzles.sql), one
-per day. James pastes puzzle lines (`key | two | three | four`) on
+per day. James pastes puzzle lines (`key | two | two | three | three | four`) on
 /doghorse_admin. Each is checked again here before it's queued, by default
 into the first free day after every date that is already today somewhere,
 so a day being played never changes under its players. A day with no
@@ -44,10 +45,10 @@ DESCRIPTION = ("DogHorse is a daily word association game. Drag the day's key wo
                "related words sit close and unrelated words far apart.")
 
 # While False, /doghorse stays out of search: noindex, and off the sitemap.
-# It is on the menu and the home page, tagged Beta (helpers.BETA_PAGES): public
-# but not announced yet (James, 2026-12-05). Launching is True here, a
-# sitemap entry (routes/misc.py) and the Beta entry taken off.
-INDEXED = False
+# In search from 2026-12-06 (James), still tagged Beta (helpers.BETA_PAGES)
+# as the other Beta pages are. Back to False means taking its sitemap entry
+# (routes/misc.py) out too; tests/test_doghorse.py checks the two agree.
+INDEXED = True
 
 
 ##### days #####
@@ -112,9 +113,9 @@ def _fetch(sql, params=()):
 
 def _decode(row):
     """A stored row as it's served: {day, line, rounds, puzzle}, rounds being
-    each round's words, the key word first. None for a row that isn't a
-    key-word puzzle (the five-word sets queued before the game took this
-    shape): that day has no puzzle."""
+    each round's words, the key word first. None for a row of an older shape
+    (the five-word sets, or the three-round puzzles before scoring version
+    3): that day has no puzzle."""
     day, line, puzzle = row
     try:
         puzzle = json.loads(puzzle)
@@ -203,7 +204,9 @@ LOG_SQL = ("INSERT INTO doghorse_log (logged_at, kind, mode, admin, play_day, pu
 _NOT_PLAYERS = re.compile(r'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|'
                           r'preview|monitor|lighthouse|jj-healthcheck')
 _PLAY_ID = re.compile(r'[0-9a-f]{12}')
-_MARK_LETTERS = {'ok': 'o', 'shorter': 's', 'longer': 'l', 'free': 'f'}
+_MARK_LETTERS = {'ok': 'o', 'shorter': 's', 'longer': 'l'}
+# The longest puzzle line kept: fifteen words of up to 8 letters fit in 141.
+LINE_MAX = 160
 SECONDS_MAX = 3600
 MOVES_MAX = 9999
 
@@ -246,7 +249,7 @@ def _log(kind, mode, line, page, play_day=None, replay=False, round_no=None, rep
         score, version = reply['score'], reply['v']
         marks = ''.join(_MARK_LETTERS.get(m, '?') for m in reply['marks'])
         point_text = json.dumps([[round(x, 4), round(y, 4)] for x, y in points], separators=(',', ':'))
-    enqueue_write(LOG_SQL, (pst_now_str(now), kind, mode, int(admin), play_day, line[:100], int(bool(replay)),
+    enqueue_write(LOG_SQL, (pst_now_str(now), kind, mode, int(admin), play_day, line[:LINE_MAX], int(bool(replay)),
                             visitor, page['play'], page['played_before'], round_no, score, version, seconds, moves,
                             point_text, marks))
 
@@ -261,7 +264,7 @@ def _log_round(mode, line, rnd, points, reply, data, play_day=None, replay=False
 def _render_game(test=None, **extra):
     """The game page. `test` puts it in test play (/doghorse_admin/try)."""
     return render_template(PAGE, title=TITLE, description=DESCRIPTION, url=URL, min_spacing=dh.MIN_SPACING,
-                           round_sizes=list(dh.ROUND_SIZES), test=test, **extra)
+                           round_sizes=list(dh.ROUND_SIZES), round_points=dh.ROUND_POINTS, test=test, **extra)
 
 
 @bp.route(PATH)
@@ -325,7 +328,7 @@ def doghorse_log():
     'share' (the Share button). 204, or a 400 for a body that isn't one."""
     data = json_object()
     kind, line = data.get('kind'), data.get('line')
-    parsed = dh.parse_line(line) if isinstance(line, str) and len(line) <= 100 else None
+    parsed = dh.parse_line(line) if isinstance(line, str) and len(line) <= LINE_MAX else None
     # The line as the table keeps puzzles: no day, words a-z only, one form.
     if (kind not in ('move', 'share') or parsed is None or parsed[0] is not None
             or not all(dh.WORD_RE.fullmatch(w) for w in [parsed[1], *(w for g in parsed[2] for w in g)])):
@@ -350,8 +353,9 @@ def _version_ok(puzzle):
 def _round_from(data):
     """(round, points) from a score request, checked. Raises ValidationError."""
     rnd = data.get('round')
-    if not isinstance(rnd, int) or isinstance(rnd, bool) or rnd not in (1, 2, 3):
-        raise ValidationError('round must be 1, 2 or 3')
+    rounds = len(dh.ROUND_SIZES)
+    if not isinstance(rnd, int) or isinstance(rnd, bool) or not 1 <= rnd <= rounds:
+        raise ValidationError(f'round must be 1 to {rounds}')
     try:
         return rnd, dh.board_points(data.get('points'), dh.ROUND_SIZES[rnd - 1])
     except ValueError as e:
@@ -359,27 +363,27 @@ def _round_from(data):
 
 
 def _scored(puzzle, rnd, points):
-    """A round's reply: {score, marks, v}, its answer map laid over the
-    player's with the key word exactly on theirs, and the board's closest
-    and farthest pairs. Each round is a board of its own, so each shows its
+    """A round's reply: {score, marks, lost, v}, its answer map laid over the
+    player's with the key word exactly on theirs, sized so its marked lines
+    shrink or grow the way their marks say, and the board's closest and
+    farthest pairs. Each round is a board of its own, so each shows its
     answer once it's locked in."""
     rp = puzzle['rounds'][rnd - 1]
-    # `free`: a version 1 puzzle's unscored phrase lines (dh.SCORING_VERSION).
-    reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'], rp.get('free', ()))
+    reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'])
     reply['v'] = dh.puzzle_version(puzzle)
-    reply['reference'] = dh.align(rp['ref'], points, anchor=0)
-    reply['closest'], reply['farthest'] = dh.extremes(rp['nb'])
+    reply['reference'] = dh.align(rp['ref'], points, anchor=0, marks=reply['marks'])
+    reply['closest'], reply['farthest'] = dh.extremes(rp['ref'])
     return reply
 
 
 ##### admin #####
 
-# Lines one Check takes: each is about a quarter of a second, and Heroku
-# gives a request 30.
-MAX_LINES = 40
+# Lines one Check takes: a five-round line takes about 0.4 s here (2026-12-06),
+# a dyno slower, and Heroku gives a request 30.
+MAX_LINES = 25
 # Fewer queued days than this from the latest live day on, and the page says so.
 LOW_QUEUE_DAYS = 14
-FORMAT_HELP = 'key word | two words | three words | four words'
+FORMAT_HELP = 'key word | two words | two words | three words | three words | four words'
 
 
 def _word_data():

@@ -198,7 +198,9 @@ site_idle:
     # measured on: the front page's index.html, and each solver's
     # '<page> (solve)' rows (extensions.log_solve), which follow a page load
     # and would shorten the gaps. So this is "anyone on a solver page", not
-    # literally every request.
+    # literally every request. The pages logged since stay out the same way:
+    # DogHorse (2026-12-05), the other games and their '(play)' rows, and
+    # the rest of the public pages (2026-12-06).
     threshold: 180
     sql: |
         SELECT COALESCE(
@@ -208,7 +210,12 @@ site_idle:
                        WHERE submit_time >= CONVERT_TZ(NOW(), 'UTC', 'America/Los_Angeles') - INTERVAL 1 DAY
                          AND user_agent <> 'jj-healthcheck'
                          AND page_name NOT LIKE '% (solve)'
+                         AND page_name NOT LIKE '% (play)'
                          AND page_name <> 'index.html'
+                         AND page_name NOT IN ('doghorse.html', 'umbra.html', 'tilt_connect4.html', 'kintsugi.html', 'thread.html',
+                                               'about.html', 'privacy_policy.html', 'feedback.html', 'feedback_received.html',
+                                               'blossom_feedback.html', 'any_word.html', 'fixer.html', 'dog_count.html',
+                                               'mtg_prices.html', 'youtube_trending.html')
                          AND NOT (LOWER(user_agent) REGEXP 'bot|crawl|spider|slurp|facebookexternalhit|bingpreview|python-requests|curl|wget|headless|scrapy|semrush|ahrefs|petal|bytespider|lighthouse')),
                      CONVERT_TZ(NOW(), 'UTC', 'America/Los_Angeles')),
                  99999) AS idle_minutes;

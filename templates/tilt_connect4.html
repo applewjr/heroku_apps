@@ -33,6 +33,7 @@
 {% endblock %}
 
 {% block content %}
+{% include '_game_play.html' %}
 <div class="connect4-wrapper" id="connect4-wrapper">
     <div id="stage">
         <canvas id="game" tabindex="0"></canvas>
@@ -1941,6 +1942,9 @@ async function playGame(humanPlayer, aiPlayer, aiDepth) {
             hintMove = hintPending;
             hintPending = null;
         }
+
+        // Only a player's tap or key has set an action so far.
+        if (action !== null) window.jjGamePlayed('tilt_connect4');
 
         // Pick up AI move if ready
         if (isAiTurn() && aiPending !== null) {

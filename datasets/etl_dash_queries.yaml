@@ -83,45 +83,70 @@ Blossom Search Source:
     query: SELECT * FROM vw_prod_blossom_search_source;
 
 
-High Level ETL:
+Games Today:
     round: 4
+    label: "Games Today"
+    description: "Each game today: people (different visitors), uses (games started: the first move of a page load, or of DogHorse's day), users (people who started one) and use_rate_pct (users as a share of people). Then visits (page loads) against the usual by this time of day (the last 7 days' average), vs_usual_pct the difference, and min_since_last the minutes since the latest visit. Umbra, Tilt Connect 4, Kintsugi and Thread log from 2026-12-06"
+    query: SELECT * FROM vw_prod_games_today;
+
+Games (7 Days):
+    round: 4
+    label: "Games (7 Days)"
+    description: "Each game's average day over the last 7 complete days: visits, people, uses and users, as in Games Today, and the use rate against the 7 days before. days is how many days the averages cover; a new game counts from its first logged day"
+    query: SELECT * FROM vw_prod_games_7d;
+
+Games by Day (14 Days):
+    round: 4
+    label: "Games by Day (14 Days)"
+    description: "Each game's visits per day, then all five together: visits, people, uses and users. Today is partial"
+    query: SELECT * FROM vw_prod_games_by_day;
+
+DogHorse by Day:
+    round: 4
+    label: "DogHorse by Day"
+    description: "DogHorse players' games per day: loaded, moved, locked in each round, finished, shared, the rounds' average scores, and how many came back from an earlier day (played_before) or from yesterday (played_yesterday)"
+    query: SELECT * FROM vw_prod_doghorse_daily;
+
+
+High Level ETL:
+    round: 5
     label: 'High Level ETL'
     description: "Min and max dates for various ETL"
     query: SELECT * FROM vw_prod_high_level_etl;
 
 Youtube Trending:
-    round: 4
+    round: 5
     label: 'Youtube Trending'
     description: "Last 10 days of data"
     query: SELECT * FROM vw_prod_youtube_trending;
 
 Youtube Trending Grouped:
-    round: 4
+    round: 5
     label: 'Youtube Trending Grouped'
     description: "Last 10 days of data for the new grouped Youtube trending"
     query: SELECT * FROM vw_prod_youtube_trending_grouped;
 
 
 Dynamic View 1:
-    round: 5
+    round: 6
     label: 'Dynamic View 1'
     description: ""
     query: SELECT * FROM vw_prod_dynamic_1;
 
 Dynamic View 2:
-    round: 5
+    round: 6
     label: 'Dynamic View 2'
     description: ""
     query: SELECT * FROM vw_prod_dynamic_2;
 
 Dynamic View 3:
-    round: 5
+    round: 6
     label: 'Dynamic View 3'
     description: ""
     query: SELECT * FROM vw_prod_dynamic_3;
 
 Dynamic View 4:
-    round: 5
+    round: 6
     label: 'Dynamic View 4'
     description: ""
     query: SELECT * FROM vw_prod_dynamic_4;

@@ -8,11 +8,11 @@ from decimal import Decimal
 
 import pandas as pd
 import requests
-from flask import Blueprint, abort, redirect, render_template, url_for
+from flask import Blueprint, abort, redirect, render_template, request, url_for
 
 import config
 from data import ETL_ROUND_NAMES, etl_dash_queries
-from extensions import auth, db_cursor
+from extensions import auth, db_cursor, log_page_visit
 from functions import plot_viz, youtube_stats, youtube_revamp_stats
 from helpers import PACIFIC as PST
 from helpers import make_trending_jsonld
@@ -82,6 +82,9 @@ def _serve_youtube_fallback():
 
 @bp.route("/youtube_trending", methods=["POST", "GET"])
 def youtube_trending():
+    # Logged before any held render is served, so a cached view counts too.
+    if request.method == "GET":
+        log_page_visit('youtube_trending.html')
 
     # Freshness signal: the latest day the ETL has landed, so a held render is
     # replaced the moment new rows arrive. collected_date is a DATE, so this
@@ -262,6 +265,9 @@ def _render_mtg(source):
 
 @bp.route("/mtg", methods=["POST", "GET"])
 def mtg_prices():
+    # Logged before any held render is served, so a cached view counts too.
+    if request.method == "GET":
+        log_page_visit('mtg_prices.html')
     # Freshness is defined by the data's own date stamp, not by when the upstream
     # pipeline runs: the CSV is current iff it is stamped with today's date (PST,
     # the zone the pipeline stamps in). This keeps the route independent of *when*

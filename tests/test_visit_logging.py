@@ -333,6 +333,44 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     assert _visits() == []
 
 
+# --- the games -----------------------------------------------------------------
+
+GAMES = {"/umbra": "umbra", "/tiltconnect4": "tilt_connect4", "/kintsugi": "kintsugi", "/thread": "thread"}
+
+
+@pytest.mark.parametrize("path, game", GAMES.items())
+def test_a_game_page_logs_its_visit_and_its_first_move(client, path, game):
+    from routes.misc import GAME_PAGES
+    seen = dict(headers={"User-Agent": UA}, environ_base={"REMOTE_ADDR": IPV4})
+    html = client.get(path, **seen).get_data(as_text=True)
+    # The page sends its own name: a misspelt one would be refused, and the
+    # Games sheet would read no plays without a word.
+    assert f"jjGamePlayed('{game}')" in html and "fetch('/game-play'" in html
+    assert client.post("/game-play", json={"game": game}, **seen).status_code == 204
+    visit, play = _visits()
+    assert (visit[1], play[1]) == (GAME_PAGES[game], f"{GAME_PAGES[game]} (play)")
+    assert visit[4] == play[4]
+
+
+@pytest.mark.parametrize("body", [{}, {"game": "chess"}, {"game": ["umbra"]}, {"game": None}, ["umbra"], "umbra"])
+def test_a_play_for_no_known_game_is_refused_and_logs_nothing(client, body):
+    assert client.post("/game-play", json=body).status_code == 400
+    assert _visits() == []
+
+
+# The other public pages, logged from 2026-12-06 for later use (no view reads
+# them yet). Their posts (feedback, searches) aren't page views.
+OTHER_PAGES = {"/about": "about.html", "/privacy-policy": "privacy_policy.html", "/feedback": "feedback.html",
+               "/feedback_received": "feedback_received.html", "/blossom_feedback": "blossom_feedback.html",
+               "/any_word": "any_word.html", "/fixer": "fixer.html", "/dogs": "dog_count.html"}
+
+
+@pytest.mark.parametrize("path, page", OTHER_PAGES.items())
+def test_the_other_public_pages_log_a_visit(client, path, page):
+    assert client.get(path, headers={"User-Agent": UA}).status_code == 200
+    assert [row[1] for row in _visits()] == [page]
+
+
 # --- the readers -------------------------------------------------------------
 
 def _page_list(view):
@@ -352,8 +390,25 @@ def test_the_use_views_count_every_solver_and_its_uses():
     assert {page for page, _body in SOLVES.values()} | {"blossom.html"} == pages
 
 
+def test_the_games_views_count_every_game_and_its_plays():
+    # As the solvers' views: a misspelt page or '(play)' name reads zero forever.
+    from routes.misc import GAME_PAGES
+    pages = set(GAME_PAGES.values()) | {"doghorse.html"}
+    expected = pages | {f"{page} (play)" for page in GAME_PAGES.values()}
+    for view in ("vw_prod_games_today.sql", "vw_prod_games_7d.sql", "vw_prod_games_by_day.sql"):
+        assert _page_list(view) == expected, view
+        sql = (ROOT / "mysql_views" / "dashboard" / view).read_text()
+        # DogHorse's plays are its own log's first moves, players only.
+        assert "FROM doghorse_log" in sql and "kind = 'move'" in sql and "admin = 0" in sql
+
+
 def test_site_idle_leaves_out_the_rows_it_was_not_measured_on():
+    from routes.misc import GAME_PAGES
     checks = yaml.safe_load((ROOT / "datasets" / "health_checks.yaml").read_text())
     sql = checks["site_idle"]["sql"]
     assert "page_name NOT LIKE '% (solve)'" in sql
+    assert "page_name NOT LIKE '% (play)'" in sql
     assert "page_name <> 'index.html'" in sql
+    later = re.search(r"page_name NOT IN \((.*?)\)", sql, re.S).group(1)
+    assert set(re.findall(r"'([^']+)'", later)) == (set(GAME_PAGES.values()) | {"doghorse.html", "mtg_prices.html",
+                                                    "youtube_trending.html"} | set(OTHER_PAGES.values()))

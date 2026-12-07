@@ -766,6 +766,7 @@
 {% endblock %}
 
 {% block content %}
+{% include '_game_play.html' %}
 
 <div class="thread-page">
   <div class="container">
@@ -2123,6 +2124,7 @@
     }
 
     function play() {
+        window.jjGamePlayed('thread');   // Run, by tap or space: the player's move here
         ensureSim();
         if (playhead >= sim.frames.length - 1) playhead = 0;
         playing = true;

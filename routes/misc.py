@@ -4,7 +4,7 @@ files, redirects, and catch-all."""
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, send_from_directory, url_for
 
 from data import etl_dash_queries
-from extensions import FEEDBACK_POST_LIMITS, NOT_FOUND_LIMITS, auth, db_cursor, limiter, log_page_visit
+from extensions import FEEDBACK_POST_LIMITS, INTERACTIVE_LIMITS, NOT_FOUND_LIMITS, auth, db_cursor, limiter, log_page_visit
 from helpers import (FEEDBACK_BODY_MAX, FEEDBACK_HEADER_MAX, FEEDBACK_REFERRER_MAX, bot_reason,
                      feedback_flooded, fit_text, issue_form_token, log_dropped)
 from monitoring import alerts
@@ -49,6 +49,7 @@ def log_click():
 
 @bp.route('/dogs')
 def dogs():
+    log_page_visit('dog_count.html')
     return render_template('dog_count.html')
 
 
@@ -57,39 +58,71 @@ def hex_game_redirect():
     return redirect("/umbra", code=301)
 
 
+# The games that run in the page alone, by the name their page script sends,
+# and the page name they log under in app_visits: each page load is a visit
+# row, and its first move a '<page> (play)' row (POST /game-play, sent by
+# templates/_game_play.html), the way a solver's first solve is a '(solve)'
+# row. The /etl_dash Games sheet counts them (vw_prod_games_today and the
+# views beside it).
+GAME_PAGES = {'umbra': 'umbra.html', 'tilt_connect4': 'tilt_connect4.html',
+              'kintsugi': 'kintsugi.html', 'thread': 'thread.html'}
+
+
 @bp.route("/umbra")
 def umbra_game():
+    log_page_visit(GAME_PAGES['umbra'])
     return render_template("hex.html")
 
 
 @bp.route("/tiltconnect4")
 def connect4tilt_game():
+    log_page_visit(GAME_PAGES['tilt_connect4'])
     return render_template("tilt_connect4.html")
 
 
 @bp.route("/kintsugi")
 def kintsugi_game():
+    log_page_visit(GAME_PAGES['kintsugi'])
     return render_template("kintsugi.html")
 
 
 @bp.route("/thread")
 def thread_game():
+    log_page_visit(GAME_PAGES['thread'])
     return render_template("thread.html")
+
+
+@bp.route('/game-play', methods=['POST'])
+@limiter.limit(INTERACTIVE_LIMITS)
+def game_play():
+    """A game page's first move: {"game": one of GAME_PAGES}. Logged as
+    '<page> (play)'; 204, or 400 for any other body, which logs nothing."""
+    data = request.get_json(silent=True)
+    page = GAME_PAGES.get(data.get('game')) if isinstance(data, dict) and isinstance(data.get('game'), str) else None
+    if page is None:
+        return '', 400
+    log_page_visit(f'{page} (play)')
+    return '', 204
 
 
 @bp.route('/about')
 def about():
+    log_page_visit('about.html')
     return render_template('about.html')
 
 
 @bp.route('/privacy-policy')
 def privacy_policy():
+    log_page_visit('privacy_policy.html')
     return render_template('privacy_policy.html')
 
 
 @bp.route("/feedback", methods=["POST", "GET"])
 @limiter.limit(FEEDBACK_POST_LIMITS, methods=["POST"])
 def feedback():
+    # GET only: its post isn't a page view.
+    if request.method == "GET":
+        log_page_visit('feedback.html')
     if request.method == "POST":
 
         feedback_header = fit_text(request.form['feedback_header'], FEEDBACK_HEADER_MAX)
@@ -159,6 +192,7 @@ def feedback():
 
 @bp.route("/feedback_received", methods=["GET"])
 def feedback_received():
+    log_page_visit('feedback_received.html')
     return render_template("feedback_received.html")
 
 
@@ -174,6 +208,7 @@ def sitemap():
         '/blossom', '/smush', '/ribbit', '/guess_the_phrase', '/chainle', '/circuits', '/typeshift', '/4x3',
         '/4x6', '/firsts', '/cube_clear', '/semantle',
         '/any_word',
+        '/doghorse',
         '/feedback',
         '/about', '/privacy-policy',
         '/mtg', '/youtube_trending', '/umbra', '/tiltconnect4', '/kintsugi',

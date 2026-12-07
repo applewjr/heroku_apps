@@ -24,8 +24,8 @@
 -- write-behind batch that holds a DogHorse row fails (log_drain_failed), and
 -- app_visits rows queued behind it in the same batch are lost with it.
 --
--- Size: about 1.5 KB per finished game (a load, a first move, three rounds),
--- so 100 games a day is about 55 MB a year.
+-- Size: about 2 KB per finished game (a load, a first move, five rounds),
+-- so 100 games a day is about 75 MB a year.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -36,13 +36,13 @@ CREATE TABLE doghorse_log (
     mode             VARCHAR(5)      CHARACTER SET ascii NOT NULL,   -- 'daily' (/doghorse) or 'test' (James's test play)
     admin            TINYINT         NOT NULL,   -- 1: not a real player's row (see above)
     play_day         DATE            NULL,       -- the player's own date; in test play, the queued day being tried, if any
-    puzzle           VARCHAR(100)    CHARACTER SET ascii NOT NULL,   -- the puzzle's line: key | two | three | four
+    puzzle           VARCHAR(100)    CHARACTER SET ascii NOT NULL,   -- the puzzle's line: key | two | two | three | three | four (VARCHAR(160) since doghorse_v3.sql)
     replay           TINYINT         NOT NULL,   -- 1: an older puzzle, served on a day without its own
     visitor          CHAR(16)        CHARACTER SET ascii NULL,       -- helpers.visitor_hash, as in app_visits: one person on one day
     play             CHAR(12)        CHARACTER SET ascii NULL,       -- the page's random id for one day's game: its rows share it
     played_before    TINYINT         NULL,       -- from the player's browser: 0 its first day, 1 played an earlier day, 2 played yesterday too
-    round_no         TINYINT         NULL,       -- 'round' rows: 1, 2 or 3
-    score            TINYINT         NULL,       -- 0 to 100
+    round_no         TINYINT         NULL,       -- 'round' rows: 1 to 5 (1 to 3 before scoring version 3)
+    score            TINYINT         NULL,       -- 0 to 20, one decimal (DECIMAL(4,1) since doghorse_v3.sql); 0 to 100 before scoring version 3
     scoring_version  TINYINT         NULL,       -- functions/doghorse.SCORING_VERSION that scored it
     seconds          SMALLINT        NULL,       -- the round's time on the board, from the page, at most 3600
     moves            SMALLINT        NULL,       -- drags and arrow-key steps in the round
