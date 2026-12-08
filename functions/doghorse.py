@@ -249,8 +249,9 @@ def score(points, nb, w2v, n, ref):
     # no lean.
     lean = ['shorter' if v > 1e-9 else 'longer' if v < -1e-9 else None for v in blame]
     lost = top - points_won
-    return {'score': points_won, 'marks': marks, 'lost': _lost_by_line(lost, missed),
-            'lean': lean, 'worst': _worst_line(lost, missed, against, lean)}
+    by_line = _lost_by_line(lost, missed)
+    return {'score': points_won, 'marks': marks, 'lost': by_line,
+            'lean': lean, 'worst': _worst_line(lost, by_line, missed, against, lean)}
 
 
 # The page draws a line with arrows when it cost at least this many points
@@ -278,15 +279,17 @@ def arrow_lines(lost, lean):
 WHY_POINTS = 0.05
 
 
-def _worst_line(lost, missed, against, lean):
-    """score()'s `worst`: the line that lost most (the largest of `lost`,
-    which keeps missed's order) and the lines it lost points against, the way
-    it leans, most first. A comparison worth under WHY_POINTS is left out
-    unless it's the line's only one. None when the round lost nothing."""
+def _worst_line(lost, by_line, missed, against, lean):
+    """score()'s `worst`: the line that lost most and the lines it lost
+    points against, the way it leans, most first. A comparison worth under
+    WHY_POINTS is left out unless it's the line's only one. None when the
+    round lost nothing."""
     if lost <= 0 or sum(missed) <= 0:
         return None
-    # Rounded, so a turned map's float noise can't pick another of two equal lines.
-    line = max(range(len(missed)), key=lambda i: (round(missed[i], 9), -i))
+    # Chosen by by_line (score()'s `lost`), the tenths Line by line shows, the
+    # first on a tie: missed can differ by float noise where the tenths don't,
+    # or the other way round (0.5 and 0.5 + 1e-12 missed show 0.0 and 0.1).
+    line = max(range(len(by_line)), key=lambda i: (by_line[i], -i))
     if lean[line] is None:
         return None
     sign = 1 if lean[line] == 'shorter' else -1

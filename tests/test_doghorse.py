@@ -156,6 +156,22 @@ def test_the_worst_line_is_the_one_that_cost_most_and_says_against_what(verdicts
     assert seen > 50
 
 
+def test_the_worst_line_is_the_top_row_line_by_line_shows():
+    # Two lines that missed the same but for float noise: the round's one
+    # lost tenth shows on the second, so the sentence names that one, not a
+    # row reading 0.0. On a tie in what shows, the first line.
+    lean = ['shorter', 'shorter', None]
+    against = [{2: 0.5}, {2: 0.5 + 1e-12}, {}]
+    missed = [0.5, 0.5 + 1e-12, 0.0]
+    by_line = dh._lost_by_line(0.1, missed)
+    assert by_line == [0.0, 0.1, 0.0]
+    assert dh._worst_line(0.1, by_line, missed, against, lean) == {'line': 1, 'against': [2]}
+    missed = [0.5, 0.5, 0.0]
+    by_line = dh._lost_by_line(0.2, missed)
+    assert by_line == [0.1, 0.1, 0.0]
+    assert dh._worst_line(0.2, by_line, missed, [{2: 0.5}, {2: 0.5}, {}], lean)['line'] == 0
+
+
 def test_arrows_go_on_lines_that_cost_half_a_point_or_more():
     # By points, not by mark, so lines that cost the same look the same;
     # under ARROW_POINTS a line is only tinted on the page.
