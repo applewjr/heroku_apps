@@ -264,7 +264,8 @@ def _log_round(mode, line, rnd, points, reply, data, play_day=None, replay=False
 def _render_game(test=None, **extra):
     """The game page. `test` puts it in test play (/doghorse_admin/try)."""
     return render_template(PAGE, title=TITLE, description=DESCRIPTION, url=URL, min_spacing=dh.MIN_SPACING,
-                           round_sizes=list(dh.ROUND_SIZES), round_points=dh.ROUND_POINTS, test=test, **extra)
+                           round_sizes=list(dh.ROUND_SIZES), round_points=dh.ROUND_POINTS,
+                           arrow_points=dh.ARROW_POINTS, test=test, **extra)
 
 
 @bp.route(PATH)
@@ -363,15 +364,16 @@ def _round_from(data):
 
 
 def _scored(puzzle, rnd, points):
-    """A round's reply: {score, marks, lost, v}, its answer map laid over the
-    player's with the key word exactly on theirs, sized so its marked lines
-    shrink or grow the way their marks say, and the board's closest and
-    farthest pairs. Each round is a board of its own, so each shows its
-    answer once it's locked in."""
+    """A round's reply: {score, marks, lost, lean, worst, v}, its answer map laid over the
+    player's with the key word exactly on theirs, sized so the lines the page
+    draws arrows on (dh.arrow_lines) shrink or grow the way they point, and
+    the board's closest and farthest pairs. Each round is a board of its
+    own, so each shows its answer once it's locked in."""
     rp = puzzle['rounds'][rnd - 1]
     reply = dh.score(points, rp['nb'], rp['w2v'], len(rp['words']), rp['ref'])
     reply['v'] = dh.puzzle_version(puzzle)
-    reply['reference'] = dh.align(rp['ref'], points, anchor=0, marks=reply['marks'])
+    reply['reference'] = dh.align(rp['ref'], points, anchor=0,
+                                  marks=dh.arrow_lines(reply['lost'], reply['lean']))
     reply['closest'], reply['farthest'] = dh.extremes(rp['ref'])
     return reply
 

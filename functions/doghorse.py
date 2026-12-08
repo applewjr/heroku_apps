@@ -175,13 +175,34 @@ def score(points, nb, w2v, n, ref):
     points are the n words' (x, y) places, no two the same; ref is the
     round's reference map. A mark is 'ok', or 'shorter' / 'longer' for a
     line that should be shorter or longer against the lines it's compared
-    with: its two words belong closer, or farther apart. `lost` is each
-    line's share of the points the round lost (see _lost_by_line).
+    with: its two words belong closer, or farther apart. The marks go to the
+    log; the page colours lines by `lost` and `lean`. `lost` is each line's
+    share of the points the round lost (see _lost_by_line), `lean` the way
+    its share points, 'shorter' / 'longer', or None for a line that lost
+    nothing. Neither touches the score. `worst`, for Line by line's
+    sentence on why, is the line that lost most and the lines it was
+    compared with and lost points against, the way it leans, those that
+    cost most first: {line, against}; None when the round lost nothing.
+
+    A missed comparison's points go to whichever of its two lines is further
+    from the answer, each map's longest line being 1, as Line by line shows
+    them (`off`): the shorter line if it's longer than its answer, the longer
+    one if it's shorter than its answer. So a line whose numbers match the
+    answer's loses nothing, and a line's colour always agrees with its
+    numbers: drawn longer than its answer is gold (too far apart), shorter
+    is blue (too close). James, 2026-12-07: a line read 100 and 100 and lost
+    0.5, when split half and half. Without ref (tests), each takes half.
     """
     k = lines_for(n)
     log_len = np.log(line_lengths(points, n))
+    off = None
+    if ref is not None:
+        log_ref = np.log(line_lengths(ref, n))
+        off = (log_len - log_len.max()) - (log_ref - log_ref.max())
     earned = total = 0.0
     too_long, too_short, involved, missed = [0.0] * k, [0.0] * k, [0.0] * k, [0.0] * k
+    blame = [0.0] * k   # each line's share of the misses: + too long, - too short
+    against = [{} for _ in range(k)]   # each line's misses by the line it's compared with, signed as blame
     for r in rules(nb, w2v, n, ref):
         shown = (log_len[r.longer] - log_len[r.shorter]) / r.need
         got = min(max(TIE_CREDIT + shown * (1.0 - TIE_CREDIT if shown >= 0 else TIE_CREDIT), 0.0), 1.0)
@@ -192,10 +213,20 @@ def score(points, nb, w2v, n, ref):
         too_short[r.longer] += miss
         involved[r.shorter] += r.weight
         involved[r.longer] += r.weight
-        # For the points each line lost: a comparison's miss is its two
-        # lines' together, so each takes half.
-        missed[r.shorter] += miss / 2
-        missed[r.longer] += miss / 2
+        # For the points each line lost: the comparison's miss goes to its
+        # lines by how far each is off the answer the way the miss needs.
+        # A real miss always has one of them off (the answer meets every
+        # comparison with room to spare), so the half split only takes a
+        # miss of nothing.
+        want_short = max(float(off[r.shorter]), 0.0) if off is not None else 1.0
+        want_long = max(-float(off[r.longer]), 0.0) if off is not None else 1.0
+        share = want_short / (want_short + want_long) if want_short + want_long > 0 else 0.5
+        missed[r.shorter] += miss * share
+        missed[r.longer] += miss * (1.0 - share)
+        blame[r.shorter] += miss * share
+        blame[r.longer] -= miss * (1.0 - share)
+        against[r.shorter][r.longer] = miss * share
+        against[r.longer][r.shorter] = -miss * (1.0 - share)
     marks = []
     for i in range(k):
         long_off = too_long[i] > MARK_SHARE * involved[i]
@@ -206,15 +237,67 @@ def score(points, nb, w2v, n, ref):
             marks.append('shorter' if long_off else 'longer')
     top = float(ROUND_POINTS)
     points_won = round(float(top * (earned / total) ** SCORE_CURVE), 1) if total else top
+    net = [too_long[i] - too_short[i] for i in range(k)]
     if points_won < top and all(m == 'ok' for m in marks):
         # Points lost a little on many lines, none past MARK_SHARE: the line
         # that lost most one way is marked anyway, so a round under the top
         # always shows why (a playtest lost 0.8 and saw nothing).
-        net = [too_long[i] - too_short[i] for i in range(k)]
         worst = max(range(k), key=lambda i: abs(net[i]))
         if net[worst]:
             marks[worst] = 'shorter' if net[worst] > 0 else 'longer'
-    return {'score': points_won, 'marks': marks, 'lost': _lost_by_line(top - points_won, missed)}
+    # A float's last digits (a comparison met exactly, on a turned map) are
+    # no lean.
+    lean = ['shorter' if v > 1e-9 else 'longer' if v < -1e-9 else None for v in blame]
+    lost = top - points_won
+    by_line = _lost_by_line(lost, missed)
+    return {'score': points_won, 'marks': marks, 'lost': by_line,
+            'lean': lean, 'worst': _worst_line(lost, by_line, missed, against, lean)}
+
+
+# The page draws a line with arrows when it cost at least this many points
+# (its `lost`), pointing the way its misses lean; a line that lost less is
+# only tinted. By points, not by its mark: a mark weighs a line's misses
+# against all its own comparisons, so two lines sharing one missed comparison
+# could lose the same points and only one be marked (James, 2026-12-07: two
+# lines each lost 0.9, one with arrows and one a faint tint). Replaying random
+# and near-miss maps on the 30 queued puzzles (2026-12-07, with score()'s
+# split by `off`), a few lines fewer get arrows than get marks, and under
+# 0.1% of them move the other way in the reveal.
+# Nothing here touches the score. How to play says "under half a point".
+ARROW_POINTS = 0.5
+
+
+def arrow_lines(lost, lean):
+    """Each line's arrows on the page, 'shorter' / 'longer', or None, from
+    score()'s `lost` and `lean`; the reveal sizes the answer map by these
+    (align's marks), so the lines with arrows move the way they point."""
+    return [ln if ln and lo >= ARROW_POINTS else None for lo, ln in zip(lost, lean)]
+
+
+# Line by line names a comparison as one the worst line lost points against
+# when it cost at least this much: under it, it's a rounding's worth.
+WHY_POINTS = 0.05
+
+
+def _worst_line(lost, by_line, missed, against, lean):
+    """score()'s `worst`: the line that lost most and the lines it lost
+    points against, the way it leans, most first. A comparison worth under
+    WHY_POINTS is left out unless it's the line's only one. None when the
+    round lost nothing."""
+    if lost <= 0 or sum(missed) <= 0:
+        return None
+    # Chosen by by_line (score()'s `lost`), the tenths Line by line shows, the
+    # first on a tie: missed can differ by float noise where the tenths don't,
+    # or the other way round (0.5 and 0.5 + 1e-12 missed show 0.0 and 0.1).
+    line = max(range(len(by_line)), key=lambda i: (by_line[i], -i))
+    if lean[line] is None:
+        return None
+    sign = 1 if lean[line] == 'shorter' else -1
+    per_point = lost / sum(missed)
+    ranked = sorted(((sign * m, j) for j, m in against[line].items() if sign * m > 1e-9),
+                    key=lambda t: (-round(t[0], 9), t[1]))
+    keep = [j for m, j in ranked if m * per_point >= WHY_POINTS] or [j for m, j in ranked[:1]]
+    return {'line': line, 'against': keep}
 
 
 def _lost_by_line(lost, missed):

@@ -113,6 +113,72 @@ def test_a_line_pulled_both_ways_gets_no_arrow():
     assert marks == ['shorter', 'ok', 'longer']
 
 
+def test_a_missed_pair_costs_the_line_that_is_off():
+    # James saw a line read 100 on both maps and still lose points: it was
+    # compared with one drawn far too long, and the miss was split half and
+    # half. Now the miss goes to the line that's off on Line by line's scale
+    # (each map's longest line 100): here line 1, drawn nearly as long as
+    # line 2 when it belongs well short of it.
+    ref = _triangle(0.5, 0.7, 1.0)
+    reply = dh.score(_triangle(0.5, 0.95, 1.0), TRIANGLE, None, 3, ref)
+    assert reply['score'] < TOP
+    assert reply['lost'][2] == 0 and reply['lost'][1] > 0
+    assert reply['lean'] == [None, 'shorter', None]
+    # Line by line's sentence on why: line 1 cost the most, against line 2.
+    assert reply['worst'] == {'line': 1, 'against': [2]}
+
+
+def test_the_worst_line_is_the_one_that_cost_most_and_says_against_what(verdicts):
+    # Line by line says which line cost most and which lines it was compared
+    # with and lost points against, the way its colour leans.
+    import random
+    rng = random.Random(13)
+    seen = 0
+    for v in verdicts.values():
+        for rp in v['puzzle']['rounds']:
+            n = len(rp['words'])
+            for _ in range(10):
+                pts = [(rng.uniform(0.06, 0.94), rng.uniform(0.06, 0.94)) for _ in range(n)]
+                if min(dh.line_lengths(pts, n)) < dh.MIN_SPACING:
+                    continue
+                reply = dh.score(pts, rp['nb'], rp['w2v'], n, rp['ref'])
+                worst = reply['worst']
+                if reply['score'] == TOP:
+                    assert worst is None
+                    continue
+                seen += 1
+                line = worst['line']
+                assert reply['lost'][line] == max(reply['lost']) and reply['lean'][line]
+                assert worst['against'] and line not in worst['against']
+                pairs = {(r.shorter, r.longer) for r in dh.rules(rp['nb'], rp['w2v'], n, rp['ref'])}
+                for j in worst['against']:
+                    assert ((line, j) if reply['lean'][line] == 'shorter' else (j, line)) in pairs, (rp['words'], reply)
+    assert seen > 50
+
+
+def test_the_worst_line_is_the_top_row_line_by_line_shows():
+    # Two lines that missed the same but for float noise: the round's one
+    # lost tenth shows on the second, so the sentence names that one, not a
+    # row reading 0.0. On a tie in what shows, the first line.
+    lean = ['shorter', 'shorter', None]
+    against = [{2: 0.5}, {2: 0.5 + 1e-12}, {}]
+    missed = [0.5, 0.5 + 1e-12, 0.0]
+    by_line = dh._lost_by_line(0.1, missed)
+    assert by_line == [0.0, 0.1, 0.0]
+    assert dh._worst_line(0.1, by_line, missed, against, lean) == {'line': 1, 'against': [2]}
+    missed = [0.5, 0.5, 0.0]
+    by_line = dh._lost_by_line(0.2, missed)
+    assert by_line == [0.1, 0.1, 0.0]
+    assert dh._worst_line(0.2, by_line, missed, [{2: 0.5}, {2: 0.5}, {}], lean)['line'] == 0
+
+
+def test_arrows_go_on_lines_that_cost_half_a_point_or_more():
+    # By points, not by mark, so lines that cost the same look the same;
+    # under ARROW_POINTS a line is only tinted on the page.
+    assert dh.arrow_lines([0.9, 0.9, 0.0], ['shorter', 'longer', None]) == ['shorter', 'longer', None]
+    assert dh.arrow_lines([0.4, 0.5, 0.0], ['shorter', 'longer', None]) == [None, 'longer', None]
+
+
 def test_a_near_tie_is_never_scored():
     tie = [0.5, 0.46, 0.0]   # lines 0 and 1 differ by less than GAP
     assert dh.score(_triangle(0.4, 0.3, 0.65), tie, None, 3, None)['score'] == TOP
@@ -191,6 +257,32 @@ def test_each_lines_points_lost_add_up_to_what_the_round_lost(verdicts):
                 reply = dh.score(pts, rp['nb'], rp['w2v'], n, rp['ref'])
                 assert len(reply['lost']) == dh.lines_for(n) and min(reply['lost']) >= 0
                 assert round(sum(reply['lost']) * 10) == round((TOP - reply['score']) * 10), (rp['words'], reply)
+
+
+def test_a_lines_colour_agrees_with_its_numbers(verdicts):
+    # Line by line shows each line on its own map's scale (longest 100); the
+    # board colours it by `lean`. Drawn longer than its answer, a line can
+    # only lose points as too long (gold), shorter only as too short (blue),
+    # and a line that lost points always has a colour.
+    import random
+    rng = random.Random(12)
+    for v in verdicts.values():
+        for rp in v['puzzle']['rounds']:
+            n = len(rp['words'])
+            for _ in range(20):
+                pts = [(rng.uniform(0.06, 0.94), rng.uniform(0.06, 0.94)) for _ in range(n)]
+                if min(dh.line_lengths(pts, n)) < dh.MIN_SPACING:
+                    continue
+                reply = dh.score(pts, rp['nb'], rp['w2v'], n, rp['ref'])
+                mine, ans = dh.line_lengths(pts, n), dh.line_lengths(rp['ref'], n)
+                off = [m / mine.max() - a / ans.max() for m, a in zip(mine, ans)]
+                for lean, lost, o in zip(reply['lean'], reply['lost'], off):
+                    if lost > 0:
+                        assert lean is not None, (rp['words'], reply)
+                    if lean == 'shorter':
+                        assert o > 0, (rp['words'], reply, off)
+                    if lean == 'longer':
+                        assert o < 0, (rp['words'], reply, off)
 
 
 def test_the_answer_map_keeps_the_key_word_where_the_player_has_it(verdicts):
@@ -481,10 +573,12 @@ def test_every_round_scores_and_shows_its_answer_map(client, table, verdicts):
     for rnd, rp in enumerate(verdicts[PUZZLES[0]]['puzzle']['rounds'], start=1):
         reply = _score(client, TODAY, rnd, rp['ref'], PUZZLES[0]).get_json()
         assert reply['score'] == TOP and set(reply['marks']) == {'ok'}
-        assert set(reply) == {'score', 'marks', 'lost', 'v', 'reference', 'closest', 'farthest'}
+        assert set(reply) == {'score', 'marks', 'lost', 'lean', 'worst', 'v', 'reference', 'closest', 'farthest'}
         assert len(reply['reference']) == len(rp['words'])
-        # Line by line: every line's points lost.
+        # Line by line: every line's points lost, and nothing to tint.
         assert reply['lost'] == [0.0] * dh.lines_for(len(rp['words']))
+        assert reply['lean'] == [None] * dh.lines_for(len(rp['words']))
+        assert reply['worst'] is None
 
 
 def test_the_answer_map_lies_over_the_players_with_the_key_word_on_theirs(client, table, verdicts):
