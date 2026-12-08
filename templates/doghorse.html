@@ -137,6 +137,20 @@
     pointer-events: none;
 }
 
+/* The same dots drawn on a canvas, so one can wiggle when a line in hand
+   passes over it; once it's drawn, the background's dots go. Under
+   everything on the board, like the frame. */
+.dgh-grid {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.dgh-board.has-grid { background-image: none; }
+
 .dgh-board.is-perfect {
     background-color: #0a5a5f;
     box-shadow: 0 18px 45px #02363a1c, inset 0 0 0 2px #a8d47570;
@@ -841,6 +855,7 @@
 
         <section class="dgh-board-wrap">
             <div class="dgh-board" id="dgh-board" role="group" aria-label="The board. Tab to a word and move it with the arrow keys; hold Shift for bigger steps.">
+                <canvas class="dgh-grid" id="dgh-grid" aria-hidden="true"></canvas>
                 <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
                     <g id="dgh-lines"></g>
                     <g id="dgh-stems"></g>
@@ -1500,6 +1515,131 @@
         $('dgh-detail-rows').replaceChildren(...rows);
     }
 
+    // ---------- the dot grid ----------
+    // The board's dots, drawn on a canvas so each can move: when a line of
+    // the word in hand passes over a dot, the dot gets a small push the way
+    // the line is going, wiggles and settles back in place (James,
+    // 2026-12-07: "a pure aesthetic flare"). The canvas draws only while a
+    // dot is moving. With reduced motion, or no canvas, the background's
+    // own dots stay and nothing wiggles. Its dots sit where the background's
+    // did: every GRID px, from GRID / 2.
+    const GRID = 24;
+    const DOT_R = 1.05;          // a smoothed dot as heavy as the background's 0.8px one
+    const DOT_COLOUR = 'rgba(159, 207, 208, 0.29)';   // the background's #9fcfd04a
+    const NEAR_PX = 5;           // a line this close to a dot is passing over it
+    const WIGGLE_PX = 3;         // the push
+    const WIGGLE_MS = 450;       // and how long the wiggle lasts
+    const grid = {canvas: $('dgh-grid'), ctx: null, w: 0, h: 0, dpr: 0, kicks: new Map(), near: new Set(),
+                  held: null, from: null, frame: 0};
+    if (!reduceMotion && grid.canvas.getContext) grid.ctx = grid.canvas.getContext('2d');
+
+    // Fits the canvas to the board (at the screen's pixel density) and
+    // draws the dots; nothing to do while the size holds.
+    function sizeGrid() {
+        if (!grid.ctx) return;
+        const box = board.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        if (box.width < 1 || (box.width === grid.w && box.height === grid.h && grid.dpr === dpr)) return;
+        grid.w = box.width;
+        grid.h = box.height;
+        grid.dpr = dpr;
+        grid.canvas.width = Math.round(box.width * dpr);
+        grid.canvas.height = Math.round(box.height * dpr);
+        grid.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        paintGrid(performance.now());
+        board.classList.add('has-grid');
+    }
+
+    // Every dot, each wiggling one moved along its push: a quick swing that
+    // dies away, x(t) = push * e^(-t/110ms) * sin(2 pi t / 170ms).
+    function paintGrid(now) {
+        const ctx = grid.ctx;
+        ctx.clearRect(0, 0, grid.w, grid.h);
+        ctx.fillStyle = DOT_COLOUR;
+        ctx.beginPath();
+        const cols = Math.ceil(grid.w / GRID), rows = Math.ceil(grid.h / GRID);
+        for (let i = 0; i < cols; i++) {
+            for (let j = 0; j < rows; j++) {
+                let x = GRID / 2 + i * GRID, y = GRID / 2 + j * GRID;
+                const kick = grid.kicks.get(i * 1000 + j);
+                if (kick) {
+                    const t = now - kick.t0;
+                    if (t >= WIGGLE_MS) {
+                        grid.kicks.delete(i * 1000 + j);
+                    } else {
+                        const f = WIGGLE_PX * Math.exp(-t / 110) * Math.sin(2 * Math.PI * t / 170);
+                        x += kick.nx * f;
+                        y += kick.ny * f;
+                    }
+                }
+                ctx.moveTo(x + DOT_R, y);
+                ctx.arc(x, y, DOT_R, 0, 2 * Math.PI);
+            }
+        }
+        ctx.fill();
+    }
+
+    function wiggle() {
+        if (grid.frame) return;
+        const tick = now => {
+            paintGrid(now);
+            grid.frame = grid.kicks.size ? requestAnimationFrame(tick) : 0;
+        };
+        grid.frame = requestAnimationFrame(tick);
+    }
+
+    // The dots the word in hand's lines are over now (pixels); each one a
+    // line has just reached gets its push, across the line the way the
+    // line moved (or away from the line, if it barely moved). Picking a word
+    // up only notes the dots its lines are already over.
+    function sweepGrid(pts, n, held) {
+        if (!grid.ctx || !grid.w) return;
+        if (held === null || held !== grid.held) {
+            grid.near = new Set();
+            grid.from = null;
+            grid.held = held;
+            if (held === null) return;
+        }
+        const w = grid.w, h = grid.h;
+        const at = [pts[held][0] * w, pts[held][1] * h];
+        const first = grid.from === null;
+        const moved = first ? [0, 0] : [at[0] - grid.from[0], at[1] - grid.from[1]];
+        grid.from = at;
+        const near = new Set();
+        const now = performance.now();
+        PAIRS.slice(0, linesFor(n)).forEach(([a, b]) => {
+            if (a !== held && b !== held) return;
+            const far = pts[a === held ? b : a];
+            const ax = far[0] * w, ay = far[1] * h, dx = at[0] - ax, dy = at[1] - ay;
+            const len = Math.hypot(dx, dy) || 1;
+            const nx = -dy / len, ny = dx / len;
+            const i0 = Math.max(0, Math.floor((Math.min(ax, at[0]) - NEAR_PX) / GRID));
+            const i1 = Math.floor((Math.max(ax, at[0]) + NEAR_PX) / GRID);
+            const j0 = Math.max(0, Math.floor((Math.min(ay, at[1]) - NEAR_PX) / GRID));
+            const j1 = Math.floor((Math.max(ay, at[1]) + NEAR_PX) / GRID);
+            for (let i = i0; i <= i1; i++) {
+                for (let j = j0; j <= j1; j++) {
+                    const x = GRID / 2 + i * GRID, y = GRID / 2 + j * GRID;
+                    // How far along the line (0 at its far word, 1 at the
+                    // word in hand) the dot is, and how far off it.
+                    const t = clamp(((x - ax) * dx + (y - ay) * dy) / (len * len), 0, 1);
+                    const ox = x - (ax + t * dx), oy = y - (ay + t * dy);
+                    if (Math.hypot(ox, oy) >= NEAR_PX) continue;
+                    const key = i * 1000 + j;
+                    near.add(key);
+                    if (first || grid.near.has(key)) continue;
+                    // The line's own movement there: the hand's, less towards
+                    // the far word, which stays put.
+                    const push = (moved[0] * nx + moved[1] * ny) * t;
+                    const side = Math.abs(push) > 0.3 ? Math.sign(push) : (ox * nx + oy * ny >= 0 ? 1 : -1);
+                    grid.kicks.set(key, {t0: now, nx: nx * side, ny: ny * side});
+                }
+            }
+        });
+        grid.near = near;
+        if (grid.kicks.size) wiggle();
+    }
+
     // Sets an element's text only when it changes (draw() runs every frame
     // of a slide).
     function setText(el, text) {
@@ -1523,6 +1663,7 @@
         const revealed = !!fitted && !!view.final && state.phase !== 'playing';
         const holding = canMove() && active !== null ? active : null;
         const lengths = holding !== null ? relative(pts, n) : null;
+        sweepGrid(pts, n, holding);
         wordEls.forEach((btn, i) => {
             const on = i < n;
             btn.hidden = !on;
@@ -2255,7 +2396,7 @@
         openDemo(true);
     });
 
-    new ResizeObserver(() => draw()).observe(board);
+    new ResizeObserver(() => { sizeGrid(); draw(); }).observe(board);
     // A tab left open overnight moves on to the new day's puzzle, unless a
     // round is under way.
     document.addEventListener('visibilitychange', () => {
