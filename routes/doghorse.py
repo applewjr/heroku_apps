@@ -364,7 +364,7 @@ def _round_from(data):
 
 
 def _scored(puzzle, rnd, points):
-    """A round's reply: {score, marks, lost, lean, v}, its answer map laid over the
+    """A round's reply: {score, marks, lost, lean, worst, v}, its answer map laid over the
     player's with the key word exactly on theirs, sized so the lines the page
     draws arrows on (dh.arrow_lines) shrink or grow the way they point, and
     the board's closest and farthest pairs. Each round is a board of its

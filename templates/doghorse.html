@@ -574,6 +574,12 @@
 .dgh-detail-mark .is-closer { stroke: #e0a43f; }
 .dgh-detail-mark .is-apart { stroke: #3d8fc7; }
 
+/* Line by line's sentences over the table: why the round lost what it did. */
+.dgh-detail-why p {
+    margin: 8px 0 0;
+    line-height: 1.45;
+}
+
 .dgh-detail-note {
     margin: 8px 0 0;
     color: var(--jj-muted);
@@ -887,6 +893,7 @@
             </div>
             <details class="dgh-detail" id="dgh-detail" hidden>
                 <summary>Line by line</summary>
+                <div class="dgh-detail-why" id="dgh-detail-why"></div>
                 <table>
                     <thead>
                         <tr><th scope="col">Line</th><th scope="col">Answer</th><th scope="col">Yours</th><th scope="col">Lost</th></tr>
@@ -1451,6 +1458,73 @@
     $('dgh-key-closer').insertAdjacentHTML('afterbegin', miniArrows(true, 'dgh-mini-arrows'));
     $('dgh-key-apart').insertAdjacentHTML('afterbegin', miniArrows(false, 'dgh-mini-arrows'));
 
+    // Line by line's sentences, over the table: why the round lost what it
+    // did, which ten rows of numbers leave the player to work out. First the
+    // word behind most of the colour, when three or more of its lines are
+    // coloured the same way (moving that one word mends them all; a playtest's
+    // CAMERA had all four lines blue). Then the line that cost most, the
+    // lines it lost points against (dh.score's `worst`; rounds saved before
+    // 2026-12-07 have none) and how the player's map has them. A single
+    // comparison that missed most was tried first: on a poor round it could
+    // be 1.3 points beside a line that lost 6.2, which read as a
+    // contradiction.
+    function whyLines(view, n, k, words) {
+        const f = view.final, out = [];
+        const list = ws => ws.length > 1 ? ws.slice(0, -1).join(', ') + ' and ' + ws[ws.length - 1] : ws[0];
+        let best = null;
+        for (let w = 0; w < n; w++) {
+            ['closer', 'apart'].forEach(tone => {
+                const lines = [...Array(k).keys()].filter(i => PAIRS[i].includes(w) && (paintOf(view, i) || {}).tone === tone);
+                const cost = tenth(lines.reduce((sum, i) => sum + f.lost[i], 0));
+                if (lines.length >= 3 && cost >= ARROW_POINTS && (!best || cost > best.cost)) best = {w, tone, lines, cost};
+            });
+        }
+        if (best) {
+            const others = best.lines.map(i => words[PAIRS[i][0] === best.w ? PAIRS[i][1] : PAIRS[i][0]]);
+            const to = best.lines.length === n - 1 ? 'every other word' : list(others);
+            out.push(`${words[best.w]} was ${best.tone === 'closer' ? 'too far from' : 'too close to'} ${to}, which cost ${fmt(best.cost)} points.`);
+        }
+        const m = f.worst, ok = i => Number.isInteger(i) && i >= 0 && i < k;
+        const lean = m && Array.isArray(f.lean) ? f.lean[m.line] : null;
+        if (m && ok(m.line) && isMarked(lean) && f.lost[m.line] >= LOST_SEEN && Array.isArray(m.against)
+                && m.against.length && m.against.every(j => ok(j) && j !== m.line)) {
+            // A line's name never wraps at its dash (a word joiner holds the
+            // dash to the space after it).
+            const name = i => `${words[PAIRS[i][0]]}\u00a0-\u2060\u00a0${words[PAIRS[i][1]]}`;
+            const len = i => {
+                const [a, b] = PAIRS[i];
+                return Math.hypot(f.mine[a][0] - f.mine[b][0], f.mine[a][1] - f.mine[b][1]);
+            };
+            const short = lean === 'shorter';
+            const [should, wrong] = short ? ['shorter', 'longer'] : ['longer', 'shorter'];
+            // Each comparison on the player's map: over 1 the right way round.
+            const ratios = m.against.map(j => short ? len(j) / len(m.line) : len(m.line) / len(j));
+            const others = m.against.length - 1;
+            let text = `${name(m.line)} cost the most, ${fmt(f.lost[m.line])} points. `
+                + `It should be clearly ${should} than `;
+            if (others && others === k - 2) {
+                text += 'every other line';
+            } else {
+                text += name(m.against[0]);
+                if (others) text += ` and ${others === 1 ? 'one other line' : others + ' other lines'}`;
+            }
+            if (!others) {
+                const r = ratios[0];
+                text += r < 0.98 ? `, and on yours it's ${wrong}.`
+                    : r <= 1.02 ? ", and on yours they're about the same."
+                    : `, and on yours it's only a little ${should}.`;
+            } else {
+                const wrongWay = ratios.filter(r => r < 0.98).length;
+                text += ", and on yours it's "
+                    + (wrongWay === ratios.length ? `${wrong} than ${others === 1 ? 'both' : 'all of them'}.`
+                        : wrongWay ? `${wrong} than ${wrongWay} of them.`
+                        : `not clearly ${should} than any of them.`);
+            }
+            out.push(text);
+        }
+        return out;
+    }
+
     // Line by line, under the board: the shown round's lines, shortest on the
     // answer map first, with their lengths on the answer map and the
     // player's, and the points each cost. Each map is on its own scale, its
@@ -1478,6 +1552,11 @@
             const ls = lengths(pts), longest = Math.max(...ls) || 1;
             return ls.map(l => Math.round(l / longest * 100));
         });
+        $('dgh-detail-why').replaceChildren(...whyLines(view, n, k, words).map(t => {
+            const p = document.createElement('p');
+            p.textContent = t;
+            return p;
+        }));
         const order = [...Array(k).keys()].sort((p, q) => answer[p] - answer[q] || p - q);
         const paints = order.map(i => paintOf(view, i));
         // With any line coloured, every row keeps the marker's room, so the
@@ -2009,7 +2088,7 @@
         // lost is for Line by line and, with lean, for how the lines are
         // coloured.
         state.final = {reference: reply.reference, closest: reply.closest, farthest: reply.farthest,
-                       mine: pts.map(p => p.slice()), lost: reply.lost, lean: reply.lean};
+                       mine: pts.map(p => p.slice()), lost: reply.lost, lean: reply.lean, worst: reply.worst};
         // Each round's score, marks, the scoring version that gave them and
         // its final, so the round can be looked at again once the day is done.
         (state.history = state.history || [])[state.round - 1] = {score: reply.score, marks: reply.marks.slice(),

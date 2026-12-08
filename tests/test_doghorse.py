@@ -124,6 +124,36 @@ def test_a_missed_pair_costs_the_line_that_is_off():
     assert reply['score'] < TOP
     assert reply['lost'][2] == 0 and reply['lost'][1] > 0
     assert reply['lean'] == [None, 'shorter', None]
+    # Line by line's sentence on why: line 1 cost the most, against line 2.
+    assert reply['worst'] == {'line': 1, 'against': [2]}
+
+
+def test_the_worst_line_is_the_one_that_cost_most_and_says_against_what(verdicts):
+    # Line by line says which line cost most and which lines it was compared
+    # with and lost points against, the way its colour leans.
+    import random
+    rng = random.Random(13)
+    seen = 0
+    for v in verdicts.values():
+        for rp in v['puzzle']['rounds']:
+            n = len(rp['words'])
+            for _ in range(10):
+                pts = [(rng.uniform(0.06, 0.94), rng.uniform(0.06, 0.94)) for _ in range(n)]
+                if min(dh.line_lengths(pts, n)) < dh.MIN_SPACING:
+                    continue
+                reply = dh.score(pts, rp['nb'], rp['w2v'], n, rp['ref'])
+                worst = reply['worst']
+                if reply['score'] == TOP:
+                    assert worst is None
+                    continue
+                seen += 1
+                line = worst['line']
+                assert reply['lost'][line] == max(reply['lost']) and reply['lean'][line]
+                assert worst['against'] and line not in worst['against']
+                pairs = {(r.shorter, r.longer) for r in dh.rules(rp['nb'], rp['w2v'], n, rp['ref'])}
+                for j in worst['against']:
+                    assert ((line, j) if reply['lean'][line] == 'shorter' else (j, line)) in pairs, (rp['words'], reply)
+    assert seen > 50
 
 
 def test_arrows_go_on_lines_that_cost_half_a_point_or_more():
@@ -527,11 +557,12 @@ def test_every_round_scores_and_shows_its_answer_map(client, table, verdicts):
     for rnd, rp in enumerate(verdicts[PUZZLES[0]]['puzzle']['rounds'], start=1):
         reply = _score(client, TODAY, rnd, rp['ref'], PUZZLES[0]).get_json()
         assert reply['score'] == TOP and set(reply['marks']) == {'ok'}
-        assert set(reply) == {'score', 'marks', 'lost', 'lean', 'v', 'reference', 'closest', 'farthest'}
+        assert set(reply) == {'score', 'marks', 'lost', 'lean', 'worst', 'v', 'reference', 'closest', 'farthest'}
         assert len(reply['reference']) == len(rp['words'])
         # Line by line: every line's points lost, and nothing to tint.
         assert reply['lost'] == [0.0] * dh.lines_for(len(rp['words']))
         assert reply['lean'] == [None] * dh.lines_for(len(rp['words']))
+        assert reply['worst'] is None
 
 
 def test_the_answer_map_lies_over_the_players_with_the_key_word_on_theirs(client, table, verdicts):
