@@ -23,7 +23,7 @@ Recent Feedback Short:
     round: 1
     label: "Recent Feedback"
     description: "Feedback form posts from the last 30 days, newest first, each cut to its first 80 characters. The whole of each is on Admin"
-    query: SELECT submit_time, feedback_header, CONCAT(LEFT(feedback_body, 80), IF(CHAR_LENGTH(feedback_body) > 80, '...', '')) AS feedback_body FROM vw_prod_recent_feedback;
+    query: SELECT submit_time, referrer, feedback_header, CONCAT(LEFT(feedback_body, 80), IF(CHAR_LENGTH(feedback_body) > 80, '...', '')) AS feedback_body FROM vw_prod_recent_feedback;
 
 
 Landings (14 Days):
