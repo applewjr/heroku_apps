@@ -86,7 +86,9 @@ day = datetime.now(ZoneInfo('America/Los_Angeles')).date() - timedelta(days=1)
 counts = solves_on(day)
 counts['total'] = sum(counts.values())
 
-r = redis.Redis(host=REDIS_HOST, port=int(REDIS_PORT or 6379), password=REDIS_PASS,
+# protocol=2: the Redis Cloud server doesn't speak RESP3, and redis-py 8
+# otherwise tries it first and logs a warning on every run.
+r = redis.Redis(host=REDIS_HOST, port=int(REDIS_PORT or 6379), password=REDIS_PASS, protocol=2,
                 decode_responses=True, socket_connect_timeout=10, socket_timeout=10)
 key = f'solves:{day.isoformat()}'
 pipe = r.pipeline()
