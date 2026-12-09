@@ -1,6 +1,7 @@
 """Data dashboards: YouTube trending, ETL status, MTG prices."""
 
 import io
+import re
 import threading
 import time
 from datetime import datetime
@@ -171,9 +172,41 @@ def _is_number(value):
     return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
 
 
-def run_panel(cursor, query):
+def pivot_table(columns, rows, column, value):
+    """Long rows to wide: one column per name found in `column`, holding
+    `value`. A view returns a row per date and page, and the dashboard shows a
+    row per date and a column per page, so a new page is a new column with no
+    view to change (mysql_tables/dash_pages.sql).
+
+    Of the other columns, the first says which row a value belongs to (the
+    date) and the rest are the same for every row of it (a day's total), so
+    they follow the new columns. The new columns go in order of their total,
+    biggest first; a missing cell is 0; rows keep the query's order. Without
+    `column` or `value` (a view not yet rewritten), the table is left as is.
+    """
+    if column not in columns or value not in columns:
+        return columns, rows
+    name_at, value_at = columns.index(column), columns.index(value)
+    rest = [i for i in range(len(columns)) if i not in (name_at, value_at)]
+    if not rest:
+        return columns, rows
+    key_at, extra_at = rest[0], rest[1:]
+    totals, table = {}, {}
+    for row in rows:
+        name, amount = row[name_at], row[value_at]
+        totals[name] = totals.get(name, 0) + (amount or 0)
+        extras, cells = table.setdefault(row[key_at], ([row[i] for i in extra_at], {}))
+        cells[name] = amount
+    names = sorted(totals, key=lambda name: (-totals[name], str(name)))
+    return ([columns[key_at], *names, *(columns[i] for i in extra_at)],
+            [(key, *(cells.get(name, 0) for name in names), *extras)
+             for key, (extras, cells) in table.items()])
+
+
+def run_panel(cursor, query, pivot=None):
     """One panel's table: {'columns', 'rows', 'numeric', 'signed', 'wide',
-    'error'}, with a flag per column for the template.
+    'error'}, with a flag per column for the template. `pivot` is a YAML
+    panel's {'column', 'value'}: see pivot_table.
 
     numeric -- every value is a number, so the column is right-aligned
     signed  -- named vs_* or *_change: tinted green or red by its sign
@@ -190,6 +223,8 @@ def run_panel(cursor, query):
         print(f'etl_dash panel failed: {e}')
         return {'columns': [], 'rows': [], 'numeric': [], 'signed': [], 'wide': [],
                 'error': f'{type(e).__name__}: {e}'}
+    if pivot:
+        columns, rows = pivot_table(columns, rows, pivot['column'], pivot['value'])
     by_column = list(zip(*rows)) if rows else [()] * len(columns)
     return {
         'columns': columns,
@@ -200,6 +235,36 @@ def run_panel(cursor, query):
         'wide': [any(isinstance(v, str) and len(v) > WIDE_TEXT for v in col) for col in by_column],
         'error': None,
     }
+
+
+# The Scratch sheet shows every view with a name like this, one panel each,
+# so a view made in Workbench is on the dashboard at once: no YAML entry and
+# no deploy. Checked before the name goes into SQL.
+SCRATCH_VIEW = re.compile(r'vw_scratch_[A-Za-z0-9_]+')
+SCRATCH_ROWS = 200
+SCRATCH_HOW = ('No scratch views yet. Make one in Workbench, '
+               'CREATE OR REPLACE VIEW vw_scratch_<name> AS SELECT ...; '
+               'and it shows here, titled by its name. DROP VIEW takes it off.')
+
+
+def scratch_panels(cursor, details):
+    """A panel per scratch view. The YAML entry's query lists their names."""
+    listing = run_panel(cursor, details['query'])
+    if listing['error']:
+        return [{'name': details.get('label', 'Scratch'), 'description': '', **listing}]
+    names = []
+    for (name, *_) in listing['rows']:
+        if isinstance(name, (bytes, bytearray)):
+            name = name.decode()
+        if isinstance(name, str) and SCRATCH_VIEW.fullmatch(name):
+            names.append(name)
+    if not names:
+        return [{'name': details.get('label', 'Scratch'), 'description': SCRATCH_HOW, **listing,
+                 'rows': []}]
+    return [{'name': name[len('vw_scratch_'):].replace('_', ' ').capitalize(),
+             'description': name,
+             **run_panel(cursor, f'SELECT /*+ MAX_EXECUTION_TIME(10000) */ * FROM `{name}` LIMIT {SCRATCH_ROWS}')}
+            for name in names]
 
 
 @bp.route("/etl_dash")
@@ -219,10 +284,14 @@ def etl_status_dash(round):
     panels = []
     with db_cursor() as (conn, cursor):
         for name, details in etl_dash_queries.items():
-            if details.get('round') == round:
+            if details.get('round') != round:
+                continue
+            if details.get('scratch'):
+                panels.extend(scratch_panels(cursor, details))
+            else:
                 panels.append({'name': details.get('label') or name,
                                'description': details.get('description', ''),
-                               **run_panel(cursor, details['query'])})
+                               **run_panel(cursor, details['query'], details.get('pivot'))})
 
     rounds = [(r, etl_round_name(r)) for r in sorted(valid_rounds)]
     return render_template("etl_dash.html", panels=panels, rounds=rounds, round=round,

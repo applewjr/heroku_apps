@@ -108,7 +108,7 @@ espresso_import:
 # fetches several pages every hour as 'jj-healthcheck', and those GETs write
 # app_visits rows. A check counting them would be held quiet by its own prober
 # forever - the same failure the blossom must_have/may_have exclusion guards
-# against, which is why vw_prod_blossom.sql excludes that one too.
+# against, which is why the dashboard views exclude that one too.
 #
 # Obvious bots are excluded from site_idle as well. Measured 2026-09-28 over 90
 # days, dropping them moves the longest observed quiet stretch from 73 minutes

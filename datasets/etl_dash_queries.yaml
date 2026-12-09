@@ -1,37 +1,37 @@
 # The /etl_dash panels, one page per round, in file order. Each query must be
 # a SELECT; the views live in mysql_views/dashboard/. Round names are in
 # data.py (ETL_ROUND_NAMES), because every key in this file is read as a panel.
+#
+# pivot: {column, value} turns a view's row per date and page into a column
+# per page (routes/dashboards.pivot_table), so a new page in dash_pages
+# (mysql_tables/dash_pages.sql) is a new column with no view to change.
+# scratch: true makes one panel per vw_scratch_* view the query lists.
 
 Traffic Today:
     round: 1
-    label: "Traffic Today"
-    description: "Each solver today: visits (page loads), people (different visitors), uses (page loads that ran the solver), users (people who ran it) and use_rate_pct (users as a share of people). Then visits against the usual by this time of day (the last 7 days' average), vs_usual_pct the difference, and min_since_last the minutes since the latest visit"
+    label: "Traffic Today (Solvers)"
+    description: "Each solver today: people (different visitors), uses (page loads that ran the solver), users (people who ran it) and use_rate_pct (users as a share of people). Then visits (page loads) against the usual by this time of day (the last 7 days' average), vs_usual_pct the difference, and min_since_last the minutes since the latest visit"
     query: SELECT * FROM vw_prod_traffic_today;
 
-Landings (14 Days):
+Games Today:
     round: 1
-    label: "Landings (14 Days)"
-    description: "Human landings per page per day. Today is partial"
-    query: SELECT * FROM vw_prod_word_solver_page_visits;
+    label: "Games Today"
+    description: "Each game today: people (different visitors), uses (games started: the first move of a page load, or of DogHorse's day), users (people who started one) and use_rate_pct (users as a share of people). Then visits (page loads) against the usual by this time of day (the last 7 days' average), vs_usual_pct the difference, and min_since_last the minutes since the latest visit"
+    query: SELECT * FROM vw_prod_games_today;
 
-Errors by Day:
-    round: 1
-    label: "Errors by Day"
-    description: "server_errors are 500s and should be 0. not_found are 404s, nearly all scanners, so only a jump matters"
-    query: SELECT * FROM vw_prod_errors_by_day;
-
-Server Errors (Last 7 Days):
-    round: 1
-    label: "Server Errors (Last 7 Days)"
-    description: "The latest 500s, newest first. Empty is good"
-    query: SELECT * FROM vw_prod_errors;
-
-Recent Feedback:
+Recent Feedback Short:
     round: 1
     label: "Recent Feedback"
-    description: "Feedback form posts from the last 30 days, newest first"
-    query: SELECT * FROM vw_prod_recent_feedback;
+    description: "Feedback form posts from the last 30 days, newest first, each cut to its first 80 characters. The whole of each is on Admin"
+    query: SELECT submit_time, feedback_header, CONCAT(LEFT(feedback_body, 80), IF(CHAR_LENGTH(feedback_body) > 80, '...', '')) AS feedback_body FROM vw_prod_recent_feedback;
 
+
+Landings (14 Days):
+    round: 2
+    label: "Landings (14 Days)"
+    description: "Human landings per page per day, busiest page first. Today is partial"
+    query: SELECT * FROM vw_prod_word_solver_page_visits;
+    pivot: {column: page, value: landings}
 
 Use Rate (7 Days):
     round: 2
@@ -42,8 +42,9 @@ Use Rate (7 Days):
 Weekly Landings:
     round: 2
     label: "Weekly Landings"
-    description: "Human landings per page per week, Monday to Sunday. This week is partial"
+    description: "Human landings per page per week, Monday to Sunday, busiest page first. This week is partial"
     query: SELECT * FROM vw_prod_weekly_landings;
+    pivot: {column: page, value: landings}
 
 Search Sources:
     round: 2
@@ -54,99 +55,71 @@ Search Sources:
 Solver to Solver:
     round: 2
     label: "Solver to Solver"
-    description: "Visits that came from one of this site's pages to a solver, last 7 days against the 7 before. home is the front page; the rest show whether the More daily puzzle solvers cards move players between games"
+    description: "Visits from one solver's page to another, last 7 days against the 7 before: whether the More daily puzzle solvers cards move players between games. The front page and other pages are left out"
     query: SELECT * FROM vw_prod_internal_flow;
 
 
-Blossom:
-    round: 3
-    label: "Blossom"
-    description: "Click counts by current time PST, total day, minmax. Last 28 days"
-    query: SELECT * FROM vw_prod_blossom;
-
-Blossom Most Recent:
-    round: 3
-    label: "Blossom Most Recent"
-    description: "Most recent 25 clicks"
-    query: SELECT * FROM vw_prod_blossom_most_recent;
-
-Blossom Hourly Average:
-    round: 3
-    label: "Blossom Hourly Average"
-    description: "Clicks averaged by hour, last 28 days"
-    query: SELECT * FROM vw_prod_blossom_hourly_average;
-
-Blossom Search Source:
-    round: 3
-    label: "Blossom Search Source"
-    description: "Referrer sources, minmaxed"
-    query: SELECT * FROM vw_prod_blossom_search_source;
-
-
-Games Today:
-    round: 4
-    label: "Games Today"
-    description: "Each game today: people (different visitors), uses (games started: the first move of a page load, or of DogHorse's day), users (people who started one) and use_rate_pct (users as a share of people). Then visits (page loads) against the usual by this time of day (the last 7 days' average), vs_usual_pct the difference, and min_since_last the minutes since the latest visit. Umbra, Tilt Connect 4, Kintsugi and Thread log from 2026-12-06"
-    query: SELECT * FROM vw_prod_games_today;
-
 Games (7 Days):
-    round: 4
+    round: 3
     label: "Games (7 Days)"
     description: "Each game's average day over the last 7 complete days: visits, people, uses and users, as in Games Today, and the use rate against the 7 days before. days is how many days the averages cover; a new game counts from its first logged day"
     query: SELECT * FROM vw_prod_games_7d;
 
 Games by Day (14 Days):
-    round: 4
+    round: 3
     label: "Games by Day (14 Days)"
-    description: "Each game's visits per day, then all five together: visits, people, uses and users. Today is partial"
+    description: "Each game's visits per day, busiest game first, then all the games together: visits, people, uses and users. Today is partial"
     query: SELECT * FROM vw_prod_games_by_day;
+    pivot: {column: page, value: game_visits}
 
 DogHorse by Day:
-    round: 4
+    round: 3
     label: "DogHorse by Day"
     description: "DogHorse players' games per day: loaded, moved, locked in each round, finished, shared, the rounds' average scores, and how many came back from an earlier day (played_before) or from yesterday (played_yesterday)"
     query: SELECT * FROM vw_prod_doghorse_daily;
 
 
 High Level ETL:
-    round: 5
+    round: 4
     label: 'High Level ETL'
     description: "Min and max dates for various ETL"
     query: SELECT * FROM vw_prod_high_level_etl;
 
 Youtube Trending:
-    round: 5
+    round: 4
     label: 'Youtube Trending'
     description: "Last 10 days of data"
     query: SELECT * FROM vw_prod_youtube_trending;
 
 Youtube Trending Grouped:
-    round: 5
+    round: 4
     label: 'Youtube Trending Grouped'
     description: "Last 10 days of data for the new grouped Youtube trending"
     query: SELECT * FROM vw_prod_youtube_trending_grouped;
 
 
-Dynamic View 1:
-    round: 6
-    label: 'Dynamic View 1'
-    description: ""
-    query: SELECT * FROM vw_prod_dynamic_1;
+Recent Feedback:
+    round: 5
+    label: "Recent Feedback"
+    description: "Feedback form posts from the last 30 days, newest first, in full"
+    query: SELECT * FROM vw_prod_recent_feedback;
 
-Dynamic View 2:
-    round: 6
-    label: 'Dynamic View 2'
-    description: ""
-    query: SELECT * FROM vw_prod_dynamic_2;
+Errors by Day:
+    round: 5
+    label: "Errors by Day"
+    description: "server_errors are 500s and should be 0. not_found are 404s, nearly all scanners, so only a jump matters"
+    query: SELECT * FROM vw_prod_errors_by_day;
 
-Dynamic View 3:
-    round: 6
-    label: 'Dynamic View 3'
-    description: ""
-    query: SELECT * FROM vw_prod_dynamic_3;
+Server Errors (Last 7 Days):
+    round: 5
+    label: "Server Errors (Last 7 Days)"
+    description: "The latest 500s, newest first. Empty is good"
+    query: SELECT * FROM vw_prod_errors;
 
-Dynamic View 4:
+
+Scratch:
     round: 6
-    label: 'Dynamic View 4'
+    label: "Scratch"
     description: ""
-    query: SELECT * FROM vw_prod_dynamic_4;
+    scratch: true
+    query: SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'vw\_scratch\_%' ORDER BY TABLE_NAME;

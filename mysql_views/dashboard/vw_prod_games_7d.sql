@@ -24,11 +24,12 @@ CREATE OR REPLACE VIEW vw_prod_games_7d AS
 --
 -- The visitor id lasts a day (helpers.visitor_hash), so the distinct ids
 -- over several days are each day's people added up: divided by days, people
--- per day. Same rows and filters as vw_prod_games_today.
+-- per day. Same games (dash_pages), rows and filters as vw_prod_games_today.
 
 WITH games AS (
     SELECT
      n.page_name
+    ,n.page
     -- Walks the (page_name, submit_time) index from the oldest row.
     ,(SELECT DATE(v.submit_time)
         FROM app_visits AS v
@@ -37,29 +38,28 @@ WITH games AS (
          AND v.referrer NOT LIKE '%apple-apps-staging%'
        ORDER BY v.submit_time
        LIMIT 1) AS since
-    FROM (
-                  SELECT 'doghorse.html' AS page_name
-        UNION ALL SELECT 'umbra.html'
-        UNION ALL SELECT 'tilt_connect4.html'
-        UNION ALL SELECT 'kintsugi.html'
-        UNION ALL SELECT 'thread.html'
-        ) AS n
+    FROM dash_pages AS n
+    WHERE n.kind = 'game'
+    )
+,logged AS (
+              SELECT page_name AS logged_as, page_name FROM games
+    -- DogHorse's plays come from doghorse_log, below.
+    UNION ALL SELECT CONCAT(page_name, ' (play)'), page_name FROM games WHERE page_name <> 'doghorse.html'
     )
 ,rows_14d AS (
     SELECT
-     REPLACE(page_name, ' (play)', '') AS page_name
-    ,page_name LIKE '% (play)' AS is_use
-    ,submit_time >= DATE(pst_now()) - INTERVAL 7 DAY AS recent
-    ,visitor_hash
-    FROM app_visits
-    WHERE submit_time >= DATE(pst_now()) - INTERVAL 14 DAY
-        AND submit_time < DATE(pst_now())
-        AND page_name IN ('doghorse.html', 'umbra.html', 'tilt_connect4.html', 'kintsugi.html', 'thread.html',
-                          'umbra.html (play)', 'tilt_connect4.html (play)', 'kintsugi.html (play)', 'thread.html (play)')
-        AND user_agent <> 'jj-healthcheck'
-        AND referrer NOT LIKE '%127.0.0.1:5000%'
-        AND referrer NOT LIKE '%apple-apps-staging%'
-        AND NOT (LOWER(user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
+     l.page_name
+    ,v.page_name LIKE '% (play)' AS is_use
+    ,v.submit_time >= DATE(pst_now()) - INTERVAL 7 DAY AS recent
+    ,v.visitor_hash
+    FROM app_visits AS v
+    INNER JOIN logged AS l ON l.logged_as = v.page_name
+    WHERE v.submit_time >= DATE(pst_now()) - INTERVAL 14 DAY
+        AND v.submit_time < DATE(pst_now())
+        AND v.user_agent <> 'jj-healthcheck'
+        AND v.referrer NOT LIKE '%127.0.0.1:5000%'
+        AND v.referrer NOT LIKE '%apple-apps-staging%'
+        AND NOT (LOWER(v.user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
     UNION ALL
     SELECT
      'doghorse.html'
@@ -75,8 +75,8 @@ WITH games AS (
     )
 ,counts AS (
     SELECT
-     g.page_name
-    ,GROUPING(g.page_name) AS is_total
+     g.page
+    ,GROUPING(g.page) AS is_total
     ,LEAST(7, DATEDIFF(DATE(pst_now()), MIN(g.since))) AS days
     ,COALESCE(SUM(r.recent AND NOT r.is_use), 0) AS visits
     ,COUNT(DISTINCT CASE WHEN r.recent THEN r.visitor_hash END) AS people
@@ -86,10 +86,10 @@ WITH games AS (
     ,COUNT(DISTINCT CASE WHEN NOT r.recent AND r.is_use THEN r.visitor_hash END) AS users_prior
     FROM games AS g
     LEFT JOIN rows_14d AS r ON r.page_name = g.page_name
-    GROUP BY g.page_name WITH ROLLUP
+    GROUP BY g.page WITH ROLLUP
     )
 SELECT
- CASE WHEN is_total = 1 THEN 'all games' ELSE REPLACE(page_name, '.html', '') END AS game
+ CASE WHEN is_total = 1 THEN 'all games' ELSE counts.page END AS game
 ,days
 ,ROUND(visits / NULLIF(days, 0), 1) AS visits
 ,ROUND(people / NULLIF(days, 0), 1) AS people
