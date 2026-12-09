@@ -446,27 +446,31 @@ def redis_server(monkeypatch):
     return server
 
 
-def _yesterday():
-    """(yesterday, today), Pacific."""
-    from datetime import datetime, timedelta
+def test_yesterdays_solves_land_in_redis_for_40_days(monkeypatch, run, redis_server):
+    import datetime as dt
     from zoneinfo import ZoneInfo
-    today = datetime.now(ZoneInfo('America/Los_Angeles')).date()
-    return today - timedelta(days=1), today
+    # One frozen instant for the script, 30 seconds into a Pacific day, so the
+    # run can't straddle midnight. The script's own `from datetime import
+    # datetime` picks this up when it runs.
+    instant = dt.datetime(2026, 12, 8, 0, 0, 30, tzinfo=ZoneInfo('America/Los_Angeles'))
 
+    class Frozen(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
 
-def test_yesterdays_solves_land_in_redis_for_40_days(run, redis_server):
-    day, today = _yesterday()
+    monkeypatch.setattr(dt, 'datetime', Frozen)
     mysql = FakeMySQL(lambda sql, params: [('chainle', 120), ('smush', 45)] if 'app_visits' in sql else None)
-    redis_server.hashes[f'solves:{day}'] = {'stale': 9}
+    redis_server.hashes['solves:2026-12-07'] = {'stale': 9}
     code, out = run(REDIS_SOLVES, mysql)
     _ok(code, out, 'redis_solves_daily')
     # Yesterday, Pacific: midnight to midnight.
     [(_, params)] = mysql.statements('FROM app_visits')
-    assert params == (day.isoformat(), today.isoformat())
+    assert params == ('2026-12-07', '2026-12-08')
     # A rerun rewrites the day rather than adding to it.
-    assert redis_server.hashes == {f'solves:{day}': {'chainle': 120, 'smush': 45, 'total': 165}}
-    assert redis_server.expiry == {f'solves:{day}': 40 * 24 * 60 * 60}
-    assert f'redis_solves: solves:{day} total=165 pages=2' in out
+    assert redis_server.hashes == {'solves:2026-12-07': {'chainle': 120, 'smush': 45, 'total': 165}}
+    assert redis_server.expiry == {'solves:2026-12-07': 40 * 24 * 60 * 60}
+    assert 'redis_solves: solves:2026-12-07 total=165 pages=2' in out
 
 
 def test_redis_down_fails_the_job_loudly(run, redis_server):
