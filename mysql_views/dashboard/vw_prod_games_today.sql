@@ -21,29 +21,34 @@ CREATE OR REPLACE VIEW vw_prod_games_today AS
 -- (helpers.visitor_hash); doghorse_log.visitor is the same id, so a DogHorse
 -- player is one person and one user. Human traffic only, with
 -- vw_prod_traffic_today's filters (doghorse_log never holds a bot's row).
+--
+-- The games are dash_pages' kind = 'game' rows (mysql_tables/dash_pages.sql),
+-- which also give each its short name. logged lists each game's page_name
+-- values, its page and its play rows, so the join matches
+-- app_visits.page_name exactly and can use its index.
 
 WITH games AS (
-              SELECT 'doghorse.html' AS page_name
-    UNION ALL SELECT 'umbra.html'
-    UNION ALL SELECT 'tilt_connect4.html'
-    UNION ALL SELECT 'kintsugi.html'
-    UNION ALL SELECT 'thread.html'
+    SELECT page_name, page FROM dash_pages WHERE kind = 'game'
+    )
+,logged AS (
+              SELECT page_name AS logged_as, page_name FROM games
+    -- DogHorse's plays come from doghorse_log, below.
+    UNION ALL SELECT CONCAT(page_name, ' (play)'), page_name FROM games WHERE page_name <> 'doghorse.html'
     )
 ,rows_7d AS (
     SELECT
-     REPLACE(page_name, ' (play)', '') AS page_name
-    ,page_name LIKE '% (play)' AS is_use
-    ,submit_time >= DATE(pst_now()) AS is_today
-    ,visitor_hash
-    ,submit_time
-    FROM app_visits
-    WHERE submit_time >= DATE(pst_now()) - INTERVAL 7 DAY
-        AND page_name IN ('doghorse.html', 'umbra.html', 'tilt_connect4.html', 'kintsugi.html', 'thread.html',
-                          'umbra.html (play)', 'tilt_connect4.html (play)', 'kintsugi.html (play)', 'thread.html (play)')
-        AND user_agent <> 'jj-healthcheck'
-        AND referrer NOT LIKE '%127.0.0.1:5000%'
-        AND referrer NOT LIKE '%apple-apps-staging%'
-        AND NOT (LOWER(user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
+     l.page_name
+    ,v.page_name LIKE '% (play)' AS is_use
+    ,v.submit_time >= DATE(pst_now()) AS is_today
+    ,v.visitor_hash
+    ,v.submit_time
+    FROM app_visits AS v
+    INNER JOIN logged AS l ON l.logged_as = v.page_name
+    WHERE v.submit_time >= DATE(pst_now()) - INTERVAL 7 DAY
+        AND v.user_agent <> 'jj-healthcheck'
+        AND v.referrer NOT LIKE '%127.0.0.1:5000%'
+        AND v.referrer NOT LIKE '%apple-apps-staging%'
+        AND NOT (LOWER(v.user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
     UNION ALL
     SELECT
      'doghorse.html'
@@ -59,8 +64,8 @@ WITH games AS (
     )
 ,counts AS (
     SELECT
-     g.page_name
-    ,GROUPING(g.page_name) AS is_total
+     g.page
+    ,GROUPING(g.page) AS is_total
     ,COALESCE(SUM(r.is_today AND NOT r.is_use), 0) AS visits
     ,COUNT(DISTINCT CASE WHEN r.is_today THEN r.visitor_hash END) AS people
     ,COALESCE(SUM(r.is_today AND r.is_use), 0) AS uses
@@ -70,10 +75,10 @@ WITH games AS (
     ,MAX(CASE WHEN NOT r.is_use THEN r.submit_time END) AS last_visit
     FROM games AS g
     LEFT JOIN rows_7d AS r ON r.page_name = g.page_name
-    GROUP BY g.page_name WITH ROLLUP
+    GROUP BY g.page WITH ROLLUP
     )
 SELECT
- CASE WHEN is_total = 1 THEN 'all games' ELSE REPLACE(page_name, '.html', '') END AS game
+ CASE WHEN is_total = 1 THEN 'all games' ELSE counts.page END AS game
 ,people
 ,uses
 ,users

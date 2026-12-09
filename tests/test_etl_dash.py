@@ -2,7 +2,10 @@
 broken one, which used to vanish from the page without a word."""
 
 import contextlib
+import importlib
+import re
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -19,7 +22,7 @@ class _Cursor:
         self.description, self._rows = None, []
 
     def execute(self, sql, params=None):
-        view = sql.split('FROM')[-1].strip(' ;')
+        view = re.search(r'FROM\s+`?([\w.]+)', sql).group(1)
         if view in self.broken:
             raise RuntimeError(f"Table '{view}' doesn't exist")
         columns, self._rows = self.tables.get(view, (['n'], [(1,)]))
@@ -73,8 +76,8 @@ def test_a_broken_panel_says_so_instead_of_vanishing(client, monkeypatch, dash_d
     assert 'Traffic Today' in html
     assert "This panel didn't load: RuntimeError: Table &#39;vw_prod_traffic_today&#39;" in html
     # The rest of the round still renders.
-    assert 'Landings (14 Days)' in html
-    assert html.count('class="table-wrap"') == 4
+    assert 'Games Today' in html
+    assert html.count('class="table-wrap"') == 2
 
 
 def test_shipped_panels_are_read_only():
@@ -106,3 +109,52 @@ def test_run_panel_column_flags():
     assert panel['numeric'] == [False, True, True, False, False]
     assert panel['signed'] == [False, False, True, False, False]
     assert panel['wide'] == [False, False, False, False, True]
+
+
+def test_pivot_makes_a_column_per_page():
+    from routes.dashboards import pivot_table
+    columns = ['date', 'page', 'landings', 'total']
+    rows = [('12-08', 'smush', 5, 7), ('12-08', 'chainle', 2, 7),
+            ('12-07', 'chainle', 9, 9)]
+    # Busiest page first, a day without a page reads 0, the extras follow.
+    assert pivot_table(columns, rows, 'page', 'landings') == (
+        ['date', 'chainle', 'smush', 'total'],
+        [('12-08', 2, 5, 7), ('12-07', 9, 0, 9)])
+    # A view still in its old wide shape is shown as it is.
+    wide = (['date', 'smush', 'total'], [('12-08', 5, 5)])
+    assert pivot_table(*wide, 'page', 'landings') == wide
+
+
+def test_scratch_lists_each_scratch_view(client, monkeypatch, dash_db):
+    dash_db({'information_schema.VIEWS': (['TABLE_NAME'], [('vw_scratch_crowd_changes',), ('vw_scratch_x;DROP',)]),
+             'vw_scratch_crowd_changes': (['word', 'votes'], [('cat', 3)])})
+    status, html = _get(client, monkeypatch, '/etl_dash/6')
+    assert status == 200
+    assert 'Crowd changes' in html and 'vw_scratch_crowd_changes' in html
+    # Only a plain view name ever reaches the SQL.
+    assert 'DROP' not in html
+    assert html.count('class="table-wrap"') == 1
+
+    dash_db({'information_schema.VIEWS': (['TABLE_NAME'], [])})
+    status, html = _get(client, monkeypatch, '/etl_dash/6')
+    assert 'No scratch views yet' in html
+
+
+def test_every_solver_and_game_has_a_dash_pages_row():
+    # The dashboard views count the pages in dash_pages, so a solver or game
+    # without its row there is missing from every panel.
+    root = Path(__file__).resolve().parents[1]
+    solvers = set()
+    for path in sorted((root / 'routes').glob('*.py')):
+        for literal in re.findall(r"log_solve\(\s*(?:'([^']+)'|PAGE\b)", path.read_text(encoding='utf-8')):
+            solvers.add(literal or importlib.import_module(f'routes.{path.stem}').PAGE)
+    from routes.doghorse import PAGE as DOGHORSE
+    from routes.misc import GAME_PAGES
+    games = set(GAME_PAGES.values()) | {DOGHORSE}
+    seed = (root / 'mysql_tables' / 'dash_pages.sql').read_text(encoding='utf-8')
+    rows = {name: kind for name, kind in
+            re.findall(r"\('([^']+)',\s*'[^']+',\s*'[^']+',\s*'(solver|game)'\)", seed)}
+    assert len(solvers) >= 16 and len(games) >= 5
+    missing = {page: 'solver' for page in solvers if rows.get(page) != 'solver'}
+    missing.update({page: 'game' for page in games if rows.get(page) != 'game'})
+    assert not missing, f'add these to mysql_tables/dash_pages.sql: {missing}'

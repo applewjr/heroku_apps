@@ -373,33 +373,33 @@ def test_the_other_public_pages_log_a_visit(client, path, page):
 
 # --- the readers -------------------------------------------------------------
 
-def _page_list(view):
-    sql = (ROOT / "mysql_views" / "dashboard" / view).read_text()
-    # Up to the paren that ends the line, since '(solve)' has its own.
-    names = re.search(r"page_name IN \((.*?)\)\s*\n\s*AND", sql, re.S).group(1)
-    return set(re.findall(r"'([^']+)'", names))
+def _view(name):
+    return (ROOT / "mysql_views" / "dashboard" / name).read_text()
 
+
+# The views take their pages from dash_pages (mysql_tables/dash_pages.sql),
+# which test_etl_dash checks against the routes, not from a list typed into
+# each view. What's left to check here: the right kind of page, and solve and
+# play rows named the way the app writes them, since a misspelt name would
+# read zero forever without an error.
 
 def test_the_use_views_count_every_solver_and_its_uses():
-    # A misspelled '(solve)' name would read zero forever without an error.
-    pages = _page_list("vw_prod_word_solver_page_visits.sql")
-    assert len(pages) == 16
-    expected = pages | {f"{page} (solve)" for page in pages}
-    assert _page_list("vw_prod_traffic_today.sql") == expected
-    assert _page_list("vw_prod_solver_use_7d.sql") == expected
-    assert {page for page, _body in SOLVES.values()} | {"blossom.html"} == pages
+    for view in ("vw_prod_traffic_today.sql", "vw_prod_solver_use_7d.sql", "vw_prod_word_solver_page_visits.sql",
+                 "vw_prod_weekly_landings.sql", "vw_prod_search_sources.sql", "vw_prod_internal_flow.sql"):
+        sql = _view(view)
+        assert "kind = 'solver'" in sql and "page_name IN (" not in sql, view
+    for view in ("vw_prod_traffic_today.sql", "vw_prod_solver_use_7d.sql"):
+        # extensions.log_solve writes f'{page_name} (solve)'.
+        assert "CONCAT(page_name, ' (solve)')" in _view(view), view
 
 
 def test_the_games_views_count_every_game_and_its_plays():
-    # As the solvers' views: a misspelt page or '(play)' name reads zero forever.
-    from routes.misc import GAME_PAGES
-    pages = set(GAME_PAGES.values()) | {"doghorse.html"}
-    expected = pages | {f"{page} (play)" for page in GAME_PAGES.values()}
     for view in ("vw_prod_games_today.sql", "vw_prod_games_7d.sql", "vw_prod_games_by_day.sql"):
-        assert _page_list(view) == expected, view
-        sql = (ROOT / "mysql_views" / "dashboard" / view).read_text()
-        # DogHorse's plays are its own log's first moves, players only.
-        assert "FROM doghorse_log" in sql and "kind = 'move'" in sql and "admin = 0" in sql
+        sql = _view(view)
+        # routes/misc.py logs f'{page} (play)'; DogHorse's plays are its own
+        # log's first moves, players only.
+        assert "kind = 'game'" in sql and "CONCAT(page_name, ' (play)')" in sql, view
+        assert "FROM doghorse_log" in sql and "kind = 'move'" in sql and "admin = 0" in sql, view
 
 
 def test_site_idle_leaves_out_the_rows_it_was_not_measured_on():

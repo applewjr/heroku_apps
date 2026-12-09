@@ -88,7 +88,7 @@ These are the hobby part of the hobby.
 | `functions/` | Solver and analysis logic |
 | `crowd.py` | Shared crowd word-voting logic |
 | `templates/` | Jinja pages |
-| `scheduled_tasks_*/` | Scheduled jobs: MTG Bluesky posts, YouTube loads, espresso import |
+| `scheduled_tasks_*/` | Scheduled jobs: MTG Bluesky posts, YouTube loads, espresso import, daily solve counts to Redis |
 | `monitoring/` | Health checks, alerts, job wrapper, daily digest |
 | `mysql_tables/`, `mysql_views/` | Table changes and dashboard views |
 | `datasets/` | Word lists, phrase, Chainle and Circuits data, dashboard and health check YAML |

@@ -1,10 +1,13 @@
 CREATE OR REPLACE VIEW vw_prod_games_by_day AS
 
--- James's games, a row a day for the last 14 days, newest first; today is
--- partial. Each game's visits (page loads), then all five together: visits,
--- people (different visitors to any of them), uses (games started) and users
--- (people who started one), so a day's players can be read beside its
--- visits. A day with nothing logged has no row.
+-- James's games, by day for the last 14 days, newest first; today is
+-- partial. One row per day and game: game_visits, that game's visits (page
+-- loads), then all the games together: visits, people (different visitors to
+-- any of them), uses (games started) and users (people who started one), so
+-- a day's players can be read beside its visits. The /etl_dash panel turns
+-- the games into columns (pivot in datasets/etl_dash_queries.yaml), so a new
+-- game is a new column with no change here. A day with nothing logged has no
+-- row.
 --
 -- A use is a game started. For Umbra, Tilt Connect 4, Kintsugi and Thread it's
 -- a '<page> (play)' row, logged by a page load's first move (routes/misc.py
@@ -14,25 +17,29 @@ CREATE OR REPLACE VIEW vw_prod_games_by_day AS
 -- browser once it's opened test play, or a local or staging run). The four
 -- other games logged nothing before 2026-12-06, not even visits.
 --
--- Same rows and filters as vw_prod_games_today.
+-- Same games (dash_pages), rows and filters as vw_prod_games_today.
 
-WITH rows_14d AS (
+WITH logged AS (
+              SELECT page_name AS logged_as, page FROM dash_pages WHERE kind = 'game'
+    -- DogHorse's plays come from doghorse_log, below.
+    UNION ALL SELECT CONCAT(page_name, ' (play)'), page FROM dash_pages WHERE kind = 'game' AND page_name <> 'doghorse.html'
+    )
+,rows_14d AS (
     SELECT
-     REPLACE(page_name, ' (play)', '') AS page_name
-    ,page_name LIKE '% (play)' AS is_use
-    ,DATE(submit_time) AS day
-    ,visitor_hash
-    FROM app_visits
-    WHERE submit_time >= DATE(pst_now()) - INTERVAL 13 DAY
-        AND page_name IN ('doghorse.html', 'umbra.html', 'tilt_connect4.html', 'kintsugi.html', 'thread.html',
-                          'umbra.html (play)', 'tilt_connect4.html (play)', 'kintsugi.html (play)', 'thread.html (play)')
-        AND user_agent <> 'jj-healthcheck'
-        AND referrer NOT LIKE '%127.0.0.1:5000%'
-        AND referrer NOT LIKE '%apple-apps-staging%'
-        AND NOT (LOWER(user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
+     l.page
+    ,v.page_name LIKE '% (play)' AS is_use
+    ,DATE(v.submit_time) AS day
+    ,v.visitor_hash
+    FROM app_visits AS v
+    INNER JOIN logged AS l ON l.logged_as = v.page_name
+    WHERE v.submit_time >= DATE(pst_now()) - INTERVAL 13 DAY
+        AND v.user_agent <> 'jj-healthcheck'
+        AND v.referrer NOT LIKE '%127.0.0.1:5000%'
+        AND v.referrer NOT LIKE '%apple-apps-staging%'
+        AND NOT (LOWER(v.user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
     UNION ALL
     SELECT
-     'doghorse.html'
+     'doghorse'
     ,1
     ,DATE(logged_at)
     ,visitor
@@ -42,18 +49,26 @@ WITH rows_14d AS (
         AND mode = 'daily'
         AND admin = 0
     )
+,per_day AS (
+    SELECT
+     day
+    ,SUM(NOT is_use) AS visits
+    ,COUNT(DISTINCT visitor_hash) AS people
+    ,SUM(is_use) AS uses
+    ,COUNT(DISTINCT CASE WHEN is_use THEN visitor_hash END) AS users
+    FROM rows_14d
+    GROUP BY day
+    )
 SELECT
- day AS date
-,SUM(page_name = 'doghorse.html' AND NOT is_use) AS doghorse
-,SUM(page_name = 'umbra.html' AND NOT is_use) AS umbra
-,SUM(page_name = 'tilt_connect4.html' AND NOT is_use) AS tilt_connect4
-,SUM(page_name = 'kintsugi.html' AND NOT is_use) AS kintsugi
-,SUM(page_name = 'thread.html' AND NOT is_use) AS thread
-,SUM(NOT is_use) AS visits
-,COUNT(DISTINCT visitor_hash) AS people
-,SUM(is_use) AS uses
-,COUNT(DISTINCT CASE WHEN is_use THEN visitor_hash END) AS users
-FROM rows_14d
-GROUP BY day
-ORDER BY day DESC
+ r.day AS date
+,r.page
+,SUM(NOT r.is_use) AS game_visits
+,d.visits
+,d.people
+,d.uses
+,d.users
+FROM rows_14d AS r
+INNER JOIN per_day AS d ON d.day = r.day
+GROUP BY r.day, r.page, d.visits, d.people, d.uses, d.users
+ORDER BY date DESC, game_visits DESC, r.page
 ;

@@ -256,6 +256,7 @@ others' place:
 | youtube_trending_v2 | `job:youtube_trending_v2` | `youtube_trending_today` |
 | youtube_trending_revamp_v3 | `job:youtube_trending_revamp_v3` | `youtube_grouped_today` |
 | espresso_data_import | `job:espresso_data_import` | `espresso_import` |
+| redis_solves_daily | `job:redis_solves_daily` | none (a missed day only leaves that day's hash out) |
 | mtg_prices_bsky | its own `FAILED:` / `WARNING:` email, and `job:mtg_prices_bsky` | its daily email, which it still sends |
 
 For the middle column to work a script has to **raise** when its work didn't
@@ -277,6 +278,7 @@ as the command, so there is no flag-parsing ambiguity to protect against. (The
 | youtube_trending_v2 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_trending_v2.py` |
 | youtube_trending_revamp_v3 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_trending_revamp_v3.py` |
 | espresso_data_import | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_espresso/espresso_data_import.py` |
+| redis_solves_daily | `timeout -s INT -k 60 300 python -m monitoring.run_job scheduled_tasks_redis/redis_solves_daily.py` (daily, 10:30 UTC) |
 | mtg_prices_bsky | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_mtg/mtg_prices_bsky.py` |
 
 `mtg_prices.py` is deliberately absent - it is the Twitter-era predecessor of
@@ -879,6 +881,68 @@ before. It scores the "More daily puzzle solvers" cards at the bottom of every
 solver page (`templates/_related_solvers.html`). It reads `app_visits` with the
 same filter as the four views above. It only reads, so creating it before the
 deploy that adds the panel means the panel never shows the missing-table error.
+
+#### Sheets, dash_pages and Scratch - 2026-12-08
+
+This replaces the page lists described above. The `/etl_dash` sheets are now:
+
+- Good Stuff, the daily view: Traffic Today, Games Today, and Recent Feedback
+  cut to 80 characters.
+- Solvers.
+- Games.
+- Pipelines.
+- Admin: the whole feedback, Errors by Day and Server Errors.
+- Scratch.
+
+The Blossom sheet is gone, and Solver to Solver leaves out the front page.
+
+**dash_pages.** The dashboard views no longer carry their own page lists.
+`mysql_tables/dash_pages.sql` holds one row per solver and game: its
+`page_name`, the short name the dashboard shows, its URL segment, and solver or
+game. The nine views that count pages read it. A new solver or game is one row
+there: add it to the file and rerun the file. `tests/test_etl_dash.py` fails
+until every solver the routes log (`log_solve`) and every game has its row.
+
+**Pivot.** Landings (14 Days), Weekly Landings and Games by Day had a column
+per page, which a join can't add. Their views now return a row per date and
+page, and the panel turns the pages into columns, busiest first (`pivot:` in
+the YAML, `pivot_table` in `routes/dashboards.py`). A view still in its old
+wide shape is shown as it is, so the SQL and the deploy can go in either order.
+
+**IGNORE INDEX.** The six solver views scan `app_visits`
+(`IGNORE INDEX (idx_app_visits_page_name_submit_time)`). Solvers are most of
+its rows, and walking the index a page at a time took twice as long on prod.
+The game views keep the index, because they read few rows. If that index is
+ever renamed or dropped, those six panels show "Key ... doesn't exist" until
+the views change.
+
+**Scratch.** The sheet shows every view named `vw_scratch_<name>`, one panel
+each:
+
+- Each panel is titled by the view's name and shows up to 200 rows, with a
+  10-second limit.
+- Make a view in Workbench and it's on the sheet at once, with no YAML entry
+  and no deploy. DROP VIEW takes it off.
+- `mysql_views/dashboard/vw_scratch_example.sql` is a template to copy.
+- The four `vw_prod_dynamic_*` slots are retired.
+
+To run on prod, in this order:
+
+1. `mysql_tables/dash_pages.sql`, which creates and fills the table.
+2. The nine view files: `vw_prod_traffic_today`, `vw_prod_solver_use_7d`,
+   `vw_prod_word_solver_page_visits`, `vw_prod_weekly_landings`,
+   `vw_prod_search_sources`, `vw_prod_internal_flow`, `vw_prod_games_today`,
+   `vw_prod_games_7d` and `vw_prod_games_by_day`.
+
+Later, whenever convenient: drop `vw_prod_blossom`,
+`vw_prod_blossom_most_recent`, `vw_prod_blossom_hourly_average`,
+`vw_prod_blossom_search_source` and `vw_prod_dynamic_1` to `_4`, and delete
+their files.
+
+Checked on 2026-12-08 in two places: a throwaway MySQL with synthetic rows at
+prod's volume, and read-only on prod (with `dash_pages` inlined). Each new view
+returned the same numbers as the view it replaces. Solver to Solver differed
+only by leaving out its home rows.
 
 ### 8. Test the dead-man's switch
 

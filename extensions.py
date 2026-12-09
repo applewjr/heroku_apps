@@ -360,8 +360,9 @@ def pst_now_str(now=None):
     Callers stamp rows at enqueue time rather than letting the INSERT use
     CONVERT_TZ(NOW(), ...). If the drain backs up behind a slow database,
     server-side NOW() would stamp a burst of queued rows with the flush time -
-    distorting vw_prod_blossom_hourly_average and potentially masking the very
-    outage that caused the backup.
+    distorting the dashboard's by-time-of-day counts (vw_prod_traffic_today's
+    usual_by_now) and potentially masking the very outage that caused the
+    backup.
     """
     return (now or datetime.now(PACIFIC)).strftime('%Y-%m-%d %H:%M:%S')
 

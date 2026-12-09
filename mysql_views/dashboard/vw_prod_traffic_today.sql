@@ -26,33 +26,37 @@ CREATE OR REPLACE VIEW vw_prod_traffic_today AS
 --
 -- Human traffic only, as in vw_prod_word_solver_page_visits: not the hourly
 -- health probe, not a local or staging run, and not a bot user agent.
+--
+-- The solvers are dash_pages' kind = 'solver' rows (mysql_tables/
+-- dash_pages.sql), which also give each its short name. logged lists each
+-- solver's two page_name values, its page and its solve rows.
 
-WITH rows_7d AS (
+WITH logged AS (
+              SELECT page_name AS logged_as, page FROM dash_pages WHERE kind = 'solver'
+    UNION ALL SELECT CONCAT(page_name, ' (solve)'), page FROM dash_pages WHERE kind = 'solver'
+    )
+,rows_7d AS (
     SELECT
-     REPLACE(page_name, ' (solve)', '') AS page_name
-    ,page_name LIKE '% (solve)' AS is_use
-    ,submit_time >= DATE(pst_now()) AS is_today
-    ,visitor_hash
-    ,submit_time
-    FROM app_visits
-    WHERE submit_time >= DATE(pst_now()) - INTERVAL 7 DAY
-        AND page_name IN ('smush.html', 'blossom.html', 'chainle.html', 'ribbit.html', 'wordle_revamp.html',
-                          'guess_the_phrase.html', 'wordiply.html', 'antiwordle_revamp.html', 'quordle.html',
-                          'circuits.html', 'typeshift.html', 'four_by_three.html', 'four_by_six.html', 'firsts.html', 'cube_clear.html', 'semantle.html',
-                          'smush.html (solve)', 'blossom.html (solve)', 'chainle.html (solve)',
-                          'ribbit.html (solve)', 'wordle_revamp.html (solve)', 'guess_the_phrase.html (solve)',
-                          'wordiply.html (solve)', 'antiwordle_revamp.html (solve)', 'quordle.html (solve)',
-                          'circuits.html (solve)', 'typeshift.html (solve)',
-                          'four_by_three.html (solve)', 'four_by_six.html (solve)', 'firsts.html (solve)', 'cube_clear.html (solve)', 'semantle.html (solve)')
-        AND user_agent <> 'jj-healthcheck'
-        AND referrer NOT LIKE '%127.0.0.1:5000%'
-        AND referrer NOT LIKE '%apple-apps-staging%'
-        AND NOT (LOWER(user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
+     l.page
+    ,v.page_name LIKE '% (solve)' AS is_use
+    ,v.submit_time >= DATE(pst_now()) AS is_today
+    ,v.visitor_hash
+    ,v.submit_time
+    -- A scan of app_visits: the solvers are most of its rows here, and walking
+    -- the (page_name, submit_time) index a page at a time took twice as long on
+    -- prod (2026-12-08).
+    FROM app_visits AS v IGNORE INDEX (idx_app_visits_page_name_submit_time)
+    INNER JOIN logged AS l ON l.logged_as = v.page_name
+    WHERE v.submit_time >= DATE(pst_now()) - INTERVAL 7 DAY
+        AND v.user_agent <> 'jj-healthcheck'
+        AND v.referrer NOT LIKE '%127.0.0.1:5000%'
+        AND v.referrer NOT LIKE '%apple-apps-staging%'
+        AND NOT (LOWER(v.user_agent) REGEXP 'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
     )
 ,counts AS (
     SELECT
-     page_name
-    ,GROUPING(page_name) AS is_total
+     page
+    ,GROUPING(page) AS is_total
     ,SUM(is_today AND NOT is_use) AS visits
     ,COUNT(DISTINCT CASE WHEN is_today THEN visitor_hash END) AS people
     ,SUM(is_today AND is_use) AS uses
@@ -61,11 +65,10 @@ WITH rows_7d AS (
     ,SUM(NOT is_today AND NOT is_use) / 7 AS per_day_7d
     ,MAX(CASE WHEN NOT is_use THEN submit_time END) AS last_visit
     FROM rows_7d
-    GROUP BY page_name WITH ROLLUP
+    GROUP BY page WITH ROLLUP
     )
 SELECT
- CASE WHEN is_total = 1 THEN 'all games'
-      ELSE REPLACE(REPLACE(REPLACE(page_name, 'guess_the_phrase', 'gtp'), '_revamp', ''), '.html', '') END AS page
+ CASE WHEN is_total = 1 THEN 'all games' ELSE counts.page END AS page
 ,people
 ,uses
 ,users
@@ -76,5 +79,6 @@ SELECT
 ,ROUND(per_day_7d) AS per_day_7d
 ,TIMESTAMPDIFF(MINUTE, last_visit, pst_now()) AS min_since_last
 FROM counts
-ORDER BY is_total, per_day_7d DESC
+-- counts.: the unrounded average, not the output column of the same name.
+ORDER BY counts.is_total, counts.per_day_7d DESC, counts.visits DESC
 ;

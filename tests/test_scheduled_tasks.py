@@ -70,6 +70,10 @@ class _Cursor:
     def fetchone(self):
         return self.rows.pop(0) if self.rows else None
 
+    def fetchall(self):
+        rows, self.rows = self.rows, []
+        return rows
+
     def close(self):
         pass
 
@@ -383,3 +387,93 @@ def test_a_database_with_none_of_the_tables_gets_them(run, sheets):
     code, out = run(ESPRESSO, server)
     _ok(code, out, 'espresso_data_import')
     assert server.rows() == {name: NEW for name in SHEETS} and server.working_tables() == []
+
+
+##### Redis daily solves #####
+
+REDIS_SOLVES = 'scheduled_tasks_redis/redis_solves_daily.py'
+
+
+class FakeRedis:
+    """Redis for one run: hashes, expiries and the commands in order. With
+    `down` set, every pipeline fails the way an unreachable server does."""
+
+    def __init__(self, down=False):
+        self.down, self.hashes, self.expiry, self.commands = down, {}, {}, []
+
+    def client(self, **kwargs):
+        self.kwargs = kwargs
+        return self
+
+    def pipeline(self):
+        return _Pipeline(self)
+
+
+class _Pipeline:
+    def __init__(self, server):
+        self.server, self.queued = server, []
+
+    def delete(self, key):
+        self.queued.append(('delete', key))
+
+    def hset(self, key, mapping):
+        self.queued.append(('hset', key, dict(mapping)))
+
+    def expire(self, key, seconds):
+        self.queued.append(('expire', key, seconds))
+
+    def execute(self):
+        import redis
+        if self.server.down:
+            raise redis.exceptions.ConnectionError('Error 11001 connecting to redis.example:6379.')
+        for command, key, *rest in self.queued:
+            self.server.commands.append(command)
+            if command == 'delete':
+                self.server.hashes.pop(key, None)
+            elif command == 'hset':
+                self.server.hashes.setdefault(key, {}).update(rest[0])
+            else:
+                self.server.expiry[key] = rest[0]
+
+
+@pytest.fixture
+def redis_server(monkeypatch):
+    import redis
+    server = FakeRedis()
+    monkeypatch.setenv('REDIS_HOST', 'redis.example')
+    monkeypatch.setenv('REDIS_PORT', '6379')
+    monkeypatch.setattr(redis, 'Redis', server.client)
+    return server
+
+
+def test_yesterdays_solves_land_in_redis_for_40_days(monkeypatch, run, redis_server):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    # One frozen instant for the script, 30 seconds into a Pacific day, so the
+    # run can't straddle midnight. The script's own `from datetime import
+    # datetime` picks this up when it runs.
+    instant = dt.datetime(2026, 12, 8, 0, 0, 30, tzinfo=ZoneInfo('America/Los_Angeles'))
+
+    class Frozen(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(dt, 'datetime', Frozen)
+    mysql = FakeMySQL(lambda sql, params: [('chainle', 120), ('smush', 45)] if 'app_visits' in sql else None)
+    redis_server.hashes['solves:2026-12-07'] = {'stale': 9}
+    code, out = run(REDIS_SOLVES, mysql)
+    _ok(code, out, 'redis_solves_daily')
+    # Yesterday, Pacific: midnight to midnight.
+    [(_, params)] = mysql.statements('FROM app_visits')
+    assert params == ('2026-12-07', '2026-12-08')
+    # A rerun rewrites the day rather than adding to it.
+    assert redis_server.hashes == {'solves:2026-12-07': {'chainle': 120, 'smush': 45, 'total': 165}}
+    assert redis_server.expiry == {'solves:2026-12-07': 40 * 24 * 60 * 60}
+    assert 'redis_solves: solves:2026-12-07 total=165 pages=2' in out
+
+
+def test_redis_down_fails_the_job_loudly(run, redis_server):
+    redis_server.down = True
+    code, out = run(REDIS_SOLVES, FakeMySQL(lambda sql, params: []))
+    _alerted(code, out, 'redis_solves_daily')
