@@ -204,6 +204,12 @@ def form_token_state(token, salt='form', min_seconds=MIN_SUBMIT_SECONDS):
     return 'too fast' if elapsed < min_seconds else 'ok'
 
 
+# User agents that aren't people: the ones vw_prod_traffic_today leaves out,
+# and the hourly health probe. Match against the lower-cased string.
+NOT_A_PERSON = re.compile(r'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|'
+                          r'preview|monitor|lighthouse|jj-healthcheck')
+
+
 def bot_reason(form, honeypot, token_field, salt):
     """Why this feedback post looks automated, or None if it looks like a
     person. In order:

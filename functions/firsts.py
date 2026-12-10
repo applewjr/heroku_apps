@@ -44,6 +44,8 @@ import re
 
 import numpy as np
 
+from functions import mapped
+
 SOLVER_VERSION = 1
 
 RADIUS = 2
@@ -456,8 +458,11 @@ class Data:
 
     @classmethod
     def from_file(cls, path):
-        with np.load(path, allow_pickle=False) as z:
-            return cls({k: z[k] for k in z.files})
+        """The big number arrays are memory-mapped (functions/mapped.py), so
+        they sit in the OS's file cache rather than this process's own
+        memory. The answer lists and string blobs are copied into Python
+        anyway, so those stay ordinary memory."""
+        return cls(mapped.load_npz(path))
 
     def lemma(self, key):
         return self.lemmas.find(letters_key(key))

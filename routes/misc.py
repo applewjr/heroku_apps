@@ -270,8 +270,7 @@ def catch_all(path):
     # NOT_FOUND_LIMITS permits 600/hour per visitor - at ~196 bytes a row that
     # is most of a gigabyte a year into a 1 GB database, with nothing pruning
     # it. A referrer means a real link led somewhere broken, which is
-    # the only version of this worth keeping; vw_prod_blossom_errors filters
-    # on referrer anyway, so unreferred rows could never satisfy it.
+    # the only version of this worth keeping.
     if request.headers.get('Referer'):
         log_page_visit(f'error.html (404: {path})')
     return render_template('error.html', return_type='404 - Page Not Found'), 404

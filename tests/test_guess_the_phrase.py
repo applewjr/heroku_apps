@@ -151,6 +151,79 @@ def test_loading_the_list_gives_freed_memory_back(monkeypatch):
     assert calls == [1]   # once, on the load itself
 
 
+# --- freeing the list when idle (2026-12-09 memory review) ------------------
+
+@pytest.fixture
+def loads(monkeypatch):
+    """Loads of the (fake) shipped files are counted; no idle thread runs."""
+    import routes.guess_the_phrase as g
+    count = []
+
+    def load(*paths):
+        count.append(1)
+        return _Static()
+    monkeypatch.setattr(g, '_static', {'data': None, 'failed_at': 0.0})
+    monkeypatch.setattr(g, '_overlay', {'value': None, 'expires': 0.0})
+    monkeypatch.setattr(g.ps, 'SolverData', load)
+    monkeypatch.setattr(g.ps, 'load_blocklist', lambda path: frozenset())
+    monkeypatch.setattr(g, '_start_idle_check', lambda: None)
+    monkeypatch.setattr(g, '_preload', lambda: count.append('preload'))
+    return count
+
+
+def test_only_the_first_page_view_loads_the_list(client, loads):
+    import routes.guess_the_phrase as g
+    html = client.get('/guess_the_phrase').get_data(as_text=True)
+    assert loads == [1]
+    # The hourly probe's marker proves the files load after a restart.
+    assert 'id="gtp-bank-ok"' in html and 'from 3 known phrases' in html
+    g._free_if_idle(now=time.time() + g.IDLE_FREE_SECONDS + 1)
+    assert g._static['data'] is None
+    # The probe's view of a freed list: no load, the size still shows.
+    html = client.get('/guess_the_phrase', headers={'User-Agent': 'jj-healthcheck'}).get_data(as_text=True)
+    assert loads == [1]
+    assert 'from 3 known phrases' in html
+
+
+def test_a_persons_view_of_a_freed_list_starts_loading_it(client, loads):
+    import routes.guess_the_phrase as g
+    client.get('/guess_the_phrase')
+    g._free_if_idle(now=time.time() + g.IDLE_FREE_SECONDS + 1)
+    client.get('/guess_the_phrase', headers={'User-Agent': 'Mozilla/5.0 (iPhone)'})
+    assert loads == [1, 'preload']
+    client.get('/guess_the_phrase', headers={'User-Agent': 'Googlebot/2.1'})
+    assert loads == [1, 'preload']
+
+
+def test_the_list_is_freed_only_after_sitting_idle(loads):
+    import routes.guess_the_phrase as g
+    g._load_static()
+    assert not g._free_if_idle(now=time.time() + g.IDLE_FREE_SECONDS - 60)
+    assert g._static['data'] is not None
+    assert g._free_if_idle(now=time.time() + g.IDLE_FREE_SECONDS + 1)
+    assert g._static['data'] is None and g._overlay['value'] is None
+
+
+def test_a_solve_after_freeing_loads_the_list_again(client, gtp_db, loads):
+    import routes.guess_the_phrase as g
+    assert _solve(client).get_json()['total'] == 1
+    g._free_if_idle(now=time.time() + g.IDLE_FREE_SECONDS + 1)
+    assert _solve(client).get_json()['phrases'] == [['HOTEL CALIFORNIA', 1.0]]
+    assert loads == [1, 1]
+
+
+def test_a_corrected_list_built_on_a_freed_list_is_rebuilt(gtp_db, loads):
+    # A solve that raced the idle check could leave the corrected list
+    # holding the old list: get_solver notices and builds it again.
+    import routes.guess_the_phrase as g
+    stale = g.get_solver()
+    g._static['data'] = _Static()
+    g._overlay['value'] = stale
+    g._overlay['expires'] = time.time() + 3600
+    solver = g.get_solver()
+    assert solver.bank.base is g._static['data'].bank
+
+
 # --- solving ----------------------------------------------------------------
 
 def test_solve_returns_hints_for_the_board(client, gtp_db):

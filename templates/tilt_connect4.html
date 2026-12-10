@@ -8,35 +8,301 @@
 
 {% block head %}
 <style>
-    .connect4-wrapper {
-        background: #ffffff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 100%;
-        overflow: hidden;
-    }
-    #stage {
-        position: relative;
-        background: #ffffff;
-        border-radius: 8px;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-        overflow: hidden;
-    }
-    canvas {
-        display: block;
-        touch-action: manipulation;
-        -webkit-tap-highlight-color: transparent;
-        outline: none;
-    }
+/* The site's own look (2026-12-09): Inter, the teal and the solver pages'
+   white buttons, with the board on the page rather than in a card. The
+   status, the buttons and the menus are HTML; the canvas draws only the board
+   and its two turn buttons. */
+.tc4-page {
+    --tc4-teal: #02484d;
+    --tc4-border: #cdd8d7;
+    --tc4-muted: #6b7280;
+    --tc4-coral: rgb(240, 118, 92);
+    --tc4-coral-dark: rgb(178, 74, 52);
+    --tc4-gold: rgb(244, 190, 74);
+    --tc4-gold-dark: rgb(168, 122, 22);
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 14px 12px 40px;
+    color: #374151;
+    text-align: left;
+}
+
+/* hidden must win over a class's own display. */
+.tc4-page [hidden] { display: none !important; }
+
+.tc4-page h1 {
+    margin: 0 0 8px;
+    font-size: clamp(1.6rem, 4.5vw, 2.4rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.5px;
+    color: var(--tc4-teal);
+    text-align: center;
+}
+
+.tc4-play { margin: 0 auto; max-width: 100%; }
+
+.tc4-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin-bottom: 4px;
+}
+
+.tc4-status {
+    flex: 1 1 220px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    min-width: 0;
+}
+
+.tc4-chip {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    border: 2px solid transparent;
+    border-radius: 50%;
+    visibility: hidden;
+}
+
+.tc4-chip.is-p1 { visibility: visible; background: var(--tc4-coral); border-color: var(--tc4-coral-dark); }
+.tc4-chip.is-p2 { visibility: visible; background: var(--tc4-gold); border-color: var(--tc4-gold-dark); }
+
+.tc4-status-lines { display: flex; flex-direction: column; min-width: 0; }
+
+.tc4-status-text {
+    color: var(--tc4-teal);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.tc4-level {
+    min-height: 17px;
+    color: var(--tc4-muted);
+    font-size: 13px;
+    line-height: 1.3;
+}
+
+.tc4-tools { display: flex; gap: 8px; }
+
+.tc4-tool,
+.tc4-choice {
+    min-height: 44px;
+    padding: 8px 14px;
+    border: 1px solid var(--tc4-border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--tc4-teal);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease;
+}
+
+.tc4-tool:hover:not(:disabled),
+.tc4-choice:hover { background: #eef4f4; }
+
+.tc4-tool:disabled { color: #9ca3af; cursor: default; }
+
+#tc4-hint { min-width: 72px; }
+#tc4-sound { min-width: 98px; }
+
+.tc4-stage { position: relative; margin: 0 auto; }
+
+/* pan-y: a vertical swipe on the board still scrolls the page; a tap, or a
+   sideways slide to aim and lift to drop, is the game's. */
+#game {
+    display: block;
+    touch-action: pan-y;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.tc4-panel {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    overflow: auto;
+    background: rgba(255, 255, 255, 0.72);
+}
+
+.tc4-card {
+    width: 100%;
+    max-width: 400px;
+    padding: 20px;
+    border: 1px solid var(--tc4-border);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 8px 28px rgba(2, 72, 77, 0.14);
+    text-align: center;
+}
+
+.tc4-card h2 {
+    margin: 0 0 6px;
+    color: var(--tc4-teal);
+    font-size: 20px;
+}
+
+.tc4-card p {
+    margin: 0 0 12px;
+    color: var(--tc4-muted);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.tc4-choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 52px;
+    margin-top: 8px;
+    padding: 10px 14px;
+    text-align: left;
+}
+
+.tc4-choice-icon {
+    flex: 0 0 34px;
+    display: flex;
+    justify-content: center;
+}
+
+.tc4-choice-icon .tc4-chip { width: 20px; height: 20px; }
+.tc4-choice-icon .tc4-chip + .tc4-chip { margin-left: -8px; }
+
+.tc4-choice.is-main,
+.tc4-choice.is-main:hover {
+    border-color: var(--tc4-teal);
+    background: var(--tc4-teal);
+    color: #fff;
+}
+
+.tc4-choice.is-main:hover { background: #03595f; }
+
+.tc4-level-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 8px;
+}
+
+.tc4-level-grid .tc4-choice {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    margin: 0;
+    padding: 6px 4px;
+    font-size: 14px;
+    text-align: center;
+}
+
+.tc4-level-grid strong { font-size: 18px; line-height: 1.2; }
+
+.tc4-pair { display: flex; gap: 8px; }
+.tc4-pair .tc4-choice { justify-content: center; text-align: center; }
+.tc4-back { justify-content: center; }
+
+.tc4-how {
+    max-width: 640px;
+    margin: 22px auto 0;
+    padding-top: 14px;
+    border-top: 1px solid #e5e7eb;
+    font-size: 15px;
+    line-height: 1.6;
+}
+
+.tc4-how summary {
+    color: var(--tc4-teal);
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.tc4-how ul { margin: 10px 0 0; padding-left: 20px; }
+.tc4-how li { margin-bottom: 8px; }
 </style>
 {% endblock %}
 
 {% block content %}
 {% include '_game_play.html' %}
-<div class="connect4-wrapper" id="connect4-wrapper">
-    <div id="stage">
-        <canvas id="game" tabindex="0"></canvas>
+<div class="tc4-page" id="tc4-page">
+    <h1>Tilt Connect 4</h1>
+    <div class="tc4-play" id="tc4-play">
+        <div class="tc4-bar">
+            <div class="tc4-status" aria-live="polite">
+                <span class="tc4-chip" id="tc4-chip" aria-hidden="true"></span>
+                <span class="tc4-status-lines">
+                    <span class="tc4-status-text" id="tc4-status-text">Pick a game to start</span>
+                    <span class="tc4-level" id="tc4-level"></span>
+                </span>
+            </div>
+            <div class="tc4-tools">
+                <button type="button" class="tc4-tool" id="tc4-hint" disabled>Hint</button>
+                <button type="button" class="tc4-tool" id="tc4-sound">Sound on</button>
+                <button type="button" class="tc4-tool" id="tc4-new" disabled>New game</button>
+            </div>
+        </div>
+
+        <div class="tc4-stage" id="tc4-stage">
+            <canvas id="game" role="img" aria-label="The board"></canvas>
+
+            <div class="tc4-panel" id="tc4-start" hidden>
+                <div class="tc4-card" role="dialog" aria-labelledby="tc4-start-title">
+                    <h2 id="tc4-start-title">New game</h2>
+                    <p>On your turn, drop a piece or turn the board. Four in a row wins.</p>
+                    <button type="button" class="tc4-choice" data-value="pvc_coral"><span class="tc4-choice-icon" aria-hidden="true"><span class="tc4-chip is-p1"></span></span>Play the computer as Coral (you go first)</button>
+                    <button type="button" class="tc4-choice" data-value="pvc_gold"><span class="tc4-choice-icon" aria-hidden="true"><span class="tc4-chip is-p2"></span></span>Play the computer as Gold (it goes first)</button>
+                    <button type="button" class="tc4-choice" data-value="pvp"><span class="tc4-choice-icon" aria-hidden="true"><span class="tc4-chip is-p1"></span><span class="tc4-chip is-p2"></span></span>Two players on this device</button>
+                </div>
+            </div>
+
+            <div class="tc4-panel" id="tc4-levels" hidden>
+                <div class="tc4-card" role="dialog" aria-labelledby="tc4-levels-title">
+                    <h2 id="tc4-levels-title">Computer level</h2>
+                    <p><span id="tc4-you"></span> Higher levels look further ahead and take longer to move.</p>
+                    <div class="tc4-level-grid">
+                        <button type="button" class="tc4-choice" data-value="1"><strong>1</strong>Beginner</button>
+                        <button type="button" class="tc4-choice" data-value="2"><strong>2</strong>Easy</button>
+                        <button type="button" class="tc4-choice" data-value="3"><strong>3</strong>Casual</button>
+                        <button type="button" class="tc4-choice" data-value="4"><strong>4</strong>Standard</button>
+                        <button type="button" class="tc4-choice" data-value="5"><strong>5</strong>Hard</button>
+                        <button type="button" class="tc4-choice" data-value="6"><strong>6</strong>Expert</button>
+                    </div>
+                    <button type="button" class="tc4-choice tc4-back" data-value="back">Back</button>
+                </div>
+            </div>
+
+            <div class="tc4-panel" id="tc4-confirm" hidden>
+                <div class="tc4-card" role="dialog" aria-labelledby="tc4-confirm-title">
+                    <h2 id="tc4-confirm-title">Start a new game?</h2>
+                    <p>This game ends and isn't saved.</p>
+                    <div class="tc4-pair">
+                        <button type="button" class="tc4-choice is-main" data-value="leave">New game</button>
+                        <button type="button" class="tc4-choice" data-value="stay">Keep playing</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <details class="tc4-how">
+            <summary>How to play</summary>
+            <ul>
+                <li>Four in a row wins: across, up and down, or diagonal.</li>
+                <li>On your turn, either drop a piece into a column or turn the whole board a quarter turn with the round arrow buttons. After a turn every piece falls straight down to its new place, which can make a line, break one up, or set one up for later.</li>
+                <li>If a turn gives both players four in a row, the player who turned wins.</li>
+                <li>Hint shows a good move for whoever is to play. Against the computer it looks as far ahead as the level you picked.</li>
+                <li>Keys: L and R turn the board, H asks for a hint, M turns the sound off and on, N starts a new game.</li>
+            </ul>
+        </details>
     </div>
 </div>
 
@@ -50,35 +316,45 @@ const SIZE = 7;
 const ROWS = SIZE;
 const COLS = SIZE;
 
+// Everything below is in logical pixels; fitCanvas scales them to the screen.
 const CELL_SIZE = 80;
-const MARGIN = 40;
-const HUD_HEIGHT = 80;
 const BUTTON_RADIUS = 38;
-const BUTTON_GAP = 24;
+const BUTTON_GAP = 24;              // between the board and a turn button
+const TOP_ROW = CELL_SIZE + 4;      // above the board, for the piece in hand
+const EDGE = 12;                    // round a turn button, for the hint ring
+const BOARD_PX = COLS * CELL_SIZE;
 
-const BOARD_WIDTH = COLS * CELL_SIZE;
-const BOARD_HEIGHT = ROWS * CELL_SIZE;
-const WINDOW_WIDTH = BOARD_WIDTH + MARGIN * 2 + (BUTTON_RADIUS * 2 + BUTTON_GAP) * 2;
-const WINDOW_HEIGHT = BOARD_HEIGHT + MARGIN * 2 + HUD_HEIGHT;
+// Two layouts; fitCanvas picks whichever shows the board bigger. wide: the
+// turn buttons either side of the board. tall (phones): both under it.
+const LAYOUTS = {
+    wide: { w: BOARD_PX + 2 * (BUTTON_GAP + 2 * BUTTON_RADIUS + EDGE), h: TOP_ROW + BOARD_PX + 8 },
+    tall: { w: BOARD_PX + 16, h: TOP_ROW + BOARD_PX + 18 + 2 * BUTTON_RADIUS + EDGE },
+};
+const MAX_SCALE = 1.15;
+const MIN_SCALE = 0.55;   // on a short screen the page scrolls rather than shrink the board further
 
-// Colors as rgb strings (matching the pygame palette exactly)
-const BG_COLOR = "#f8f9fa";
-const BOARD_COLOR = "rgb(40,80,180)";
-const BOARD_SHADOW = "rgb(20,50,130)";
-const EMPTY_COLOR = "rgb(18,22,36)";
-const PLAYER1_COLOR = "rgb(235,80,80)";
-const PLAYER1_DARK = "rgb(160,40,40)";
-const PLAYER2_COLOR = "rgb(210,160,20)";
-const PLAYER2_DARK = "rgb(150,110,10)";
-const TEXT_COLOR = "#212529";
-const HUD_COLOR = "#ffffff";
-const WIN_LINE_COLOR = "rgb(80,255,120)";
+let layout = "wide";
+let WINDOW_WIDTH = LAYOUTS.wide.w;
+let WINDOW_HEIGHT = LAYOUTS.wide.h;
+let pixelScale = 1;       // device pixels per logical pixel
 
-const BUTTON_COLOR = "#e9ecef";
-const BUTTON_HOVER = "#dee2e6";
-const BUTTON_DISABLED = "#f8f9fa";
-const BUTTON_ICON = "#495057";
-const BUTTON_ICON_DISABLED = "#adb5bd";
+// Colors: the site's teal board, coral and gold pieces.
+const BOARD_COLOR = "rgb(10,92,98)";
+const BOARD_SHADOW = "rgb(2,72,77)";
+const EMPTY_COLOR = "rgb(236,243,243)";
+const PLAYER1_COLOR = "rgb(240,118,92)";
+const PLAYER1_DARK = "rgb(178,74,52)";
+const PLAYER2_COLOR = "rgb(244,190,74)";
+const PLAYER2_DARK = "rgb(168,122,22)";
+const WIN_LINE_COLOR = "rgb(255,255,255)";
+const WIN_LINE_EDGE = "rgb(3,40,43)";
+
+const BUTTON_COLOR = "#ffffff";
+const BUTTON_HOVER = "#eef4f4";
+const BUTTON_BORDER = "#cdd8d7";
+const BUTTON_DISABLED = "#f6f8f8";
+const BUTTON_ICON = "#02484d";
+const BUTTON_ICON_DISABLED = "#b8c6c5";
 
 const HINT_COLOR_RGB = [120, 220, 255];
 const HINT_PULSE_HZ = 1.6;
@@ -100,40 +376,73 @@ const AI_DEPTH_MAX = 6;
 // ===========================================================================
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-canvas.width = WINDOW_WIDTH;
-canvas.height = WINDOW_HEIGHT;
-canvas.focus();
+const page = document.getElementById("tc4-page");
+const play = document.getElementById("tc4-play");
+const stage = document.getElementById("tc4-stage");
 
-// Scale the canvas to fit the viewport below the navbar while preserving aspect ratio.
+// Redraws the board after a resize while no frame loop is running (a menu is open).
+let idleDraw = null;
+
+// Size the canvas to the space under the status bar: the layout that shows
+// the board bigger, up to MAX_SCALE, and sharp at the screen's pixel ratio.
+// Two passes, since the bar above can wrap differently at the new width.
 function fitCanvas() {
-    const stage = document.getElementById("stage");
-    const wrapper = document.getElementById("connect4-wrapper");
-    const navbar = document.querySelector('.jj-navbar');
-    const navbarH = navbar ? navbar.offsetHeight : 0;
-    const availH = window.innerHeight - navbarH;
-    const scale = Math.min(
-        window.innerWidth / WINDOW_WIDTH,
-        availH / WINDOW_HEIGHT,
-        1
-    );
-    canvas.style.width = (WINDOW_WIDTH * scale) + "px";
-    canvas.style.height = (WINDOW_HEIGHT * scale) + "px";
-    stage.style.width = (WINDOW_WIDTH * scale) + "px";
-    stage.style.height = (WINDOW_HEIGHT * scale) + "px";
-    if (wrapper) wrapper.style.height = availH + "px";
+    const style = getComputedStyle(page);
+    const availW = page.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    let changed = false;
+    for (let pass = 0; pass < 2; pass++) {
+        const top = stage.getBoundingClientRect().top + window.scrollY;
+        const availH = window.innerHeight - top - 12;
+        const fit = L => Math.min(availW / L.w, availH / L.h, MAX_SCALE);
+        const name = fit(LAYOUTS.tall) > fit(LAYOUTS.wide) * 1.04 ? "tall" : "wide";
+        const L = LAYOUTS[name];
+        const scale = Math.max(fit(L), Math.min(availW / L.w, MIN_SCALE));
+        const cssW = Math.floor(L.w * scale);
+        const cssH = Math.floor(L.h * scale);
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        if (name === layout && canvas.style.width === cssW + "px" && canvas.style.height === cssH + "px"
+            && canvas.width === Math.round(cssW * dpr)) continue;
+        layout = name;
+        WINDOW_WIDTH = L.w;
+        WINDOW_HEIGHT = L.h;
+        pixelScale = (cssW / L.w) * dpr;
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        canvas.style.width = cssW + "px";
+        canvas.style.height = cssH + "px";
+        stage.style.width = cssW + "px";
+        stage.style.height = cssH + "px";
+        play.style.width = cssW + "px";
+        changed = true;
+    }
+    if (changed && idleDraw) idleDraw();
 }
 fitCanvas();
-window.addEventListener("resize", fitCanvas);
+let fitQueued = false;
+window.addEventListener("resize", () => {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(() => { fitQueued = false; fitCanvas(); });
+});
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitCanvas);
 
-// Translate page mouse coords to canvas coords (accounting for CSS scaling).
-function getMousePos(evt) {
+// Every frame starts here: logical pixels in, cleared to the page behind.
+function beginFrame() {
+    ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+    ctx.clearRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+}
+
+// Page coords to logical canvas coords.
+function getMousePosFromPoint(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    const sx = canvas.width / rect.width;
-    const sy = canvas.height / rect.height;
     return {
-        x: (evt.clientX - rect.left) * sx,
-        y: (evt.clientY - rect.top) * sy,
+        x: (clientX - rect.left) * WINDOW_WIDTH / rect.width,
+        y: (clientY - rect.top) * WINDOW_HEIGHT / rect.height,
     };
+}
+
+function getMousePos(evt) {
+    return getMousePosFromPoint(evt.clientX, evt.clientY);
 }
 
 // ===========================================================================
@@ -643,13 +952,9 @@ function chooseAiMove(board, aiPlayer, depth, positionHistory) {
 // Layout
 // ===========================================================================
 function boardLayout(rows, cols) {
-    const availW = WINDOW_WIDTH - MARGIN * 2 - (BUTTON_RADIUS * 2 + BUTTON_GAP) * 2;
-    const availH = WINDOW_HEIGHT - MARGIN * 2 - HUD_HEIGHT;
-    const cell = Math.min(Math.floor(availW / cols), Math.floor(availH / rows));
-    const boardW = cell * cols;
-    const boardH = cell * rows;
-    const offsetX = Math.floor((WINDOW_WIDTH - boardW) / 2);
-    const offsetY = HUD_HEIGHT + MARGIN + Math.floor((availH - boardH) / 2);
+    const cell = Math.min(Math.floor(BOARD_PX / cols), Math.floor(BOARD_PX / rows));
+    const offsetX = Math.floor((WINDOW_WIDTH - cell * cols) / 2);
+    const offsetY = TOP_ROW;
     return [offsetX, offsetY, cell];
 }
 
@@ -657,6 +962,10 @@ function buttonCenters(rows, cols) {
     const [offsetX, offsetY, cell] = boardLayout(rows, cols);
     const boardW = cell * cols;
     const boardH = cell * rows;
+    if (layout === "tall") {
+        const cy = offsetY + boardH + 18 + BUTTON_RADIUS;
+        return [[offsetX + Math.floor(boardW / 4), cy], [offsetX + Math.floor(boardW * 3 / 4), cy]];
+    }
     const cy = offsetY + Math.floor(boardH / 2);
     const leftCx = offsetX - BUTTON_GAP - BUTTON_RADIUS;
     const rightCx = offsetX + boardW + BUTTON_GAP + BUTTON_RADIUS;
@@ -744,22 +1053,18 @@ function drawSquashedPiece(ctx, color, dark, cx, cy, radius, squashY) {
     ctx.restore();
 }
 
-// Render the board onto a fresh offscreen canvas (mirrors render_board_surface).
-function renderBoardSurface(board, cell) {
-    const rows = board.length, cols = board[0].length;
+// The board and its holes at (0, 0) on c, with the pieces when a board is
+// given (null: empty holes only).
+function paintBoard(c, rows, cols, cell, board) {
     const w = cols * cell, h = rows * cell;
-    const off = document.createElement("canvas");
-    off.width = w;
-    off.height = h;
-    const c = off.getContext("2d");
-    fillRoundRect(c, 0, 0, w, h, 8, BOARD_SHADOW);
-    fillRoundRect(c, 3, 3, w - 6, h - 6, 6, BOARD_COLOR);
+    fillRoundRect(c, 0, 0, w, h, 10, BOARD_SHADOW);
+    fillRoundRect(c, 3, 3, w - 6, h - 6, 8, BOARD_COLOR);
+    const radius = Math.floor(cell / 2) - 6;
     for (let r = 0; r < rows; r++) {
         for (let col = 0; col < cols; col++) {
             const cx = col * cell + Math.floor(cell / 2);
             const cy = r * cell + Math.floor(cell / 2);
-            const radius = Math.floor(cell / 2) - 6;
-            const v = board[r][col];
+            const v = board ? board[r][col] : EMPTY;
             if (v === EMPTY) {
                 fillCircle(c, cx, cy, radius, EMPTY_COLOR);
             } else {
@@ -768,25 +1073,35 @@ function renderBoardSurface(board, cell) {
             }
         }
     }
+}
+
+// An offscreen canvas at the screen's resolution, drawn on in logical
+// pixels. Draw it back at its logical size with drawSurface.
+function makeSurface(w, h) {
+    const off = document.createElement("canvas");
+    off.width = Math.max(1, Math.round(w * pixelScale));
+    off.height = Math.max(1, Math.round(h * pixelScale));
+    off.logicalW = w;
+    off.logicalH = h;
+    const c = off.getContext("2d");
+    c.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+    return [off, c];
+}
+
+function drawSurface(surf, x, y) {
+    ctx.drawImage(surf, x, y, surf.logicalW, surf.logicalH);
+}
+
+function renderBoardSurface(board, cell) {
+    const rows = board.length, cols = board[0].length;
+    const [off, c] = makeSurface(cols * cell, rows * cell);
+    paintBoard(c, rows, cols, cell, board);
     return off;
 }
 
 function renderEmptyBoardSurface(rows, cols, cell) {
-    const w = cols * cell, h = rows * cell;
-    const off = document.createElement("canvas");
-    off.width = w;
-    off.height = h;
-    const c = off.getContext("2d");
-    fillRoundRect(c, 0, 0, w, h, 8, BOARD_SHADOW);
-    fillRoundRect(c, 3, 3, w - 6, h - 6, 6, BOARD_COLOR);
-    for (let r = 0; r < rows; r++) {
-        for (let col = 0; col < cols; col++) {
-            const cx = col * cell + Math.floor(cell / 2);
-            const cy = r * cell + Math.floor(cell / 2);
-            const radius = Math.floor(cell / 2) - 6;
-            fillCircle(c, cx, cy, radius, EMPTY_COLOR);
-        }
-    }
+    const [off, c] = makeSurface(cols * cell, rows * cell);
+    paintBoard(c, rows, cols, cell, null);
     return off;
 }
 
@@ -854,88 +1169,8 @@ function drawTiltButton(ctx, cx, cy, direction, hovered, enabled) {
     else if (hovered) { bg = BUTTON_HOVER; icon = BUTTON_ICON; }
     else { bg = BUTTON_COLOR; icon = BUTTON_ICON; }
     fillCircle(ctx, cx, cy, BUTTON_RADIUS, bg);
-    strokeCircle(ctx, cx, cy, BUTTON_RADIUS, "#ced4da", 2);
+    strokeCircle(ctx, cx, cy, BUTTON_RADIUS, BUTTON_BORDER, 2);
     drawCurvedArrow(ctx, cx, cy, BUTTON_RADIUS, direction, icon);
-}
-
-// Hint button (in HUD)
-function hintButtonRect() {
-    const w = 90, h = 38;
-    const rightEdge = WINDOW_WIDTH - 80;
-    const x = rightEdge - w;
-    const y = Math.floor((HUD_HEIGHT - h) / 2);
-    return { x, y, w, h };
-}
-
-// Menu button (in HUD, sits to the left of Hint)
-function menuButtonRect() {
-    const w = 90, h = 38;
-    const hint = hintButtonRect();
-    const x = hint.x - 12 - w;
-    const y = hint.y;
-    return { x, y, w, h };
-}
-
-// Mute button (in HUD, sits to the left of Menu)
-function muteButtonRect() {
-    const w = 90, h = 38;
-    const menu = menuButtonRect();
-    const x = menu.x - 12 - w;
-    const y = menu.y;
-    return { x, y, w, h };
-}
-
-function pointInRect(px, py, r) {
-    return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
-}
-
-// Pad a rect outward for a more forgiving touch hit target (used on tap input).
-function pointInRectPadded(px, py, r, pad) {
-    return px >= r.x - pad && px < r.x + r.w + pad
-        && py >= r.y - pad && py < r.y + r.h + pad;
-}
-
-function drawHintButton(ctx, hovered, enabled, thinking) {
-    const rect = hintButtonRect();
-    let bg, fg;
-    if (!enabled) { bg = BUTTON_DISABLED; fg = BUTTON_ICON_DISABLED; }
-    else if (hovered) { bg = BUTTON_HOVER; fg = BUTTON_ICON; }
-    else { bg = BUTTON_COLOR; fg = BUTTON_ICON; }
-    fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8, bg);
-    strokeRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8, "#ced4da", 2);
-    const label = thinking ? "Hint..." : "Hint ?";
-    ctx.fillStyle = fg;
-    ctx.font = "18px Arial";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
-}
-
-function drawMenuButton(ctx, hovered) {
-    const rect = menuButtonRect();
-    const bg = hovered ? BUTTON_HOVER : BUTTON_COLOR;
-    const fg = BUTTON_ICON;
-    fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8, bg);
-    strokeRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8, "#ced4da", 2);
-    ctx.fillStyle = fg;
-    ctx.font = "18px Arial";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("Menu", rect.x + rect.w / 2, rect.y + rect.h / 2);
-}
-
-function drawMuteButton(ctx, hovered, muted) {
-    const rect = muteButtonRect();
-    const bg = hovered ? BUTTON_HOVER : BUTTON_COLOR;
-    const fg = BUTTON_ICON;
-    fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8, bg);
-    strokeRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8, "#ced4da", 2);
-    ctx.fillStyle = fg;
-    ctx.font = "18px Arial";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const label = muted ? "🔇" : "🔊";
-    ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 }
 
 function difficultyLabel(depth) {
@@ -943,48 +1178,14 @@ function difficultyLabel(depth) {
     return names[depth] || `Depth ${depth}`;
 }
 
-function drawHud(ctx, statusText, currentPlayer, animating, hintBtnHovered, hintBtnEnabled, hintThinking, menuBtnHovered, aiDepth, muteBtnHovered, muted) {
-    ctx.fillStyle = HUD_COLOR;
-    ctx.fillRect(0, 0, WINDOW_WIDTH, HUD_HEIGHT);
-    ctx.fillStyle = TEXT_COLOR;
-    ctx.font = "bold 26px Arial";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText(statusText, 20, 18);
-    if (currentPlayer !== null && !animating) {
-        const [color, dark] = pieceColor(currentPlayer);
-        const center = [WINDOW_WIDTH - 40, Math.floor(HUD_HEIGHT / 2)];
-        fillCircle(ctx, center[0], center[1], 22, color);
-        strokeCircle(ctx, center[0], center[1], 22, dark, 2);
-        drawHintButton(ctx, hintBtnHovered, hintBtnEnabled, hintThinking);
-    }
-    drawMuteButton(ctx, !!muteBtnHovered, muted);
-    // Menu button is always drawn so it's accessible on mobile, even mid-animation.
-    drawMenuButton(ctx, !!menuBtnHovered);
-    ctx.fillStyle = "#6c757d";
-    ctx.font = "18px Arial";
-    ctx.textBaseline = "alphabetic";
-    ctx.textAlign = "left";
-    ctx.fillText("Click column to drop. Side buttons or [L]/[R] to tilt. [H] hint, [M] mute, [N]/Menu, [ESC] quit",
-                 20, WINDOW_HEIGHT - 12);
-    // Difficulty label, bottom-right, only shown in PvC mode.
-    if (aiDepth !== null && aiDepth !== undefined) {
-        ctx.fillStyle = "#6c757d";
-        ctx.font = "18px Arial";
-        ctx.textAlign = "right";
-        ctx.textBaseline = "alphabetic";
-        ctx.fillText(`AI: ${aiDepth} - ${difficultyLabel(aiDepth)}`,
-                     WINDOW_WIDTH - 20, WINDOW_HEIGHT - 12);
-        ctx.textAlign = "left";
-    }
-}
-
-function hoveredButton(mx, my, rows, cols) {
+// pad: extra reach for a tap, beyond the drawn circle.
+function hoveredButton(mx, my, rows, cols, pad) {
     const [leftC, rightC] = buttonCenters(rows, cols);
+    const reach = BUTTON_RADIUS + (pad || 0);
     const dl2 = (mx - leftC[0]) ** 2 + (my - leftC[1]) ** 2;
     const dr2 = (mx - rightC[0]) ** 2 + (my - rightC[1]) ** 2;
-    if (dl2 <= BUTTON_RADIUS * BUTTON_RADIUS) return 'left';
-    if (dr2 <= BUTTON_RADIUS * BUTTON_RADIUS) return 'right';
+    if (dl2 <= reach * reach) return 'left';
+    if (dr2 <= reach * reach) return 'right';
     return null;
 }
 
@@ -1025,8 +1226,6 @@ function drawHintOverlay(ctx, board, hintMove, currentPlayer, nowSeconds) {
             const cy = offsetY - Math.floor(cell / 2) - 5;
             const [color] = pieceColor(currentPlayer);
             const radius = Math.floor(cell / 2) - 6;
-            // semi-transparent fill + cyan ring
-            // Need rgba from pieceColor
             const rgbaFill = colorToRgba(color, 200);
             fillCircle(ctx, cx, cy, radius, rgbaFill);
             strokeCircle(ctx, cx, cy, radius,
@@ -1051,13 +1250,28 @@ function colorToRgba(rgbStr, alpha) {
     return `rgba(${m[1]},${m[2]},${m[3]},${alpha / 255})`;
 }
 
-function drawStaticScene(board, hoverCol, hoveredBtn, currentPlayer, statusText, winCells,
-                         gameOver, hintMove, hintBtnHovered, hintBtnEnabled, hintThinking,
-                         nowSeconds, menuBtnHovered, aiDepth, muteBtnHovered, muted) {
-    ctx.fillStyle = BG_COLOR;
-    ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-    drawHud(ctx, statusText, currentPlayer, false, hintBtnHovered, hintBtnEnabled, hintThinking, menuBtnHovered, aiDepth, muteBtnHovered, muted);
+// The winning line: white on a dark edge, so it shows on the teal board and
+// on both piece colors.
+function strokeWinLine(x0, y0, x1, y1) {
+    ctx.lineCap = 'round';
+    for (const [color, width] of [[WIN_LINE_EDGE, 11], [WIN_LINE_COLOR, 6]]) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+}
 
+function drawWinDot(x, y) {
+    fillCircle(ctx, x, y, 8, WIN_LINE_EDGE);
+    fillCircle(ctx, x, y, 5.5, WIN_LINE_COLOR);
+}
+
+function drawStaticScene(board, hoverCol, hoveredBtn, currentPlayer, winCells, gameOver, hintMove, nowSeconds) {
+    beginFrame();
     const rows = board.length, cols = board[0].length;
     const [offsetX, offsetY, cell] = boardLayout(rows, cols);
 
@@ -1070,8 +1284,10 @@ function drawStaticScene(board, hoverCol, hoveredBtn, currentPlayer, statusText,
         drawPiece(ctx, color, dark, cx, cy, radius);
     }
 
-    const surf = renderBoardSurface(board, cell);
-    ctx.drawImage(surf, offsetX, offsetY);
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    paintBoard(ctx, rows, cols, cell, board);
+    ctx.restore();
 
     if (hintMove !== null && !gameOver) {
         drawHintOverlay(ctx, board, hintMove, currentPlayer, nowSeconds);
@@ -1085,17 +1301,8 @@ function drawStaticScene(board, hoverCol, hoveredBtn, currentPlayer, statusText,
             pts.push([cx, cy]);
         }
         if (pts.length >= 2) {
-            ctx.strokeStyle = WIN_LINE_COLOR;
-            ctx.lineWidth = 8;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(pts[0][0], pts[0][1]);
-            ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
-            ctx.stroke();
-            ctx.lineCap = 'butt';
-            for (const p of pts) {
-                fillCircle(ctx, p[0], p[1], 8, WIN_LINE_COLOR);
-            }
+            strokeWinLine(pts[0][0], pts[0][1], pts[pts.length - 1][0], pts[pts.length - 1][1]);
+            for (const p of pts) drawWinDot(p[0], p[1]);
         }
     }
 
@@ -1111,6 +1318,59 @@ function drawDisabledButtons(rows, cols) {
     const [leftC, rightC] = buttonCenters(rows, cols);
     drawTiltButton(ctx, leftC[0], leftC[1], 'left', false, false);
     drawTiltButton(ctx, rightC[0], rightC[1], 'right', false, false);
+}
+
+// The empty board behind the menus.
+function drawIdleBoard() {
+    beginFrame();
+    const [offsetX, offsetY, cell] = boardLayout(ROWS, COLS);
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    paintBoard(ctx, ROWS, COLS, cell, null);
+    ctx.restore();
+    drawDisabledButtons(ROWS, COLS);
+}
+
+// ===========================================================================
+// Status line and buttons (HTML, above the board)
+// ===========================================================================
+const hud = {
+    chip: document.getElementById("tc4-chip"),
+    text: document.getElementById("tc4-status-text"),
+    level: document.getElementById("tc4-level"),
+    hint: document.getElementById("tc4-hint"),
+    sound: document.getElementById("tc4-sound"),
+    newGame: document.getElementById("tc4-new"),
+};
+const hudShown = {};
+
+// Called every frame, so the page is touched only when something changed.
+function hudSet(key, value, apply) {
+    if (hudShown[key] === value) return;
+    hudShown[key] = value;
+    apply(value);
+}
+
+// text: the status. player: whose chip shows (null: none). hint: Hint can be
+// pressed. thinking: a hint is being worked out. depth: the computer's level
+// (null in a two-player game). inGame: false while a menu is up.
+function showHud(opts) {
+    const inGame = opts.inGame !== false;
+    hudSet("text", opts.text, v => { hud.text.textContent = v; });
+    const chip = opts.player === PLAYER1 ? "is-p1" : opts.player === PLAYER2 ? "is-p2" : "";
+    hudSet("chip", chip, v => { hud.chip.className = "tc4-chip " + v; });
+    const level = !inGame ? ""
+        : opts.depth === null || opts.depth === undefined ? "Two players"
+        : `Computer level ${opts.depth}: ${difficultyLabel(opts.depth)}`;
+    hudSet("level", level, v => { hud.level.textContent = v; });
+    hudSet("hint", !!opts.hint, v => { hud.hint.disabled = !v; });
+    hudSet("thinking", !!opts.thinking, v => { hud.hint.textContent = v ? "Hint..." : "Hint"; });
+    hudSet("newGame", inGame, v => { hud.newGame.disabled = !v; });
+}
+
+function setSound(on) {
+    soundEnabled = on;
+    hud.sound.textContent = on ? "Sound on" : "Sound off";
 }
 
 // ===========================================================================
@@ -1135,6 +1395,7 @@ async function animateTilt(board, direction, statusText, currentPlayer, aiDepth)
     const cy = offsetY + boardH / 2;
     const angleTarget = direction === 'left' ? 90 : -90;
 
+    showHud({ text: statusText, player: currentPlayer, depth: aiDepth });
     playTiltSound();
     const startTime = await nextFrame();
     let elapsed = 0;
@@ -1145,15 +1406,17 @@ async function animateTilt(board, direction, statusText, currentPlayer, aiDepth)
         // pygame.transform.rotate uses CCW for positive angles. Canvas rotate is CW.
         const angleDeg = angleTarget * t;
         const angleRad = -angleDeg * Math.PI / 180; // negate to keep CCW visually
+        // Shrink while turning so the corners stay inside the board's own
+        // square (71% at 45 degrees) instead of running off the canvas.
+        const fit = 1 / (Math.abs(Math.cos(angleRad)) + Math.abs(Math.sin(angleRad)));
 
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-        drawHud(ctx, statusText, currentPlayer, true, false, false, false, false, aiDepth, false, !soundEnabled);
+        beginFrame();
         drawDisabledButtons(rows, cols);
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(angleRad);
-        ctx.drawImage(preSurf, -boardW / 2, -boardH / 2);
+        ctx.scale(fit, fit);
+        ctx.drawImage(preSurf, -boardW / 2, -boardH / 2, boardW, boardH);
         ctx.restore();
     }
 }
@@ -1203,11 +1466,9 @@ async function animateFall(postTiltBoard, statusText, currentPlayer, aiDepth) {
         const now = await nextFrame();
         elapsed = Math.min(now - startTime, totalDuration);
 
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-        drawHud(ctx, statusText, currentPlayer, true, false, false, false, false, aiDepth, false, !soundEnabled);
+        beginFrame();
         drawDisabledButtons(rows, cols);
-        ctx.drawImage(emptyFrame, offsetX, offsetY);
+        drawSurface(emptyFrame, offsetX, offsetY);
 
         for (const p of pieces) {
             const [color, dark] = pieceColor(p.player);
@@ -1268,6 +1529,7 @@ async function animateDrop(boardBefore, col, player, statusText, aiDepth) {
     const baseSurf = renderBoardSurface(boardBefore, cell);
     const [color, dark] = pieceColor(player);
 
+    showHud({ text: statusText, player, depth: aiDepth });
     const startTime = await nextFrame();
     let elapsed = 0;
     while (elapsed < duration) {
@@ -1275,11 +1537,9 @@ async function animateDrop(boardBefore, col, player, statusText, aiDepth) {
         elapsed = Math.min(now - startTime, duration);
         const t = easeInQuad(elapsed / duration);
 
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-        drawHud(ctx, statusText, player, true, false, false, false, false, aiDepth, false, !soundEnabled);
+        beginFrame();
         drawDisabledButtons(rows, cols);
-        ctx.drawImage(baseSurf, offsetX, offsetY);
+        drawSurface(baseSurf, offsetX, offsetY);
         const y = startY + (endY - startY) * t;
         drawPiece(ctx, color, dark, Math.round(x), Math.round(y), radius);
     }
@@ -1295,11 +1555,9 @@ async function animateDrop(boardBefore, col, player, statusText, aiDepth) {
         const u = squashElapsed / squashDuration;
         // Quick squash down then back up. squashY goes 1.0 -> 0.78 -> 1.0
         const squashY = 1 - 0.22 * Math.sin(Math.PI * u);
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-        drawHud(ctx, statusText, player, true, false, false, false, false, aiDepth, false, !soundEnabled);
+        beginFrame();
         drawDisabledButtons(rows, cols);
-        ctx.drawImage(baseSurf, offsetX, offsetY);
+        drawSurface(baseSurf, offsetX, offsetY);
         // Squashed pieces visually sit on the floor of the cell. Adjust Y so the
         // bottom edge stays put rather than the center.
         const verticalOffset = radius * (1 - squashY);
@@ -1311,8 +1569,9 @@ async function animateDrop(boardBefore, col, player, statusText, aiDepth) {
 // ===========================================================================
 // Win sequence: progressive line draw + winning-piece pulse
 // ===========================================================================
-// Replaces the static green line/dots that drawStaticScene would draw.
+// Replaces the static line/dots that drawStaticScene would draw.
 // Caller is responsible for not passing winCells to drawStaticScene while this runs.
+// hudState: statusText, winner, aiDepth.
 async function animateWin(board, winCells, hudState) {
     const rows = board.length, cols = board[0].length;
     const [offsetX, offsetY, cell] = boardLayout(rows, cols);
@@ -1332,15 +1591,13 @@ async function animateWin(board, winCells, hudState) {
     const radius = Math.floor(cell / 2) - 6;
 
     const totalDuration = LINE_DURATION + PULSE_DURATION + HOLD_DURATION;
+    showHud({ text: hudState.statusText, player: hudState.winner, depth: hudState.aiDepth });
     const startTime = await nextFrame();
     let elapsed = 0;
 
     function redrawBaseScene() {
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-        drawHud(ctx, hudState.statusText, null, false,
-                false, false, false, hudState.menuBtnHovered, hudState.aiDepth, false, !soundEnabled);
-        ctx.drawImage(boardSurf, offsetX, offsetY);
+        beginFrame();
+        drawSurface(boardSurf, offsetX, offsetY);
         // Show the tilt buttons disabled, since the game is over.
         drawDisabledButtons(rows, cols);
     }
@@ -1358,21 +1615,12 @@ async function animateWin(board, winCells, hudState) {
             const endPt = pts[pts.length - 1];
             const curX = startPt[0] + (endPt[0] - startPt[0]) * lineProgress;
             const curY = startPt[1] + (endPt[1] - startPt[1]) * lineProgress;
-            ctx.strokeStyle = WIN_LINE_COLOR;
-            ctx.lineWidth = 8;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(startPt[0], startPt[1]);
-            ctx.lineTo(curX, curY);
-            ctx.stroke();
-            ctx.lineCap = 'butt';
+            strokeWinLine(startPt[0], startPt[1], curX, curY);
 
             // Draw dots on cells the line has reached so far.
             for (let i = 0; i < pts.length; i++) {
                 const f = i / (pts.length - 1);
-                if (f <= lineProgress + 0.001) {
-                    fillCircle(ctx, pts[i][0], pts[i][1], 8, WIN_LINE_COLOR);
-                }
+                if (f <= lineProgress + 0.001) drawWinDot(pts[i][0], pts[i][1]);
             }
         }
 
@@ -1419,7 +1667,8 @@ async function animateWin(board, winCells, hudState) {
 // ===========================================================================
 // Mouse / touch / keyboard state
 // ===========================================================================
-const mouseState = { x: 0, y: 0, clicked: false, clickX: 0, clickY: 0 };
+const OFF_BOARD = -1000;
+const mouseState = { x: OFF_BOARD, y: OFF_BOARD, clicked: false, clickX: 0, clickY: 0 };
 const keyQueue = [];
 
 // When a touch lands, browsers also synthesize mouse events ~300ms later.
@@ -1430,11 +1679,20 @@ function isSyntheticMouseEvent() {
     return (performance.now() - lastTouchTime) < 500;
 }
 
+function parkPointer() {
+    mouseState.x = OFF_BOARD;
+    mouseState.y = OFF_BOARD;
+}
+
 canvas.addEventListener("mousemove", evt => {
     if (isSyntheticMouseEvent()) return;
     const p = getMousePos(evt);
     mouseState.x = p.x;
     mouseState.y = p.y;
+});
+
+canvas.addEventListener("mouseleave", () => {
+    if (!isSyntheticMouseEvent()) parkPointer();
 });
 
 canvas.addEventListener("mousedown", evt => {
@@ -1446,60 +1704,68 @@ canvas.addEventListener("mousedown", evt => {
     mouseState.clickY = p.y;
 });
 
-// Touch: register a tap on touchend at the touchstart position so brief
-// scrolls/swipes don't fire. Also record the position for hover-style cues.
-let touchStartPos = null;
+// Touch: a tap, or a sideways slide to aim with the piece in hand, plays on
+// touchend where the finger lifts. A vertical swipe scrolls the page (the
+// canvas is touch-action: pan-y), so once the finger has moved that way the
+// touch is no longer a tap.
+const SWIPE_PX = 16;
+let touchStart = null;
 canvas.addEventListener("touchstart", evt => {
     lastTouchTime = performance.now();
-    if (evt.touches.length !== 1) { touchStartPos = null; return; }
+    if (evt.touches.length !== 1) { touchStart = null; return; }
     const t = evt.touches[0];
+    touchStart = { x: t.clientX, y: t.clientY };
     const p = getMousePosFromPoint(t.clientX, t.clientY);
-    touchStartPos = p;
-    // Treat the touch as the current pointer position so hover-state cues update.
     mouseState.x = p.x;
     mouseState.y = p.y;
-    evt.preventDefault();
-}, { passive: false });
+}, { passive: true });
 
 canvas.addEventListener("touchmove", evt => {
     lastTouchTime = performance.now();
-    if (evt.touches.length !== 1) return;
+    if (evt.touches.length !== 1 || touchStart === null) return;
     const t = evt.touches[0];
+    if (Math.abs(t.clientY - touchStart.y) > SWIPE_PX) {
+        touchStart = null;
+        parkPointer();
+        return;
+    }
     const p = getMousePosFromPoint(t.clientX, t.clientY);
     mouseState.x = p.x;
     mouseState.y = p.y;
-    evt.preventDefault();
-}, { passive: false });
+}, { passive: true });
 
 canvas.addEventListener("touchend", evt => {
     lastTouchTime = performance.now();
-    if (touchStartPos === null) return;
-    // Use the last known touch position (set by touchstart/touchmove).
+    if (touchStart === null) return;
+    touchStart = null;
     mouseState.clicked = true;
     mouseState.clickX = mouseState.x;
     mouseState.clickY = mouseState.y;
-    touchStartPos = null;
-    evt.preventDefault();
+    // Lift the piece in hand off the column just played.
+    parkPointer();
+    if (evt.cancelable) evt.preventDefault();
 }, { passive: false });
 
 canvas.addEventListener("touchcancel", () => {
-    touchStartPos = null;
+    touchStart = null;
+    parkPointer();
 });
 
-function getMousePosFromPoint(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const sx = canvas.width / rect.width;
-    const sy = canvas.height / rect.height;
-    return { x: (clientX - rect.left) * sx, y: (clientY - rect.top) * sy };
+// Keys typed into a form field (the site menu's search, say) aren't moves.
+function isTyping(evt) {
+    const t = evt.target;
+    return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 }
 
 window.addEventListener("keydown", evt => {
+    if (isTyping(evt) || evt.ctrlKey || evt.metaKey || evt.altKey) return;
     keyQueue.push(evt.key);
-    // Prevent space/arrow scroll, etc.
-    if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(evt.key)) {
-        evt.preventDefault();
-    }
 });
+
+// The buttons above the board go through the same queue as their keys.
+hud.hint.addEventListener("click", () => keyQueue.push("h"));
+hud.newGame.addEventListener("click", () => keyQueue.push("n"));
+hud.sound.addEventListener("click", () => setSound(!soundEnabled));
 
 function consumeClick() {
     if (mouseState.clicked) {
@@ -1520,274 +1786,84 @@ function clearInputs() {
 }
 
 // ===========================================================================
-// Confirmation modal
+// Menus (HTML panels over the board)
 // ===========================================================================
-// Renders a "Are you sure?" overlay on top of the existing scene (which
-// must already be in the framebuffer). Pumps its own input loop and
-// returns true if the user confirms, false if they cancel.
-async function confirmDialog(message, confirmLabel, cancelLabel) {
-    // Snapshot the current canvas so we can redraw it each frame under the dim overlay.
-    const snap = document.createElement("canvas");
-    snap.width = canvas.width;
-    snap.height = canvas.height;
-    snap.getContext("2d").drawImage(canvas, 0, 0);
-
-    const boxW = 460, boxH = 200;
-    const boxX = Math.floor((WINDOW_WIDTH - boxW) / 2);
-    const boxY = Math.floor((WINDOW_HEIGHT - boxH) / 2);
-    const btnW = 170, btnH = 56;
-    const btnGap = 28;
-    const btnY = boxY + boxH - btnH - 24;
-    const confirmRect = { x: boxX + boxW / 2 - btnW - btnGap / 2, y: btnY, w: btnW, h: btnH };
-    const cancelRect  = { x: boxX + boxW / 2 + btnGap / 2,         y: btnY, w: btnW, h: btnH };
-
-    clearInputs();
-    while (true) {
-        const click = consumeClick();
-        if (click !== null) {
-            if (pointInRect(click[0], click[1], confirmRect)) return true;
-            if (pointInRect(click[0], click[1], cancelRect)) return false;
+// Shows a panel and resolves with the data-value of the button picked, or
+// with what keyFor(key) returns for a key (undefined: not one of its keys).
+// focusFirst: put the keyboard on its first button (not on the first load,
+// where it would show a focus ring nobody asked for). On close, focus goes
+// back to what had it before (New game, say) if that is still on screen.
+function openPanel(id, keyFor, focusFirst) {
+    const panel = document.getElementById(id);
+    const opener = document.activeElement;
+    return new Promise(resolve => {
+        function close(value) {
+            const hadFocus = panel.contains(document.activeElement);
+            panel.hidden = true;
+            if (hadFocus && opener && opener !== document.body && opener.isConnected
+                && !opener.disabled && opener.getClientRects().length > 0) {
+                opener.focus({ preventScroll: true });
+            }
+            panel.removeEventListener("click", onClick);
+            window.removeEventListener("keydown", onKey, true);
+            resolve(value);
         }
-        const k = consumeKey();
-        if (k !== null) {
-            if (k === 'Escape' || k === 'n' || k === 'N') return false;
-            if (k === 'Enter' || k === 'y' || k === 'Y') return true;
+        function onClick(evt) {
+            const btn = evt.target.closest("button[data-value]");
+            if (btn) close(btn.dataset.value);
         }
-
-        // Redraw the snapshot, then dim, then the dialog.
-        ctx.drawImage(snap, 0, 0);
-        ctx.fillStyle = "rgba(0,0,0,0.55)";
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-
-        fillRoundRect(ctx, boxX, boxY, boxW, boxH, 14, "#f8f9fa");
-        strokeRoundRect(ctx, boxX, boxY, boxW, boxH, 14, "#ced4da", 2);
-
-        ctx.fillStyle = TEXT_COLOR;
-        ctx.font = "bold 24px Arial";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(message, boxX + boxW / 2, boxY + 56);
-
-        const confirmHover = pointInRect(mouseState.x, mouseState.y, confirmRect);
-        const cancelHover  = pointInRect(mouseState.x, mouseState.y, cancelRect);
-        fillRoundRect(ctx, confirmRect.x, confirmRect.y, confirmRect.w, confirmRect.h, 10,
-                      confirmHover ? "rgb(200,80,80)" : "rgb(170,60,60)");
-        strokeRoundRect(ctx, confirmRect.x, confirmRect.y, confirmRect.w, confirmRect.h, 10, "#ced4da", 2);
-        fillRoundRect(ctx, cancelRect.x, cancelRect.y, cancelRect.w, cancelRect.h, 10,
-                      cancelHover ? BUTTON_HOVER : BUTTON_COLOR);
-        strokeRoundRect(ctx, cancelRect.x, cancelRect.y, cancelRect.w, cancelRect.h, 10, "#ced4da", 2);
-
-        ctx.fillStyle = TEXT_COLOR;
-        ctx.font = "bold 20px Arial";
-        ctx.fillText(confirmLabel, confirmRect.x + confirmRect.w / 2, confirmRect.y + confirmRect.h / 2);
-        ctx.fillText(cancelLabel,  cancelRect.x  + cancelRect.w  / 2, cancelRect.y  + cancelRect.h  / 2);
-
-        await nextFrame();
-    }
+        function onKey(evt) {
+            if (!keyFor || isTyping(evt) || evt.ctrlKey || evt.metaKey || evt.altKey) return;
+            const value = keyFor(evt.key);
+            if (value === undefined) return;
+            evt.preventDefault();
+            evt.stopPropagation();
+            close(value);
+        }
+        panel.addEventListener("click", onClick);
+        window.addEventListener("keydown", onKey, true);
+        panel.hidden = false;
+        if (focusFirst) {
+            const first = panel.querySelector("button[data-value]");
+            if (first) first.focus({ preventScroll: true });
+        }
+    });
 }
 
-// ===========================================================================
-// Menu screens
-// ===========================================================================
-function playerName(p) { return p === PLAYER1 ? "Red" : "Yellow"; }
+function playerName(p) { return p === PLAYER1 ? "Coral" : "Gold"; }
 
-async function showStartMenu() {
-    const btnW = 365, btnH = 64;
-    const cx = Math.floor(WINDOW_WIDTH / 2);
-    const startY = 290;
-    const gap = 20;
-    const buttons = [
-        { key: 'pvp', label: "Two Players (Local)", human: null },
-        { key: 'pvc_red', label: "Play Computer as Red (go first)", human: PLAYER1 },
-        { key: 'pvc_yellow', label: "Play Computer as Yellow (go second)", human: PLAYER2 },
-    ];
-    const rects = buttons.map((_, i) => ({
-        x: cx - btnW / 2,
-        y: startY + i * (btnH + gap),
-        w: btnW, h: btnH,
-    }));
-
-    while (true) {
-        const click = consumeClick();
-        if (click !== null) {
-            for (let i = 0; i < rects.length; i++) {
-                if (pointInRect(click[0], click[1], rects[i])) {
-                    const b = buttons[i];
-                    if (b.key === 'pvp') return { mode: 'pvp' };
-                    return { mode: 'pvc', human: b.human };
-                }
-            }
-        }
-        const k = consumeKey();
-        if (k === 'Escape') return null;
-
-        // render
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-
-        ctx.fillStyle = TEXT_COLOR;
-        ctx.font = "bold 42px Arial";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("Tilt Connect 4", cx, 60);
-
-        ctx.fillStyle = "#495057";
-        ctx.font = "22px Arial";
-        ctx.fillText("Connect 4, but you can rotate the board", cx, 105);
-
-        // Game blurb
-        ctx.fillStyle = "#6c757d";
-        ctx.font = "17px Arial";
-        const blurbLines = [
-            "On your turn, drop a piece into a column OR spend your turn",
-            "tilting the whole board 90 degrees left or right. After a tilt,",
-            "all pieces fall under gravity into their new orientation, which",
-            "can rearrange threats, build new ones, or undo your opponent's.",
-            "First to four in a row (any direction) wins.",
-        ];
-        for (let i = 0; i < blurbLines.length; i++) {
-            ctx.fillText(blurbLines[i], cx, 145 + i * 22);
-        }
-
-        ctx.fillStyle = "#495057";
-        ctx.font = "22px Arial";
-        ctx.fillText("Choose a game mode", cx, 262);
-
-        for (let i = 0; i < rects.length; i++) {
-            const r = rects[i];
-            const b = buttons[i];
-            const hovered = pointInRect(mouseState.x, mouseState.y, r);
-            const bg = hovered ? BUTTON_HOVER : BUTTON_COLOR;
-            fillRoundRect(ctx, r.x, r.y, r.w, r.h, 10, bg);
-            strokeRoundRect(ctx, r.x, r.y, r.w, r.h, 10, "#ced4da", 2);
-
-            ctx.fillStyle = TEXT_COLOR;
-            ctx.font = "18px Arial";
-            let textCx = r.x + r.w / 2;
-            const textCy = r.y + r.h / 2;
-            if (b.human !== null) {
-                const chipCx = r.x + 36;
-                const chipCy = r.y + r.h / 2;
-                const [color, dark] = pieceColor(b.human);
-                fillCircle(ctx, chipCx, chipCy, 18, color);
-                strokeCircle(ctx, chipCx, chipCy, 18, dark, 2);
-                textCx = (r.x + r.w + chipCx + 22) / 2;
-            }
-            ctx.fillText(b.label, textCx, textCy);
-        }
-
-        ctx.fillStyle = "#6c757d";
-        ctx.font = "18px Arial";
-        ctx.fillText("Press ESC to quit", cx, WINDOW_HEIGHT - 40);
-
-        await nextFrame();
-    }
+async function showStartMenu(focusFirst) {
+    idleDraw = drawIdleBoard;
+    drawIdleBoard();
+    showHud({ text: "Pick a game to start", player: null, inGame: false });
+    const value = await openPanel("tc4-start", null, focusFirst);
+    idleDraw = null;
+    if (value === "pvp") return { mode: "pvp" };
+    return { mode: "pvc", human: value === "pvc_gold" ? PLAYER2 : PLAYER1 };
 }
 
 async function showDifficultyMenu(humanPlayer) {
-    const cx = Math.floor(WINDOW_WIDTH / 2);
-    const levels = [];
-    for (let l = AI_DEPTH_MIN; l <= AI_DEPTH_MAX; l++) levels.push(l);
-    const labels = {
-        1: ["1 - Beginner", "Looks 1 ply ahead"],
-        2: ["2 - Easy", "Looks 2 plies ahead"],
-        3: ["3 - Casual", "Looks 3 plies ahead"],
-        4: ["4 - Standard", "Looks 4 plies ahead"],
-        5: ["5 - Hard", "Looks 5 plies ahead"],
-        6: ["6 - Expert", "Looks 6 plies ahead"],
-    };
-    const btnW = 220, btnH = 70;
-    const gx = 16, gy = 16;
-    const colsPerRow = 3;
-    const gridW = btnW * colsPerRow + gx * (colsPerRow - 1);
-    const gridX0 = cx - gridW / 2;
-    const gridY0 = 220;
+    idleDraw = drawIdleBoard;
+    drawIdleBoard();
+    document.getElementById("tc4-you").textContent = humanPlayer === PLAYER1
+        ? "You play Coral and go first."
+        : "You play Gold and the computer goes first.";
+    const value = await openPanel("tc4-levels", k => {
+        if (k === "Escape") return "back";
+        if (/^[1-6]$/.test(k)) return k;
+        return undefined;
+    }, true);
+    idleDraw = null;
+    return value === "back" ? "back" : parseInt(value, 10);
+}
 
-    const btnRects = [];
-    for (let i = 0; i < levels.length; i++) {
-        const col = i % colsPerRow;
-        const row = Math.floor(i / colsPerRow);
-        const x = gridX0 + col * (btnW + gx);
-        const y = gridY0 + row * (btnH + gy);
-        btnRects.push({ rect: { x, y, w: btnW, h: btnH }, lvl: levels[i] });
-    }
-    const backW = 160, backH = 44;
-    const backRect = {
-        x: cx - backW / 2,
-        y: gridY0 + 2 * (btnH + gy) + 20,
-        w: backW, h: backH,
-    };
-
-    while (true) {
-        const click = consumeClick();
-        if (click !== null) {
-            if (pointInRect(click[0], click[1], backRect)) return 'back';
-            for (const { rect, lvl } of btnRects) {
-                if (pointInRect(click[0], click[1], rect)) return lvl;
-            }
-        }
-        const k = consumeKey();
-        if (k === 'Escape') return 'back';
-        if (k && /^[1-6]$/.test(k)) return parseInt(k, 10);
-
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-
-        ctx.fillStyle = TEXT_COLOR;
-        ctx.font = "bold 42px Arial";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("Choose Difficulty", cx, 90);
-
-        let subText = "";
-        if (humanPlayer !== null) {
-            subText = `You are playing as ${playerName(humanPlayer)}`;
-        }
-        ctx.fillStyle = "#495057";
-        ctx.font = "22px Arial";
-        ctx.fillText(subText, cx, 140);
-
-        if (humanPlayer !== null) {
-            // Approximate the "left of subtitle" chip placement
-            const subWidth = ctx.measureText(subText).width;
-            const chipCx = cx - subWidth / 2 - 28;
-            const [color, dark] = pieceColor(humanPlayer);
-            fillCircle(ctx, chipCx, 140, 14, color);
-            strokeCircle(ctx, chipCx, 140, 14, dark, 2);
-        }
-
-        ctx.fillStyle = "#6c757d";
-        ctx.font = "18px Arial";
-        ctx.fillText("Higher = stronger but slower thinking", cx, 180);
-
-        for (const { rect, lvl } of btnRects) {
-            const hovered = pointInRect(mouseState.x, mouseState.y, rect);
-            const bg = hovered ? BUTTON_HOVER : BUTTON_COLOR;
-            fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 10, bg);
-            strokeRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 10, "#ced4da", 2);
-            const [label, desc] = labels[lvl];
-            ctx.fillStyle = TEXT_COLOR;
-            ctx.font = "bold 26px Arial";
-            ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 - 12);
-            ctx.fillStyle = "#495057";
-            ctx.font = "18px Arial";
-            ctx.fillText(desc, rect.x + rect.w / 2, rect.y + rect.h / 2 + 16);
-        }
-
-        const backHovered = pointInRect(mouseState.x, mouseState.y, backRect);
-        fillRoundRect(ctx, backRect.x, backRect.y, backRect.w, backRect.h, 8,
-                      backHovered ? BUTTON_HOVER : BUTTON_COLOR);
-        strokeRoundRect(ctx, backRect.x, backRect.y, backRect.w, backRect.h, 8, "#ced4da", 2);
-        ctx.fillStyle = TEXT_COLOR;
-        ctx.font = "18px Arial";
-        ctx.fillText("Back", backRect.x + backRect.w / 2, backRect.y + backRect.h / 2);
-
-        ctx.fillStyle = "#6c757d";
-        ctx.font = "18px Arial";
-        ctx.fillText("Press 1-6 to pick, ESC to go back", cx, WINDOW_HEIGHT - 40);
-
-        await nextFrame();
-    }
+async function confirmNewGame() {
+    const value = await openPanel("tc4-confirm", k => {
+        if (k === "Escape" || k === "n" || k === "N") return "stay";
+        if (k === "y" || k === "Y") return "leave";
+        return undefined;
+    }, true);
+    return value === "leave";
 }
 
 // ===========================================================================
@@ -1795,11 +1871,18 @@ async function showDifficultyMenu(humanPlayer) {
 // ===========================================================================
 async function playGame(humanPlayer, aiPlayer, aiDepth) {
     const isPvc = humanPlayer !== null;
+    const depthShown = isPvc ? aiDepth : null;
     let board = makeBoard();
     let currentPlayer = PLAYER1;
     let winCells = null;
+    let winner = null;
     let gameOver = false;
-    let statusText = `Player 1 (${playerName(PLAYER1)}) to move`;
+
+    function turnText() {
+        if (isPvc) return currentPlayer === aiPlayer ? "Computer is thinking..." : "Your turn";
+        return `${playerName(currentPlayer)} to move`;
+    }
+    let statusText = turnText();
 
     // Track every settled board position we've reached this game. The AI uses
     // this to softly discourage revisiting the same position, so it'll vary
@@ -1859,81 +1942,83 @@ async function playGame(humanPlayer, aiPlayer, aiDepth) {
         hintPending = null;
     }
 
-    if (isAiTurn()) {
-        statusText = `Computer (${playerName(aiPlayer)}) is thinking...`;
-        startAiThinking();
+    // After a drop or a tilt has settled: a win, a full board, or the next turn.
+    async function finishMove(mover, prefix) {
+        const [w, cells] = checkWinner(board, mover);
+        if (w !== null) {
+            gameOver = true;
+            winner = w;
+            if (isPvc) {
+                statusText = w === humanPlayer ? "You win!" : "The computer wins";
+                if (w === humanPlayer) playWinSound();
+                else playLoseSound();
+            } else {
+                statusText = `${playerName(w)} wins!`;
+                playWinSound();
+            }
+            await animateWin(board, cells, { statusText, winner: w, aiDepth: depthShown });
+            winCells = cells;
+        } else if (boardIsFull(board)) {
+            gameOver = true;
+            statusText = "Draw: the board is full";
+        } else {
+            currentPlayer = currentPlayer === PLAYER1 ? PLAYER2 : PLAYER1;
+            statusText = prefix + turnText();
+            if (isAiTurn()) startAiThinking();
+        }
     }
+
+    if (isAiTurn()) startAiThinking();
 
     while (true) {
         const acceptingHuman = !gameOver && (!isPvc || currentPlayer === humanPlayer);
-        const [_ox, _oy, cell, rows, cols] = boardLayout(ROWS, COLS).concat([ROWS, COLS]);
-        const offsetX = boardLayout(ROWS, COLS)[0];
-        const offsetY = boardLayout(ROWS, COLS)[1];
+        const rows = ROWS, cols = COLS;
+        const [offsetX, offsetY, cell] = boardLayout(rows, cols);
 
         const hoverCol = acceptingHuman
             ? columnFromMouse(mouseState.x, mouseState.y, offsetX, offsetY, cell, rows, cols)
             : null;
         const hovBtn = acceptingHuman ? hoveredButton(mouseState.x, mouseState.y, rows, cols) : null;
-        const hintBtnRect = hintButtonRect();
-        const hintBtnHovered = acceptingHuman && pointInRect(mouseState.x, mouseState.y, hintBtnRect);
-        const menuBtnRect = menuButtonRect();
-        const menuBtnHovered = pointInRect(mouseState.x, mouseState.y, menuBtnRect);
-        const muteBtnRect = muteButtonRect();
-        const muteBtnHovered = pointInRect(mouseState.x, mouseState.y, muteBtnRect);
 
         let action = null;
         let actionCol = null;
-        let confirmMenuRequest = false;
+        let wantNewGame = false;
 
         // Process input
         const k = consumeKey();
         if (k !== null) {
-            if (k === 'Escape') { return 'quit'; }
-            else if (k === 'n' || k === 'N') { confirmMenuRequest = true; }
-            else if (k === 'm' || k === 'M') { soundEnabled = !soundEnabled; }
+            if (k === 'Escape' || k === 'n' || k === 'N') { wantNewGame = true; }
+            else if (k === 'm' || k === 'M') { setSound(!soundEnabled); }
             else if (acceptingHuman && (k === 'h' || k === 'H')) { requestHint(); }
             else if (acceptingHuman && (k === 'l' || k === 'L')) { action = 'left'; }
             else if (acceptingHuman && (k === 'r' || k === 'R')) { action = 'right'; }
         }
 
-        // Touch-friendly hit padding for the small HUD/tilt buttons.
-        const TAP_PAD = 14;
-
         const click = consumeClick();
-        if (click !== null) {
-            // Mute button is always tappable
-            if (pointInRectPadded(click[0], click[1], muteBtnRect, TAP_PAD)) {
-                soundEnabled = !soundEnabled;
-            } else if (pointInRectPadded(click[0], click[1], menuBtnRect, TAP_PAD)) {
-                confirmMenuRequest = true;
-            } else if (acceptingHuman) {
-                if (pointInRectPadded(click[0], click[1], hintBtnRect, TAP_PAD)) {
-                    requestHint();
-                } else {
-                    const btn = hoveredButton(click[0], click[1], rows, cols);
-                    if (btn === 'left') action = 'left';
-                    else if (btn === 'right') action = 'right';
-                    else {
-                        const col = columnFromMouse(click[0], click[1], offsetX, offsetY, cell, rows, cols);
-                        if (col !== null && board[0][col] === EMPTY) {
-                            action = 'drop';
-                            actionCol = col;
-                        }
-                    }
+        if (click !== null && acceptingHuman) {
+            // A little extra reach round the turn buttons, for fingers.
+            const btn = hoveredButton(click[0], click[1], rows, cols, 10);
+            if (btn === 'left') action = 'left';
+            else if (btn === 'right') action = 'right';
+            else {
+                const col = columnFromMouse(click[0], click[1], offsetX, offsetY, cell, rows, cols);
+                if (col !== null && board[0][col] === EMPTY) {
+                    action = 'drop';
+                    actionCol = col;
                 }
             }
         }
 
-        if (confirmMenuRequest) {
-            // Redraw current scene first so the confirm dialog has fresh content underneath.
-            const cur = gameOver ? null : currentPlayer;
-            const nowSeconds = performance.now() / 1000;
-            drawStaticScene(board, hoverCol, hovBtn, cur, statusText, winCells,
-                            gameOver, hintMove, hintBtnHovered, canRequestHint(),
-                            hintThinking, nowSeconds, menuBtnHovered, isPvc ? aiDepth : null, muteBtnHovered, !soundEnabled);
-            const yes = await confirmDialog("Return to main menu?", "Yes, exit", "Keep playing");
+        if (wantNewGame) {
+            // A finished game goes straight to the menu; one in play asks first.
+            if (gameOver) return 'menu';
+            const scene = () => drawStaticScene(board, null, null, currentPlayer, winCells, gameOver, null, 0);
+            scene();
+            idleDraw = scene;
+            const leave = await confirmNewGame();
+            idleDraw = null;
             clearInputs();
-            if (yes) return 'menu';
+            if (leave) return 'menu';
             continue;
         }
 
@@ -1964,7 +2049,7 @@ async function playGame(humanPlayer, aiPlayer, aiDepth) {
 
         if (action === 'drop') {
             const mover = currentPlayer;
-            await animateDrop(board, actionCol, mover, statusText, isPvc ? aiDepth : null);
+            await animateDrop(board, actionCol, mover, statusText, depthShown);
             for (let r = board.length - 1; r >= 0; r--) {
                 if (board[r][actionCol] === EMPTY) {
                     board[r][actionCol] = mover;
@@ -1972,90 +2057,28 @@ async function playGame(humanPlayer, aiPlayer, aiDepth) {
                 }
             }
             recordPosition(board);
-            const [w, cells] = checkWinner(board, mover);
-            if (w !== null) {
-                gameOver = true;
-                if (isPvc) {
-                    statusText = (w === humanPlayer)
-                        ? `You win! (${playerName(w)})`
-                        : `Computer wins (${playerName(w)})`;
-                    if (w === humanPlayer) playWinSound();
-                    else playLoseSound();
-                } else {
-                    statusText = `Player ${w} (${playerName(w)}) wins!`;
-                    playWinSound();
-                }
-                await animateWin(board, cells, {
-                    statusText,
-                    menuBtnHovered: false,
-                    aiDepth: isPvc ? aiDepth : null,
-                });
-                winCells = cells;
-            } else if (boardIsFull(board)) {
-                gameOver = true;
-                statusText = "Draw!";
-            } else {
-                currentPlayer = currentPlayer === PLAYER1 ? PLAYER2 : PLAYER1;
-                if (isPvc && currentPlayer === aiPlayer) {
-                    statusText = `Computer (${playerName(aiPlayer)}) is thinking...`;
-                    startAiThinking();
-                } else if (isPvc) {
-                    statusText = `Your turn (${playerName(humanPlayer)})`;
-                } else {
-                    statusText = `Player ${currentPlayer} (${playerName(currentPlayer)}) to move`;
-                }
-            }
+            await finishMove(mover, "");
         } else if (action === 'left' || action === 'right') {
             const mover = currentPlayer;
-            await animateTilt(board, action, statusText, mover, isPvc ? aiDepth : null);
+            await animateTilt(board, action, statusText, mover, depthShown);
             const postTilt = action === 'left' ? rotateLeft(board) : rotateRight(board);
-            await animateFall(postTilt, statusText, mover, isPvc ? aiDepth : null);
+            await animateFall(postTilt, statusText, mover, depthShown);
             const settled = clone(postTilt);
             applyGravity(settled);
             board = settled;
             recordPosition(board);
-
-            const [w, cells] = checkWinner(board, mover);
-            if (w !== null) {
-                gameOver = true;
-                if (isPvc) {
-                    statusText = (w === humanPlayer)
-                        ? `You win! (${playerName(w)})`
-                        : `Computer wins (${playerName(w)})`;
-                    if (w === humanPlayer) playWinSound();
-                    else playLoseSound();
-                } else {
-                    statusText = `Player ${w} (${playerName(w)}) wins!`;
-                    playWinSound();
-                }
-                await animateWin(board, cells, {
-                    statusText,
-                    menuBtnHovered: false,
-                    aiDepth: isPvc ? aiDepth : null,
-                });
-                winCells = cells;
-            } else if (boardIsFull(board)) {
-                gameOver = true;
-                statusText = "Draw!";
-            } else {
-                currentPlayer = currentPlayer === PLAYER1 ? PLAYER2 : PLAYER1;
-                const tiltWord = action === 'left' ? "left" : "right";
-                if (isPvc && currentPlayer === aiPlayer) {
-                    statusText = `Tilted ${tiltWord}. Computer (${playerName(aiPlayer)}) is thinking...`;
-                    startAiThinking();
-                } else if (isPvc) {
-                    statusText = `Tilted ${tiltWord}. Your turn (${playerName(humanPlayer)})`;
-                } else {
-                    statusText = `Tilted ${tiltWord}. Player ${currentPlayer} (${playerName(currentPlayer)}) to move`;
-                }
-            }
+            await finishMove(mover, `Tilted ${action}. `);
         }
 
-        const cur = gameOver ? null : currentPlayer;
-        const nowSeconds = performance.now() / 1000;
-        drawStaticScene(board, hoverCol, hovBtn, cur, statusText, winCells,
-                        gameOver, hintMove, hintBtnHovered, canRequestHint(),
-                        hintThinking, nowSeconds, menuBtnHovered, isPvc ? aiDepth : null, muteBtnHovered, !soundEnabled);
+        showHud({
+            text: statusText,
+            player: gameOver ? winner : currentPlayer,
+            hint: canRequestHint(),
+            thinking: hintThinking,
+            depth: depthShown,
+        });
+        drawStaticScene(board, hoverCol, hovBtn, gameOver ? null : currentPlayer, winCells,
+                        gameOver, hintMove, performance.now() / 1000);
         await nextFrame();
     }
 }
@@ -2064,24 +2087,11 @@ async function playGame(humanPlayer, aiPlayer, aiDepth) {
 // Top-level driver
 // ===========================================================================
 async function main() {
+    let firstMenu = true;
     while (true) {
         clearInputs();
-        const choice = await showStartMenu();
-        if (choice === null) {
-            // Show a "closed" screen
-            ctx.fillStyle = BG_COLOR;
-            ctx.fillRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
-            ctx.fillStyle = TEXT_COLOR;
-            ctx.font = "bold 32px Arial";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText("Thanks for playing!", WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2);
-            // Wait then reopen menu after a key press
-            while (consumeKey() === null && consumeClick() === null) {
-                await nextFrame();
-            }
-            continue;
-        }
+        const choice = await showStartMenu(!firstMenu);
+        firstMenu = false;
         let aiDepth = AI_DEPTH;
         let humanPlayer = null;
         let aiPlayer = null;
@@ -2094,11 +2104,7 @@ async function main() {
             aiDepth = dchoice;
         }
         clearInputs();
-        const result = await playGame(humanPlayer, aiPlayer, aiDepth);
-        if (result === 'quit') {
-            // Loop back to menu (in browser there's no "quit" target)
-            continue;
-        }
+        await playGame(humanPlayer, aiPlayer, aiDepth);
     }
 }
 

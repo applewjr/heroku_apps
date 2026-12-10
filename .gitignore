@@ -133,3 +133,5 @@ static/espresso*.png
 static/scatter*.png
 
 .claude/
+# Memory-mapped copies of the solver data (functions/mapped.py), made at run time
+datasets/.mapped/

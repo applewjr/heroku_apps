@@ -50,7 +50,9 @@ smush:
     sev: crit
 
 # The marker only renders once the phrase list has loaded, so a page whose
-# data files fail still answers 200 but fails this probe.
+# data files fail still answers 200 but fails this probe. Since 2026-12-09
+# the list is freed when idle and only the first view after a restart loads
+# it, so this proves the files loaded since the last restart.
 guess_the_phrase:
     path: "/guess_the_phrase"
     max_ms: 4000
