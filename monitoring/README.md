@@ -643,8 +643,8 @@ the windows a purge can use without breaking a dashboard, worked out on
 
 | Table | Keep | Why that is safe |
 |---|---|---|
-| `app_visits` | 90 days | Deepest view lookback is 28 days (`vw_prod_blossom_search_source`) |
-| `blossom_solver_clicks` | 180 days | Views look back 28-29 days; the margin preserves trend comparisons |
+| `app_visits` | 90 days | Deepest view lookback is about 8 weeks (`vw_prod_weekly_landings`); the health checks' baselines are 28 days |
+| `blossom_solver_clicks` | 180 days | No view reads it since 2026-12-09; `blossom_idle` looks back 28 days, and the margin preserves trend comparisons |
 
 `youtube_trending` and `youtube_trending_revamp` are deliberately absent: they
 are the actual analytics dataset, `functions/youtube_stats.py` does 30-day
@@ -752,13 +752,9 @@ mysqldump -h HOST -u USER -p DB \
   > archived_tables.sql
 ```
 
-**`vw_prod_spotify` is an invalid view** - it selects from the dropped
-`spotify_playlists`. Nothing queries it (it is not in
-`datasets/etl_dash_queries.yaml`), so it is inert rather than visibly broken.
-`mysql_views/dashboard/vw_prod_spotify.sql` has been commented out and marked
-ARCHIVED to match; run `DROP VIEW IF EXISTS vw_prod_spotify;` to clear it from
-the database too, whenever convenient. `vw_prod_lol` is the same kind of
-orphan and would join it if the `lol_*` tables go.
+`vw_prod_spotify` and `vw_prod_lol` are no longer in the database (checked
+2026-12-09), and their view files are retired with the other unused views
+(see "Unused views dropped - 2026-12-09").
 
 The archived scripts under `_archived_scheduled_tasks_spotify/` are left alone
 deliberately: unrunnable since 2026-06, and they reference the table only from
@@ -869,8 +865,8 @@ staging run, and not a bot user agent. A new view that counts people should
 copy it.
 
 No panel reads `vw_prod_blossom_errors` or the six `vw_prod_*_votes_*` /
-`vw_prod_*_crowd_changes` views any more. Drop them, and their files,
-whenever convenient.
+`vw_prod_*_crowd_changes` views any more. They were dropped on 2026-12-09
+(see below).
 
 #### Solver to Solver - 2026-10-23
 
@@ -934,15 +930,32 @@ To run on prod, in this order:
    `vw_prod_search_sources`, `vw_prod_internal_flow`, `vw_prod_games_today`,
    `vw_prod_games_7d` and `vw_prod_games_by_day`.
 
-Later, whenever convenient: drop `vw_prod_blossom`,
-`vw_prod_blossom_most_recent`, `vw_prod_blossom_hourly_average`,
-`vw_prod_blossom_search_source` and `vw_prod_dynamic_1` to `_4`, and delete
-their files.
-
 Checked on 2026-12-08 in two places: a throwaway MySQL with synthetic rows at
 prod's volume, and read-only on prod (with `dash_pages` inlined). Each new view
 returned the same numbers as the view it replaces. Solver to Solver differed
 only by leaving out its home rows.
+
+#### Unused views dropped - 2026-12-09
+
+Only `/etl_dash` reads views: the panels in `datasets/etl_dash_queries.yaml`
+and the Scratch sheet's `vw_scratch_*` list. No view reads another view, and no
+check, job or page queries one. Of the 37 views on prod, 17 are in use and stay
+(every `vw_prod_*` view that still has a file here, plus `vw_scratch_example`;
+`pst_now.sql` is a function they share). The other 20 go in one statement:
+
+```sql
+DROP VIEW IF EXISTS vw_prod_blossom, vw_prod_blossom_most_recent, vw_prod_blossom_hourly_average,
+  vw_prod_blossom_search_source, vw_prod_blossom_errors, vw_prod_blossom_votes_7d, vw_prod_blossom_votes_recent,
+  vw_prod_blossom_crowd_changes, vw_prod_smush_votes_7d, vw_prod_smush_votes_recent, vw_prod_smush_crowd_changes,
+  vw_prod_dynamic_1, vw_prod_dynamic_2, vw_prod_dynamic_3, vw_prod_dynamic_4,
+  vw_prod_youtube_top_10_channel, vw_prod_youtube_top_10_title, vw_prod_youtube_top_10_today,
+  vw_prod_youtube_top_categories, vw_prod_demo;
+```
+
+Their view files go too: the eleven Blossom and Smush ones, plus
+`vw_prod_lol.sql` and `vw_prod_spotify.sql`, whose views were already gone. The
+dynamic, old YouTube and demo views had no file left. Their definitions were
+saved outside the repo before the drop, so any one can be brought back.
 
 ### 8. Test the dead-man's switch
 

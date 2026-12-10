@@ -32,6 +32,8 @@ import re
 
 import numpy as np
 
+from functions import mapped
+
 # Rows per matmul block: one block's float32 copy is ~3 MB, where converting
 # the whole int8 table at once would cost ~30 MB per request.
 CHUNK = 8192
@@ -132,8 +134,10 @@ class Data:
 
     @classmethod
     def from_file(cls, path):
-        with np.load(path, allow_pickle=False) as z:
-            return cls(**{name: z[name] for name in FIELDS})
+        """The big arrays (vec is 21 MB) are memory-mapped (functions/
+        mapped.py), so they sit in the OS's file cache rather than this
+        process's own memory."""
+        return cls(**mapped.load_npz(path, FIELDS))
 
     def id(self, word):
         """A word's id, or -1 if the solver doesn't know it."""

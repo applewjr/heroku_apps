@@ -31,6 +31,8 @@ from collections import defaultdict
 
 import numpy as np
 
+from functions import mapped
+
 # The board: a grid of rows by columns with some cells blank, in whatever size
 # the game draws it (Puzzmo's 5 by 3 and Yahoo's 4 by 4 on 2026-11-19, a 5 by
 # 4 on 2026-11-21): any size up to MAX_SIDE by MAX_SIDE is a board, with no
@@ -130,8 +132,9 @@ class Data:
 
     @classmethod
     def from_file(cls, path):
-        with np.load(path, allow_pickle=False) as z:
-            return cls(**{name: z[name] for name in FIELDS})
+        """The big arrays are memory-mapped (functions/mapped.py), so they
+        sit in the OS's file cache rather than this process's own memory."""
+        return cls(**mapped.load_npz(path, FIELDS))
 
     def id(self, word):
         """A word's (or two-word unit's) id, or -1 if the data doesn't know it.

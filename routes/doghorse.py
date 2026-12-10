@@ -31,7 +31,8 @@ import crowd
 from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, enqueue_write, limiter, log_page_visit, pst_now_str,
                         real_site)
 from functions import doghorse as dh
-from helpers import PACIFIC, ISO_DATE, ValidationError, json_object, make_schema_data, parse_iso_day, visitor_hash
+from helpers import (PACIFIC, ISO_DATE, NOT_A_PERSON, ValidationError, json_object, make_schema_data,
+                     parse_iso_day, visitor_hash)
 from monitoring import alerts
 
 bp = Blueprint('doghorse', __name__)
@@ -199,10 +200,6 @@ def _served(day):
 LOG_SQL = ("INSERT INTO doghorse_log (logged_at, kind, mode, admin, play_day, puzzle, replay, visitor, play, "
            "played_before, round_no, score, scoring_version, seconds, moves, points, marks) "
            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)")
-# The user agents vw_prod_traffic_today leaves out, and the health probe:
-# not players, so not logged.
-_NOT_PLAYERS = re.compile(r'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|'
-                          r'preview|monitor|lighthouse|jj-healthcheck')
 _PLAY_ID = re.compile(r'[0-9a-f]{12}')
 _MARK_LETTERS = {'ok': 'o', 'shorter': 's', 'longer': 'l'}
 # The longest puzzle line kept: fifteen words of up to 8 letters fit in 141.
@@ -235,7 +232,8 @@ def _log(kind, mode, line, page, play_day=None, replay=False, round_no=None, rep
          seconds=None, moves=None):
     """Queue one doghorse_log row for this request; never blocks or raises."""
     user_agent = (request.user_agent.string or 'No User-Agent')[:250]
-    if _NOT_PLAYERS.search(user_agent.lower()):
+    # Bots and the health probe aren't players, so they aren't logged.
+    if NOT_A_PERSON.search(user_agent.lower()):
         return
     now = datetime.now(PACIFIC)
     try:

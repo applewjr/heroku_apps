@@ -25,7 +25,7 @@ import crowd
 from data import data_folder
 from extensions import auth, db_cursor, pst_now_str
 from functions import phrase_solver as ps
-from helpers import ValidationError, parse_iso_day, release_memory
+from helpers import NOT_A_PERSON, ValidationError, parse_iso_day, release_memory
 from monitoring import alerts
 
 bp = Blueprint('guess_the_phrase', __name__)
@@ -47,12 +47,24 @@ MAX_WORD_LEN = 20
 
 # Module memos, not SimpleCache: SimpleCache pickles, so every get would
 # rebuild ~23 MB (see routes/smush.py and memory_creep_plan.md).
+# _static also keeps 'size', the list's size from its last load (for the
+# page, which no longer loads the list itself), and 'used', when it was last
+# used. Read both with .get(): tests swap in plain {'data', 'failed_at'}.
 _static = {'data': None, 'failed_at': 0.0}
 _overlay = {'value': None, 'expires': 0.0}
 _load_lock = threading.Lock()
 # After a failed load, wait this long before trying again, so a broken file
 # costs one attempt per window rather than one per request.
 LOAD_RETRY_SECONDS = 300
+
+# The list is freed after this long unused, and loaded again (~0.7 s) when
+# someone next needs it. Measured on Linux 2026-12-09: loaded, it is ~31 MB of
+# the dyno's own memory, freeing gives back ~27 MB, and the rest stays the
+# same over repeated load/free cycles (no creep). Real use is a dozen visits
+# and a couple of solves a day, so it is out of memory most of the day.
+IDLE_FREE_SECONDS = 30 * 60
+IDLE_CHECK_SECONDS = 5 * 60
+_idle = {'thread': None}
 
 
 class _Solver:
@@ -66,10 +78,13 @@ class _Solver:
 
 
 def _load_static():
-    """The shipped files, read once per process (~1 s, ~23 MB). None if they
-    won't load; the page then says the list is unavailable."""
-    if _static['data'] is not None:
-        return _static['data']
+    """The shipped files (~0.7 s, ~31 MB), loaded when first needed and again
+    after being freed for sitting idle (_free_if_idle). None if they won't
+    load; the page then says the list is unavailable."""
+    data = _static['data']
+    if data is not None:
+        _static['used'] = time.time()
+        return data
     with _load_lock:
         if _static['data'] is None and time.time() - _static['failed_at'] > LOAD_RETRY_SECONDS:
             try:
@@ -78,13 +93,60 @@ def _load_static():
                                      os.path.join(data_folder, 'phrase_bigrams.tsv.gz'))
                 data.blocklist = ps.load_blocklist(os.path.join(data_folder, 'phrase_blocklist.txt'))
                 _static['data'] = data
+                _static['size'] = data.bank.size
                 # Loading parses ~1M lines; glibc keeps what they freed
                 # unless asked (about 5 MB on Linux, measured 2026-10-11).
                 release_memory()
+                _start_idle_check()
             except Exception as e:
                 _static['failed_at'] = time.time()
                 alerts.alert_throttled('gtp_bank_failed', sev='crit', exc=type(e).__name__, msg=e)
+        if _static['data'] is not None:
+            _static['used'] = time.time()
     return _static['data']
+
+
+def _free_if_idle(now=None):
+    """Drop the list once nothing has used it for IDLE_FREE_SECONDS, and the
+    corrected list built on it, so the memory goes back to the OS. The next
+    solve loads both again. True if it freed them."""
+    now = time.time() if now is None else now
+    with _load_lock:
+        if _static['data'] is None or now - _static.get('used', now) < IDLE_FREE_SECONDS:
+            return False
+        _static['data'] = None
+        # The corrected list holds the old one. Rebuilt on the next solve,
+        # from one read of the corrections tables.
+        _overlay['value'] = None
+        _overlay['expires'] = 0.0
+    release_memory()
+    return True
+
+
+def _idle_loop():
+    while True:
+        time.sleep(IDLE_CHECK_SECONDS)
+        try:
+            _free_if_idle()
+        except Exception as e:
+            # Never let the check die: the list would then stay loaded,
+            # which costs memory, not the page.
+            print(f"guess_the_phrase: idle check failed ({type(e).__name__}: {e})", flush=True)
+
+
+def _start_idle_check():
+    """Start the idle check once per process (called under _load_lock)."""
+    thread = _idle['thread']
+    if thread is None or not thread.is_alive():
+        _idle['thread'] = threading.Thread(target=_idle_loop, name='gtp-idle-free', daemon=True)
+        _idle['thread'].start()
+
+
+def _preload():
+    """Load the list in the background, so a visitor's first solve doesn't
+    wait for it."""
+    if _static['data'] is None:
+        threading.Thread(target=_load_static, name='gtp-preload', daemon=True).start()
 
 
 def _forget_overlay():
@@ -104,16 +166,38 @@ def get_solver():
     static = _load_static()
     if static is None:
         return None
-    return GTP_CROWD.corrected(
-        _overlay, lambda removed, added: _Solver(static, ps.OverlayBank(static.bank, added, removed)),
-        case=str.upper)
+
+    def build():
+        return GTP_CROWD.corrected(
+            _overlay, lambda removed, added: _Solver(static, ps.OverlayBank(static.bank, added, removed)),
+            case=str.upper)
+
+    solver = build()
+    if solver.bank.base is not static.bank:
+        # Built on a list the idle check has since freed (a solve that raced
+        # it): rebuilt on this one, so the old list isn't kept alive.
+        _forget_overlay()
+        solver = build()
+    return solver
 
 
 def page_context():
-    """What the page template needs besides the SEO blob. The shipped list,
-    and today's board as last looked up: rendering the page never touches the
-    database."""
-    static = _load_static()
+    """What the page template needs besides the SEO blob. Today's board as
+    last looked up: rendering the page never touches the database.
+
+    The list's size comes from its last load. Only the first view since the
+    process started loads the list itself, so the hourly probe's
+    `gtp-bank-ok` check still proves the files load after every restart.
+    Later views leave a freed list alone, except that a person's view starts
+    loading it in the background, ready before they finish typing a board.
+    """
+    static = _static['data']
+    size = static.bank.size if static is not None else _static.get('size')
+    if static is None and not size:
+        static = _load_static()
+        size = static.bank.size if static is not None else None
+    elif static is None and not NOT_A_PERSON.search((request.user_agent.string or '').lower()):
+        _preload()
     day, until = _game_clock()
     return {
         'boards_on': GTP_BOARDS_LIVE,
@@ -121,7 +205,7 @@ def page_context():
         'board_day': day.isoformat(),
         'board_until': until,
         'categories': [(cid, label) for cid, label, _, _ in ps.CATEGORIES],
-        'bank_size': static.bank.size if static is not None else None,
+        'bank_size': size,
     }
 
 

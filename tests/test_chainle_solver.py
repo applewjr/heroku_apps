@@ -326,6 +326,12 @@ def test_the_shipped_data_finds_classic_bridges(shipped, clues, answer):
     assert answer in _words(ch.solve(shipped, clues, 'bridge'))
 
 
+def test_the_shipped_vectors_are_memory_mapped(shipped):
+    # 21 MB that should sit in the OS file cache, not the dyno's own memory
+    # (functions/mapped.py).
+    assert isinstance(shipped.vec, np.memmap)
+
+
 def test_the_shipped_data_finds_a_synonym_not_an_opposite(shipped):
     words = _words(ch.solve(shipped, ['big'], 'meaning'))
     assert 'LARGE' in words[:5]
