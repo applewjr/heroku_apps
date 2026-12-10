@@ -817,6 +817,11 @@ Rows only start arriving after the prod deploy, so there is no hurry.
 
 #### Two views must exclude probe traffic - 2026-09-28
 
+Superseded in part 2026-12-09: `vw_prod_blossom_search_source`,
+`vw_prod_blossom_errors` and `vw_prod_blossom` were dropped and their files
+deleted (see "Unused views dropped - 2026-12-09" below). Don't paste them; only
+the `vw_prod_word_solver_page_visits` advice still applies.
+
 **Apply these with the deploy that adds the web probes, not after.**
 `run_checks` now fetches `/blossom`, `/smush` and `/wordle` every hour, and
 those GETs call `log_page_visit` like any other request. Two views count them

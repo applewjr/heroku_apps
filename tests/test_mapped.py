@@ -81,3 +81,26 @@ def test_an_array_that_cant_be_mapped_still_loads(tmp_path, monkeypatch, capsys)
     assert not isinstance(got['big'], np.memmap)
     np.testing.assert_array_equal(got['big'], arrays['big'])
     assert 'loaded into memory instead' in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == 'nt', reason="Windows can't replace an open file")
+def test_a_file_swapped_in_mid_load_never_mixes_versions(tmp_path, root, monkeypatch):
+    path = str(tmp_path / 'data.npz')
+    arrays = _write(path)
+    st = os.stat(path)
+    newer = str(tmp_path / 'newer.npz')
+    _write(newer, scale=3)
+    os.utime(newer, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+    real_zipfile = mapped.zipfile.ZipFile
+
+    def swap_then_open(*args, **kwargs):
+        # A build's os.replace landing just as the loader opens the archive.
+        if os.path.exists(newer):
+            os.replace(newer, path)
+        return real_zipfile(*args, **kwargs)
+
+    monkeypatch.setattr(mapped.zipfile, 'ZipFile', swap_then_open)
+    got = mapped.load_npz(path, min_bytes=1000)
+    for name, a in arrays.items():
+        np.testing.assert_array_equal(got[name], a)
+    assert os.listdir(root) == [f'data.npz-{st.st_size}-{st.st_mtime_ns}']

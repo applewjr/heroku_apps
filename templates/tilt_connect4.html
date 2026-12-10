@@ -1791,12 +1791,19 @@ function clearInputs() {
 // Shows a panel and resolves with the data-value of the button picked, or
 // with what keyFor(key) returns for a key (undefined: not one of its keys).
 // focusFirst: put the keyboard on its first button (not on the first load,
-// where it would show a focus ring nobody asked for).
+// where it would show a focus ring nobody asked for). On close, focus goes
+// back to what had it before (New game, say) if that is still on screen.
 function openPanel(id, keyFor, focusFirst) {
     const panel = document.getElementById(id);
+    const opener = document.activeElement;
     return new Promise(resolve => {
         function close(value) {
+            const hadFocus = panel.contains(document.activeElement);
             panel.hidden = true;
+            if (hadFocus && opener && opener !== document.body && opener.isConnected
+                && !opener.disabled && opener.getClientRects().length > 0) {
+                opener.focus({ preventScroll: true });
+            }
             panel.removeEventListener("click", onClick);
             window.removeEventListener("keydown", onKey, true);
             resolve(value);

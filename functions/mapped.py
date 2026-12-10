@@ -37,13 +37,17 @@ ROOT = None
 def load_npz(path, names=None, min_bytes=MIN_BYTES):
     """{name: array} for the .npz's arrays (all of them, or those in
     `names`). Arrays of at least min_bytes are read-only np.memmaps."""
-    st = os.stat(path)
     base = os.path.basename(path)
     root = ROOT or os.path.join(os.path.dirname(os.path.abspath(path)), '.mapped')
-    folder = os.path.join(root, f'{base}-{st.st_size}-{st.st_mtime_ns}')
     out = {}
-    with np.load(path, allow_pickle=False) as z, zipfile.ZipFile(path) as zf:
-        for name in (z.files if names is None else names):
+    # One open file for the folder name and every read, so a build that
+    # swaps in a new .npz mid-load (os.replace) can't mix two versions.
+    with open(path, 'rb') as f, zipfile.ZipFile(f) as zf:
+        st = os.fstat(f.fileno())
+        folder = os.path.join(root, f'{base}-{st.st_size}-{st.st_mtime_ns}')
+        if names is None:
+            names = [n[:-4] for n in zf.namelist() if n.endswith('.npy')]
+        for name in names:
             info = zf.getinfo(name + '.npy')
             if info.file_size >= min_bytes:
                 try:
@@ -52,7 +56,8 @@ def load_npz(path, names=None, min_bytes=MIN_BYTES):
                 except Exception as e:
                     print(f'mapped: {base} {name} loaded into memory instead '
                           f'({type(e).__name__}: {e})', flush=True)
-            out[name] = z[name]
+            with zf.open(info) as member:
+                out[name] = np.lib.format.read_array(member, allow_pickle=False)
     _forget_old(root, base, folder)
     return out
 
