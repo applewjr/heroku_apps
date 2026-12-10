@@ -232,6 +232,20 @@ def no_doghorse_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_espresso_db(monkeypatch):
+    """Keep the espresso pages off the database, for every test: they read
+    and write the shot log, and ``secret_pass.py`` points at the production
+    JawsDB. tests/test_espresso.py puts tables of its own in place of it.
+    """
+    import routes.espresso as espresso_route
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(espresso_route, "db_cursor", down)
+
+
+@pytest.fixture(autouse=True)
 def no_chainle_best_db(monkeypatch):
     """Keep /chainle's confirmed words off the database, for every test.
 

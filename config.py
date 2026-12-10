@@ -38,14 +38,10 @@ if IS_HEROKU:
         "pool_reset_session": True,
         "autocommit": True
     }
-    GOOGLE_SHEETS_JSON = os.environ.get('GOOGLE_SHEETS_JSON')
-    GOOGLE_SHEETS_URL_ESPRESSO = os.environ.get('GOOGLE_SHEETS_URL_ESPRESSO')
-    GOOGLE_SHEETS_URL_BEAN = os.environ.get('GOOGLE_SHEETS_URL_BEAN')
-    GOOGLE_SHEETS_URL_PROFILE = os.environ.get('GOOGLE_SHEETS_URL_PROFILE')
-    ESPRESSO_WATER_TEMP_NA_VAL = os.environ.get('ESPRESSO_WATER_TEMP_NA_VAL')
+    # The admin password, for every password-only page. Not the Google Form it
+    # was named for, which is gone: don't remove it.
     GOOGLE_FORM_PASS = os.environ.get('GOOGLE_FORM_PASS')
     ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME')
-    GOOGLE_FORM_URL = os.environ.get('GOOGLE_FORM_URL')
     MTG_PATH = os.environ.get('MTG_PATH')
     SESSION_KEY = os.environ.get('SESSION_KEY')
     GMAIL_PASS = os.environ.get('GMAIL_PASS')
@@ -71,14 +67,8 @@ else:
         "connection_timeout": 5,
         "client_flags": MYSQL_CLIENT_FLAGS,
     }
-    GOOGLE_SHEETS_JSON = _secret('GOOGLE_SHEETS_JSON')
-    GOOGLE_SHEETS_URL_ESPRESSO = _secret('GOOGLE_SHEETS_URL_ESPRESSO')
-    GOOGLE_SHEETS_URL_BEAN = _secret('GOOGLE_SHEETS_URL_BEAN')
-    GOOGLE_SHEETS_URL_PROFILE = _secret('GOOGLE_SHEETS_URL_PROFILE')
-    ESPRESSO_WATER_TEMP_NA_VAL = _secret('ESPRESSO_WATER_TEMP_NA_VAL')
     GOOGLE_FORM_PASS = _secret('GOOGLE_FORM_PASS')
     ADMIN_USERNAME = _secret('ADMIN_USERNAME')
-    GOOGLE_FORM_URL = _secret('GOOGLE_FORM_URL')
     MTG_PATH = _secret('MTG_PATH')
     SESSION_KEY = _secret('SESSION_KEY')
     GMAIL_PASS = _secret('GMAIL_PASS')

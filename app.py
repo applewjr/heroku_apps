@@ -5,7 +5,7 @@ Routes live in the routes/ package:
     routes/wordgames.py  - wordle, antiwordle, quordle, fixer, word finders
     routes/blossom.py    - blossom solver, admin, feedback
     routes/smush.py      - smush word list, crowd corrections, admin
-    routes/espresso.py   - espresso optimizer pages
+    routes/espresso.py   - espresso shot log and suggestions
     routes/dashboards.py - youtube trending, etl status, mtg prices
     routes/misc.py       - front page, games, feedback, SEO files, redirects
 

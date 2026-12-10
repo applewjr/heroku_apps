@@ -64,16 +64,9 @@ def test_password_only_pages_load_no_ads(client, flask_app, monkeypatch):
     pages = _password_pages(flask_app)
     # The walk has to keep finding them.
     assert {"/jj_admin", "/ribbit_admin", "/ribbit_admin/board", "/smush_admin", "/blossom_admin",
-            "/4x6_admin", "/etl_dash/1", "/espresso/home/"} <= set(pages)
-    # Pages that only redirect, and where to. Their destination is checked
-    # in its own turn; any other redirect fails.
-    redirects = {"/espresso": "/espresso/home/"}
+            "/4x6_admin", "/etl_dash/1", "/espresso"} <= set(pages)
     for path in pages:
         resp = client.get(path, base_url=LIVE, headers=headers)
-        if path in redirects:
-            assert resp.status_code in (301, 302), path
-            assert resp.headers["Location"].endswith(redirects[path]), path
-            continue
         assert resp.status_code == 200, path
         assert LOADER not in resp.get_data(as_text=True), path
     # The same browser, back on a public page, gets them again.

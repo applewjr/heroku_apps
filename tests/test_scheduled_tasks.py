@@ -1,10 +1,10 @@
 """The scheduled jobs that stopped emailing on 2026-11-25: each does its work,
 sends nothing, and fails loudly, so monitoring/run_job.py can alert.
 
-The scripts themselves run here, whole, with fakes for MySQL, YouTube and Google
-Sheets. Nothing may reach a real one: ``secret_pass.py`` points at
-production, so every script runs as if on Heroku, where it reads its settings
-from (empty) environment variables.
+The scripts themselves run here, whole, with fakes for MySQL, YouTube and
+Redis. Nothing may reach a real one: ``secret_pass.py`` points at production,
+so every script runs as if on Heroku, where it reads its settings from (empty)
+environment variables.
 """
 
 import os
@@ -13,7 +13,6 @@ import sys
 import types
 
 import mysql.connector
-import pandas as pd
 import pytest
 from googleapiclient import discovery
 from mysql.connector import errorcode
@@ -208,185 +207,6 @@ def test_a_youtube_failure_alerts(monkeypatch, run):
     monkeypatch.setattr(discovery, 'build', down)
     code, out = run(YOUTUBE + 'youtube_trending_v2.py', FakeMySQL())
     _alerted(code, out, 'youtube_trending_v2')
-
-
-##### espresso #####
-
-ESPRESSO = 'scheduled_tasks_espresso/espresso_data_import.py'
-SHEETS = ('espresso_data', 'espresso_bean', 'espresso_profile')
-OLD, NEW = [('old',)], [('1', 'new'), ('2', 'new')]
-
-
-class FakeSchema:
-    """The tables, by name, as MySQL would keep them through the statements the
-    import sends. `fail` is text: a statement holding it fails. A table the
-    test starts with must never be missing after any statement; `gone` lists
-    the ones that were."""
-
-    def __init__(self, **tables):
-        self.tables = {name: list(rows) for name, rows in tables.items()}
-        self.live = [name for name in self.tables if name in SHEETS]
-        self.fail, self.gone = None, []
-
-    def connect(self, **kwargs):
-        return _SchemaConn(self)
-
-    def rows(self):
-        return {name: self.tables.get(name) for name in SHEETS}
-
-    def working_tables(self):
-        return sorted(set(self.tables) - set(SHEETS))
-
-
-class _SchemaConn:
-    def __init__(self, schema):
-        self.schema, self.pending, self.found = schema, [], None
-
-    def cursor(self):
-        return self
-
-    def execute(self, sql, params=None):
-        tables = self.schema.tables
-        if self.schema.fail and self.schema.fail in sql:
-            raise mysql.connector.DatabaseError('scripted failure')
-        if sql.startswith('SELECT COUNT(*) FROM information_schema.tables'):
-            self.found = (1 if params[0] in tables else 0,)
-        elif sql.startswith('CREATE TABLE '):
-            self._refuse(sql.split()[2] in tables, 'already exists')
-            tables[sql.split()[2]] = []
-        elif sql.startswith('DROP TABLE '):
-            self._refuse(sql.split()[2] not in tables, 'unknown table')
-            del tables[sql.split()[2]]
-        elif sql.startswith('RENAME TABLE '):
-            # All of it or none of it.
-            renamed = dict(tables)
-            for move in sql[len('RENAME TABLE '):].split(', '):
-                old, new = move.split(' TO ')
-                self._refuse(old not in renamed or new in renamed, 'cannot rename')
-                renamed[new] = renamed.pop(old)
-            self.schema.tables = renamed
-        else:
-            assert sql.startswith('INSERT INTO '), sql
-            self._refuse(sql.split()[2] not in tables, 'unknown table')
-            self.pending.append((sql.split()[2], params))
-        self.schema.gone += [t for t in self.schema.live if t not in self.schema.tables]
-
-    def _refuse(self, refused, why):
-        if refused:
-            raise mysql.connector.ProgrammingError(why)
-
-    def fetchone(self):
-        return self.found
-
-    def commit(self):
-        for table, row in self.pending:
-            self.schema.tables[table].append(row)
-        self.pending = []
-
-    def close(self):
-        self.pending = []
-
-
-@pytest.fixture
-def sheets(monkeypatch):
-    """functions/espresso.py's three sheets, two rows each; a test can replace
-    one with an exception."""
-    frames = {name: pd.DataFrame({'id': ['1', '2'], 'note': ['new', 'new']}) for name in SHEETS}
-
-    def reads(name):
-        def get(credentials, url):
-            if isinstance(frames[name], Exception):
-                raise frames[name]
-            return frames[name]
-        return get
-
-    monkeypatch.setitem(sys.modules, 'espresso', types.SimpleNamespace(
-        google_sheets_base=lambda creds: 'credentials',
-        get_google_sheets_espresso=reads('espresso_data'),
-        get_google_sheets_bean=reads('espresso_bean'),
-        get_google_sheets_profile=reads('espresso_profile')))
-    return frames
-
-
-def _all_old():
-    return FakeSchema(**{name: OLD for name in SHEETS})
-
-
-def test_every_sheet_replaces_its_table(run, sheets):
-    server = _all_old()
-    code, out = run(ESPRESSO, server)
-    _ok(code, out, 'espresso_data_import')
-    assert server.rows() == {name: NEW for name in SHEETS}
-    # One RENAME does both moves, so no table is ever missing, and nothing of
-    # the script's own is left.
-    assert server.gone == [] and server.working_tables() == []
-
-
-@pytest.mark.parametrize('fail', ['CREATE TABLE temp_{}', 'INSERT INTO temp_{}', 'RENAME TABLE {}', 'the sheet'])
-@pytest.mark.parametrize('bad', SHEETS)
-def test_one_sheet_failing_costs_only_itself(run, sheets, bad, fail):
-    # The bad one keeps yesterday's rows (it used to be swapped for an empty
-    # table), the others get theirs, and the alert says which.
-    server = _all_old()
-    if fail == 'the sheet':
-        sheets[bad] = RuntimeError('the sheet is gone')
-    else:
-        server.fail = fail.format(bad)
-    code, out = run(ESPRESSO, server)
-    _alerted(code, out, 'espresso_data_import')
-    assert server.rows() == {name: OLD if name == bad else NEW for name in SHEETS}
-    assert server.gone == []
-    [alert] = [line for line in out.splitlines() if line.startswith(alerts.ALERT_TOKEN)]
-    assert [name for name in SHEETS if f'{name}: ' in alert] == [bad]
-
-
-def test_every_failing_sheet_is_named(run, sheets):
-    sheets['espresso_data'] = RuntimeError('no such sheet')
-    sheets['espresso_profile'] = RuntimeError('quota exceeded')
-    server = _all_old()
-    code, out = run(ESPRESSO, server)
-    _alerted(code, out, 'espresso_data_import')
-    [alert] = [line for line in out.splitlines() if line.startswith(alerts.ALERT_TOKEN)]
-    assert 'espresso_data: RuntimeError: no such sheet' in alert
-    assert 'espresso_profile: RuntimeError: quota exceeded' in alert
-    assert server.rows() == {'espresso_data': OLD, 'espresso_bean': NEW, 'espresso_profile': OLD}
-
-
-def test_tables_left_by_a_failed_run_do_not_block_the_next(run, sheets):
-    server = _all_old()
-    server.tables.update(temp_espresso_data=[('half',)], espresso_bean_backup=[('older',)])
-    code, out = run(ESPRESSO, server)
-    _ok(code, out, 'espresso_data_import')
-    assert server.rows() == {name: NEW for name in SHEETS}
-    assert server.gone == [] and server.working_tables() == []
-
-
-def test_a_missing_table_is_replaced_before_its_backup_goes(run, sheets):
-    # The state a swap cut short between two renames would leave.
-    server = FakeSchema(espresso_data=OLD, espresso_profile=OLD, espresso_bean_backup=OLD)
-    code, out = run(ESPRESSO, server)
-    _ok(code, out, 'espresso_data_import')
-    assert server.rows() == {name: NEW for name in SHEETS}
-    assert server.working_tables() == []
-
-
-def test_a_backup_that_is_the_only_copy_outlives_a_failed_run(run, sheets):
-    server = FakeSchema(espresso_data=OLD, espresso_profile=OLD, espresso_bean_backup=OLD)
-    server.fail = 'RENAME TABLE temp_espresso_bean'
-    code, out = run(ESPRESSO, server)
-    _alerted(code, out, 'espresso_data_import')
-    assert server.tables['espresso_bean_backup'] == OLD
-    server.fail = None
-    code, out = run(ESPRESSO, server)
-    _ok(code, out, 'espresso_data_import')
-    assert server.rows() == {name: NEW for name in SHEETS} and server.working_tables() == []
-
-
-def test_a_database_with_none_of_the_tables_gets_them(run, sheets):
-    server = FakeSchema()
-    code, out = run(ESPRESSO, server)
-    _ok(code, out, 'espresso_data_import')
-    assert server.rows() == {name: NEW for name in SHEETS} and server.working_tables() == []
 
 
 ##### Redis daily solves #####

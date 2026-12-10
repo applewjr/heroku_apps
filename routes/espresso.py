@@ -1,257 +1,469 @@
-"""Espresso optimizer routes. GET and POST share one code path: POSTed form
-values override the defaults via request.form.get (form is empty on GET).
+"""Espresso: the shot log and what to set for the next shot.
 
-Every page is behind the admin password (James, 2026-10-11). It's a personal
-tool, and its POSTs are the heaviest work the app does: the recommendation
-loads scikit-learn and SciPy (42 MB just to import, measured 2026-10-11, and
-more once a model is fitted), which stay resident until the next restart, and
-the plots render matplotlib figures. The password keeps visitors and bots from
-triggering either."""
+/espresso          the next shot's settings, and the form that logs it: shots are
+                   logged on a phone, while they're pulled
+/espresso/history  how taste is going, and what it goes with
+/espresso/setup    bags and pressure profiles
+
+Every page is behind the admin password (James, 2026-10-11): it's a personal
+tool. Shots, bags and profiles are in MySQL (mysql_tables/espresso_log.sql);
+functions/espresso.py works out the suggestions, fresh on each page load (tens
+of milliseconds, on numpy alone), so a shot just logged already counts.
+"""
+
+import json
+import secrets
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from decimal import Decimal
 
 from flask import Blueprint, redirect, render_template, request, url_for
 
-import config
-from data import espresso_points
-from extensions import auth, cache, password_matches
-from functions import espresso, plot_viz
-from helpers import ValidationError, parse_choice, parse_float, parse_int
+from extensions import auth, db_cursor
+from functions import espresso as esp
+from helpers import (PACIFIC, ValidationError, fit_text, pacific_today, parse_choice, parse_float,
+                     parse_int, parse_iso_day)
 
 bp = Blueprint('espresso', __name__)
 
+RECENT_SHOTS = 5
+CHART_SHOTS = 60
+LETTERS = ('A', 'B', 'C', 'D', 'E')   # the machine's five profile slots
+STEPS = range(1, 6)                   # a profile's steps
 
-def fig_to_data_uri(fig):
-    """An inline PNG of the figure, at matplotlib's default size: embedding
-    the bytes avoids a shared file on Heroku's per-dyno filesystem (where the
-    follow-up image request can hit a different dyno) and browser caching of
-    a constant URL."""
-    return plot_viz.fig_to_data_uri(fig, dpi=None, bbox_inches=None)
-
-
-def get_espresso_data():
-    # Check if data is in cache
-    espresso_data = cache.get('espresso_data')
-    if espresso_data is None:
-        # Data not in cache, so pull it from Google Sheets
-        google_credentials = espresso.google_sheets_base(config.GOOGLE_SHEETS_JSON)
-        df_profile = espresso.get_google_sheets_profile(google_credentials, config.GOOGLE_SHEETS_URL_PROFILE)
-        df_espresso_initial = espresso.get_google_sheets_espresso(google_credentials, config.GOOGLE_SHEETS_URL_ESPRESSO)
-        valid_user_name_list, valid_roast_list, valid_shots_list = espresso.get_user_roast_values(df_espresso_initial)
-        scatter_espresso_col_labels = espresso.get_scatter_col_labels()
-        espresso_data = {
-            'df_profile': df_profile,
-            'df_espresso_initial': df_espresso_initial,
-            'valid_user_name_list': valid_user_name_list,
-            'valid_roast_list': valid_roast_list,
-            'valid_shots_list': valid_shots_list,
-            'scatter_espresso_col_labels': scatter_espresso_col_labels
-        }
-        # Cache data for future use
-        cache.set('espresso_data', espresso_data, timeout=600)  # Cache for 10 minutes
-    return espresso_data
+FORM_NAMES = {'grind': 'Grind', 'dose_g': 'Dose', 'out_g': 'Grams out', 'temp_f': 'Water temp',
+              'total_s': 'Total seconds', 'flow_s': 'Flow seconds'}
 
 
-@bp.route('/validate_password', methods=['POST'])
-@auth.login_required
-def validate_password():
-    # Behind the login as well: its only form is on espresso_home.html, which
-    # already is, and without it anyone could test guesses here past the
-    # per-visitor cap on wrong passwords (extensions.ADMIN_LOGIN_FAILURE_LIMITS).
-    user_password = request.form['password']
+##### reading #####
 
-    if password_matches(user_password):
-        return redirect(config.GOOGLE_FORM_URL)
-    else:
-        referrer = request.headers.get("Referer")
-        return redirect(referrer if referrer else url_for('misc.run_index'))
+BAGS_SQL = """
+SELECT id, roaster, name, roast, decaf, roast_date, opened, finished, size_g, notes
+FROM espresso_bags
+ORDER BY opened DESC, id DESC
+"""
+
+PROFILES_SQL = """
+SELECT id, version, letter, label, t1, p1, t2, p2, t3, p3, t4, p4, t5, p5, active
+FROM espresso_profiles
+ORDER BY letter, id
+"""
+
+SHOTS_SQL = """
+SELECT s.id, s.pulled_at, s.bag_id, s.profile_id, s.grind, s.grind_era, s.dose_g, s.out_g, s.temp_f
+      ,s.total_s, s.flow_s, s.taste, s.balance, s.bad, s.pick, s.notes
+      ,g.roaster, g.name, v.version
+FROM espresso_shots s
+INNER JOIN espresso_bags g ON g.id = s.bag_id
+INNER JOIN espresso_profiles v ON v.id = s.profile_id
+ORDER BY s.pulled_at, s.id
+"""
 
 
-@bp.route('/espresso/home/', methods=['GET', 'POST'])
-@auth.login_required
-def espresso_home():
-    return render_template('espresso_home.html')
+def _rows(cursor, sql, params=()):
+    """The rows as dicts, with DECIMALs as floats."""
+    cursor.execute(sql, params)
+    names = [column[0] for column in cursor.description]
+    return [dict(zip(names, (float(v) if isinstance(v, Decimal) else v for v in row)))
+            for row in cursor.fetchall()]
+
+
+def _bean(row):
+    """Which beans these are: the same on every bag of them."""
+    return f"{row['roaster']} {row['name']}".lower()
+
+
+def _steps(profile):
+    """'12.5 s at 1 bar, 30 s at 9 bar', leaving out the steps at no pressure."""
+    return ', '.join(f"{profile[f't{i}']:g} s at {profile[f'p{i}']:g} bar" for i in STEPS
+                     if profile[f't{i}'] and profile[f'p{i}'])
+
+
+def read_shots(cursor):
+    shots = _rows(cursor, SHOTS_SQL)
+    for shot in shots:
+        shot['bean'] = _bean(shot)
+        shot['title'] = f"{shot['roaster']} {shot['name']}"
+    return shots
+
+
+def _read(cursor):
+    """(bags newest first, profiles by letter, shots oldest first)."""
+    bags = _rows(cursor, BAGS_SQL)
+    for bag in bags:
+        bag['bean'] = _bean(bag)
+        bag['title'] = f"{bag['roaster']} {bag['name']}"
+    profiles = _rows(cursor, PROFILES_SQL)
+    for profile in profiles:
+        profile['steps'] = _steps(profile)
+    return bags, profiles, read_shots(cursor)
+
+
+@contextmanager
+def _writing():
+    """A cursor whose writes all happen, or none do."""
+    with db_cursor() as (conn, cursor):
+        # The Heroku pool runs with autocommit on (config.py), so several
+        # writes need a transaction of their own to be one change.
+        cursor.execute('START TRANSACTION')
+        try:
+            yield cursor
+            conn.commit()
+        except Exception:
+            try:
+                cursor.execute('ROLLBACK')
+            except Exception:
+                pass
+            raise
+
+
+def _now():
+    """Pacific time, as the tables keep it."""
+    return datetime.now(PACIFIC).replace(tzinfo=None, microsecond=0)
+
+
+@bp.app_template_filter('espresso_num')
+def _num(value):
+    """18.0 as 18, 18.2 as 18.2."""
+    return '' if value is None else f'{value:g}'
+
+
+##### reading forms #####
+
+def _number(field, needed=True):
+    """A number from the log form, inside esp.FORM_LIMITS. Out of range is
+    refused, not clamped: it's a typo, and only James knows what was meant."""
+    name = FORM_NAMES[field]
+    value = parse_float(request.form.get(field), name, default=None)
+    if value is None:
+        if needed:
+            raise ValidationError(f'{name} is needed')
+        return None
+    low, high = esp.FORM_LIMITS[field]
+    if not low <= value <= high:
+        raise ValidationError(f'{name} must be {low} to {high}')
+    return value
+
+
+def _day(field, name, needed=False):
+    value = (request.form.get(field) or '').strip()
+    if not value and not needed:
+        return None
+    day = parse_iso_day(value)
+    if day is None:
+        raise ValidationError(f'{name} must be a date')
+    return day
+
+
+def _text(field, max_len, name=None):
+    """Trimmed text; `name` makes it needed."""
+    value = fit_text((request.form.get(field) or '').strip(), max_len)
+    if name and not value:
+        raise ValidationError(f'{name} is needed')
+    return value
+
+
+def _id(field='id'):
+    return parse_int(request.form.get(field), field, default=0)
+
+
+def _known(rows, row_id, name):
+    """The row with this id, or a 400."""
+    for row in rows:
+        if row['id'] == row_id:
+            return row
+    raise ValidationError(f'{name} is not one of yours')
+
+
+##### /espresso #####
+
+def _open_bags(bags, shots):
+    """The bags being used, the last one pulled from first."""
+    last = {shot['bag_id']: i for i, shot in enumerate(shots)}
+    return sorted((b for b in bags if b['finished'] is None), key=lambda b: -last.get(b['id'], -1))
+
+
+def _card(pick, last):
+    """A pick as the page shows it: its settings, what each was on the bag's
+    last shot where that's different, and what to expect."""
+    was = {}
+    if last:
+        was = {k: f'{last[k]:g}' for k, by in esp.FOLLOW_WITHIN.items() if abs(last[k] - pick[k]) > by}
+        if last['profile_id'] != pick['profile_id']:
+            was['profile_id'] = last['version']
+    why = ''
+    if pick['expect'] is not None:
+        near = round(pick['near'])
+        why = (f"Expect about {pick['expect']:.1f}. "
+               + ('None of your shots were close to this yet.' if near == 0
+                  else f"About {near} of your shots {'was' if near == 1 else 'were'} close to this."))
+    return {'was': was, 'why': why, 'set': {k: pick[k] for k in esp.SETTINGS}}
 
 
 @bp.route('/espresso')
 @auth.login_required
-def espresso_home_redirect():
-    return redirect(url_for('espresso.espresso_home'))
+def espresso_log():
+    with db_cursor() as (_conn, cursor):
+        bags, profiles, shots = _read(cursor)
+    edit = next((s for s in shots if str(s['id']) == request.args.get('edit')), None)
+
+    # The bag: the one asked for, or the open one last pulled from.
+    choices = _open_bags(bags, shots)
+    wanted = str(edit['bag_id']) if edit else request.args.get('bag')
+    bag = next((b for b in bags if str(b['id']) == wanted), choices[0] if choices else None)
+    if bag and bag not in choices:
+        choices = [bag] + choices
+
+    picks, why, cards = None, None, {}
+    if bag and not edit:
+        last = next((s for s in reversed(shots) if s['bag_id'] == bag['id']), None)
+        picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], _now())
+        if picks:
+            why = picks.pop('why')
+            cards = {name: _card(pick, last) for name, pick in picks.items()}
+
+    return render_template(
+        'espresso.html', bag=bag, bags=choices, edit=edit, cards=cards, why=why,
+        same=bool(cards) and cards['next']['set'] == cards['safe']['set'],
+        profiles=[p for p in profiles if p['active'] or (edit and p['id'] == edit['profile_id'])],
+        values=edit or (cards['next']['set'] if cards else {}),
+        form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, balance=esp.BALANCE,
+        recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'))
 
 
-@bp.route('/espresso/recommendation/', methods=['GET', 'POST'])
+def _picked(shot):
+    """Which suggestion this shot followed: 'next', 'safe', or '' for James's
+    own settings. The form carries the suggestions it was shown with."""
+    try:
+        shown = json.loads(request.form.get('suggestions') or '{}')
+        for name in ('next', 'safe'):
+            if name in shown and esp.followed(shot, shown[name]):
+                return name
+    except (ValueError, TypeError, KeyError):
+        pass   # not worth losing the shot over
+    return ''
+
+
+def _taste():
+    taste = parse_int(request.form.get('taste'), 'Taste', default=None)
+    if taste is None:
+        raise ValidationError('Taste is needed')
+    taste += 0.5 if request.form.get('taste_half') else 0
+    low, high = esp.FORM_LIMITS['taste']
+    if not low <= taste <= high:
+        raise ValidationError(f'Taste must be {low} to {high}')
+    return taste
+
+
+def _pulled_at():
+    value = (request.form.get('pulled_at') or '').strip()
+    if not value:
+        return _now()
+    try:
+        pulled_at = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValidationError('When must be a date and time')
+    if pulled_at.tzinfo or pulled_at > _now() + timedelta(minutes=10):
+        raise ValidationError("When can't be in the future")
+    return pulled_at
+
+
+@bp.route('/espresso/log', methods=['POST'])
 @auth.login_required
-def espresso_recommendation():
+def espresso_save():
+    """Log a shot, or with an id, change one."""
+    shot = {'bag_id': _id('bag_id'), 'profile_id': _id('profile_id'), 'pulled_at': _pulled_at(),
+            'taste': _taste(), 'bad': int(bool(request.form.get('bad'))), 'notes': _text('notes', 255),
+            **{k: _number(k) for k in ('grind', 'dose_g', 'out_g', 'temp_f')},
+            **{k: _number(k, needed=False) for k in ('total_s', 'flow_s')}}
+    if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s']:
+        raise ValidationError("Flow seconds can't be more than total seconds")
+    balance = parse_choice(request.form.get('balance'), 'Balance', [str(b) for b in esp.BALANCE], default=None)
+    shot['balance'] = None if balance is None else int(balance)
 
-    # Bot gate: GET renders a cheap "click to continue" page and runs nothing.
-    # The heavy sklearn pipeline only runs on the POST from the Continue/Calculate button.
-    if request.method == 'GET':
-        return render_template('espresso_gate.html', gate_title='KNN Predictive Recommendations')
-
-    user_pred = request.form.get('user_pred', 'James')
-    roast_pred = request.form.get('roast_pred', 'Medium')
-    shots_pred = request.form.get('shots_pred', '2')
-    # Validate-only (the template echo and clean_espresso_df both expect the
-    # string): junk shots 400s here instead of 500ing on int() downstream.
-    # Runs before get_espresso_data so bad input never triggers the Sheets pull.
-    parse_int(shots_pred, 'shots_pred', default=2)
-
-    espresso_data = get_espresso_data()
-
-    df_analyze, _df_scatter = espresso.clean_espresso_df(
-        user_pred, roast_pred, shots_pred,
-        espresso_data['df_espresso_initial'], espresso_data['df_profile'], config.ESPRESSO_WATER_TEMP_NA_VAL
-    )
-    optimal_parameters_dict, good_run, performance_dict = espresso.find_optimal_espresso_parameters(df_analyze)
-
-    return render_template('espresso_recommendation.html',
-        valid_user_name_list=espresso_data['valid_user_name_list'],
-        valid_roast_list=espresso_data['valid_roast_list'],
-        valid_shots_list=espresso_data['valid_shots_list'],
-        optimal_parameters_dict=optimal_parameters_dict, performance_dict=performance_dict, good_run=good_run,
-        user_pred_val=user_pred, roast_pred_val=roast_pred, shots_pred_val=shots_pred)
+    shot_id, form_id, saved = _id(), _text('form_id', 16), 'Saved.'
+    with _writing() as cursor:
+        _known(_rows(cursor, BAGS_SQL), shot['bag_id'], 'That bag')
+        _known(_rows(cursor, PROFILES_SQL), shot['profile_id'], 'That profile')
+        if shot_id:
+            _known(_rows(cursor, 'SELECT id FROM espresso_shots'), shot_id, 'That shot')
+            if not request.form.get('pulled_at'):
+                del shot['pulled_at']   # unchanged, not now
+            cursor.execute(f"UPDATE espresso_shots SET {', '.join(f'{k} = %s' for k in shot)} WHERE id = %s",
+                           (*shot.values(), shot_id))
+        elif form_id and _rows(cursor, 'SELECT id FROM espresso_shots WHERE form_id = %s', (form_id,)):
+            saved = 'That one was already saved.'   # sent twice, by a double tap or a retry
+        else:
+            era = _rows(cursor, 'SELECT COALESCE(MAX(grind_era), 1) AS era FROM espresso_shots')[0]['era']
+            shot.update(grind_era=era + bool(request.form.get('rezeroed')), pick=_picked(shot),
+                        form_id=form_id or None)
+            cursor.execute(f"INSERT INTO espresso_shots ({', '.join(shot)}) "
+                           f"VALUES ({', '.join(['%s'] * len(shot))})", tuple(shot.values()))
+    # A changed shot may be from a bag long finished: back to the one in use.
+    return redirect(url_for('espresso.espresso_log', bag=None if shot_id else shot['bag_id'], saved=saved))
 
 
-@bp.route('/espresso/plot/', methods=['GET', 'POST'])
+@bp.route('/espresso/delete', methods=['POST'])
 @auth.login_required
-def espresso_plot():
-
-    # Bot gate: GET renders a cheap "click to continue" page and runs nothing.
-    # The matplotlib render only happens on the POST from the Continue/Calculate button.
-    if request.method == 'GET':
-        return render_template('espresso_gate.html', gate_title='Dynamic Scatter Plots')
-
-    # Validate-only, before the Sheets pull (see espresso_recommendation).
-    parse_int(request.form.get('shots_pred_scatter', '2'), 'shots_pred_scatter', default=2)
-
-    # These three are DataFrame *column names*: espresso_dynamic_scatter does
-    # df_analyze[espresso_z_col] directly, so an unrecognised one is a KeyError
-    # -> 500, the same bug /espresso/baseline had with roast. get_scatter_col_labels
-    # is a hardcoded dict and costs nothing, so this validates before the Sheets
-    # pull rather than after - junk never reaches the network.
-    scatter_cols = espresso.get_scatter_col_labels()
-    espresso_x_col = parse_choice(request.form.get('espresso_x_col'), 'espresso_x_col',
-                                  scatter_cols, default='flow_time_seconds')
-    espresso_y_col = parse_choice(request.form.get('espresso_y_col'), 'espresso_y_col',
-                                  scatter_cols, default='final_score')
-    espresso_z_col = parse_choice(request.form.get('espresso_z_col'), 'espresso_z_col',
-                                  scatter_cols, default='final_score')
-
-    espresso_data = get_espresso_data()
-
-    user_pred_scatter = request.form.get('user_pred_scatter', 'James')
-    roast_pred_scatter = request.form.get('roast_pred_scatter', 'Medium')
-    shots_pred_scatter = request.form.get('shots_pred_scatter', '2')
-
-    _df_analyze, df_scatter = espresso.clean_espresso_df(
-        user_pred_scatter, roast_pred_scatter, shots_pred_scatter,
-        espresso_data['df_espresso_initial'], espresso_data['df_profile'], config.ESPRESSO_WATER_TEMP_NA_VAL
-    )
-    espresso_scatter_plot = espresso.espresso_dynamic_scatter(df_scatter, espresso_x_col, espresso_y_col, espresso_z_col)
-    scatter_img = fig_to_data_uri(espresso_scatter_plot)
-
-    return render_template('espresso_plot.html',
-        valid_user_name_list=espresso_data['valid_user_name_list'],
-        valid_roast_list=espresso_data['valid_roast_list'],
-        valid_shots_list=espresso_data['valid_shots_list'],
-        espresso_x_col_val=espresso_x_col, espresso_y_col_val=espresso_y_col, espresso_z_col_val=espresso_z_col,
-        scatter_espresso_col_labels=espresso_data['scatter_espresso_col_labels'], scatter_img=scatter_img,
-        user_pred_scatter_val=user_pred_scatter, roast_pred_scatter_val=roast_pred_scatter, shots_pred_scatter_val=shots_pred_scatter)
+def espresso_delete():
+    with _writing() as cursor:
+        cursor.execute('DELETE FROM espresso_shots WHERE id = %s', (_id(),))
+    return redirect(url_for('espresso.espresso_log', saved='Deleted.'))
 
 
-# Defaults for the explore form; POSTed values override per-key.
-EXPLORE_DEFAULTS = {
-    'distance_user': 'James',
-    'distance_roast': 'Medium',
-    'distance_shots': '2',
-    'distance_grind_min': '11',
-    'distance_grind_max': '13',
-    'distance_grind_granularity': '0.5',
-    'distance_coffee_g_min': '16',
-    'distance_coffee_g_max': '18',
-    'distance_coffee_g_granularity': '0.1',
-    'distance_espresso_g_min': '32',
-    'distance_espresso_g_max': '42',
-    'distance_espresso_g_granularity': '0.1',
-}
+##### /espresso/history #####
+
+# The charts' drawing area, in SVG units: about a phone's width, so text
+# keeps its size there.
+CHART = {'width': 360, 'height': 220, 'left': 28, 'right': 352, 'top': 10, 'bottom': 192}
 
 
-@bp.route('/espresso/explore/', methods=['GET', 'POST'])
+def _scale(low, high, start, end):
+    return lambda v: round(start + (v - low) / ((high - low) or 1) * (end - start), 1)
+
+
+def _shot_line(shot):
+    """A shot in a few words, for a chart's tooltip."""
+    return (f"{shot['pulled_at']:%b} {shot['pulled_at'].day}, {shot['pulled_at'].year}: "
+            f"taste {shot['taste']:g}, {shot['title']}, "
+            f"grind {shot['grind']:g}, {shot['dose_g']:g} to {shot['out_g']:g} g, "
+            f"{shot['temp_f']:g}\N{DEGREE SIGN}, {shot['version']}")
+
+
+def _taste_chart(shots):
+    """Taste shot by shot, with the average of the last ten."""
+    good = [s for s in shots if not s['bad']]
+    average = esp.running([s['taste'] for s in good])
+    good, average = good[-CHART_SHOTS:], average[-CHART_SHOTS:]
+    if not good:
+        return None
+    x = _scale(0, len(good) - 1, CHART['left'] + 6, CHART['right'] - 6)
+    y = _scale(1, 10, CHART['bottom'], CHART['top'])
+    ends = [(i, good[i]['pulled_at']) for i in sorted({0, len(good) - 1})]
+    return {'dots': [{'x': x(i), 'y': y(s['taste']), 'picked': bool(s['pick']), 'tip': _shot_line(s)}
+                     for i, s in enumerate(good)],
+            'line': ' '.join(f'{x(i)},{y(a)}' for i, a in enumerate(average)),
+            'ys': [(y(v), v) for v in (2, 4, 6, 8, 10)],
+            'xs': [(x(i), f'{day:%b} {day.year}') for i, day in ends]}
+
+
+def _knob_chart(shots, knob):
+    """Taste, above or below the bag's average, against a knob."""
+    points, bands = esp.against(shots, knob)
+    if not points:
+        return None
+    low, high = min(p[0] for p in points), max(p[0] for p in points)
+    reach = max(2, max(abs(p[1]) for p in points))
+    x = _scale(low, high, CHART['left'] + 8, CHART['right'] - 8)
+    y = _scale(-reach, reach, CHART['bottom'], CHART['top'])
+    return {'dots': [{'x': x(v), 'y': y(t), 'tip': _shot_line(s)} for v, t, s in points],
+            'bands': [{'x': x(v), 'y': y(t), 'tip': f'{v:.1f}: {t:+.1f} over {n} shots'} for v, t, n in bands],
+            'line': ' '.join(f'{x(v)},{y(t)}' for v, t, _n in bands),
+            'ys': [(y(v), f'{v:+d}' if v else '0') for v in range(-int(reach), int(reach) + 1, 2 if reach >= 4 else 1)],
+            'xs': [(x(v), f'{v:.1f}') for v in ((low, (low + high) / 2, high) if high > low else (low,))]}
+
+
+@bp.route('/espresso/history')
 @auth.login_required
-def espresso_explore():
-
-    # Bot gate: GET renders a cheap "click to continue" page and runs nothing.
-    # The distance calc + 3D render only happen on the POST from the Continue/Calculate button.
-    if request.method == 'GET':
-        return render_template('espresso_gate.html', gate_title='Exploration Recommendations')
-
-    p = {key: request.form.get(key, default) for key, default in EXPLORE_DEFAULTS.items()}
-
-    # Validate the numeric inputs before doing anything expensive. Beyond the
-    # junk-input 400s, the grid-size caps matter: the grid search meshgrids
-    # min..max at the given granularity in all three dimensions at once, so the
-    # budget must be on the *total* cell count - three axes of 1000 steps each
-    # pass a per-axis check but multiply to ~10^9 mesh points (tens of GB).
-    # Legit usage today is ~10k cells, so 100k leaves generous headroom.
-    parse_int(p['distance_shots'], 'distance_shots', default=2)
-    total_cells = 1
-    for dim in ('grind', 'coffee_g', 'espresso_g'):
-        mn = parse_float(p[f'distance_{dim}_min'], f'distance_{dim}_min', default=0.0)
-        mx = parse_float(p[f'distance_{dim}_max'], f'distance_{dim}_max', default=0.0)
-        gran = parse_float(p[f'distance_{dim}_granularity'], f'distance_{dim}_granularity', default=0.1)
-        if gran <= 0 or mx < mn:
-            raise ValidationError(f'distance_{dim} min/max/granularity is invalid')
-        # Float math on purpose: an extreme range/granularity pair can overflow
-        # the division to inf, which math.ceil would turn into an OverflowError
-        # (-> 500). As a float, inf just propagates and fails the budget check.
-        total_cells *= (mx - mn) / gran + 1
-        if total_cells > 100_000:
-            raise ValidationError('distance exploration grid is too large: '
-                                  'use a smaller range or coarser granularity')
-
-    espresso_data = get_espresso_data()
-
-    _df_analyze, df_scatter = espresso.clean_espresso_df(
-        p['distance_user'], p['distance_roast'], p['distance_shots'],
-        espresso_data['df_espresso_initial'], espresso_data['df_profile'], config.ESPRESSO_WATER_TEMP_NA_VAL
-    )
-    df_furthest = df_scatter[['niche_grind_setting', 'ground_coffee_grams', 'espresso_out_grams']]
-    furthest_point = espresso.get_furthest_point_multidimensional(df_furthest,
-        p['distance_grind_min'], p['distance_grind_max'], p['distance_grind_granularity'],
-        p['distance_coffee_g_min'], p['distance_coffee_g_max'], p['distance_coffee_g_granularity'],
-        p['distance_espresso_g_min'], p['distance_espresso_g_max'], p['distance_espresso_g_granularity'])
-    scatter_3d = espresso.plot_3d_scatter(df_scatter)
-    scatter_3d_img = fig_to_data_uri(scatter_3d)
-
-    return render_template('espresso_explore.html',
-        valid_user_name_list=espresso_data['valid_user_name_list'],
-        valid_roast_list=espresso_data['valid_roast_list'],
-        valid_shots_list=espresso_data['valid_shots_list'],
-        furthest_point=furthest_point, scatter_3d=scatter_3d_img,
-        **{f'{key}_val': value for key, value in p.items()})
+def espresso_history():
+    knob = parse_choice(request.args.get('knob'), 'knob', esp.PLOTS, default='grind')
+    with db_cursor() as (_conn, cursor):
+        bags, profiles, shots = _read(cursor)
+    titles = {b['id']: b for b in bags}
+    labels = {p['id']: f"{p['version']} {p['label']}" for p in profiles}
+    return render_template(
+        'espresso_history.html', chart=CHART, summary=esp.summary(shots), shots=shots[::-1],
+        taste=_taste_chart(shots), against=_knob_chart(shots, knob), knob=knob, plots=esp.PLOTS,
+        chart_shots=CHART_SHOTS, balance=esp.BALANCE,
+        by_bag=[(titles[b], *row) for b, *row in esp.averages(shots, lambda s: s['bag_id'])],
+        by_profile=[(labels[p], *row) for p, *row in esp.averages(shots, lambda s: s['profile_id'])])
 
 
-@bp.route('/espresso/baseline/', methods=['GET', 'POST'])
+##### /espresso/setup #####
+
+@bp.route('/espresso/setup')
 @auth.login_required
-def espresso_baseline():
+def espresso_setup():
+    with db_cursor() as (_conn, cursor):
+        bags, profiles, _shots = _read(cursor)
+    edit = next((b for b in bags if str(b['id']) == request.args.get('edit')), None)
+    beans = {}   # each bean once, its newest bag's details
+    for bag in bags:
+        beans.setdefault(bag['bean'], bag)
+    return render_template(
+        'espresso_setup.html', bags=bags, edit=edit, beans=list(beans.values()), profiles=profiles,
+        roasts=esp.ROASTS, letters=LETTERS, steps=STEPS, today=pacific_today(), saved=request.args.get('saved'))
 
-    roast_options = ["Light", "Medium", "Medium Dark", "Dark"]
-    dose_options = ["1", "2", "3"]
 
-    # Both are <select> values, and get_naive_espresso_points uses roast as a
-    # dict key: espresso_points['roast_variable'][roast]. An unrecognised roast
-    # was therefore a KeyError -> 500 until 2026-09-29, which is how a scanner
-    # posting roast=98766 turned into eight http_500 alerts and eight rows in
-    # vw_prod_errors. dose was already guarded against non-numeric junk but not
-    # against numbers outside the three the form offers.
-    #
-    # Validating against the same lists the template renders keeps the route
-    # and the form honest about each other - a new option has to be added in
-    # one place, not two.
-    roast = parse_choice(request.form.get('roast'), 'roast',
-                         roast_options, default='Medium')
-    dose = parse_choice(request.form.get('dose'), 'dose',
-                        dose_options, default='2')
+@bp.route('/espresso/bag', methods=['POST'])
+@auth.login_required
+def espresso_bag():
+    """Open a bag, or with an id, change one."""
+    bag = {'roaster': _text('roaster', 60, 'Roaster'), 'name': _text('name', 80, 'Name'),
+           'roast': parse_choice(request.form.get('roast'), 'Roast', esp.ROASTS, default='Medium'),
+           'decaf': int(bool(request.form.get('decaf'))), 'roast_date': _day('roast_date', 'Roast date'),
+           'opened': _day('opened', 'Opened', needed=True),
+           'size_g': parse_int(request.form.get('size_g'), 'Size', default=None, min_value=1, max_value=5000),
+           'notes': _text('notes', 255)}
+    bag_id = _id()
+    with _writing() as cursor:
+        if bag_id:
+            _known(_rows(cursor, BAGS_SQL), bag_id, 'That bag')
+            cursor.execute(f"UPDATE espresso_bags SET {', '.join(f'{k} = %s' for k in bag)} WHERE id = %s",
+                           (*bag.values(), bag_id))
+        else:
+            for done in request.form.getlist('finish'):
+                cursor.execute('UPDATE espresso_bags SET finished = %s WHERE id = %s AND finished IS NULL',
+                               (bag['opened'], parse_int(done, 'finish', default=0)))
+            cursor.execute(f"INSERT INTO espresso_bags ({', '.join(bag)}) "
+                           f"VALUES ({', '.join(['%s'] * len(bag))})", tuple(bag.values()))
+            newest = cursor.lastrowid
+    if bag_id:
+        return redirect(url_for('espresso.espresso_setup', saved='Saved.'))
+    return redirect(url_for('espresso.espresso_log', bag=newest, saved='Bag opened.'))
 
-    naive_espresso_info = espresso.get_naive_espresso_points(roast, dose, espresso_points)
 
-    return render_template('espresso_baseline.html', naive_espresso_info=naive_espresso_info, roast_val=roast, dose_val=dose,
-        roast_options=roast_options, dose_options=dose_options)
+@bp.route('/espresso/bag_finish', methods=['POST'])
+@auth.login_required
+def espresso_bag_finish():
+    """Finish a bag today, or open a finished one again."""
+    finished = None if request.form.get('reopen') else pacific_today()
+    with _writing() as cursor:
+        cursor.execute('UPDATE espresso_bags SET finished = %s WHERE id = %s', (finished, _id()))
+    return redirect(url_for('espresso.espresso_setup', saved='Saved.'))
+
+
+@bp.route('/espresso/profile', methods=['POST'])
+@auth.login_required
+def espresso_profile():
+    """Save what was just programmed into one of the machine's letters as a
+    new version of it. The old version goes off."""
+    letter = parse_choice(request.form.get('letter'), 'Letter', LETTERS, default='E')
+    profile = {'letter': letter, 'label': _text('label', 60, 'Name')}
+    for i in STEPS:
+        profile[f't{i}'] = parse_float(request.form.get(f't{i}'), f'Step {i} seconds', default=0, min_value=0, max_value=99)
+        profile[f'p{i}'] = parse_float(request.form.get(f'p{i}'), f'Step {i} bar', default=0, min_value=0, max_value=15)
+    if not any(profile[f't{i}'] and profile[f'p{i}'] for i in STEPS):
+        raise ValidationError('A profile needs at least one step with seconds and bar')
+    with _writing() as cursor:
+        taken = [p['version'] for p in _rows(cursor, PROFILES_SQL) if p['letter'] == letter]
+        latest = max((int(v[1:]) for v in taken if v[1:].isdigit()), default=0)
+        profile.update(version=f'{letter}{latest + 1}', active=1)
+        cursor.execute('UPDATE espresso_profiles SET active = 0 WHERE letter = %s', (letter,))
+        cursor.execute(f"INSERT INTO espresso_profiles ({', '.join(profile)}) "
+                       f"VALUES ({', '.join(['%s'] * len(profile))})", tuple(profile.values()))
+    return redirect(url_for('espresso.espresso_setup', saved=f"{profile['version']} saved."))
+
+
+@bp.route('/espresso/profile_active', methods=['POST'])
+@auth.login_required
+def espresso_profile_active():
+    """Turn a profile version on (and any other on its letter off), or off."""
+    with _writing() as cursor:
+        profile = _known(_rows(cursor, PROFILES_SQL), _id(), 'That profile')
+        if request.form.get('on'):
+            cursor.execute('UPDATE espresso_profiles SET active = 0 WHERE letter = %s', (profile['letter'],))
+            cursor.execute('UPDATE espresso_profiles SET active = 1 WHERE id = %s', (profile['id'],))
+        else:
+            cursor.execute('UPDATE espresso_profiles SET active = 0 WHERE id = %s', (profile['id'],))
+    return redirect(url_for('espresso.espresso_setup', saved='Saved.'))

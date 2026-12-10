@@ -246,21 +246,21 @@ raises prints a traceback into the log and nobody is told. The wrapper turns tha
 an alert.
 
 Until 2026-11-25 six of them also emailed after every run, and a missing email
-was the only sign of a job that never started. Those emails are off. Two of
-them, the nightly YouTube backup copies (youtube_backup_v2 and
-youtube_backup_revamp_v3), were retired in December 2026. What took the
-others' place:
+was the only sign of a job that never started. Those emails are off. Three of
+them were retired in December 2026: the nightly YouTube backup copies
+(youtube_backup_v2 and youtube_backup_revamp_v3) and espresso_data_import,
+which copied Google Sheets that are no longer used. What took the others'
+place:
 
 | Job | It fails | It never ran, or did only part of its work |
 |---|---|---|
 | youtube_trending_v2 | `job:youtube_trending_v2` | `youtube_trending_today` |
 | youtube_trending_revamp_v3 | `job:youtube_trending_revamp_v3` | `youtube_grouped_today` |
-| espresso_data_import | `job:espresso_data_import` | `espresso_import` |
 | redis_solves_daily | `job:redis_solves_daily` | none (a missed day only leaves that day's hash out) |
 | mtg_prices_bsky | its own `FAILED:` / `WARNING:` email, and `job:mtg_prices_bsky` | its daily email, which it still sends |
 
 For the middle column to work a script has to **raise** when its work didn't
-get done. The espresso import and the Redis drain (retired 2026-11-26) used to
+get done. The espresso import and the Redis drain (both retired since) used to
 catch their errors, print them and finish, and the YouTube loads called every
 insert error a duplicate; all of them raise now. A test runs each script with fakes and checks
 both halves (`tests/test_scheduled_tasks.py`).
@@ -277,7 +277,6 @@ as the command, so there is no flag-parsing ambiguity to protect against. (The
 |---|---|
 | youtube_trending_v2 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_trending_v2.py` |
 | youtube_trending_revamp_v3 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_trending_revamp_v3.py` |
-| espresso_data_import | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_espresso/espresso_data_import.py` |
 | redis_solves_daily | `timeout -s INT -k 60 300 python -m monitoring.run_job scheduled_tasks_redis/redis_solves_daily.py` (daily, 10:30 UTC) |
 | mtg_prices_bsky | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_mtg/mtg_prices_bsky.py` |
 
@@ -479,8 +478,8 @@ trivially until error rows accumulate.
 
 #### What gets checked
 
-Eight checks come from `datasets/health_checks.yaml`: `youtube_trending_today`,
-`youtube_grouped_today`, `espresso_import`, `blossom_idle`, `site_idle`,
+Seven checks come from `datasets/health_checks.yaml`: `youtube_trending_today`,
+`youtube_grouped_today`, `blossom_idle`, `site_idle`,
 `blossom_errors_today`, `db_size_mb`, `db_connections`.
 
 Fourteen are web probes from `datasets/health_web.yaml`, reported as `web:<name>`:
@@ -1223,7 +1222,8 @@ eight `http_500` alerts and eight rows in `vw_prod_errors`, all pointing at
 None of it was a database problem. `roast` went straight into
 `espresso_points['roast_variable'][roast]` with no validation, so any
 unrecognised value was a `KeyError`, and an uncaught `KeyError` is a 500. The
-payloads were incidental - `roast=banana` would have done the same thing.
+payloads were incidental - `roast=banana` would have done the same thing. (That
+page was replaced in December 2026; the lesson stands.)
 
 The tell is in the alert itself:
 

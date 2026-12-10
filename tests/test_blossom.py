@@ -419,6 +419,7 @@ class _ScriptedDB:
         class Cursor:
             rowcount = 0
             last = ""
+            description = ()
 
             def execute(self, sql, params=None):
                 self.last = " ".join(sql.split())

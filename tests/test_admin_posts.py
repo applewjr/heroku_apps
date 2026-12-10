@@ -103,4 +103,4 @@ def test_every_private_looking_route_needs_the_password(client, flask_app):
     # The walk has to keep finding them.
     assert len(private) > 40
     assert {'/jj_admin', '/smush_admin/add_word', '/4x6_admin/remove_board', '/etl_dash/<int:round>',
-            '/espresso/home/', '/ribbit_dev'} <= private
+            '/espresso', '/espresso/log', '/ribbit_dev'} <= private

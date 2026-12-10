@@ -1,6 +1,5 @@
 """Static datasets loaded once at startup."""
 
-import json
 import os
 
 import pandas as pd
@@ -31,9 +30,6 @@ words_blossom = all_words.filter_words_for_blossom(words)
 # words still absent (genuinely obscure) aren't listed: treat as 0.
 _pop_df = pd.read_csv(os.path.join(data_folder, 'word_popularity.csv'), keep_default_na=False)
 word_pop = dict(zip(_pop_df['word'], _pop_df['zipf']))
-
-with open(os.path.join(data_folder, 'espresso_brew_points.json'), 'r') as json_file:
-    espresso_points = json.load(json_file)
 
 with open(os.path.join(data_folder, 'etl_dash_queries.yaml'), 'r') as file:
     etl_dash_queries = yaml.safe_load(file)
