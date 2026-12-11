@@ -167,27 +167,11 @@ def test_shipped_checks_are_well_formed():
 NIGHTLY_CHECKS = {
     'youtube_trending_v2': 'youtube_trending_today',
     'youtube_trending_revamp_v3': 'youtube_grouped_today',
-    'espresso_data_import': 'espresso_import',
 }
 
 
 def test_every_job_that_stopped_emailing_has_a_check():
     assert set(NIGHTLY_CHECKS.values()) <= set(run_checks.load_checks())
-
-
-@pytest.mark.parametrize("hours,expected", [(2, True), (24, True), (26, False), (99999, False)])
-def test_an_old_espresso_import_is_a_breach(hours, expected):
-    # 26: yesterday's, seen by the 4am run. 99999: a table is missing.
-    assert run_checks.evaluate(run_checks.load_checks()['espresso_import'], hours)[0] is expected
-
-
-@pytest.mark.parametrize("name", ['espresso_import'])
-def test_the_nightly_checks_wait_for_the_jobs_and_meet_the_digest(name):
-    # The last job starts at 10:00 UTC, 2am PST or 3am PDT. The digest goes out
-    # at 12:00 UTC, 4am PST or 5am PDT, and only counts a breach in the window.
-    spec = run_checks.load_checks()[name]
-    assert not any(run_checks.in_active_window(spec, h) for h in (0, 1, 2, 3))
-    assert all(run_checks.in_active_window(spec, h) for h in (4, 5))
 
 
 ##### the job wrapper #####

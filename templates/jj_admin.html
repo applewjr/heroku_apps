@@ -146,11 +146,9 @@
 
     <div class="section-label">Espresso</div>
     <div class="card-grid">
-        {{ card('/espresso/home/', 'Espresso Home', 'Brew tracking home') }}
-        {{ card('/espresso/recommendation/', 'Recommendations', 'KNN predictive recommendations') }}
-        {{ card('/espresso/plot/', 'Plots', 'Dynamic scatter plots') }}
-        {{ card('/espresso/explore/', 'Explore', 'Exploration recommendations') }}
-        {{ card('/espresso/baseline/', 'Baseline', 'Baseline brews') }}
+        {{ card('/espresso', 'Espresso', "The next shot's settings, and the form that logs it") }}
+        {{ card('/espresso/history', 'Espresso History', 'How taste is going, and which settings it goes with') }}
+        {{ card('/espresso/setup', 'Espresso Setup', 'Bags of beans and pressure profiles') }}
     </div>
 </div>
 {% endblock %}

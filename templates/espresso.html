@@ -1,0 +1,598 @@
+{% extends 'base.html' %}
+{% from '_espresso.html' import styles, top, day %}
+
+{% block title %}Espresso{% endblock %}
+
+{# A number with a minus and a plus. Tap the number itself to type it. #}
+{% macro stepper(name, step, value) %}
+<div class="esp-stepper">
+    <button type="button" data-step="-{{ step }}" aria-label="Less">&minus;</button>
+    <input type="number" inputmode="decimal" enterkeyhint="done" id="esp-{{ name }}" name="{{ name }}" class="esp-input"
+           step="0.1" min="{{ limits[name][0] }}" max="{{ limits[name][1] }}" value="{{ value|espresso_num }}" required>
+    <button type="button" data-step="{{ step }}" aria-label="More">+</button>
+</div>
+{% endmacro %}
+
+{# What a setting was on the last shot, for each suggestion that changes it. #}
+{% macro was(name) %}
+{% for pick, card in cards.items() if card.was[name] %}<span class="esp-was" data-card="{{ pick }}"{% if pick == 'safe' and not same %} hidden{% endif %}>was {{ card.was[name] }}</span>{% endfor %}
+{% endmacro %}
+
+{% macro seconds(name, label, value) %}
+<div>
+    <label class="esp-label" for="esp-{{ name }}">{{ label }}</label>
+    <input type="number" inputmode="numeric" enterkeyhint="done" id="esp-{{ name }}" name="{{ name }}" class="esp-input"
+           min="{{ limits[name][0] }}" max="{{ limits[name][1] }}" value="{{ value|espresso_num }}">
+</div>
+{% endmacro %}
+
+{% macro shot_facts(s) %}{{ s.version }}, grind {{ s.grind|espresso_num }}, {{ s.dose_g|espresso_num }} to {{ s.out_g|espresso_num }} g, {{ s.temp_f|espresso_num }}&deg;{% if s.total_s %}, {{ s.total_s|espresso_num }} s{% if s.flow_s %} ({{ s.flow_s|espresso_num }} flowing){% endif %}{% endif %}{% endmacro %}
+
+{# In the links that keep the page for whoever it's for now. #}
+{% set other = who if who != tasters[0] else None %}
+
+{% block content %}
+{{ styles() }}
+<style>
+/* Shots are logged on a phone, at the machine: one thing on screen at a time,
+   everything big enough for a wet thumb, the main button always in reach. */
+.esp-bags { margin-bottom: 10px; }
+/* A long bag name goes to a second line, its date in one piece. */
+.esp .esp-bags .esp-chip { white-space: normal; }
+.esp-bags .esp-chip span { white-space: nowrap; }
+
+.esp-set {
+    padding: 12px;
+    color: white;
+    background: #02484d;
+    border-radius: 12px;
+}
+
+.esp-toggle {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    margin-bottom: 8px;
+    background: #03282b;
+    border-radius: 999px;
+}
+
+.esp-toggle button {
+    flex: 1;
+    padding: 10px 0;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: white;
+    background: none;
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.esp-toggle button[aria-pressed=true] { color: #02484d; background: white; }
+
+/* A name on the left, what to do with it on the right. */
+.esp-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 54px;
+}
+
+.esp-line > label,
+.esp-line > span { font-size: 16px; font-weight: 600; line-height: 1.2; }
+
+.esp-was { display: block; font-size: 13px; font-weight: 400; color: #ffd700; }
+
+.esp .esp-line .esp-stepper,
+.esp .esp-line select,
+.esp-aim { flex: none; width: 210px; box-sizing: border-box; }
+
+.esp-stepper { display: flex; gap: 6px; }
+
+.esp-stepper button {
+    flex: none;
+    width: 54px;
+    min-height: 48px;
+    font-size: 26px;
+    line-height: 1;
+    color: #02484d;
+    background: #e6f3f2;
+    border: 1px solid #9fb8ba;
+    border-radius: 10px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.esp .esp-stepper .esp-input {
+    min-width: 0;
+    padding: 4px 0;
+    font-size: 24px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.esp input[type=number] { appearance: textfield; -moz-appearance: textfield; }
+.esp input::-webkit-inner-spin-button { display: none; }
+
+.esp-set .esp-stepper button { color: white; background: #03595f; border-color: #3d8186; }
+.esp .esp-set .esp-input { color: white; background: #03282b; border-color: #3d8186; border-radius: 10px; }
+.esp .esp-set select.esp-input { min-height: 48px; background: #03595f; font-weight: 600; }
+.esp .esp-set select.esp-input option { color: #111; background: white; }
+.esp .esp-set .esp-input:focus { border-color: #ffd700; outline: none; }
+.esp-aim { font-size: 24px; font-weight: 700; text-align: center; }
+.esp-why { margin: 6px 0 0; font-size: 14px; line-height: 1.4; color: #d5e6e6; }
+
+/* The main button: at the bottom of the screen until you scroll past it. */
+.esp-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+    background: white;
+}
+
+.esp .esp-bar .esp-save { margin: 0; padding: 17px; font-size: 19px; touch-action: manipulation; }
+.esp-under { margin: 0 0 6px; text-align: center; }
+
+/* Pulling the shot: the clock, and one button that fills the rest. */
+.esp-pull { text-align: center; }
+
+.esp-clock {
+    font-size: 88px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: #02484d;
+    font-variant-numeric: tabular-nums;
+}
+
+.esp-pull p { margin: 0 0 12px; font-size: 22px; }
+.esp-pull strong { color: #02484d; }
+
+.esp-tap {
+    width: 100%;
+    height: 44vh;
+    margin-bottom: 14px;
+    font-family: inherit;
+    font-size: 40px;
+    font-weight: 700;
+    color: white;
+    background: #02484d;
+    border: none;
+    border-radius: 16px;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.esp-tap.stop { background: #b42318; }
+.esp-pull .esp-row { justify-content: space-between; }
+
+/* A row of choices, one tap each. */
+.esp-choices {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+    padding: 0;
+    margin: 16px 0 0;
+    border: none;
+}
+
+.esp-choices.five { grid-template-columns: repeat(5, 1fr); }
+.esp-choices legend { grid-column: 1 / -1; padding: 0; }
+.esp-choice { position: relative; }
+.esp-choice.wide { grid-column: span 2; }
+
+.esp-choice input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.esp-choice span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 50px;
+    padding: 2px;
+    font-size: 20px;
+    font-weight: 600;
+    text-align: center;
+    color: #02484d;
+    background: white;
+    border: 1px solid #9fb8ba;
+    border-radius: 10px;
+    box-sizing: border-box;
+}
+
+.esp-choice.text span { padding: 2px 5px; font-size: 13px; line-height: 1.15; }
+.esp-choice input:checked + span { color: white; background: #02484d; border-color: #02484d; }
+.esp-choice input:focus-visible + span { outline: 2px solid #02484d; outline-offset: 2px; }
+
+.esp-score .esp-grid { margin-top: 6px; }
+.esp-score .esp-check { margin-top: 10px; }
+.esp-score .esp-grid .esp-input { font-size: 20px; text-align: center; }
+
+/* Screens two and three have the phone to themselves. */
+.esp[data-showing=pull] .esp-around,
+.esp[data-showing=score] .esp-around { display: none; }
+
+.esp-shots { margin: 0; padding: 0; list-style: none; }
+
+.esp-shot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    margin: 0;
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.esp-shot-taste {
+    flex: none;
+    width: 44px;
+    font-size: 22px;
+    font-weight: 700;
+    text-align: center;
+    color: #02484d;
+}
+
+.esp-shot.bad .esp-shot-taste { color: #9ca3af; text-decoration: line-through; }
+.esp-shot-about { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; }
+.esp-shot-about strong { color: #111; }
+.esp-shot-about div { color: #6b7280; font-size: 13px; }
+</style>
+
+<div class="esp" id="esp">
+    {{ top('Espresso', 'Log', saved) }}
+
+    {% if edit %}
+    <p class="esp-row"><strong>Changing the shot from {{ day(edit.pulled_at) }}</strong> <a href="/espresso" class="esp-chip small">Cancel</a></p>
+    {% else %}
+    {% if bag and tasters|length > 1 %}
+    <div class="esp-row esp-bags esp-around">
+        <span>For</span>
+        {% for name in tasters %}
+        <a href="{{ url_for('espresso.espresso_log', bag=bag.id, who=name) }}" class="esp-chip small{% if name == who %} on{% endif %}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
+    <div class="esp-row esp-bags esp-around">
+        {% for b in bags %}
+        <a href="{{ url_for('espresso.espresso_log', bag=b.id, who=other) }}" class="esp-chip small{% if b.id == bag.id %} on{% endif %}">{{ b.title }} <span>(Opened {{ b.opened.month }}/{{ b.opened.day }})</span></a>
+        {% endfor %}
+        <a href="/espresso/setup#bag" class="esp-chip small">+ New bag</a>
+    </div>
+    {% endif %}
+
+    {% if not bag %}
+    <p>No bag is open. Add the one you're using to get started.</p>
+    {% elif not edit and not cards %}
+    <p>No profile is on. Turn one on in <a href="/espresso/setup#profiles"><u>Setup</u></a> to get a suggestion.</p>
+    {% endif %}
+
+    {% if bag and profiles %}
+    <form method="post" action="/espresso/log" id="esp-form" data-home="{{ '' if edit else url_for('espresso.espresso_log', bag=bag.id, who=other) }}">
+        {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+        <input type="hidden" name="form_id" value="{{ form_id }}">
+        {% if cards %}<input type="hidden" name="suggestions" id="esp-suggestions" value='{{ {"who": who, "next": cards["next"]["set"], "safe": cards["safe"]["set"]}|tojson }}'>{% endif %}
+        {% if not edit %}<input type="hidden" name="bag_id" value="{{ bag.id }}">{% endif %}
+
+        {# 1. Set up: the suggestion, which is also the form. #}
+        <section data-part="set">
+            <div class="esp-set">
+                {% if cards and not same %}
+                <div class="esp-toggle">
+                    <button type="button" data-pick="next" aria-pressed="true">Try next</button>
+                    <button type="button" data-pick="safe" aria-pressed="false">Safe pick</button>
+                </div>
+                {% endif %}
+                <div class="esp-line"><label for="esp-grind">Grind {{ was('grind') }}</label>{{ stepper('grind', 0.5, values.grind) }}</div>
+                <div class="esp-line"><label for="esp-dose_g">Dose in, g {{ was('dose_g') }}</label>{{ stepper('dose_g', 0.1, values.dose_g) }}</div>
+                <div class="esp-line"><label for="esp-temp_f">Water, F {{ was('temp_f') }}</label>{{ stepper('temp_f', 1, values.temp_f) }}</div>
+                <div class="esp-line">
+                    <label for="esp-profile">Profile {{ was('profile_id') }}</label>
+                    <select name="profile_id" id="esp-profile" class="esp-input">
+                        {% for p in profiles %}
+                        <option value="{{ p.id }}"{% if p.id == values.profile_id %} selected{% endif %}>{{ p.version }} {{ p.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% if cards %}
+                <div class="esp-line"><span>Stop at {{ was('out_g') }}</span><div class="esp-aim"><span data-aim>{{ values.out_g|espresso_num }}</span> g</div></div>
+                {% for pick, card in cards.items() if pick == 'next' or not same %}
+                <p class="esp-why" data-card="{{ pick }}"{% if pick == 'safe' %} hidden{% endif %}>{% if why %}{{ why }} {% endif %}{{ card.why }}</p>
+                {% endfor %}
+                {% endif %}
+            </div>
+            {% if not edit %}
+            <div class="esp-bar"><button type="button" class="esp-save" id="esp-start">Start timer</button></div>
+            <p class="esp-under"><button type="button" class="esp-chip small" id="esp-skip">Skip the timer</button></p>
+            {% endif %}
+        </section>
+
+        {# 2. Pull. #}
+        {% if not edit %}
+        <section data-part="pull" class="esp-pull" hidden>
+            <div class="esp-clock" id="esp-clock" role="timer">0.0</div>
+            <p>Stop at <strong><span data-aim>{{ values.out_g|espresso_num }}</span> g</strong></p>
+            <button type="button" class="esp-tap" id="esp-tap">First drip</button>
+            <div class="esp-row">
+                <button type="button" class="esp-chip" id="esp-cancel">Cancel</button>
+                <button type="button" class="esp-chip" id="esp-missed">Stop, I missed the drip</button>
+            </div>
+        </section>
+        {% endif %}
+
+        {# 3. Score. #}
+        <section data-part="score" class="esp-score"{% if not edit %} hidden{% endif %}>
+            {% if not edit %}
+            <div class="esp-row">
+                <button type="button" class="esp-chip small" id="esp-back">Back</button>
+                <button type="button" class="esp-chip small" id="esp-over">Start over</button>
+            </div>
+            {% endif %}
+            {% if tasters|length > 1 %}
+            <div class="esp-line" style="margin-top: 8px">
+                <label for="esp-taster">Tasted by</label>
+                <select name="taster" id="esp-taster" class="esp-input">
+                    {% for name in tasters %}
+                    <option value="{{ name }}"{% if name == who %} selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% endif %}
+            <div class="esp-line" style="margin-top: 8px"><label for="esp-out_g">Grams out</label>{{ stepper('out_g', 0.5, values.out_g) }}</div>
+            <div class="esp-grid">
+                {{ seconds('total_s', 'Total seconds', edit.total_s if edit else None) }}
+                {{ seconds('flow_s', 'First drip to off', edit.flow_s if edit else None) }}
+            </div>
+
+            <fieldset class="esp-choices">
+                <legend class="esp-label">Taste: 5 is drinkable, 7 good, 9 the best you get</legend>
+                {% set whole = edit.taste|int if edit else 0 %}
+                {% for n in range(1, 11) %}
+                <label class="esp-choice"><input type="radio" name="taste" value="{{ n }}" required{% if n == whole %} checked{% endif %}><span>{{ n }}</span></label>
+                {% endfor %}
+                <label class="esp-choice text wide"><input type="checkbox" name="taste_half" value="1"{% if edit and edit.taste != whole %} checked{% endif %}><span>and a half</span></label>
+            </fieldset>
+            <fieldset class="esp-choices five">
+                <legend class="esp-label">Sour or bitter?</legend>
+                {% for value, name in balance.items() %}
+                <label class="esp-choice text"><input type="radio" name="balance" value="{{ value }}"{% if edit and edit.balance == value %} checked{% endif %}><span>{{ name }}</span></label>
+                {% endfor %}
+            </fieldset>
+            <label class="esp-check"><input type="checkbox" name="bad" value="1"{% if edit and edit.bad %} checked{% endif %}> It channeled or gushed: don't learn from it</label>
+
+            <details{% if edit %} open{% endif %}>
+                <summary>{{ 'Note, time, bag' if edit else 'Note, time, grinder re-zeroed' }}</summary>
+                <label class="esp-label" for="esp-notes">Notes</label>
+                <input type="text" name="notes" id="esp-notes" class="esp-input" enterkeyhint="done" maxlength="255" value="{{ edit.notes if edit else '' }}">
+                <label class="esp-label" for="esp-when" style="margin-top: 10px">When{% if not edit %}, if not just now{% endif %}</label>
+                <input type="datetime-local" name="pulled_at" id="esp-when" class="esp-input" step="1" value="{{ edit.pulled_at.strftime('%Y-%m-%dT%H:%M:%S') if edit else '' }}">
+                {% if edit %}
+                <label class="esp-label" for="esp-bag" style="margin-top: 10px">Bag</label>
+                <select name="bag_id" id="esp-bag" class="esp-input">
+                    {% for b in bags %}
+                    <option value="{{ b.id }}"{% if b.id == edit.bag_id %} selected{% endif %}>{{ b.title }}, opened {{ day(b.opened) }}</option>
+                    {% endfor %}
+                </select>
+                {% else %}
+                <label class="esp-check"><input type="checkbox" name="rezeroed" value="1"> I re-zeroed the grinder before this shot</label>
+                {% endif %}
+            </details>
+            <div class="esp-bar"><button type="submit" class="esp-save" id="esp-save">{{ 'Save changes' if edit else 'Save shot' }}</button></div>
+        </section>
+    </form>
+    {% endif %}
+
+    {% if edit %}
+    <form method="post" action="/espresso/delete" class="esp-under" onsubmit="return confirm('Delete this shot?')">
+        <input type="hidden" name="id" value="{{ edit.id }}">
+        <button type="submit" class="esp-chip danger">Delete this shot</button>
+    </form>
+    {% elif recent %}
+    <div class="esp-around">
+        <h2>Last shots</h2>
+        <ul class="esp-shots">
+            {% for s in recent %}
+            <li class="esp-shot{% if s.bad %} bad{% endif %}">
+                <div class="esp-shot-taste">{{ s.taste|espresso_num }}</div>
+                <div class="esp-shot-about">
+                    <strong>{{ s.title }}</strong>, {{ day(s.pulled_at) }}{% if s.taster != tasters[0] %}, {{ s.taster }}{% endif %}
+                    <div>{{ shot_facts(s) }}</div>
+                    {% if s.balance is not none or s.bad or s.notes %}
+                    <div>{{ [balance.get(s.balance), 'Bad shot' if s.bad else '', s.notes]|select|join('. ') }}</div>
+                    {% endif %}
+                </div>
+                <a href="/espresso?edit={{ s.id }}" class="esp-chip small">Edit</a>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="esp-note">All {{ total }} shots are on the <a href="/espresso/history#shots"><u>History page</u></a>.</p>
+    </div>
+    {% endif %}
+</div>
+
+<script>
+(function () {
+    const form = document.getElementById('esp-form');
+    if (!form) return;
+    const el = id => document.getElementById(id);
+    const home = form.dataset.home;   // this page's address; '' when changing a shot: one long page, no timer
+    let timer = null;   // while a shot is being pulled: {started, dripped}
+
+    // The + and - buttons.
+    form.addEventListener('click', function (e) {
+        const button = e.target.closest('[data-step]');
+        if (!button) return;
+        const input = button.parentNode.querySelector('input');
+        const to = (parseFloat(input.value) || 0) + parseFloat(button.dataset.step);
+        input.value = +Math.min(input.max, Math.max(input.min, to)).toFixed(1);
+        saveDraft();
+    });
+
+    // Tapping a number picks all of it, so typing replaces it. The keypad's
+    // Done puts the keypad away rather than sending the form.
+    form.addEventListener('focusin', e => { if (e.target.type === 'number') setTimeout(() => e.target.select()); });
+    form.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' || !e.target.matches('input')) return;
+        e.preventDefault();
+        e.target.blur();
+    });
+
+    // Try next / Safe pick: fill in its settings.
+    const toggles = document.querySelectorAll('[data-pick]');
+    toggles.forEach(function (button) {
+        button.addEventListener('click', function () {
+            const set = JSON.parse(el('esp-suggestions').value)[button.dataset.pick];
+            toggles.forEach(b => b.setAttribute('aria-pressed', b === button));
+            document.querySelectorAll('[data-card]').forEach(c => { c.hidden = c.dataset.card !== button.dataset.pick; });
+            for (const name in set) form.elements[name].value = set[name];
+            document.querySelectorAll('[data-aim]').forEach(a => { a.textContent = set.out_g; });
+            saveDraft();
+        });
+    });
+
+    const total = form.elements.total_s, flow = form.elements.flow_s;
+    form.addEventListener('input', function () {
+        const over = total.value && flow.value && +flow.value > +total.value + {{ drips_on }};
+        flow.setCustomValidity(over ? "This can't be that far past the total" : '');
+    });
+
+    // What's been filled in survives the phone dropping the page between
+    // pulling the shot and tasting it. Kept three hours, for this bag and
+    // taster only.
+    const KEY = 'espressoDraft', SKIP = ['form_id', 'suggestions', 'bag_id'];
+    function saveDraft() {
+        if (!home) return;
+        const fields = [...new FormData(form)].filter(([name]) => !SKIP.includes(name));
+        try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), home, fields, timer, part: part() })); } catch (e) { /* no storage */ }
+    }
+    function dropDraft() {
+        try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ }
+    }
+
+    // One of the three screens at a time, kept in the address (#pull, #score)
+    // so the phone's back button goes back a screen.
+    function part() {
+        const name = location.hash.slice(1);
+        return name === 'score' || (name === 'pull' && timer) ? name : 'set';
+    }
+    function show() {
+        const now = part();
+        el('esp').dataset.showing = now;
+        form.querySelectorAll('[data-part]').forEach(p => { p.hidden = p.dataset.part !== now; });
+        el('esp-start').textContent = timer ? 'Back to the timer' : 'Start timer';
+        scrollTo(0, 0);
+    }
+
+    // The timer: start, first drip, machine off.
+    let ticking = null, lock = null, tapped = 0;
+    function tick() { el('esp-clock').textContent = ((Date.now() - timer.started) / 1000).toFixed(1); }
+    function keepAwake() {
+        if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { lock = l; }, () => {});
+    }
+    function run(from) {
+        timer = from;
+        ticking = setInterval(tick, 100);
+        tick();
+        face();
+        keepAwake();
+    }
+    function face() {
+        el('esp-tap').textContent = timer.dripped ? 'Machine off' : 'First drip';
+        el('esp-tap').classList.toggle('stop', !!timer.dripped);
+        el('esp-missed').hidden = !!timer.dripped;
+    }
+    function rest() {
+        clearInterval(ticking);
+        timer = null;
+        if (lock) lock.release().catch(() => {});
+        lock = null;
+    }
+    function stop(now) {
+        const seconds = from => Math.max(1, Math.round((now - from) / 1000));
+        total.value = seconds(timer.started);
+        flow.value = timer.dripped ? seconds(timer.dripped) : '';
+        rest();
+        location.replace('#score');
+    }
+
+    if (home) {
+        addEventListener('hashchange', function () { show(); saveDraft(); });
+        el('esp-start').addEventListener('click', function () {
+            tapped = Date.now();
+            if (!timer) run({ started: tapped, dripped: 0 });
+            location.hash = 'pull';
+        });
+        el('esp-tap').addEventListener('click', function () {
+            const now = Date.now();
+            if (now - tapped < 700) return;   // a double tap
+            tapped = now;
+            if (timer.dripped) return stop(now);
+            timer.dripped = now;
+            face();
+            saveDraft();
+        });
+        el('esp-missed').addEventListener('click', () => stop(Date.now()));
+        el('esp-cancel').addEventListener('click', function () { rest(); location.replace('#set'); });
+        el('esp-skip').addEventListener('click', () => { location.hash = 'score'; });
+        el('esp-back').addEventListener('click', () => { location.hash = 'set'; });
+        el('esp-over').addEventListener('click', function () {
+            dropDraft();
+            location.href = home;
+        });
+        document.addEventListener('visibilitychange', () => { if (timer && !document.hidden) keepAwake(); });
+
+        try {
+            if (new URLSearchParams(location.search).has('saved')) {
+                // Said once: a reload later must not clear the next draft.
+                localStorage.removeItem(KEY);
+                history.replaceState(null, '', home);
+            }
+            const draft = JSON.parse(localStorage.getItem(KEY));
+            if (draft && draft.home === home && Date.now() - draft.at < 3 * 3600 * 1000) {
+                for (const [name, value] of draft.fields) {
+                    for (const field of form.querySelectorAll('[name="' + name + '"]')) {
+                        if (field.type === 'radio' || field.type === 'checkbox') field.checked = field.checked || field.value === value;
+                        else field.value = value;
+                    }
+                }
+                if (draft.timer && Date.now() - draft.timer.started < 180 * 1000) run(draft.timer);
+                history.replaceState(null, '', '#' + draft.part);
+            }
+        } catch (e) { /* no storage */ }
+        form.addEventListener('input', saveDraft);
+        show();
+    }
+
+    // A number that can't be right may be on another screen: go to it, or the
+    // browser has nowhere to point.
+    let pointed = false;
+    form.addEventListener('invalid', function (e) {
+        if (pointed || !home) return;
+        pointed = true;
+        setTimeout(() => { pointed = false; });
+        const where = e.target.closest('[data-part]');
+        if (!where || !where.hidden) return;
+        history.replaceState(null, '', '#' + where.dataset.part);
+        show();
+    }, true);
+
+    // One tap, one shot. Coming back to a form that's been sent gets a new
+    // one, since the same form saves only once.
+    form.addEventListener('submit', () => { el('esp-save').disabled = true; });
+    addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+})();
+</script>
+{% endblock %}

@@ -59,16 +59,15 @@ def format_tick_value(value):
         return str(value)
 
 
-def fig_to_data_uri(fig, dpi=150, bbox_inches='tight'):
+def fig_to_data_uri(fig):
     """Render a matplotlib figure to a base64 PNG data URI and close it.
 
     Returns a self-contained 'data:image/png;base64,...' string so cached
     pages embed the plot inline instead of pointing at a file on the
-    ephemeral per-dyno filesystem. dpi=None and bbox_inches=None give
-    matplotlib's own defaults (the espresso pages).
+    ephemeral per-dyno filesystem.
     """
     buf = io.BytesIO()
-    fig.savefig(buf, format='png', dpi=dpi, bbox_inches=bbox_inches)
+    fig.savefig(buf, format='png', dpi=150, bbox_inches='tight')
     plt.close(fig)
     encoded = base64.b64encode(buf.getvalue()).decode('ascii')
     return f'data:image/png;base64,{encoded}'

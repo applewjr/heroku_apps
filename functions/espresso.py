@@ -1,483 +1,460 @@
-import pandas as pd
-import json
+"""Espresso: what to set for the next shot, worked out from the shots logged
+so far. No database or Flask in here: routes/espresso.py reads the shots and
+draws the pages.
+
+How it decides:
+
+1. Every shot is a point: grind (against what that bean usually takes), ratio
+   (g out per g in), water temp, dose, pressure profile and bean.
+2. The taste to expect from a setting is an average of the shots so far, the
+   most similar counting most. Few similar shots means it isn't sure, and it
+   says so. (This is a Gaussian process: nearest neighbors, plus a measure of
+   doubt. class Model is all of it.)
+3. From the best setting for the bag, it tries every change of one or two
+   knobs, inside the limits below.
+4. "Safe pick" is the highest expected taste. "Try next" adds credit for
+   doubt, so it keeps trying things rather than repeating what's known.
+
+Two plain rules come before the model: a shot that ran far too fast or slow
+fixes the grind first, and a sour or bitter one is never followed by a change
+that would make it worse.
+
+Taste is personal, so each taster's suggestions come from their own shots
+alone. Only a bean's usual grind comes from everyone's.
+
+scripts/backtest_espresso.py tests all this and is where the model's numbers
+came from.
+"""
+
+import math
+from collections import defaultdict, namedtuple
+from datetime import datetime
+
 import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib.colors as mcolors
-
-def get_naive_espresso_points(roast, dose, espresso_points):
-
-    roast = roast.lower().replace(" ", "_")
-    dose = int(dose)
-
-    roast_cut = espresso_points['roast_variable'][roast]
-    profile_cut = espresso_points['roast_variable'][roast]['brew_profile']
-
-    # Calculate and store the data in a dictionary
-    naive_espresso_data = {
-        "style": f"{roast} roast, {dose} shot",
-        "coffee_grams_in": f"{roast_cut['coffee_grams_dose']['current']*dose} (range {roast_cut['coffee_grams_dose']['min']*dose}-{roast_cut['coffee_grams_dose']['max']*dose})",
-        "water_temp_f": f"{roast_cut['water_temp_f']['current']} (range {roast_cut['water_temp_f']['min']}-{roast_cut['water_temp_f']['max']})",
-        "brew_profile": {
-            "part1": f"{profile_cut['part_1']['seconds']} seconds at {profile_cut['part_1']['bar']} bar",
-            "part2": f"{profile_cut['part_2']['seconds']} seconds at {profile_cut['part_2']['bar']} bar",
-            "part3": f"{profile_cut['part_3']['seconds']} seconds at {profile_cut['part_3']['bar']} bar",
-            "part4": f"{profile_cut['part_4']['seconds']} seconds at {profile_cut['part_4']['bar']} bar",
-            "part5": f"{profile_cut['part_5']['seconds']} seconds at {profile_cut['part_5']['bar']} bar",
-            "total_seconds": round(profile_cut['part_1']['seconds'] + profile_cut['part_2']['seconds'] + profile_cut['part_3']['seconds'] + profile_cut['part_4']['seconds'] + profile_cut['part_5']['seconds'], 1)
-        },
-        "niche_grind_setting": roast_cut['niche_grind_setting'],
-        "coffee_to_espresso_ratio": f"1:{roast_cut['coffee_to_espresso_ratio']}",
-        "espresso_grams_out": f"{roast_cut['coffee_grams_dose']['current']*dose*roast_cut['coffee_to_espresso_ratio']} (range {roast_cut['coffee_grams_dose']['min']*dose*roast_cut['coffee_to_espresso_ratio']}-{roast_cut['coffee_grams_dose']['max']*dose*roast_cut['coffee_to_espresso_ratio']})"
-    }
-
-    return naive_espresso_data
-
-def google_sheets_base(GOOGLE_SHEETS_JSON):
-    # Imported here, not at the top of the file: only the espresso pages use
-    # Google Sheets, so the app boots without the libraries and loads them on
-    # the first espresso visit (2026-11-24, to keep the memory they take).
-    import gspread
-    from oauth2client.service_account import ServiceAccountCredentials
-    scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
-    credentials_dict = json.loads(GOOGLE_SHEETS_JSON, strict=False)
-    credentials = ServiceAccountCredentials.from_json_keyfile_dict(credentials_dict, scope)
-    google_credentials = gspread.authorize(credentials)
-    return google_credentials
-
-def _sheet_df(google_credentials, url):
-    """The first worksheet at `url` as a DataFrame, its first row the columns."""
-    data = google_credentials.open_by_url(url).get_worksheet(0).get_all_values()
-    return pd.DataFrame(data[1:], columns=data[0])
-
-def get_google_sheets_bean(google_credentials, GOOGLE_SHEETS_URL_BEAN):
-    return _sheet_df(google_credentials, GOOGLE_SHEETS_URL_BEAN)
-    
-def get_google_sheets_profile(google_credentials, GOOGLE_SHEETS_URL_PROFILE):
-    df_profile = _sheet_df(google_credentials, GOOGLE_SHEETS_URL_PROFILE)
-    df_profile['profile_start_date'] = pd.to_datetime(df_profile['profile_start_date'], format='%m/%d/%Y %H:%M:%S')
-    df_profile['profile_stop_date'] = pd.to_datetime(df_profile['profile_stop_date'], format='%m/%d/%Y %H:%M:%S')
-    return df_profile
-    
-def get_google_sheets_espresso(google_credentials, GOOGLE_SHEETS_URL_ESPRESSO):
-    return _sheet_df(google_credentials, GOOGLE_SHEETS_URL_ESPRESSO)
-
-
-def get_user_roast_values(df_espresso_initial):
-
-    df_espresso = df_espresso_initial.rename(columns={
-        'User\'s Name': 'user_name',
-        'Coffee Roast': 'coffee_roast',
-        'Number of Shots': 'number_shots'
-    })
-    valid_user_name_list = df_espresso['user_name'].unique().tolist()
-    valid_roast_list = df_espresso['coffee_roast'].unique().tolist()
-    valid_shots_list = df_espresso['number_shots'].unique().tolist()
-
-    return valid_user_name_list, valid_roast_list, valid_shots_list
-
-def clean_espresso_df(user_pred, roast_pred, shots_pred, df_espresso_initial, df_profile, water_temp_na_val):
-
-    # user_pred = str(user_pred)
-    # roast_pred = str(roast_pred)
-
-    df_espresso = df_espresso_initial.rename(columns={
-        'Timestamp': 'timestamp',
-        'User\'s Name': 'user_name',
-        'Coffee Roast': 'coffee_roast',
-        'Number of Shots': 'number_shots',
-        'Niche Grind Setting': 'niche_grind_setting',
-        'Rocket Profile [Profile]': 'rocket_profile',
-        'Ground Coffee in Portafilter Grams': 'ground_coffee_grams',
-        'Espresso Liquid Out Grams': 'espresso_out_grams',
-        'Extraction Time in Seconds': 'extraction_time_seconds',
-        'Outcomes [Bitterness]': 'outcomes_bitterness',
-        'Outcomes [Sourness]': 'outcomes_sourness',
-        'Outcomes [Crema]': 'outcomes_crema',
-        'Outcomes [Sweetness]': 'outcomes_sweetness',
-        'Outcomes [Mouthfeel]': 'outcomes_mouthfeel',
-        'Outcomes [Overall Taste]': 'outcomes_overall_taste',
-        'Water Temp F': 'water_temp_f',
-        'Standard Tools [WDT]': 'standard_tools_wdt',
-        'Standard Tools [Tamp]': 'standard_tools_tamp',
-        'Standard Tools [Filtered Water]': 'standard_tools_filtered_water',
-        'Coffee Brand': 'coffee_brand',
-        'Coffee Roast Name': 'coffee_roast_name',
-        'Any Other Notes': 'any_other_notes',
-        'Outcomes [Channelling]': 'outcomes_channelling',
-        'Standard Tools [Pre-wetting whole beans]': 'standard_tools_wet_beans',
-        'Espresso Flow Time in Seconds': 'flow_time_seconds',
-        'Standard Tools [Pre-warm portafilter]': 'standard_tools_prewarm_filter'
-    })
-
-    # Replace values in specified columns
-    columns_to_replace = ['standard_tools_wdt', 'standard_tools_tamp', 'standard_tools_filtered_water', 'standard_tools_wet_beans', 'standard_tools_prewarm_filter']
-    replace_dict = {'Yes': 1, 'No': 0, '': 1}
-    df_espresso[columns_to_replace] = df_espresso[columns_to_replace].replace(replace_dict)
-
-    df_espresso['water_temp_f'] = df_espresso['water_temp_f'].replace('', np.nan).fillna(water_temp_na_val)
-
-    # Reorder columns
-    column_order = [
-        'timestamp'
-        ,'user_name','coffee_roast'
-        ,'number_shots','niche_grind_setting','rocket_profile','ground_coffee_grams','espresso_out_grams','extraction_time_seconds','flow_time_seconds','water_temp_f'
-        ,'standard_tools_wdt','standard_tools_tamp','standard_tools_filtered_water','standard_tools_wet_beans','standard_tools_prewarm_filter'
-        ,'outcomes_bitterness','outcomes_sourness','outcomes_channelling'
-        ,'outcomes_crema','outcomes_sweetness','outcomes_mouthfeel','outcomes_overall_taste'
-        ,'coffee_brand','coffee_roast_name','any_other_notes'
-    ]
-    df_espresso = df_espresso[column_order]
-
-    df_espresso['timestamp'] = pd.to_datetime(df_espresso['timestamp'], format='%m/%d/%Y %H:%M:%S')
-
-    # Perform the merge based on rocket_profile and timestamp conditions
-    df_espresso = pd.merge(
-        df_espresso,
-        df_profile,
-        on='rocket_profile',
-        how='left'
-    )
-
-    # Filter rows based on timestamp conditions
-    df_espresso = df_espresso[
-        (df_espresso['timestamp'] >= df_espresso['profile_start_date']) &
-        (df_espresso['timestamp'] <= df_espresso['profile_stop_date'])
-        | df_espresso['profile_start_date'].isnull()
-    ]
-
-    df_espresso.reset_index(drop=True, inplace=True)
-
-    df_analyze = df_espresso.copy()
-
-    columns_to_keep = [
-        'niche_grind_setting', 'ground_coffee_grams', 'espresso_out_grams',
-        'extraction_time_seconds', 'flow_time_seconds', 'water_temp_f', 'standard_tools_wdt', 'standard_tools_tamp',
-        'standard_tools_filtered_water', 'standard_tools_wet_beans', 'standard_tools_prewarm_filter', 't1', 'p1', 't2', 'p2', 't3', 'p3', 't4', 'p4', 't5', 'p5'
-        ,'outcomes_bitterness'
-        ,'outcomes_sourness'
-        ,'outcomes_channelling'
-        ,'outcomes_crema'
-        ,'outcomes_sweetness'
-        ,'outcomes_mouthfeel'
-        ,'outcomes_overall_taste'
-        ,'user_name'
-        ,'coffee_roast'
-        ,'rocket_profile'
-        ,'number_shots'
-        ,'timestamp'
-    ]
-    df_analyze = df_analyze[columns_to_keep]
-
-    df_analyze.replace("", np.nan, inplace=True)
-    df_analyze.replace(-1, np.nan, inplace=True)
-    df_analyze.replace("-1", np.nan, inplace=True)
-    df_analyze = df_analyze.dropna()
-
-    float_columns = [
-        'niche_grind_setting',
-        'ground_coffee_grams',
-        'espresso_out_grams',
-        'extraction_time_seconds',
-        'flow_time_seconds',
-        'water_temp_f',
-        'standard_tools_wdt',
-        'standard_tools_tamp',
-        'standard_tools_filtered_water',
-        'standard_tools_wet_beans',
-        'standard_tools_prewarm_filter',
-        'outcomes_bitterness',
-        'outcomes_sourness',
-        'outcomes_channelling',
-        'outcomes_crema',
-        'outcomes_sweetness',
-        'outcomes_mouthfeel',
-        'outcomes_overall_taste',
-        't1',
-        'p1',
-        't2',
-        'p2',
-        't3',
-        'p3',
-        't4',
-        'p4',
-        't5',
-        'p5',
-        'number_shots'
-    ]
-    df_analyze[float_columns] = df_analyze[float_columns].astype(float)
-
-    df_analyze = df_analyze.loc[(df_analyze["user_name"] == user_pred) & \
-                                (df_analyze["coffee_roast"] == roast_pred) & \
-                                (df_analyze["number_shots"] == int(shots_pred)) & \
-                                (df_analyze["rocket_profile"] != 'Custom')
-                                ]
-
-    df_analyze['profile_time_sum'] = df_analyze[['t1', 't2', 't3', 't4', 't5']].sum(axis=1)
-
-    numeric_columns = ['outcomes_bitterness', 'outcomes_sourness', 'outcomes_channelling',
-                        'outcomes_crema', 'outcomes_sweetness', 'outcomes_mouthfeel', 'outcomes_overall_taste']
-    df_analyze[numeric_columns] = df_analyze[numeric_columns].apply(pd.to_numeric, errors='coerce')
-    df_analyze['final_score'] = (
-        (10 - df_analyze['outcomes_bitterness']) + # convert a negative score
-        (10 - df_analyze['outcomes_sourness']) + # convert a negative score
-        (10 - df_analyze['outcomes_channelling']) + # convert a negative score
-        df_analyze['outcomes_crema'] +
-        df_analyze['outcomes_sweetness'] +
-        df_analyze['outcomes_mouthfeel'] +
-        (df_analyze['outcomes_overall_taste'] * 6) # make 1/2 of the importance
-    ) / 12
-
-    df_analyze['espresso_coffee_ratio'] = (df_analyze['espresso_out_grams'] / df_analyze['ground_coffee_grams']).round(2)
-    df_analyze['extract_flow_ratio'] = (df_analyze['extraction_time_seconds'] / df_analyze['flow_time_seconds']).round(2)
-    df_analyze['extract_flow_rate'] = (df_analyze['espresso_out_grams'] / df_analyze['flow_time_seconds']).round(2)
-
-    df_analyze['time_to_flow_seconds'] = df_analyze['extraction_time_seconds'] - df_analyze['flow_time_seconds']
-
-    df_scatter = df_analyze.copy()
-    scatter_columns_to_keep = [
-        'niche_grind_setting',
-        'ground_coffee_grams',
-        'espresso_out_grams',
-        'extraction_time_seconds',
-        'flow_time_seconds',
-        'time_to_flow_seconds',
-        'water_temp_f',
-        'espresso_coffee_ratio',
-        'extract_flow_ratio',
-        'extract_flow_rate',
-        'standard_tools_wdt',
-        'standard_tools_tamp',
-        'standard_tools_filtered_water',
-        'standard_tools_wet_beans',
-        'standard_tools_prewarm_filter',
-        'outcomes_bitterness',
-        'outcomes_sourness',
-        'outcomes_channelling',
-        'outcomes_crema',
-        'outcomes_sweetness',
-        'outcomes_mouthfeel',
-        'outcomes_overall_taste',
-        'final_score',
-        'timestamp'
-    ]
-    df_scatter = df_scatter[scatter_columns_to_keep]
-
-    columns_to_keep = [
-        # 'niche_grind_setting', 
-        'ground_coffee_grams',
-        'espresso_out_grams',
-        'espresso_coffee_ratio',
-        'extraction_time_seconds',
-        'flow_time_seconds',
-        'time_to_flow_seconds',
-        # 'extract_flow_ratio',
-        # 'extract_flow_rate',
-        'water_temp_f',
-
-        'final_score',
-        'timestamp'
-    ]
-    df_analyze = df_analyze[columns_to_keep]
-
-    df_analyze.reset_index(drop=True, inplace=True)
-
-    return df_analyze, df_scatter
-
-def find_optimal_espresso_parameters(df_analyze):
-    # Check if the dataset has enough data
-    min_data_threshold = 10
-    if df_analyze.shape[0] < min_data_threshold:
-        return {col: f"Need {min_data_threshold - df_analyze.shape[0]} more data points to complete this analysis" for col in df_analyze.columns if col != 'final_score'}, False, None
-
-    # Define features and target variable
-    X = df_analyze.drop(['final_score', 'timestamp'], axis=1)
-    y = df_analyze['final_score']
-
-    from sklearn.neighbors import KNeighborsRegressor
-    from sklearn.model_selection import KFold, cross_val_score, GridSearchCV
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.inspection import permutation_importance
-
-    # Initialize cross-validator
-    kf = KFold(n_splits=5, shuffle=True, random_state=42)
-
-    # Define a range of hyperparameters for tuning
-    param_grid = {
-        'n_neighbors': range(1, 10),
-        'weights': ['uniform', 'distance'],
-        'metric': ['euclidean', 'manhattan']
-    }
-
-    # Initialize the KNN regressor
-    knn = KNeighborsRegressor()
-
-    # Create grid search object with cross-validation
-    grid_search = GridSearchCV(knn, param_grid, cv=kf, scoring='r2')
-
-    # Fit the grid search to the data
-    grid_search.fit(X, y)
-
-    # Get the best estimator and its parameters
-    best_knn = grid_search.best_estimator_
-    best_params = grid_search.best_params_
-
-    # Evaluate performance of the best model
-    mse_scores = cross_val_score(best_knn, X, y, cv=kf, scoring='neg_mean_squared_error')
-    r2_scores = cross_val_score(best_knn, X, y, cv=kf, scoring='r2')
-    mae_scores = cross_val_score(best_knn, X, y, cv=kf, scoring='neg_mean_absolute_error')
-
-    # Compute Adjusted R-squared
-    n = X.shape[0]
-    p = X.shape[1]
-    adj_r2_scores = 1 - (1 - r2_scores) * (n - 1) / (n - p - 1)
-
-    # Average performance across folds
-    performance_dict = {
-        'Mean Squared Error': round(-np.mean(mse_scores), 4),
-        'R-squared': round(np.mean(r2_scores), 4),
-        'Adjusted R-squared': round(np.mean(adj_r2_scores), 4),
-        'Mean Absolute Error': round(-np.mean(mae_scores), 4),
-        'Observations': df_analyze.shape[0],
-        'Optimal Number of Neighbors': best_params['n_neighbors'],
-        'Optimal Weight Method': best_params['weights'],
-        'Optimal Metric': best_params['metric']
-    }
-
-    # Compute feature importance using permutation importance
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X)
-    best_knn.fit(X_scaled, y)
-    
-    perm_importance = permutation_importance(best_knn, X_scaled, y, n_repeats=30, random_state=42)
-    feature_importance = perm_importance.importances_mean
-
-    # Add feature importance to the performance dictionary
-    performance_dict['Feature Importance'] = {col: round(imp, 4) for col, imp in zip(X.columns, feature_importance)}
-
-    # Find optimal parameters with the best model
-    predicted_scores = best_knn.predict(X_scaled)
-    highest_score_index = predicted_scores.argmax()
-    optimal_parameters_scaled = X_scaled[highest_score_index]
-    optimal_parameters = scaler.inverse_transform([optimal_parameters_scaled])[0]
-    optimal_parameters_dict = {col: param_value for col, param_value in zip(X.columns, optimal_parameters)}
-
-
-    return optimal_parameters_dict, True, performance_dict
-
-def get_scatter_col_labels():
-    scatter_espresso_col_labels = {
-         'timestamp': 'Timestamp'
-        ,'niche_grind_setting': 'Niche Grind Setting'
-        ,'ground_coffee_grams': 'Ground Coffee g'
-        ,'espresso_out_grams': 'Espresso Out g'
-        ,'extraction_time_seconds': 'Extraction Time in Seconds'
-        ,'flow_time_seconds': 'Flow Time in Seconds'
-        ,'time_to_flow_seconds': 'Time to Flow Seconds'
-        ,'water_temp_f': 'Water Temp F'
-        ,'espresso_coffee_ratio': 'Espresso g / Coffee g'
-        ,'extract_flow_ratio': 'Espresso g / Flow Seconds'
-        ,'extract_flow_rate': 'Extraction Seconds / Flow Seconds'
-        ,'standard_tools_wdt': 'WDT'
-        ,'standard_tools_tamp': 'Tamp'
-        ,'standard_tools_filtered_water': 'Filtered Water'
-        ,'standard_tools_wet_beans': 'Pre-wet whole beans'
-        ,'standard_tools_prewarm_filter': 'Pre-warm filter'
-        ,'outcomes_bitterness': 'Outcome Bitterness'
-        ,'outcomes_sourness': 'Outcome Sourness'
-        ,'outcomes_channelling': 'Outcome Channelling'
-        ,'outcomes_crema': 'Outcome Crema'
-        ,'outcomes_sweetness': 'Outcome Sweetness'
-        ,'outcomes_mouthfeel': 'Outcome Mouthfeel'
-        ,'outcomes_overall_taste': 'Outcome Overall Taste'
-        ,'final_score': 'Final Score'
-        }
-    return scatter_espresso_col_labels
-
-def espresso_dynamic_scatter(df_analyze, espresso_x_col, espresso_y_col, espresso_z_col):
-    col_labels = get_scatter_col_labels()
-
-    # Check if z-column contains timestamps
-    if pd.api.types.is_datetime64_any_dtype(df_analyze[espresso_z_col]):
-        # Convert timestamps to seconds since the epoch, aligning with DataFrame's index
-        z_values = (df_analyze[espresso_z_col] - pd.Timestamp(min(df_analyze[espresso_z_col]))) / pd.Timedelta(days=1)
-    else:
-        # Use the column as is if it's not a timestamp
-        z_values = df_analyze[espresso_z_col]
-
-    # Normalize the z-values
-    norm = plt.Normalize(z_values.min(), z_values.max())
-
-    # Create a custom colormap
-    colors = [(0, 'orange'), (1, 'blue')]
-    cmap = mcolors.LinearSegmentedColormap.from_list('custom_cmap', colors)
-
-    fig, ax = plt.subplots()
-
-    # Generate the scatter plot
-    sc = ax.scatter(df_analyze[espresso_x_col], df_analyze[espresso_y_col], c=z_values, cmap=cmap, norm=norm, alpha=0.8)
-
-    # Set labels and title
-    x_label = col_labels.get(espresso_x_col, espresso_x_col)
-    y_label = col_labels.get(espresso_y_col, espresso_y_col)
-    z_label = col_labels.get(espresso_z_col, espresso_z_col)
-    ax.set_xlabel(x_label)
-    ax.set_ylabel(y_label)
-    ax.set_title(f'{x_label} vs {y_label}')
-
-    # Format date axes if necessary
-    if pd.api.types.is_datetime64_any_dtype(df_analyze[espresso_x_col]):
-        fig.autofmt_xdate()
-    if pd.api.types.is_datetime64_any_dtype(df_analyze[espresso_y_col]):
-        fig.autofmt_xdate()
-
-    fig.colorbar(sc, ax=ax, label=z_label)
-
-    return fig
-
-def get_furthest_point_multidimensional(df
-    ,distance_grind_min, distance_grind_max, distance_grind_default
-    ,distance_coffee_g_min, distance_coffee_g_max, distance_coffee_g_default
-    ,distance_espresso_g_min, distance_espresso_g_max, distance_espresso_g_default
-    ):
-
-    allowed_ranges = [(float(distance_grind_min), float(distance_grind_max)), \
-        (float(distance_coffee_g_min), float(distance_coffee_g_max)), \
-        (float(distance_espresso_g_min), float(distance_espresso_g_max))
-        ]
-    granularities = [float(distance_grind_default), float(distance_coffee_g_default), float(distance_espresso_g_default)]
-
-    # Check if dimensions match
-    if len(allowed_ranges) != len(granularities) or df.shape[1] != len(allowed_ranges):
-        raise ValueError("Dimensions of allowed_ranges, granularities, and DataFrame columns must match.")
-
-    # Generate a grid of potential points within the allowed ranges with specified granularities
-    grid_ranges = [np.arange(start, stop + gran, gran) for (start, stop), gran in zip(allowed_ranges, granularities)]
-    mesh = np.array(np.meshgrid(*grid_ranges))
-    potential_points = mesh.T.reshape(-1, len(allowed_ranges))
-
-    # Calculate distances between potential points and existing points
-    from scipy.spatial.distance import cdist
-    existing_points = df.to_numpy()
-    distances = cdist(potential_points, existing_points, metric='euclidean')
-
-    # Find the minimum distance to existing points for each potential point
-    min_distances = np.min(distances, axis=1)
-
-    # Identify the potential point with the maximum of these minimum distances
-    furthest_point_index = np.argmax(min_distances)
-    furthest_point = potential_points[furthest_point_index]
-
-    furthest_point_rounded = [round(value, 0) if value.is_integer() else round(value, 1) for value in furthest_point]
-
-    return furthest_point_rounded
-
-def plot_3d_scatter(df):
-    fig = plt.figure()
-    ax = fig.add_subplot(111, projection='3d')
-
-    ax.scatter(df['niche_grind_setting'], df['ground_coffee_grams'], df['espresso_out_grams'])
-
-    ax.set_xlabel('Grind')
-    ax.set_ylabel('Coffee Grams')
-    ax.set_zlabel('Espresso Grams')
-    return fig
+
+ROASTS = ('Light', 'Medium', 'Medium Dark', 'Dark')
+
+BALANCE = {-2: 'Sour', -1: 'A bit sour', 0: 'Balanced', 1: 'A bit bitter', 2: 'Bitter'}
+
+##### limits #####
+
+# What a suggestion may ask for. `moves` are the changes it considers, and the
+# biggest of them is also the furthest it goes from the bag's last shot.
+Knob = namedtuple('Knob', 'low high moves')
+KNOBS = {
+    'grind': Knob(8, 24, (-1, -0.5, 0.5, 1)),
+    'ratio': Knob(1.6, 2.8, (-0.4, -0.2, 0.2, 0.4)),
+    'temp_f': Knob(195, 205, (-4, -2, 2, 4)),
+    'dose_g': Knob(17.5, 19, (-0.5, 0.5)),
+}
+# And never further than this from the bean's usual grind.
+GRIND_FROM_USUAL = 2
+
+# What the log form takes: wide enough for any shot really pulled, so only a
+# typo is refused.
+FORM_LIMITS = {
+    'grind': (0, 50),
+    'dose_g': (5, 30),
+    'out_g': (5, 120),
+    'temp_f': (185, 212),
+    'total_s': (1, 180),
+    'flow_s': (1, 180),
+    'taste': (1, 10),
+}
+# A flow read off the scale ran on past the machine, so a fast shot's could
+# outlast its total by a few seconds. Past this, it's a typo.
+DRIPS_ON = 10
+
+# Seconds of flow (first drip to last, see _flow) outside which the grind is fixed
+# before anything else, unless the shot tasted good anyway.
+FLOW_USUAL = 23
+FLOW_FAST, FLOW_VERY_FAST = 17, 14
+FLOW_SLOW, FLOW_VERY_SLOW = 35, 42
+TASTED_GOOD = 7
+# About how far the grind is off for each second the flow is off. (One step
+# finer runs 2.3 s longer, but shots vary by more than that on their own.)
+GRIND_PER_SECOND = 0.3
+# Flows were read off the scale, first drip to last, until they were tapped on
+# the page, where they end as the machine goes off: sooner, by about this.
+# (A guess. Total less flow is the wait for the first drip on a tapped shot,
+# and that less these seconds on an older one, so ten or so tapped shots on a
+# profile will show what it really is.)
+TAPPED_SINCE = datetime(2026, 12, 10)
+SCALE_RAN_ON = 3
+
+##### the model #####
+
+# How far apart two settings are before one says little about the other, in
+# the order of _x: grind steps, ratio, degrees, grams.
+SPREAD = np.array([1.2, 0.35, 5.0, 0.8])
+
+# How much of the difference between two shots' tastes each thing explains,
+# in taste points squared.
+FROM_BEAN = 0.2
+FROM_PROFILE = 0.4
+FROM_SETTINGS = 0.5
+# The share of a setting's effect that holds for every bean, not just one.
+ACROSS_BEANS = 0.6
+# What's left over: the same settings on the same bag move the taste by about
+# 1.1 points, up or down. A shot's doubt grows as it ages, by half for each
+# year, so old shots count for less.
+NOISE = 1.3
+NOISE_PER_YEAR = 0.5
+
+# How much credit "Try next" gives to doubt.
+EXPLORE = 1.0
+
+# The newest shots the model learns from. Its memory grows with the square of
+# them, for each page load: 11 MB at 500, 64 MB at 1,230.
+MODEL_SHOTS = 500
+
+START = {'grind': 13.0, 'dose_g': 18.0, 'ratio': 2.0, 'temp_f': 200.0}
+
+
+def _groups(shots, key):
+    groups = defaultdict(list)
+    for s in shots:
+        groups[key(s)].append(s)
+    return groups
+
+
+def _clip(value, low, high):
+    return min(max(value, low), high)
+
+
+def _average(values):
+    values = list(values)
+    return sum(values) / len(values) if values else None
+
+
+def _flow(shot):
+    """A shot's seconds of flow, as the scale would have them."""
+    flow = shot['flow_s']
+    return flow + SCALE_RAN_ON if flow and shot['pulled_at'] >= TAPPED_SINCE else flow
+
+
+def _usual(shots):
+    """The grind these shots say their bean usually takes: the one that would
+    have had them flow for about FLOW_USUAL. Grinding finer flows for longer,
+    so this stays put as suggestions move the grind, where a plain average
+    would follow them."""
+    return _average(s['grind'] + GRIND_PER_SECOND * (_clip(_flow(s) or FLOW_USUAL, 10, 45) - FLOW_USUAL)
+                    for s in shots)
+
+
+def _usuals(shots):
+    """{(bean, grind era): its usual grind}"""
+    return {key: _usual(group) for key, group in _groups(shots, lambda s: (s['bean'], s['grind_era'])).items()}
+
+
+def usual_grind(shots, bean, era):
+    """The grind this bean usually takes, from its shots since the grinder was
+    last re-zeroed. For a new bean, what the last ten shots of anything took:
+    on James's history that came within 2.4 steps on average, and the usual
+    for the new bean's roast within 3.3. Grinds from before a re-zero mean
+    nothing after it, so with none since, it's the standard start."""
+    since = [s for s in shots if s['grind_era'] == era]
+    of_bean = [s for s in since if s['bean'] == bean]
+    usual = _usual(of_bean or since[-10:])
+    return START['grind'] if usual is None else usual
+
+
+class Model:
+    """The taste to expect from a setting. `shots` are one taster's good ones,
+    at least one; `usual` is _usuals() of everyone's."""
+
+    def __init__(self, shots, now, usual):
+        self.offsets = [s['grind'] - usual[s['bean'], s['grind_era']] for s in shots]
+        self.x = np.array([self._x(offset, s['out_g'] / s['dose_g'], s['temp_f'], s['dose_g'])
+                           for offset, s in zip(self.offsets, shots)])
+        self.beans = np.array([s['bean'] for s in shots])
+        self.profiles = np.array([s['profile_id'] for s in shots])
+        taste = np.array([s['taste'] for s in shots])
+        years = np.array([max((now - s['pulled_at']).days, 0) / 365 for s in shots])
+        self.mean = taste.mean()
+        alike = self._alike(self.x, self.beans, self.profiles) + np.diag(NOISE * (1 + NOISE_PER_YEAR * years))
+        self.inverse = np.linalg.inv(alike)
+        self.weights = self.inverse @ (taste - self.mean)
+
+    @staticmethod
+    def _x(grind_offset, ratio, temp_f, dose_g):
+        return np.array([grind_offset, ratio, temp_f, dose_g]) / SPREAD
+
+    @staticmethod
+    def _close(a, b):
+        """1 for two identical settings, falling to 0 as they part."""
+        apart = (a ** 2).sum(1)[:, None] + (b ** 2).sum(1)[None, :] - 2 * a @ b.T
+        return np.exp(-0.5 * np.maximum(apart, 0))
+
+    def _alike(self, x, beans, profiles):
+        """How alike each of these settings is to each shot."""
+        bean = beans[:, None] == self.beans[None, :]
+        profile = profiles[:, None] == self.profiles[None, :]
+        settings = self._close(x, self.x) * (ACROSS_BEANS + (1 - ACROSS_BEANS) * bean)
+        return FROM_BEAN * bean + FROM_PROFILE * profile + FROM_SETTINGS * settings
+
+    def predict(self, settings, bean, usual):
+        """Three numbers for each setting on this bean: the taste to expect,
+        how far out that could be, and about how many shots were like it."""
+        x = np.array([self._x(s['grind'] - usual, s['ratio'], s['temp_f'], s['dose_g']) for s in settings])
+        profiles = np.array([s['profile_id'] for s in settings])
+        alike = self._alike(x, np.array([bean] * len(settings)), profiles)
+        expected = self.mean + alike @ self.weights
+        doubt = FROM_BEAN + FROM_PROFILE + FROM_SETTINGS - (alike @ self.inverse * alike).sum(1)
+        near = (self._close(x, self.x) * (profiles[:, None] == self.profiles[None, :])).sum(1)
+        return expected, np.sqrt(np.maximum(doubt, 0)), near
+
+
+##### the next shot #####
+
+def _grind_limits(usual):
+    """The lowest and highest half step allowed for a bean."""
+    lowest, highest, _moves = KNOBS['grind']
+    usual = _clip(usual, lowest, highest)
+    low = max(lowest, usual - GRIND_FROM_USUAL)
+    high = min(highest, usual + GRIND_FROM_USUAL)
+    return float(np.ceil(low * 2) / 2), float(np.floor(high * 2) / 2)
+
+
+def _inside(setting, usual):
+    """The nearest setting inside the limits."""
+    low, high = _grind_limits(usual)
+    return {'grind': _clip(round(setting['grind'] * 2) / 2, low, high),
+            'profile_id': setting['profile_id'],
+            **{k: _clip(setting[k], KNOBS[k].low, KNOBS[k].high) for k in ('ratio', 'temp_f', 'dose_g')}}
+
+
+def _of_shot(shot):
+    return {'grind': shot['grind'], 'ratio': shot['out_g'] / shot['dose_g'], 'temp_f': shot['temp_f'],
+            'dose_g': shot['dose_g'], 'profile_id': shot['profile_id']}
+
+
+def _around(setting, usual, profile_ids):
+    """This setting, and every change of one or two of its knobs that stays
+    inside the limits."""
+    changes = []
+    for knob, (low, high, moves) in KNOBS.items():
+        if knob == 'grind':
+            low, high = _grind_limits(usual)
+        for move in moves:
+            value = setting[knob] + move
+            if knob == 'temp_f':
+                value = round(value)
+            if low - 1e-9 <= value <= high + 1e-9:
+                changes.append((knob, value))
+    changes += [('profile_id', p) for p in profile_ids if p != setting['profile_id']]
+    out = [dict(setting)] + [{**setting, knob: value} for knob, value in changes]
+    for i, (knob, value) in enumerate(changes):
+        out += [{**setting, knob: value, other: theirs} for other, theirs in changes[i + 1:] if other != knob]
+    return out
+
+
+def _reachable(setting, last):
+    """Within one shot's biggest moves of the last one?"""
+    slack = {'temp_f': 0.5}   # suggestions are in whole degrees
+    return all(abs(setting[k] - last[k]) <= max(KNOBS[k].moves) + slack.get(k, 0) + 1e-9 for k in KNOBS)
+
+
+def _way(balance):
+    """1 to move away from sour, -1 away from bitter, 0 for neither."""
+    return 0 if not balance else 1 if balance < 0 else -1
+
+
+def _no_worse(setting, last, way):
+    """Not a change that makes a sour shot sourer, or a bitter one bitterer?
+    Coarser, cooler and shorter all pull toward sour."""
+    return (way * (last['grind'] - setting['grind']) > -1e-9
+            and way * (setting['temp_f'] - last['temp_f']) > -1e-9
+            and way * (setting['ratio'] - last['ratio']) > -1e-9)
+
+
+def _grind_fix(last):
+    """How far to move the grind after a shot that ran far too fast or slow,
+    what the shot did, and which way that is; None when it ran all right, or
+    tasted good anyway."""
+    flow = _flow(last)
+    if not flow or last['taste'] >= TASTED_GOOD:
+        return None
+    ran = f"{last['flow_s']:.0f} s"
+    if flow < FLOW_FAST:
+        return (-2 if flow < FLOW_VERY_FAST else -1), f'The last shot ran fast ({ran})', 'finer'
+    if flow > FLOW_SLOW:
+        return (2 if flow > FLOW_VERY_SLOW else 1), f'The last shot ran slow ({ran})', 'coarser'
+    return None
+
+
+def _say_reset(knobs, but=None):
+    """What to tell James about knobs set too far outside the limits, as a
+    list of no sentences or one."""
+    names = [{'grind': 'grind', 'ratio': 'grams out', 'temp_f': 'water temp', 'dose_g': 'dose'}[k]
+             for k in knobs if k != but]
+    return [f"The last shot's {' and '.join(names)} went far outside the limits, so reset to this."] if names else []
+
+
+def _settable(setting, way=0):
+    """A setting in numbers the grinder, scale and machine can be set to, and
+    the ratio those make: what's scored is what's shown. Grams out round to
+    the nearest, or the way of _way, so rounding alone never makes a sour shot
+    shorter or a bitter one longer."""
+    low, high, _moves = KNOBS['ratio']
+    dose_g = round(setting['dose_g'], 1)
+    out_g = dose_g * setting['ratio']
+    out_g = math.ceil(out_g - 1e-6) if way > 0 else math.floor(out_g + 1e-6) if way < 0 else round(out_g)
+    out_g = _clip(out_g, math.ceil(low * dose_g - 1e-6), math.floor(high * dose_g + 1e-6))
+    return {'grind': round(setting['grind'] * 2) / 2, 'dose_g': dose_g, 'out_g': out_g, 'ratio': out_g / dose_g,
+            'temp_f': round(setting['temp_f'], 1), 'profile_id': setting['profile_id']}
+
+
+def suggest(shots, bag, profile_ids, now, taster):
+    """What to set for this taster's next shot from this bag: {'next': ...,
+    'safe': ..., 'why': ...}, or None with no profile to use.
+
+    `shots` is everyone's every shot, oldest first; `bag` has its id and bean;
+    `profile_ids` are the profiles on the machine. 'next' and 'safe' are
+    settings (see _settable), each with the taste to `expect`, how far `out`
+    that could be and how many shots were `near` it, all None where they mean
+    nothing. 'why' is what a rule had to say about them, if one did.
+    """
+    if not profile_ids:
+        return None
+    good = [s for s in shots if not s['bad']]
+    theirs = [s for s in shots if s['taster'] == taster]
+    era = max((s['grind_era'] for s in shots), default=1)
+    usual = usual_grind(good, bag['bean'], era)
+    last = next((s for s in reversed(theirs) if s['bag_id'] == bag['id']), None)
+    if last and last['grind_era'] != era:
+        last = None   # its grind can't be set any more
+
+    known = [s for s in theirs if not s['bad']][-MODEL_SHOTS:]
+    model = Model(known, now, _usuals(good)) if known else None
+
+    def pick(setting):
+        expected = doubt = near = None
+        if model:
+            expected, doubt, near = (float(v[0]) for v in model.predict([setting], bag['bean'], usual))
+            expected = _clip(expected, 1, 10)
+        return {**setting, 'expect': expected, 'out': doubt, 'near': near}
+
+    why = []
+    if last:
+        # What it was, and the nearest to that a suggestion may ask for. A
+        # knob too far outside the limits to step back in goes there at once.
+        logged = _of_shot(last)
+        was = _inside(logged, usual)
+        reset = [k for k in KNOBS if not _reachable({**logged, k: was[k]}, logged)]
+        fix = _grind_fix(last)
+        if fix:
+            move, ran, finer = fix
+            # From where it really was: a grind this far out may be past the
+            # bean's usual range, which is what needs finding.
+            grind = _clip(round((last['grind'] + move) * 2) / 2, KNOBS['grind'].low, KNOBS['grind'].high)
+            if (grind - last['grind']) * move > 0:
+                on = [was['profile_id']] if was['profile_id'] in profile_ids else profile_ids
+                fixed = [_settable({**was, 'grind': grind, 'profile_id': p}) for p in on]
+                only = pick(fixed[int(np.argmax(model.predict(fixed, bag['bean'], usual)[0])) if model else 0])
+                return {'next': only, 'safe': only,
+                        'why': ' '.join([f'{ran}, so grind {finer} first.'] + _say_reset(reset, but='grind'))}
+            why.append(f"{ran}, but the grind is at its limit and can't go {finer}.")
+        why += _say_reset(reset)
+
+    if not model:
+        only = pick(_settable(_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual)))
+        why.append('Nothing logged yet, so this is a standard starting point.')
+        return {'next': only, 'safe': only, 'why': ' '.join(why)}
+
+    # The best setting pulled so far, as it would be on this bean.
+    pulled = [_inside({**_of_shot(s), 'grind': usual + offset}, usual)
+              for s, offset in zip(known, model.offsets) if s['profile_id'] in profile_ids]
+    pulled = pulled or [_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual)]
+    best = pulled[int(np.argmax(model.predict(pulled, bag['bean'], usual)[0]))]
+
+    options = _around(best, usual, profile_ids)
+    if last:
+        start = {**logged, **{k: was[k] for k in reset}}
+        # Its own profile may be off the machine by now.
+        options = [s for s in options + _around(was, usual, profile_ids)
+                   if s['profile_id'] in profile_ids and _reachable(s, start)]
+    way = _way(last['balance']) if last and not last['bad'] else 0
+    options = [_settable(s, way) for s in options]
+    if way:
+        options = [s for s in options if _no_worse(s, was, way)] or options
+    expected, doubt, _near = model.predict(options, bag['bean'], usual)
+    return {'next': pick(options[int(np.argmax(expected + EXPLORE * doubt))]),
+            'safe': pick(options[int(np.argmax(expected))]),
+            'why': ' '.join(why) or None}
+
+
+# How close a shot's settings must be to a suggestion's to count as it, and
+# what isn't worth calling a change.
+FOLLOW_WITHIN = {'grind': 0.01, 'dose_g': 0.31, 'out_g': 3.01, 'temp_f': 0.51}
+SETTINGS = (*FOLLOW_WITHIN, 'profile_id')
+
+
+def followed(shot, suggestion):
+    """Was this shot pulled the way the suggestion said?"""
+    return (shot['profile_id'] == suggestion['profile_id']
+            and all(abs(shot[k] - suggestion[k]) <= by for k, by in FOLLOW_WITHIN.items()))
+
+
+##### how it's going #####
+
+def summary(shots):
+    """The numbers at the top of the history page. `pick` is None on shots
+    from before there were suggestions."""
+    good = [s for s in shots if not s['bad']]
+    taken = [s['taste'] for s in good if s['pick']]
+    own = [s['taste'] for s in good if s['pick'] == '']
+    return {'last_10': _average(s['taste'] for s in good[-10:]), 'all': _average(s['taste'] for s in good),
+            'taken': _average(taken), 'taken_n': len(taken), 'own': _average(own), 'own_n': len(own)}
+
+
+def averages(shots, key):
+    """[(key, shots, average taste, best taste)] over the good shots, the best
+    average first."""
+    rows = [(k, len(group), _average(s['taste'] for s in group), max(s['taste'] for s in group))
+            for k, group in _groups([s for s in shots if not s['bad']], key).items()]
+    return sorted(rows, key=lambda row: -row[2])
+
+
+# What the history page can plot taste against: its name, and how wide a band
+# of it is averaged together.
+PLOTS = {
+    'grind': ('Grind, against the bean\'s usual', 0.5),
+    'ratio': ('Ratio: g out per g in', 0.2),
+    'temp_f': ('Water temp, F', 1),
+    'dose_g': ('Dose, g', 0.5),
+    'flow_s': ('Flow time, s', 4),
+    'total_s': ('Total time, s', 5),
+}
+
+
+def against(shots, knob):
+    """(points, bands) for taste against a knob. A point is (value, taste
+    above its bag's average, shot): a bag James just didn't like doesn't count
+    against its settings. Bags with under 3 shots are left out. A band is
+    (middle value, average, shots), at least 3 shots each."""
+    good = [s for s in shots if not s['bad']]
+    usual = _usuals(good)
+    points = []
+    for group in _groups(good, lambda s: s['bag_id']).values():
+        if len(group) < 3:
+            continue
+        mean = _average(s['taste'] for s in group)
+        for s in group:
+            if knob == 'grind':
+                value = s['grind'] - usual[s['bean'], s['grind_era']]
+            elif knob == 'ratio':
+                value = s['out_g'] / s['dose_g']
+            else:
+                value = s[knob]
+            if value is not None:
+                points.append((value, s['taste'] - mean, s))
+    width = PLOTS[knob][1]
+    bands = [(_average(p[0] for p in band), _average(p[1] for p in band), len(band))
+             for _, band in sorted(_groups(points, lambda p: round(p[0] / width)).items()) if len(band) >= 3]
+    return points, bands
+
+
+def running(values, over=10):
+    """The average of each value and up to `over` - 1 before it."""
+    return [_average(values[max(0, i - over + 1):i + 1]) for i in range(len(values))]

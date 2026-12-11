@@ -32,7 +32,7 @@ A daily job pulls trending videos from the YouTube Data API into MySQL (it began
 
 ### Espresso optimizer (private)
 
-A personal tool for dialing in espresso. I log each shot in a Google Form, and a scheduled job pulls the responses from Google Sheets, cleans them, and loads them into MySQL. A k-nearest-neighbors regression, tuned with grid search and k-fold cross-validation, learns how brew settings relate to taste scores (bitterness, sourness, channeling and more), then recommends settings for the next shot. 3D scatter plots help explore the results. The model work is the heaviest thing the app does, so the tool sits behind a password and isn't linked here.
+A personal tool for dialing in espresso. I log each shot on a phone-first page, and a small Gaussian process model, written in plain NumPy, recommends the settings for the next one: grind, dose, yield, water temperature and pressure profile. It weighs what has scored well against what hasn't been tried much, inside fixed limits. Charts show how taste is trending and which settings it goes with. The tool sits behind a password and isn't linked here.
 
 ### Site analytics and monitoring
 
@@ -74,9 +74,9 @@ These are the hobby part of the hobby.
 
 - **Web:** Python, Flask, Jinja, gunicorn, plain HTML, CSS, and JavaScript
 - **Data:** MySQL (JawsDB), pandas, NumPy
-- **Modeling:** scikit-learn, SciPy, matplotlib
+- **Modeling:** NumPy, matplotlib
 - **MTG pipeline:** AWS (EventBridge, Step Functions, Lambda, S3, Athena, Iceberg, CloudFront, SNS), Snowflake, Streamlit
-- **APIs:** YouTube Data API, Google Sheets, Scryfall, Bluesky
+- **APIs:** YouTube Data API, Scryfall, Bluesky
 - **Ops:** Heroku and Heroku Scheduler, GitHub Actions, Papertrail
 
 ## Repo layout
@@ -88,7 +88,7 @@ These are the hobby part of the hobby.
 | `functions/` | Solver and analysis logic |
 | `crowd.py` | Shared crowd word-voting logic |
 | `templates/` | Jinja pages |
-| `scheduled_tasks_*/` | Scheduled jobs: MTG Bluesky posts, YouTube loads, espresso import, daily solve counts to Redis |
+| `scheduled_tasks_*/` | Scheduled jobs: MTG Bluesky posts, YouTube loads, daily solve counts to Redis |
 | `monitoring/` | Health checks, alerts, job wrapper, daily digest |
 | `mysql_tables/`, `mysql_views/` | Table changes and dashboard views |
 | `datasets/` | Word lists, phrase, Chainle and Circuits data, dashboard and health check YAML |
