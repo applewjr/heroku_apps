@@ -111,7 +111,7 @@
 /* Form fields. Two classes each, to outrank base.html's input rules. */
 .esp .esp-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));   /* no wider than the box, whatever's in them */
     gap: 12px;
 }
 
@@ -186,7 +186,7 @@
 <div class="esp-top esp-around">
     <h1>{{ title }}</h1>
     <nav class="esp-row">
-        {% for path, name in [('/espresso', 'Log'), ('/espresso/history', 'History'), ('/espresso/setup', 'Setup'), ('/jj_admin', 'JJ Admin')] %}
+        {% for path, name in [('/espresso', 'Log'), ('/espresso/setup', 'Setup'), ('/espresso/history', 'History'), ('/jj_admin', 'JJ Admin')] %}
         <a href="{{ path }}" class="esp-chip small{% if name == page %} on{% endif %}"{% if name == page %} aria-current="page"{% endif %}>{{ name }}</a>
         {% endfor %}
     </nav>

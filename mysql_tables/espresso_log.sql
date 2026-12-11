@@ -17,6 +17,9 @@
 -- 4. Deploy the code that uses it.
 --
 -- Code deployed without it fails: the espresso pages answer 500.
+--
+-- Tables made from an earlier copy of this file get the columns they lack
+-- from espresso_shots_taster.sql and espresso_bags_roasting.sql instead.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -31,7 +34,12 @@ CREATE TABLE espresso_bags (
     opened          DATE          NOT NULL,
     finished        DATE          NULL,       -- NULL while it's open
     size_g          SMALLINT      NULL,
-    notes           VARCHAR(255)  NOT NULL DEFAULT '',
+    notes           VARCHAR(255)  NOT NULL DEFAULT '',   -- tasting notes
+    general_notes   VARCHAR(255)  NOT NULL DEFAULT '',   -- anything else
+    green_g         SMALLINT      NULL,       -- these four are for beans James roasted (roaster 'Self'), whose size_g is the roasted yield
+    first_crack_s   SMALLINT      NULL,       -- seconds into the roast that the pops started coming together, not a lone early one
+    roast_s         SMALLINT      NULL,       -- seconds the whole roast took
+    roast_notes     VARCHAR(255)  NOT NULL DEFAULT '',
     PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -43,7 +51,7 @@ CREATE TABLE espresso_profiles (
     version         VARCHAR(8)    NOT NULL,   -- 'E5': letter E, fifth version
     letter          CHAR(1)       NOT NULL,
     label           VARCHAR(60)   NOT NULL,
-    t1              DECIMAL(4,1)  NOT NULL,   -- up to five steps: t seconds at p bar
+    t1              DECIMAL(4,1)  NOT NULL,   -- up to five steps: t seconds at p bar. The machine holds the last pressure until it's turned off, so the last steps' seconds aren't how long they ran
     p1              DECIMAL(3,1)  NOT NULL,
     t2              DECIMAL(4,1)  NOT NULL DEFAULT 0,
     p2              DECIMAL(3,1)  NOT NULL DEFAULT 0,
@@ -69,12 +77,13 @@ CREATE TABLE espresso_shots (
     dose_g          DECIMAL(4,1)  NOT NULL,   -- ground coffee in
     out_g           DECIMAL(5,1)  NOT NULL,   -- espresso out
     temp_f          DECIMAL(4,1)  NOT NULL,
-    total_s         SMALLINT      NULL,       -- pump on to pump off
-    flow_s          SMALLINT      NULL,       -- first drip to pump off
+    total_s         SMALLINT      NULL,       -- pump on to pump off: from 2026-12-10, tapped on the page; before, read off the machine
+    flow_s          SMALLINT      NULL,       -- from 2026-12-10, first drip to pump off, tapped on the page; before, first drip to last drip, read off the scale
+    taster          VARCHAR(20)   NOT NULL DEFAULT 'James',   -- whose taste and balance these are: each taster's suggestions come from their own
     taste           DECIMAL(3,1)  NOT NULL,   -- 1 to 10, in halves
     balance         TINYINT       NULL,       -- -2 sour, -1 a bit sour, 0 balanced, 1 a bit bitter, 2 bitter; NULL not said
     bad             TINYINT       NOT NULL DEFAULT 0,   -- channeled, gushed or otherwise went wrong: left out of the model
-    pick            VARCHAR(4)    NULL,       -- 'next' or 'safe': pulled as that suggestion said; '' James's own settings; NULL before there were suggestions
+    pick            VARCHAR(4)    NULL,       -- 'next' or 'safe': pulled as that suggestion said; '' the taster's own settings; NULL before there were suggestions, or if they were for someone else
     notes           VARCHAR(255)  NOT NULL DEFAULT '',
     form_id         CHAR(16)      NULL,       -- made by the page with each form, so a form sent twice saves one shot
     PRIMARY KEY (id),
@@ -111,12 +120,12 @@ FROM espresso_profile
 WHERE CAST(t1 AS DECIMAL(4,1)) > 0
 ORDER BY profile_start_date, profile_set;
 
--- James's 230 double shots. The rest (three of Justine's, one single) stay
--- in espresso_data, and so do the old form's scores other than taste. Each
--- gets the bag of its bean that was open that day (or the newest opened by two
--- days after), and the profile version its letter held that day. The grinder was re-zeroed once,
--- on 2023-12-19.
-INSERT INTO espresso_shots (pulled_at, bag_id, profile_id, grind, grind_era, dose_g, out_g, temp_f, total_s, flow_s, taste, notes)
+-- All 233 double shots. The one single stays in espresso_data, and so do the
+-- old form's scores other than taste. Each gets the bag of its bean that was
+-- open that day (or the newest opened by two days after), and the profile
+-- version its letter held that day. The grinder was re-zeroed once, on
+-- 2023-12-19.
+INSERT INTO espresso_shots (pulled_at, bag_id, profile_id, grind, grind_era, dose_g, out_g, temp_f, total_s, flow_s, taster, taste, notes)
 SELECT d.pulled_at
       ,(SELECT g.id
         FROM espresso_bags g
@@ -133,13 +142,13 @@ SELECT d.pulled_at
       ,d.`Water Temp F`
       ,NULLIF(d.`Extraction Time in Seconds`, '')
       ,NULLIF(d.`Espresso Flow Time in Seconds`, '')
+      ,TRIM(d.`User's Name`)
       ,d.`Outcomes [Overall Taste]`
       ,TRIM(d.`Any Other Notes`)
 FROM (
     SELECT e.*, STR_TO_DATE(e.`Timestamp`, '%c/%e/%Y %H:%i:%s') AS pulled_at
     FROM espresso_data e
-    WHERE e.`User's Name` = 'James'
-        AND e.`Number of Shots` = '2'
+    WHERE e.`Number of Shots` = '2'
 ) d
 INNER JOIN espresso_profile p
     ON p.rocket_profile = d.`Rocket Profile [Profile]`
@@ -148,7 +157,7 @@ INNER JOIN espresso_profiles v
     ON v.version = p.profile_set
 ORDER BY d.pulled_at;
 
--- Check it: should say 46, 12, 230, 230.
+-- Check it: should say 46, 12, 233, 233.
 SELECT (SELECT COUNT(*) FROM espresso_bags) AS bags
       ,(SELECT COUNT(*) FROM espresso_profiles) AS profiles
       ,(SELECT COUNT(*) FROM espresso_shots) AS shots

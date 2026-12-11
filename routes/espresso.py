@@ -8,10 +8,18 @@
 Every page is behind the admin password (James, 2026-10-11): it's a personal
 tool. Shots, bags and profiles are in MySQL (mysql_tables/espresso_log.sql);
 functions/espresso.py works out the suggestions, fresh on each page load (tens
-of milliseconds, on numpy alone), so a shot just logged already counts.
+of milliseconds, on numpy alone), so a shot just logged already counts. Each
+taster's are their own: everything is for James unless ?who= says otherwise.
+
+How shots are timed changed on 2026-12-10. Before, the total came off the
+machine's screen (pump on to pump off) and the flow off the scale (first drip
+to last). Since, both are taps on the page: start, first drip, machine off. So
+the totals compare, and flows since run a few seconds shorter, which
+functions/espresso.py allows for (SCALE_RAN_ON).
 """
 
 import json
+import re
 import secrets
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -30,6 +38,7 @@ RECENT_SHOTS = 5
 CHART_SHOTS = 60
 LETTERS = ('A', 'B', 'C', 'D', 'E')   # the machine's five profile slots
 STEPS = range(1, 6)                   # a profile's steps
+JAMES = 'James'                       # whose shot it is, unless the form says
 
 FORM_NAMES = {'grind': 'Grind', 'dose_g': 'Dose', 'out_g': 'Grams out', 'temp_f': 'Water temp',
               'total_s': 'Total seconds', 'flow_s': 'Flow seconds'}
@@ -38,7 +47,8 @@ FORM_NAMES = {'grind': 'Grind', 'dose_g': 'Dose', 'out_g': 'Grams out', 'temp_f'
 ##### reading #####
 
 BAGS_SQL = """
-SELECT id, roaster, name, roast, decaf, roast_date, opened, finished, size_g, notes
+SELECT id, roaster, name, roast, decaf, roast_date, opened, finished, size_g, notes, general_notes
+      ,green_g, first_crack_s, roast_s, roast_notes
 FROM espresso_bags
 ORDER BY opened DESC, id DESC
 """
@@ -51,7 +61,7 @@ ORDER BY letter, id
 
 SHOTS_SQL = """
 SELECT s.id, s.pulled_at, s.bag_id, s.profile_id, s.grind, s.grind_era, s.dose_g, s.out_g, s.temp_f
-      ,s.total_s, s.flow_s, s.taste, s.balance, s.bad, s.pick, s.notes
+      ,s.total_s, s.flow_s, s.taster, s.taste, s.balance, s.bad, s.pick, s.notes
       ,g.roaster, g.name, v.version
 FROM espresso_shots s
 INNER JOIN espresso_bags g ON g.id = s.bag_id
@@ -73,10 +83,23 @@ def _bean(row):
     return f"{row['roaster']} {row['name']}".lower()
 
 
+def _part_gone(part, whole):
+    """How much of the whole is past this part, in %."""
+    return 100 * (1 - part / whole) if part and whole else None
+
+
 def _steps(profile):
-    """'12.5 s at 1 bar, 30 s at 9 bar', leaving out the steps at no pressure."""
-    return ', '.join(f"{profile[f't{i}']:g} s at {profile[f'p{i}']:g} bar" for i in STEPS
-                     if profile[f't{i}'] and profile[f'p{i}'])
+    """'12.5 s at 1 bar, then 9 bar until you stop'. The machine holds the last
+    pressure until James turns it off at the target weight, so how long
+    the last steps say is no guide to how long they ran."""
+    steps = [(profile[f't{i}'], profile[f'p{i}']) for i in STEPS if profile[f't{i}']]
+    held = steps[-1][1] if steps else 0
+    while held and steps and steps[-1][1] == held:
+        steps.pop()
+    said = [f'{t:g} s at {p:g} bar' for t, p in steps if p]
+    if held:
+        said.append(f"{'then ' if said else ''}{held:g} bar until you stop")
+    return ', '.join(said)
 
 
 def read_shots(cursor):
@@ -87,12 +110,25 @@ def read_shots(cursor):
     return shots
 
 
+def _tasters(shots):
+    """Everyone who has tasted a shot, James first."""
+    return [JAMES] + sorted({s['taster'] for s in shots} - {JAMES})
+
+
+def _who(tasters):
+    """The taster a page is for."""
+    who = request.args.get('who')
+    return who if who in tasters else JAMES
+
+
 def _read(cursor):
     """(bags newest first, profiles by letter, shots oldest first)."""
     bags = _rows(cursor, BAGS_SQL)
     for bag in bags:
         bag['bean'] = _bean(bag)
         bag['title'] = f"{bag['roaster']} {bag['name']}"
+        bag['lost'] = _part_gone(bag['size_g'], bag['green_g'])
+        bag['developed'] = _part_gone(bag['first_crack_s'], bag['roast_s'])
     profiles = _rows(cursor, PROFILES_SQL)
     for profile in profiles:
         profile['steps'] = _steps(profile)
@@ -128,6 +164,12 @@ def _num(value):
     return '' if value is None else f'{value:g}'
 
 
+@bp.app_template_filter('espresso_time')
+def _min_sec(seconds):
+    """510 as 8:30."""
+    return '' if seconds is None else f'{seconds // 60}:{seconds % 60:02d}'
+
+
 ##### reading forms #####
 
 def _number(field, needed=True):
@@ -153,6 +195,17 @@ def _day(field, name, needed=False):
     if day is None:
         raise ValidationError(f'{name} must be a date')
     return day
+
+
+def _seconds(field, name):
+    """8:30 as 510."""
+    value = (request.form.get(field) or '').strip()
+    if not value:
+        return None
+    time = re.fullmatch(r'([0-9]{1,2}):([0-5][0-9])', value)
+    if not time:
+        raise ValidationError(f'{name} must be minutes and seconds, like 8:30')
+    return int(time[1]) * 60 + int(time[2])
 
 
 def _text(field, max_len, name=None):
@@ -206,6 +259,8 @@ def espresso_log():
     with db_cursor() as (_conn, cursor):
         bags, profiles, shots = _read(cursor)
     edit = next((s for s in shots if str(s['id']) == request.args.get('edit')), None)
+    tasters = _tasters(shots)
+    who = edit['taster'] if edit else _who(tasters)
 
     # The bag: the one asked for, or the open one last pulled from.
     choices = _open_bags(bags, shots)
@@ -217,29 +272,32 @@ def espresso_log():
     picks, why, cards = None, None, {}
     if bag and not edit:
         last = next((s for s in reversed(shots) if s['bag_id'] == bag['id']), None)
-        picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], _now())
+        picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], _now(), who)
         if picks:
             why = picks.pop('why')
             cards = {name: _card(pick, last) for name, pick in picks.items()}
 
     return render_template(
-        'espresso.html', bag=bag, bags=choices, edit=edit, cards=cards, why=why,
+        'espresso.html', bag=bag, bags=choices, edit=edit, cards=cards, why=why, who=who, tasters=tasters,
         same=bool(cards) and cards['next']['set'] == cards['safe']['set'],
         profiles=[p for p in profiles if p['active'] or (edit and p['id'] == edit['profile_id'])],
         values=edit or (cards['next']['set'] if cards else {}),
-        form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, balance=esp.BALANCE,
-        recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'))
+        form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON,
+        balance=esp.BALANCE, recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'))
 
 
 def _picked(shot):
-    """Which suggestion this shot followed: 'next', 'safe', or '' for James's
-    own settings. The form carries the suggestions it was shown with."""
+    """Which suggestion this shot followed: 'next', 'safe', '' for the taster's
+    own settings, or None if they were for someone else. The form carries the
+    suggestions it was shown with."""
     try:
         shown = json.loads(request.form.get('suggestions') or '{}')
+        if shown.get('who', shot['taster']) != shot['taster']:
+            return None
         for name in ('next', 'safe'):
             if name in shown and esp.followed(shot, shown[name]):
                 return name
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError, AttributeError):
         pass   # not worth losing the shot over
     return ''
 
@@ -276,8 +334,8 @@ def espresso_save():
             'taste': _taste(), 'bad': int(bool(request.form.get('bad'))), 'notes': _text('notes', 255),
             **{k: _number(k) for k in ('grind', 'dose_g', 'out_g', 'temp_f')},
             **{k: _number(k, needed=False) for k in ('total_s', 'flow_s')}}
-    if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s']:
-        raise ValidationError("Flow seconds can't be more than total seconds")
+    if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s'] + esp.DRIPS_ON:
+        raise ValidationError("Flow seconds can't be that far past total seconds")
     balance = parse_choice(request.form.get('balance'), 'Balance', [str(b) for b in esp.BALANCE], default=None)
     shot['balance'] = None if balance is None else int(balance)
 
@@ -285,6 +343,8 @@ def espresso_save():
     with _writing() as cursor:
         _known(_rows(cursor, BAGS_SQL), shot['bag_id'], 'That bag')
         _known(_rows(cursor, PROFILES_SQL), shot['profile_id'], 'That profile')
+        tasters = _tasters(_rows(cursor, 'SELECT DISTINCT taster FROM espresso_shots'))
+        shot['taster'] = parse_choice(request.form.get('taster'), 'Taster', tasters, default=JAMES)
         if shot_id:
             _known(_rows(cursor, 'SELECT id FROM espresso_shots'), shot_id, 'That shot')
             if not request.form.get('pulled_at'):
@@ -369,13 +429,17 @@ def espresso_history():
     knob = parse_choice(request.args.get('knob'), 'knob', esp.PLOTS, default='grind')
     with db_cursor() as (_conn, cursor):
         bags, profiles, shots = _read(cursor)
+    tasters = _tasters(shots)
+    who = _who(tasters)
+    shots = [s for s in shots if s['taster'] == who]
     titles = {b['id']: b for b in bags}
     labels = {p['id']: f"{p['version']} {p['label']}" for p in profiles}
+    by_bag = [(titles[b], *row) for b, *row in esp.averages(shots, lambda s: s['bag_id'])]
     return render_template(
         'espresso_history.html', chart=CHART, summary=esp.summary(shots), shots=shots[::-1],
         taste=_taste_chart(shots), against=_knob_chart(shots, knob), knob=knob, plots=esp.PLOTS,
-        chart_shots=CHART_SHOTS, balance=esp.BALANCE,
-        by_bag=[(titles[b], *row) for b, *row in esp.averages(shots, lambda s: s['bag_id'])],
+        chart_shots=CHART_SHOTS, balance=esp.BALANCE, who=who, tasters=tasters,
+        by_bag=by_bag, roasted=any(b['lost'] or b['developed'] for b, *_ in by_bag),
         by_profile=[(labels[p], *row) for p, *row in esp.averages(shots, lambda s: s['profile_id'])])
 
 
@@ -404,7 +468,15 @@ def espresso_bag():
            'decaf': int(bool(request.form.get('decaf'))), 'roast_date': _day('roast_date', 'Roast date'),
            'opened': _day('opened', 'Opened', needed=True),
            'size_g': parse_int(request.form.get('size_g'), 'Size', default=None, min_value=1, max_value=5000),
-           'notes': _text('notes', 255)}
+           'notes': _text('notes', 255), 'general_notes': _text('general_notes', 255),
+           # These are for beans James roasted.
+           'green_g': parse_int(request.form.get('green_g'), 'Green weight', default=None, min_value=1, max_value=5000),
+           'first_crack_s': _seconds('first_crack', 'First crack'), 'roast_s': _seconds('roast_time', 'Total roast'),
+           'roast_notes': _text('roast_notes', 255)}
+    if bag['green_g'] and bag['size_g'] and bag['size_g'] >= bag['green_g']:
+        raise ValidationError('The yield must be less than the green weight')
+    if bag['first_crack_s'] and bag['roast_s'] and bag['first_crack_s'] >= bag['roast_s']:
+        raise ValidationError('First crack must be before the roast ends')
     bag_id = _id()
     with _writing() as cursor:
         if bag_id:

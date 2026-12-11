@@ -55,6 +55,14 @@
 <div class="esp">
     {{ top('Espresso History', 'History') }}
 
+    {% if tasters|length > 1 %}
+    <div class="esp-row" style="margin-bottom: 10px">
+        {% for name in tasters %}
+        <a href="{{ url_for('espresso.espresso_history', who=name) }}" class="esp-chip small{% if name == who %} on{% endif %}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
+
     {% if not shots %}
     <p>No shots logged yet.</p>
     {% else %}
@@ -90,6 +98,7 @@
 
     <h2 id="against">What taste goes with</h2>
     <form method="get" action="#against">
+        <input type="hidden" name="who" value="{{ who }}">
         <label class="esp-label" for="esp-knob">Taste against</label>
         <select name="knob" id="esp-knob" class="esp-input" onchange="this.form.submit()">
             {% for key, plot in plots.items() %}
@@ -127,9 +136,9 @@
         <summary>{{ by_bag|length }} bags, best first</summary>
         <div class="esp-scroll">
             <table class="esp-table">
-                <tr><th>Bag</th><th class="num">Average</th><th class="num">Best</th><th class="num">Shots</th><th>Roast</th><th>Opened</th></tr>
+                <tr><th>Bag</th><th class="num">Average</th><th class="num">Best</th><th class="num">Shots</th>{% if roasted %}<th class="num">Weight lost</th><th class="num">Development</th>{% endif %}<th>Roast</th><th>Opened</th></tr>
                 {% for b, n, average, best in by_bag %}
-                <tr><td>{{ b.title }}</td><td class="num">{{ '%.1f'|format(average) }}</td><td class="num">{{ best|espresso_num }}</td><td class="num">{{ n }}</td><td>{{ b.roast }}</td><td>{{ day(b.opened) }}</td></tr>
+                <tr><td>{{ b.title }}</td><td class="num">{{ '%.1f'|format(average) }}</td><td class="num">{{ best|espresso_num }}</td><td class="num">{{ n }}</td>{% if roasted %}<td class="num">{{ '%.1f%%'|format(b.lost) if b.lost else '' }}</td><td class="num">{{ '%.0f%%'|format(b.developed) if b.developed else '' }}</td>{% endif %}<td>{{ b.roast }}</td><td>{{ day(b.opened) }}</td></tr>
                 {% endfor %}
             </table>
         </div>

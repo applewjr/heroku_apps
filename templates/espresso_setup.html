@@ -8,6 +8,10 @@
     <div>
         <strong>{{ b.title }}</strong>
         <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}, opened {{ day(b.opened) }}{% if b.finished %}, finished {{ day(b.finished) }}{% endif %}{% if b.roast_date %}, roasted {{ day(b.roast_date) }}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
+        {% if b.lost or b.developed %}
+        <div class="esp-note">{{ [('%.1f%% of its weight lost'|format(b.lost) if b.lost), ('%.0f%% development'|format(b.developed) if b.developed)]|select|join(', ') }}</div>
+        {% endif %}
+        {% for text in (b.roast_notes, b.general_notes) if text %}<div class="esp-note">{{ text }}</div>{% endfor %}
     </div>
     <div class="esp-row">
         <a href="/espresso/setup?edit={{ b.id }}#bag" class="esp-chip small">Edit</a>
@@ -52,6 +56,7 @@
 .esp-item form { margin: 0; }
 .esp-item .esp-row { flex: none; }
 .esp-item .esp-note { margin: 2px 0 0; }
+.esp .esp-grid.esp-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .esp-steps-grid { display: grid; grid-template-columns: 56px 1fr 1fr; gap: 6px 10px; align-items: center; font-size: 14px; }
 </style>
 
@@ -80,6 +85,9 @@
                 </select>
             </div>
             {% endif %}
+            <div class="wide">
+                <label class="esp-check"><input type="checkbox" id="esp-self"{% if edit and edit.roaster == 'Self' %} checked{% endif %}> I roasted it myself</label>
+            </div>
             <div>
                 <label class="esp-label" for="esp-roaster">Roaster</label>
                 <input type="text" name="roaster" id="esp-roaster" class="esp-input" maxlength="60" required value="{{ edit.roaster if edit else '' }}">
@@ -98,6 +106,20 @@
                 <label class="esp-label" for="esp-size">Size, g</label>
                 <input type="number" name="size_g" id="esp-size" class="esp-input" inputmode="numeric" min="1" max="5000" value="{{ edit.size_g or '' if edit else '' }}">
             </div>
+            <div class="wide" data-roasting hidden>
+                <div class="esp-grid esp-three">
+                    <div>
+                        <label class="esp-label" for="esp-green">Green, g</label>
+                        <input type="number" name="green_g" id="esp-green" class="esp-input" inputmode="numeric" min="1" max="5000" value="{{ edit.green_g or '' if edit else '' }}">
+                    </div>
+                    {% for name, text, seconds in (('first_crack', 'First crack', edit.first_crack_s if edit else None), ('roast_time', 'Total roast', edit.roast_s if edit else None)) %}
+                    <div>
+                        <label class="esp-label" for="esp-{{ name }}">{{ text }}</label>
+                        <input type="text" name="{{ name }}" id="esp-{{ name }}" class="esp-input" inputmode="numeric" placeholder="min:sec" pattern="[0-9]{1,2}:[0-5][0-9]" title="Minutes and seconds, like 8:30" value="{{ seconds|espresso_time }}">
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
             <div>
                 <label class="esp-label" for="esp-roasted">Roast date</label>
                 <input type="date" name="roast_date" id="esp-roasted" class="esp-input" value="{{ edit.roast_date or '' if edit else '' }}">
@@ -106,15 +128,23 @@
                 <label class="esp-label" for="esp-opened">Opened</label>
                 <input type="date" name="opened" id="esp-opened" class="esp-input" required value="{{ edit.opened if edit else today }}">
             </div>
+            <div class="wide" data-roasting hidden>
+                <label class="esp-label" for="esp-roast-notes">Roast Notes</label>
+                <input type="text" name="roast_notes" id="esp-roast-notes" class="esp-input" maxlength="255" value="{{ edit.roast_notes if edit else '' }}">
+            </div>
             <div class="wide">
-                <label class="esp-label" for="esp-notes">Notes</label>
+                <label class="esp-label" for="esp-notes">Tasting Notes</label>
                 <input type="text" name="notes" id="esp-notes" class="esp-input" maxlength="255" value="{{ edit.notes if edit else '' }}">
+            </div>
+            <div class="wide">
+                <label class="esp-label" for="esp-general-notes">General Notes</label>
+                <input type="text" name="general_notes" id="esp-general-notes" class="esp-input" maxlength="255" value="{{ edit.general_notes if edit else '' }}">
             </div>
         </div>
         <label class="esp-check"><input type="checkbox" name="decaf" id="esp-decaf" value="1"{% if edit and edit.decaf %} checked{% endif %}> Decaf</label>
         {% if not edit %}
         {% for b in open %}
-        <label class="esp-check"><input type="checkbox" name="finish" value="{{ b.id }}"{% if not b.decaf %} checked{% endif %}> {{ b.title }} is finished</label>
+        <label class="esp-check"><input type="checkbox" name="finish" value="{{ b.id }}"{% if not b.decaf %} checked{% endif %}> {{ b.title }} is finished (Opened {{ b.opened.month }}/{{ b.opened.day }})</label>
         {% endfor %}
         {% endif %}
         <button type="submit" class="esp-save">{{ 'Save changes' if edit else 'Open this bag' }}</button>
@@ -165,15 +195,54 @@
 </div>
 
 <script>
-// Beans bought before fill in their own details.
 (function () {
-    const again = document.getElementById('esp-again');
-    if (!again) return;
-    again.addEventListener('change', function () {
+    const self = document.getElementById('esp-self'), again = document.getElementById('esp-again');
+    const form = self.form, field = form.elements;   // no `again` when changing a bag
+    const label = (id, text) => { form.querySelector('[for=' + id + ']').textContent = text; };
+
+    // Home-roasted: the roaster is Self, and a new bag is opened the day it's
+    // roasted. It has to rest, so the bag in use isn't finished yet.
+    function roasted() {
+        field.roaster.readOnly = self.checked;
+        label('esp-name', self.checked ? 'Bean source' : 'Name');
+        label('esp-size', self.checked ? 'Yield, g' : 'Size, g');
+        form.querySelectorAll('[data-roasting]').forEach(function (part) {
+            part.hidden = !self.checked;
+            part.querySelectorAll('input').forEach(i => { i.disabled = !self.checked; });   // and not sent
+        });
+    }
+    function sameDay() {
+        if (self.checked && again && field.roast_date.value) field.opened.value = field.roast_date.value;
+    }
+    function mine() {
+        roasted();
+        if (!self.checked || !again) return;
+        field.roast_date.value = field.roast_date.value || field.opened.value;
+        sameDay();
+        form.querySelectorAll('[name=finish]').forEach(b => { b.checked = false; });
+    }
+    self.addEventListener('change', function () {
+        field.roaster.value = self.checked ? 'Self' : '';
+        mine();
+    });
+    field.roast_date.addEventListener('change', sameDay);
+    roasted();
+
+    // A phone's number pad has no colon: typing 830 makes 8:30.
+    for (const time of [field.first_crack, field.roast_time]) time.addEventListener('input', function () {
+        const digits = time.value.replace(/\D/g, '').slice(0, 4);
+        time.value = digits.length > 2 ? digits.slice(0, -2) + ':' + digits.slice(-2) : digits;
+    });
+
+    // Beans had before fill in their own details.
+    if (again) again.addEventListener('change', function () {
         const bag = again.selectedOptions[0].dataset;
         if (!bag.name) return;
-        for (const name of ['roaster', 'name', 'roast', 'size_g', 'notes']) again.form.elements[name].value = bag[name];
-        document.getElementById('esp-decaf').checked = !!bag.decaf;
+        for (const name of ['roaster', 'name', 'roast', 'size_g', 'notes']) field[name].value = bag[name];
+        field.decaf.checked = !!bag.decaf;
+        self.checked = bag.roaster === 'Self';
+        if (self.checked) field.size_g.value = '';   // each roast yields its own
+        mine();
     });
 })();
 </script>

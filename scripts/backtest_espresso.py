@@ -2,7 +2,7 @@
 
     python scripts/backtest_espresso.py
 
-Reads the shots from MySQL (SELECT only) and reports two things:
+Reads James's shots from MySQL (SELECT only) and reports two things:
 
 - Forward: each shot's taste, predicted from the shots before it. Expect this
   to look poor. The same settings on the same bag move the taste by about 1.1
@@ -24,6 +24,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 
 from functions import espresso as esp  # noqa: E402
+from routes.espresso import JAMES, read_shots  # noqa: E402
 
 FIRST = 60             # shots to learn from before the first prediction
 WORLDS = 60
@@ -43,7 +44,7 @@ def forward(shots):
         past, shot = good[:i], good[i]
         usual = esp.usual_grind(past, shot['bean'], shot['grind_era'])
         setting = {**shot, 'ratio': shot['out_g'] / shot['dose_g']}
-        predicted.append(esp.Model(past, shot['pulled_at']).predict([setting], shot['bean'], usual)[0][0])
+        predicted.append(esp.Model(past, shot['pulled_at'], esp._usuals(past)).predict([setting], shot['bean'], usual)[0][0])
         guessed.append(np.mean([s['taste'] for s in past]))
         real.append(shot['taste'])
     predicted, guessed, real = map(np.array, (predicted, guessed, real))
@@ -96,7 +97,7 @@ def habit(shots, bag, _now, rng):
 
 
 def suggested(shots, bag, now, _rng):
-    pick = esp.suggest(shots, bag, PROFILES, now)['next']
+    pick = esp.suggest(shots, bag, PROFILES, now, JAMES)['next']
     return {k: pick[k] for k in esp.SETTINGS}
 
 
@@ -117,7 +118,7 @@ def simulate(policy):
                     real.append(world.taste(s, b))
                 shots.append({**s, 'bag_id': b, 'bean': bag['bean'], 'grind_era': 1,
                               'pulled_at': now, 'flow_s': world.flow(s, b), 'taste': world.sip(s, b), 'balance': None,
-                              'bad': 0})
+                              'bad': 0, 'taster': JAMES})
         runs.append(real)
     by_shot = np.mean(runs, axis=0)
     return [by_shot[i:j].mean() for i, j in ((0, 16), (16, 32), (32, 48), (48, 64))]
@@ -125,9 +126,8 @@ def simulate(policy):
 
 def main():
     from extensions import db_cursor
-    from routes.espresso import read_shots
     with db_cursor() as (_conn, cursor):
-        shots = read_shots(cursor)
+        shots = [s for s in read_shots(cursor) if s['taster'] == JAMES]
     forward(shots)
     print(f'\nSimulated, {WORLDS} worlds: real taste over shots   1-16  17-32  33-48  49-64')
     rows = [('old habits', habit, esp.EXPLORE)] + [(f'suggestions, EXPLORE {e}', suggested, e) for e in EXPLORES]

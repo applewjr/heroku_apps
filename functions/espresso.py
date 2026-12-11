@@ -19,12 +19,16 @@ Two plain rules come before the model: a shot that ran far too fast or slow
 fixes the grind first, and a sour or bitter one is never followed by a change
 that would make it worse.
 
+Taste is personal, so each taster's suggestions come from their own shots
+alone. Only a bean's usual grind comes from everyone's.
+
 scripts/backtest_espresso.py tests all this and is where the model's numbers
 came from.
 """
 
 import math
 from collections import defaultdict, namedtuple
+from datetime import datetime
 
 import numpy as np
 
@@ -57,8 +61,11 @@ FORM_LIMITS = {
     'flow_s': (1, 180),
     'taste': (1, 10),
 }
+# A flow read off the scale ran on past the machine, so a fast shot's could
+# outlast its total by a few seconds. Past this, it's a typo.
+DRIPS_ON = 10
 
-# Seconds of flow (first drip to pump off) outside which the grind is fixed
+# Seconds of flow (first drip to last, see _flow) outside which the grind is fixed
 # before anything else, unless the shot tasted good anyway.
 FLOW_USUAL = 23
 FLOW_FAST, FLOW_VERY_FAST = 17, 14
@@ -67,6 +74,13 @@ TASTED_GOOD = 7
 # About how far the grind is off for each second the flow is off. (One step
 # finer runs 2.3 s longer, but shots vary by more than that on their own.)
 GRIND_PER_SECOND = 0.3
+# Flows were read off the scale, first drip to last, until they were tapped on
+# the page, where they end as the machine goes off: sooner, by about this.
+# (A guess. Total less flow is the wait for the first drip on a tapped shot,
+# and that less these seconds on an older one, so ten or so tapped shots on a
+# profile will show what it really is.)
+TAPPED_SINCE = datetime(2026, 12, 10)
+SCALE_RAN_ON = 3
 
 ##### the model #####
 
@@ -113,12 +127,18 @@ def _average(values):
     return sum(values) / len(values) if values else None
 
 
+def _flow(shot):
+    """A shot's seconds of flow, as the scale would have them."""
+    flow = shot['flow_s']
+    return flow + SCALE_RAN_ON if flow and shot['pulled_at'] >= TAPPED_SINCE else flow
+
+
 def _usual(shots):
     """The grind these shots say their bean usually takes: the one that would
     have had them flow for about FLOW_USUAL. Grinding finer flows for longer,
     so this stays put as suggestions move the grind, where a plain average
     would follow them."""
-    return _average(s['grind'] + GRIND_PER_SECOND * (_clip(s['flow_s'] or FLOW_USUAL, 10, 45) - FLOW_USUAL)
+    return _average(s['grind'] + GRIND_PER_SECOND * (_clip(_flow(s) or FLOW_USUAL, 10, 45) - FLOW_USUAL)
                     for s in shots)
 
 
@@ -140,11 +160,10 @@ def usual_grind(shots, bean, era):
 
 
 class Model:
-    """The taste to expect from a setting. `shots` are the good ones, at least
-    one."""
+    """The taste to expect from a setting. `shots` are one taster's good ones,
+    at least one; `usual` is _usuals() of everyone's."""
 
-    def __init__(self, shots, now):
-        usual = _usuals(shots)
+    def __init__(self, shots, now, usual):
         self.offsets = [s['grind'] - usual[s['bean'], s['grind_era']] for s in shots]
         self.x = np.array([self._x(offset, s['out_g'] / s['dose_g'], s['temp_f'], s['dose_g'])
                            for offset, s in zip(self.offsets, shots)])
@@ -253,13 +272,14 @@ def _grind_fix(last):
     """How far to move the grind after a shot that ran far too fast or slow,
     what the shot did, and which way that is; None when it ran all right, or
     tasted good anyway."""
-    flow = last['flow_s']
+    flow = _flow(last)
     if not flow or last['taste'] >= TASTED_GOOD:
         return None
+    ran = f"{last['flow_s']:.0f} s"
     if flow < FLOW_FAST:
-        return (-2 if flow < FLOW_VERY_FAST else -1), f'The last shot ran fast ({flow:.0f} s)', 'finer'
+        return (-2 if flow < FLOW_VERY_FAST else -1), f'The last shot ran fast ({ran})', 'finer'
     if flow > FLOW_SLOW:
-        return (2 if flow > FLOW_VERY_SLOW else 1), f'The last shot ran slow ({flow:.0f} s)', 'coarser'
+        return (2 if flow > FLOW_VERY_SLOW else 1), f'The last shot ran slow ({ran})', 'coarser'
     return None
 
 
@@ -285,11 +305,11 @@ def _settable(setting, way=0):
             'temp_f': round(setting['temp_f'], 1), 'profile_id': setting['profile_id']}
 
 
-def suggest(shots, bag, profile_ids, now):
-    """What to set for this bag's next shot: {'next': ..., 'safe': ..., 'why':
-    ...}, or None with no profile to use.
+def suggest(shots, bag, profile_ids, now, taster):
+    """What to set for this taster's next shot from this bag: {'next': ...,
+    'safe': ..., 'why': ...}, or None with no profile to use.
 
-    `shots` is every shot, oldest first; `bag` has its id and bean;
+    `shots` is everyone's every shot, oldest first; `bag` has its id and bean;
     `profile_ids` are the profiles on the machine. 'next' and 'safe' are
     settings (see _settable), each with the taste to `expect`, how far `out`
     that could be and how many shots were `near` it, all None where they mean
@@ -298,14 +318,15 @@ def suggest(shots, bag, profile_ids, now):
     if not profile_ids:
         return None
     good = [s for s in shots if not s['bad']]
+    theirs = [s for s in shots if s['taster'] == taster]
     era = max((s['grind_era'] for s in shots), default=1)
     usual = usual_grind(good, bag['bean'], era)
-    last = next((s for s in reversed(shots) if s['bag_id'] == bag['id']), None)
+    last = next((s for s in reversed(theirs) if s['bag_id'] == bag['id']), None)
     if last and last['grind_era'] != era:
         last = None   # its grind can't be set any more
 
-    known = good[-MODEL_SHOTS:]
-    model = Model(known, now) if known else None
+    known = [s for s in theirs if not s['bad']][-MODEL_SHOTS:]
+    model = Model(known, now, _usuals(good)) if known else None
 
     def pick(setting):
         expected = doubt = near = None
