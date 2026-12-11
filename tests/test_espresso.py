@@ -149,10 +149,11 @@ def test_rounding_the_grams_out_never_makes_a_shot_worse(balance, out_g):
 
 def test_the_model_learns_from_the_newest_shots_only(monkeypatch):
     # Its memory grows with the square of them: 64 MB at 1,230.
-    sizes, real = [], esp.Model
-    monkeypatch.setattr(esp, 'Model', lambda shots, *args: sizes.append(len(shots)) or real(shots, *args))
-    _picks([_shot()] * (esp.MODEL_SHOTS + 50))
-    assert sizes == [esp.MODEL_SHOTS]
+    learned, real = [], esp.Model
+    monkeypatch.setattr(esp, 'Model', lambda shots, *args: learned.append(shots) or real(shots, *args))
+    shots = [_shot(id=i) for i in range(esp.MODEL_SHOTS + 50)]
+    _picks(shots)
+    assert learned == [shots[50:]]
 
 
 @pytest.mark.parametrize('balance', [-2, -1, 1, 2])

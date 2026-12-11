@@ -121,8 +121,8 @@ def _who(tasters):
     return who if who in tasters else JAMES
 
 
-def _read(cursor):
-    """(bags newest first, profiles by letter, shots oldest first)."""
+def _read_setup(cursor):
+    """(bags newest first, profiles by letter)."""
     bags = _rows(cursor, BAGS_SQL)
     for bag in bags:
         bag['bean'] = _bean(bag)
@@ -132,7 +132,12 @@ def _read(cursor):
     profiles = _rows(cursor, PROFILES_SQL)
     for profile in profiles:
         profile['steps'] = _steps(profile)
-    return bags, profiles, read_shots(cursor)
+    return bags, profiles
+
+
+def _read(cursor):
+    """(bags newest first, profiles by letter, shots oldest first)."""
+    return (*_read_setup(cursor), read_shots(cursor))
 
 
 @contextmanager
@@ -449,7 +454,7 @@ def espresso_history():
 @auth.login_required
 def espresso_setup():
     with db_cursor() as (_conn, cursor):
-        bags, profiles, _shots = _read(cursor)
+        bags, profiles = _read_setup(cursor)
     edit = next((b for b in bags if str(b['id']) == request.args.get('edit')), None)
     beans = {}   # each bean once, its newest bag's details
     for bag in bags:
