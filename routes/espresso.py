@@ -19,6 +19,7 @@ functions/espresso.py allows for (SCALE_RAN_ON).
 """
 
 import json
+import math
 import re
 import secrets
 from contextlib import contextmanager
@@ -39,6 +40,7 @@ CHART_SHOTS = 60
 LETTERS = ('A', 'B', 'C', 'D', 'E')   # the machine's five profile slots
 STEPS = range(1, 6)                   # a profile's steps
 JAMES = 'James'                       # whose shot it is, unless the form says
+SHOWN_MAX = 500                       # espresso_shots.shown's width
 
 FORM_NAMES = {'grind': 'Grind', 'dose_g': 'Dose', 'out_g': 'Grams out', 'temp_f': 'Water temp',
               'total_s': 'Total seconds', 'flow_s': 'Flow seconds'}
@@ -61,7 +63,7 @@ ORDER BY letter, id
 
 SHOTS_SQL = """
 SELECT s.id, s.pulled_at, s.bag_id, s.profile_id, s.grind, s.grind_era, s.dose_g, s.out_g, s.temp_f
-      ,s.total_s, s.flow_s, s.taster, s.taste, s.balance, s.bad, s.pick, s.notes
+      ,s.total_s, s.flow_s, s.taster, s.taste, s.sour, s.bitter, s.bad, s.pick, s.notes
       ,g.roaster, g.name, v.version
 FROM espresso_shots s
 INNER JOIN espresso_bags g ON g.id = s.bag_id
@@ -169,6 +171,12 @@ def _num(value):
     return '' if value is None else f'{value:g}'
 
 
+@bp.app_template_filter('espresso_sour_bitter')
+def _sour_bitter(shot):
+    """'A bit sour', 'Very sour and a bit bitter', or '' if not said."""
+    return esp.sour_bitter(shot)
+
+
 @bp.app_template_filter('espresso_time')
 def _min_sec(seconds):
     """510 as 8:30."""
@@ -246,7 +254,7 @@ def _card(pick, last):
     last shot where that's different, and what to expect."""
     was = {}
     if last:
-        was = {k: f'{last[k]:g}' for k, by in esp.FOLLOW_WITHIN.items() if abs(last[k] - pick[k]) > by}
+        was = {k: f'{last[k]:g}' for k, by in esp.CHANGE_WITHIN.items() if abs(last[k] - pick[k]) > by}
         if last['profile_id'] != pick['profile_id']:
             was['profile_id'] = last['version']
     why = ''
@@ -288,23 +296,34 @@ def espresso_log():
         profiles=[p for p in profiles if p['active'] or (edit and p['id'] == edit['profile_id'])],
         values=edit or (cards['next']['set'] if cards else {}),
         form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON,
-        balance=esp.BALANCE, recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'))
+        amounts=esp.AMOUNTS, recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'))
 
 
-def _picked(shot):
-    """Which suggestion this shot followed: 'next', 'safe', '' for the taster's
-    own settings, or None if they were for someone else. The form carries the
-    suggestions it was shown with."""
+def _shown():
+    """The suggestions the form was shown with ({'who', 'next', 'safe'}, the
+    settings of each), as the page sent them; None if it sent none, or none
+    that read right. Not worth losing the shot over either way."""
     try:
-        shown = json.loads(request.form.get('suggestions') or '{}')
-        if shown.get('who', shot['taster']) != shot['taster']:
-            return None
-        for name in ('next', 'safe'):
-            if name in shown and esp.followed(shot, shown[name]):
-                return name
+        sent = json.loads(request.form.get('suggestions') or '{}')
+        shown = {name: {k: float(sent[name][k]) for k in esp.SETTINGS} for name in ('next', 'safe')}
     except (ValueError, TypeError, KeyError, AttributeError):
-        pass   # not worth losing the shot over
-    return ''
+        return None
+    if not all(math.isfinite(v) for pick in shown.values() for v in pick.values()):
+        return None
+    for pick in shown.values():
+        pick['profile_id'] = int(pick['profile_id'])
+    who = sent.get('who')
+    return {'who': who[:20] if isinstance(who, str) else None, **shown}
+
+
+def _picked(shot, shown):
+    """Which suggestion this shot followed: 'next', 'safe', '' for the taster's
+    own settings, or None if they were for someone else."""
+    if shown is None:
+        return ''
+    if shown['who'] not in (None, shot['taster']):
+        return None
+    return next((name for name in ('next', 'safe') if esp.followed(shot, shown[name])), '')
 
 
 def _taste():
@@ -341,8 +360,9 @@ def espresso_save():
             **{k: _number(k, needed=False) for k in ('total_s', 'flow_s')}}
     if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s'] + esp.DRIPS_ON:
         raise ValidationError("Flow seconds can't be that far past total seconds")
-    balance = parse_choice(request.form.get('balance'), 'Balance', [str(b) for b in esp.BALANCE], default=None)
-    shot['balance'] = None if balance is None else int(balance)
+    for k in ('sour', 'bitter'):
+        amount = parse_choice(request.form.get(k), k.title(), [str(a) for a in esp.AMOUNTS], default=None)
+        shot[k] = None if amount is None else int(amount)
 
     shot_id, form_id, saved = _id(), _text('form_id', 16), 'Saved.'
     with _writing() as cursor:
@@ -360,8 +380,12 @@ def espresso_save():
             saved = 'That one was already saved.'   # sent twice, by a double tap or a retry
         else:
             era = _rows(cursor, 'SELECT COALESCE(MAX(grind_era), 1) AS era FROM espresso_shots')[0]['era']
-            shot.update(grind_era=era + bool(request.form.get('rezeroed')), pick=_picked(shot),
-                        form_id=form_id or None)
+            # What it was shown is kept, so whether it followed a suggestion
+            # can be worked out again if esp.followed's rule changes.
+            shown = _shown()
+            kept = json.dumps(shown, separators=(',', ':')) if shown else None
+            shot.update(grind_era=era + bool(request.form.get('rezeroed')), pick=_picked(shot, shown),
+                        shown=kept if kept and len(kept) <= SHOWN_MAX else None, form_id=form_id or None)
             cursor.execute(f"INSERT INTO espresso_shots ({', '.join(shot)}) "
                            f"VALUES ({', '.join(['%s'] * len(shot))})", tuple(shot.values()))
     # A changed shot may be from a bag long finished: back to the one in use.
@@ -443,7 +467,7 @@ def espresso_history():
     return render_template(
         'espresso_history.html', chart=CHART, summary=esp.summary(shots), shots=shots[::-1],
         taste=_taste_chart(shots), against=_knob_chart(shots, knob), knob=knob, plots=esp.PLOTS,
-        chart_shots=CHART_SHOTS, balance=esp.BALANCE, who=who, tasters=tasters,
+        chart_shots=CHART_SHOTS, who=who, tasters=tasters,
         by_bag=by_bag, roasted=any(b['lost'] or b['developed'] for b, *_ in by_bag),
         by_profile=[(labels[p], *row) for p, *row in esp.averages(shots, lambda s: s['profile_id'])])
 

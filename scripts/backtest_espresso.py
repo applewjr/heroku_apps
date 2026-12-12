@@ -117,7 +117,7 @@ def simulate(policy):
                 if b >= OLD_BAGS:
                     real.append(world.taste(s, b))
                 shots.append({**s, 'bag_id': b, 'bean': bag['bean'], 'grind_era': 1,
-                              'pulled_at': now, 'flow_s': world.flow(s, b), 'taste': world.sip(s, b), 'balance': None,
+                              'pulled_at': now, 'flow_s': world.flow(s, b), 'taste': world.sip(s, b), 'sour': None, 'bitter': None,
                               'bad': 0, 'taster': JAMES})
         runs.append(real)
     by_shot = np.mean(runs, axis=0)

@@ -38,9 +38,8 @@ if IS_HEROKU:
         "pool_reset_session": True,
         "autocommit": True
     }
-    # The admin password, for every password-only page. Not the Google Form it
-    # was named for, which is gone: don't remove it.
-    GOOGLE_FORM_PASS = os.environ.get('GOOGLE_FORM_PASS')
+    # The admin password, for every password-only page.
+    ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD')
     ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME')
     MTG_PATH = os.environ.get('MTG_PATH')
     SESSION_KEY = os.environ.get('SESSION_KEY')
@@ -67,7 +66,7 @@ else:
         "connection_timeout": 5,
         "client_flags": MYSQL_CLIENT_FLAGS,
     }
-    GOOGLE_FORM_PASS = _secret('GOOGLE_FORM_PASS')
+    ADMIN_PASSWORD = _secret('ADMIN_PASSWORD')
     ADMIN_USERNAME = _secret('ADMIN_USERNAME')
     MTG_PATH = _secret('MTG_PATH')
     SESSION_KEY = _secret('SESSION_KEY')

@@ -860,7 +860,7 @@ def _admin_headers(monkeypatch):
     import base64
     import config
     monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
-    monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "test-pass")
     token = base64.b64encode(b"test-user:test-pass").decode()
     return {"Authorization": f"Basic {token}"}
 

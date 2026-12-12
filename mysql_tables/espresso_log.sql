@@ -19,7 +19,8 @@
 -- Code deployed without it fails: the espresso pages answer 500.
 --
 -- Tables made from an earlier copy of this file get the columns they lack
--- from espresso_shots_taster.sql and espresso_bags_roasting.sql instead.
+-- from espresso_shots_taster.sql, espresso_bags_roasting.sql,
+-- espresso_sour_bitter.sql and espresso_shots_shown.sql instead.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -81,9 +82,12 @@ CREATE TABLE espresso_shots (
     flow_s          SMALLINT      NULL,       -- from 2026-12-10, first drip to pump off, tapped on the page; before, first drip to last drip, read off the scale
     taster          VARCHAR(20)   NOT NULL DEFAULT 'James',   -- whose taste and balance these are: each taster's suggestions come from their own
     taste           DECIMAL(3,1)  NOT NULL,   -- 1 to 10, in halves
-    balance         TINYINT       NULL,       -- -2 sour, -1 a bit sour, 0 balanced, 1 a bit bitter, 2 bitter; NULL not said
+    balance         TINYINT       NULL,       -- the first scale, no longer read: -2 sour, -1 a bit sour, 0 balanced, 1 a bit bitter, 2 bitter; NULL not said
+    sour            TINYINT       NULL,       -- 0 not sour, 1 a bit, 2 very; NULL not said
+    bitter          TINYINT       NULL,       -- the same for bitter: a shot can be both
     bad             TINYINT       NOT NULL DEFAULT 0,   -- channeled, gushed or otherwise went wrong: left out of the model
     pick            VARCHAR(4)    NULL,       -- 'next' or 'safe': pulled as that suggestion said; '' the taster's own settings; NULL before there were suggestions, or if they were for someone else
+    shown           VARCHAR(500)  NULL,       -- the suggestions the page showed, as JSON ({"who", "next", "safe"}), so pick can be worked out again; NULL before 2026-12, or none shown
     notes           VARCHAR(255)  NOT NULL DEFAULT '',
     form_id         CHAR(16)      NULL,       -- made by the page with each form, so a form sent twice saves one shot
     PRIMARY KEY (id),

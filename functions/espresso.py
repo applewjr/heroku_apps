@@ -16,8 +16,8 @@ How it decides:
    doubt, so it keeps trying things rather than repeating what's known.
 
 Two plain rules come before the model: a shot that ran far too fast or slow
-fixes the grind first, and a sour or bitter one is never followed by a change
-that would make it worse.
+fixes the grind first, and one more sour than bitter (or more bitter than
+sour) is never followed by a change that would make it worse.
 
 Taste is personal, so each taster's suggestions come from their own shots
 alone. Only a bean's usual grind comes from everyone's.
@@ -34,7 +34,23 @@ import numpy as np
 
 ROASTS = ('Light', 'Medium', 'Medium Dark', 'Dark')
 
-BALANCE = {-2: 'Sour', -1: 'A bit sour', 0: 'Balanced', 1: 'A bit bitter', 2: 'Bitter'}
+# How sour a shot tasted, and how bitter: two answers, since a shot can be
+# both at once.
+AMOUNTS = {0: 'No', 1: 'A bit', 2: 'Very'}
+
+
+def sour_bitter(shot):
+    """How sour and bitter a shot was, in a few words ('A bit sour', 'Very
+    sour and a bit bitter', 'Not sour or bitter'), or '' if neither was said."""
+    said = [(shot.get(k), k) for k in ('sour', 'bitter') if shot.get(k) is not None]
+    tasted = [f'{AMOUNTS[v].lower()} {k}' for v, k in said if v]
+    if tasted:
+        text = ' and '.join(tasted)
+    elif said:
+        text = 'not ' + ' or '.join(k for _v, k in said)
+    else:
+        return ''
+    return text[0].upper() + text[1:]
 
 ##### limits #####
 
@@ -255,9 +271,17 @@ def _reachable(setting, last):
     return all(abs(setting[k] - last[k]) <= max(KNOBS[k].moves) + slack.get(k, 0) + 1e-9 for k in KNOBS)
 
 
-def _way(balance):
-    """1 to move away from sour, -1 away from bitter, 0 for neither."""
-    return 0 if not balance else 1 if balance < 0 else -1
+def _way(shot):
+    """1 to move away from sour, -1 away from bitter, 0 for neither, or for a
+    shot as sour as it was bitter: moving one knob would only trade one for
+    the other."""
+    lean = (shot['sour'] or 0) - (shot['bitter'] or 0)
+    return (lean > 0) - (lean < 0)
+
+
+# Said after a shot that was sour and bitter at once.
+UNEVEN = ('Sour and bitter at once usually means the water ran through unevenly, '
+          'so check the puck prep (even spread, level tamp) too.')
 
 
 def _no_worse(setting, last, way):
@@ -342,6 +366,7 @@ def suggest(shots, bag, profile_ids, now, taster):
         logged = _of_shot(last)
         was = _inside(logged, usual)
         reset = [k for k in KNOBS if not _reachable({**logged, k: was[k]}, logged)]
+        uneven = [UNEVEN] if not last['bad'] and last['sour'] and last['bitter'] else []
         fix = _grind_fix(last)
         if fix:
             move, ran, finer = fix
@@ -353,9 +378,10 @@ def suggest(shots, bag, profile_ids, now, taster):
                 fixed = [_settable({**was, 'grind': grind, 'profile_id': p}) for p in on]
                 only = pick(fixed[int(np.argmax(model.predict(fixed, bag['bean'], usual)[0])) if model else 0])
                 return {'next': only, 'safe': only,
-                        'why': ' '.join([f'{ran}, so grind {finer} first.'] + _say_reset(reset, but='grind'))}
+                        'why': ' '.join([f'{ran}, so grind {finer} first.'] + _say_reset(reset, but='grind')
+                                        + uneven)}
             why.append(f"{ran}, but the grind is at its limit and can't go {finer}.")
-        why += _say_reset(reset)
+        why += _say_reset(reset) + uneven
 
     if not model:
         only = pick(_settable(_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual)))
@@ -374,7 +400,7 @@ def suggest(shots, bag, profile_ids, now, taster):
         # Its own profile may be off the machine by now.
         options = [s for s in options + _around(was, usual, profile_ids)
                    if s['profile_id'] in profile_ids and _reachable(s, start)]
-    way = _way(last['balance']) if last and not last['bad'] else 0
+    way = _way(last) if last and not last['bad'] else 0
     options = [_settable(s, way) for s in options]
     if way:
         options = [s for s in options if _no_worse(s, was, way)] or options
@@ -384,16 +410,28 @@ def suggest(shots, bag, profile_ids, now, taster):
             'why': ' '.join(why) or None}
 
 
-# How close a shot's settings must be to a suggestion's to count as it, and
-# what isn't worth calling a change.
-FOLLOW_WITHIN = {'grind': 0.01, 'dose_g': 0.31, 'out_g': 3.01, 'temp_f': 0.51}
-SETTINGS = (*FOLLOW_WITHIN, 'profile_id')
+# What isn't worth calling a change from the bag's last shot (the page's "was"
+# notes): about what a scale or the machine is off by.
+CHANGE_WITHIN = {'grind': 0.01, 'dose_g': 0.31, 'out_g': 3.01, 'temp_f': 0.51}
+SETTINGS = (*CHANGE_WITHIN, 'profile_id')
+
+# How close a shot must be to a suggestion to count as following it. What's
+# set before the shot has to match: the same grind, profile and water temp,
+# and a dose short of the smallest change a suggestion makes (0.5 g). Grams
+# out is where the shot stopped, which the page doesn't let you choose, so
+# only missing it by more than the biggest change a suggestion makes (0.4 x
+# the dose, about 7 g) counts as going your own way. That's a guess until
+# there are real misses to look at: each shot keeps the suggestions it was
+# shown (routes/espresso.py), so this can be set from them later and every
+# shot labelled again.
+FOLLOW_WITHIN = {'grind': 0.01, 'dose_g': 0.41, 'temp_f': 0.51}
 
 
 def followed(shot, suggestion):
     """Was this shot pulled the way the suggestion said?"""
     return (shot['profile_id'] == suggestion['profile_id']
-            and all(abs(shot[k] - suggestion[k]) <= by for k, by in FOLLOW_WITHIN.items()))
+            and all(abs(shot[k] - suggestion[k]) <= by for k, by in FOLLOW_WITHIN.items())
+            and abs(shot['out_g'] - suggestion['out_g']) <= max(KNOBS['ratio'].moves) * shot['dose_g'] + 0.01)
 
 
 ##### how it's going #####

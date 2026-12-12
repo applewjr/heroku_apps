@@ -4,6 +4,7 @@ cache and limiter use the init_app pattern; app.py binds them to the Flask app.
 """
 
 import atexit
+import hashlib
 import hmac
 import queue
 import threading
@@ -15,11 +16,12 @@ from urllib.parse import urlsplit
 import mysql.connector
 import mysql.connector.pooling
 from mysql.connector import Error
-from flask import Response, abort, has_request_context, request
+from flask import Response, abort, after_this_request, current_app, has_request_context, request
 from flask_caching import Cache
 from flask_httpauth import HTTPBasicAuth
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from itsdangerous import BadData, URLSafeTimedSerializer
 from limits import parse_many
 
 import config
@@ -93,7 +95,7 @@ def _same(value, expected):
 
 def password_matches(value):
     """Is `value` the admin password?"""
-    return _same(value, config.GOOGLE_FORM_PASS)
+    return _same(value, config.ADMIN_PASSWORD)
 
 
 def login_matches(username, password):
@@ -109,6 +111,63 @@ def _login_locked(key):
                    for item in ADMIN_LOGIN_FAILURE_LIMITS)
 
 
+# Staying logged in. A browser keeps a Basic Auth login in memory only, and a
+# phone's browser lets go of it whenever it unloads a tab or itself in the
+# background, which can be minutes. So the right login also sets this cookie,
+# and for the next 18 hours a password-only page takes it instead. Only that
+# response ever sets it: public pages never do, so no visitor is given it.
+# It is signed with the app secret and holds a mark of the login, never the
+# login itself: a new password (or app secret) ends every cookie at once.
+ADMIN_COOKIE = 'jj_admin'
+ADMIN_COOKIE_SECONDS = 18 * 60 * 60
+# Who auth.current_user() says is in, for a page opened by the cookie.
+COOKIE_USER = 'admin'
+
+
+def _login_serializer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt='admin-login',
+                                  signer_kwargs={'digest_method': hashlib.sha256})
+
+
+def _login_mark():
+    """A keyed hash of the admin login: it changes whenever the login does.
+    None when the login or the app secret is unset, so nothing opens."""
+    if not (config.ADMIN_USERNAME and config.ADMIN_PASSWORD and current_app.secret_key):
+        return None
+    # 'admin-login' first, so no other keyed hash of the app secret (crowd
+    # votes, visitor ids) can ever come out the same.
+    login = f'admin-login\0{config.ADMIN_USERNAME}\0{config.ADMIN_PASSWORD}'.encode('utf-8')
+    return hmac.new(str(current_app.secret_key).encode('utf-8'), login, 'sha256').hexdigest()
+
+
+def remembered_login():
+    """Does this request carry a login cookie that is under 18 hours old and
+    from the current login?"""
+    token = request.cookies.get(ADMIN_COOKIE)
+    mark = _login_mark()
+    if not token or not mark:
+        return False
+    try:
+        signed = _login_serializer().loads(token, max_age=ADMIN_COOKIE_SECONDS)
+    except BadData:
+        return False
+    return isinstance(signed, str) and _same(signed, mark)
+
+
+def _remember_login():
+    """Set the login cookie on this response: 18 hours from now, never sent
+    with a request from another site, and out of the page's scripts' reach."""
+    mark = _login_mark()
+    if not mark:
+        return
+
+    @after_this_request
+    def set_cookie(response):
+        response.set_cookie(ADMIN_COOKIE, _login_serializer().dumps(mark), max_age=ADMIN_COOKIE_SECONDS,
+                            secure=True, httponly=True, samesite='Strict')
+        return response
+
+
 @auth.verify_password
 def verify_password(username, password):
     # Before the password: a browser sends the saved one with a form another
@@ -118,21 +177,27 @@ def verify_password(username, password):
         abort(403)
     if not password:
         # The browser's first request carries no credentials. That's what
-        # brings up the login prompt, not a guess, so it isn't counted.
-        return False
-    if not limiter.enabled:  # the test suite (conftest.py)
-        return login_matches(username, password)
-    key = visitor_key(LOGIN_V6_BITS)
-    if _login_locked(key):
+        # brings up the login prompt, not a guess, so it isn't counted. A
+        # login cookie (above) opens the page instead. Returned as a name,
+        # not True: with no credentials sent, True would leave
+        # auth.current_user() empty, and that is what keeps ads off and
+        # X-Frame-Options on for these pages.
+        return COOKIE_USER if remembered_login() else False
+    counted = limiter.enabled   # off in the test suite (conftest.py)
+    key = visitor_key(LOGIN_V6_BITS) if counted else None
+    if counted and _login_locked(key):
         return False
     if login_matches(username, password):
+        if not remembered_login():
+            _remember_login()
         return True
-    for item in ADMIN_LOGIN_FAILURE_LIMITS:
-        limiter.limiter.hit(item, 'admin_login', key)
-    if _login_locked(key):
-        # Once per lockout: later attempts return above without counting.
-        # A log line, not an alert - the cap doing its job needs no action.
-        print(f"admin login locked for {client_ip()} after repeated wrong logins", flush=True)
+    if counted:
+        for item in ADMIN_LOGIN_FAILURE_LIMITS:
+            limiter.limiter.hit(item, 'admin_login', key)
+        if _login_locked(key):
+            # Once per lockout: later attempts return above without counting.
+            # A log line, not an alert - the cap doing its job needs no action.
+            print(f"admin login locked for {client_ip()} after repeated wrong logins", flush=True)
     return False
 
 
@@ -150,9 +215,14 @@ def from_another_site():
 def keep_admin_out_of_frames(response):
     """After a request (app.py): a password-only page can't be shown inside
     another site's page, where it could be dressed up for James to click on.
-    Public pages can: ad previews show the site in a frame."""
+    Public pages can: ad previews show the site in a frame.
+
+    Nor may any cache keep a copy. A request that logs in by cookie carries no
+    Authorization header, which is what keeps a shared cache (Cloudflare) from
+    storing a page on its own, so the page has to say so itself."""
     if auth.current_user() is not None:
         response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+        response.headers['Cache-Control'] = 'private, no-store'
     return response
 
 

@@ -644,7 +644,7 @@ def login_cap(monkeypatch):
     import config
     from extensions import limiter
     monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
-    monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "test-pass")
     limiter.enabled = True
     limiter.reset()
     yield
@@ -695,7 +695,7 @@ def test_a_few_typos_dont_lock_anyone_out(client, login_cap):
 def test_an_unset_password_opens_nothing(client, monkeypatch):
     import config
     monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
-    monkeypatch.setattr(config, "GOOGLE_FORM_PASS", None)
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", None)
     for password in ("", "None"):
         assert client.get("/jj_admin", headers=_basic(password)).status_code == 401
 
@@ -703,7 +703,7 @@ def test_an_unset_password_opens_nothing(client, monkeypatch):
 def test_the_login_needs_both_parts(client, monkeypatch):
     import config
     monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
-    monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "test-pass")
     assert client.get("/jj_admin", headers=_basic("test-pass")).status_code == 200
     for username in ("", "someone", "TEST-USER", "test-user "):
         assert client.get("/jj_admin", headers=_basic("test-pass", username)).status_code == 401
@@ -712,7 +712,7 @@ def test_the_login_needs_both_parts(client, monkeypatch):
 def test_an_unset_username_opens_nothing(client, monkeypatch):
     import config
     monkeypatch.setattr(config, "ADMIN_USERNAME", None)
-    monkeypatch.setattr(config, "GOOGLE_FORM_PASS", "test-pass")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "test-pass")
     for username in ("", "None", "test-user"):
         assert client.get("/jj_admin", headers=_basic("test-pass", username)).status_code == 401
 
@@ -723,6 +723,110 @@ def test_wrong_usernames_count_toward_the_lockout(client, login_cap):
         resp = client.get("/jj_admin", headers={**guesser, **_basic("test-pass", f"user{i}")})
         assert resp.status_code == 401
     assert client.get("/jj_admin", headers={**guesser, **_basic("test-pass")}).status_code == 401
+
+
+##### staying logged in: the login cookie (extensions.py) #####
+
+@pytest.fixture
+def admin_login(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "test-pass")
+
+
+def _login_cookie(resp):
+    """The login cookie's Set-Cookie line on this response, or None."""
+    from extensions import ADMIN_COOKIE
+    return next((line for line in resp.headers.getlist("Set-Cookie")
+                 if line.startswith(ADMIN_COOKIE + "=")), None)
+
+
+def _with_cookie(flask_app, value, path="/jj_admin"):
+    """A request carrying only this login cookie: no password, no other cookies."""
+    from extensions import ADMIN_COOKIE
+    c = flask_app.test_client(use_cookies=False)
+    c.environ_base["HTTP_X_FORWARDED_PROTO"] = "https"
+    return c.get(path, headers={"Cookie": f"{ADMIN_COOKIE}={value}"})
+
+
+def _signed(flask_app, hours_ago=0):
+    """A login cookie's value, as if it had been set this many hours ago."""
+    import time
+    from itsdangerous.timed import TimestampSigner
+    import extensions
+    then = int(time.time() - hours_ago * 3600)
+    original = TimestampSigner.get_timestamp
+    TimestampSigner.get_timestamp = lambda self: then
+    try:
+        with flask_app.app_context():
+            return extensions._login_serializer().dumps(extensions._login_mark())
+    finally:
+        TimestampSigner.get_timestamp = original
+
+
+def test_a_login_keeps_the_browser_in_for_18_hours(client, admin_login):
+    resp = client.get("/jj_admin", headers=_basic("test-pass"))
+    assert resp.status_code == 200
+    cookie = (_login_cookie(resp) or "").lower()
+    for flag in ("max-age=64800", "secure", "httponly", "samesite=strict", "path=/"):
+        assert flag in cookie, flag
+    # A phone that has let go of the password: the cookie opens the page, and
+    # it's still a password-only page (no ads, no framing, no cached copy).
+    again = client.get("/jj_admin")
+    assert again.status_code == 200
+    assert again.headers.get("X-Frame-Options") == "SAMEORIGIN"
+    assert "no-store" in again.headers.get("Cache-Control", "")
+    # Not set afresh on every page while it's good.
+    assert _login_cookie(client.get("/jj_admin", headers=_basic("test-pass"))) is None
+
+
+def test_the_login_cookie_lasts_18_hours_and_no_longer(flask_app, admin_login):
+    assert _with_cookie(flask_app, _signed(flask_app, hours_ago=17)).status_code == 200
+    assert _with_cookie(flask_app, _signed(flask_app, hours_ago=19)).status_code == 401
+
+
+def test_a_changed_or_forged_login_cookie_opens_nothing(flask_app, admin_login, monkeypatch):
+    import config
+    good = _signed(flask_app)
+    assert _with_cookie(flask_app, good).status_code == 200
+    for bad in (good[:-2] + ("aa" if not good.endswith("aa") else "bb"), "x", ""):
+        assert _with_cookie(flask_app, bad).status_code == 401
+    # A new password ends every cookie from the old one.
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "new-pass")
+    assert _with_cookie(flask_app, good).status_code == 401
+
+
+def test_an_unset_password_opens_nothing_by_cookie(flask_app, admin_login, monkeypatch):
+    import config
+    good = _signed(flask_app)
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", None)
+    assert _with_cookie(flask_app, good).status_code == 401
+
+
+def test_public_pages_never_hand_out_the_login_cookie(client, admin_login):
+    for path in ("/", "/about", "/privacy-policy"):
+        resp = client.get(path)
+        assert resp.status_code == 200, path
+        assert _login_cookie(resp) is None, path
+        assert "no-store" not in resp.headers.get("Cache-Control", ""), path   # still cacheable
+
+
+def test_a_stale_login_cookie_is_not_a_wrong_password(client, login_cap):
+    # An expired cookie only brings up the prompt again; it never counts
+    # toward the lockout.
+    from extensions import ADMIN_COOKIE
+    for _ in range(15):
+        assert client.get("/jj_admin", headers={"Cookie": f"{ADMIN_COOKIE}=stale"}).status_code == 401
+    assert client.get("/jj_admin", headers=_basic("test-pass")).status_code == 200
+
+
+def test_the_login_cookie_doesnt_get_a_post_from_another_site_through(flask_app, admin_login):
+    from extensions import ADMIN_COOKIE
+    c = flask_app.test_client(use_cookies=False)
+    c.environ_base["HTTP_X_FORWARDED_PROTO"] = "https"
+    resp = c.post("/smush_admin/add_word", headers={"Cookie": f"{ADMIN_COOKIE}={_signed(flask_app)}",
+                                                    "Sec-Fetch-Site": "cross-site"})
+    assert resp.status_code == 403
 
 
 ##### rate limits: each visitor has their own budget #####

@@ -434,7 +434,9 @@ def test_the_origin_check_is_only_for_admin_posts(client, boards, monkeypatch):
     other = {'Sec-Fetch-Site': 'cross-site', 'Origin': 'https://evil.example'}
     assert client.post('/4x6', headers=other, json={'board': BOARD}).status_code == 200
     assert client.get('/4x6_admin', headers=dict(_admin_headers(monkeypatch), **other)).status_code == 200
-    # No password, no reply either way.
+    # No password (nor the login cookie the page above set), no reply either way.
+    from extensions import ADMIN_COOKIE
+    client.delete_cookie(ADMIN_COOKIE)
     assert client.post('/4x6_admin/remove_board', headers={'Sec-Fetch-Site': 'same-origin'}).status_code == 401
 
 
