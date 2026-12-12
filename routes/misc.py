@@ -1,7 +1,7 @@
 """Front page, static games, the about and privacy pages, feedback, SEO
 files, redirects, and catch-all."""
 
-from flask import Blueprint, current_app, jsonify, redirect, render_template, request, send_from_directory, url_for
+from flask import Blueprint, current_app, redirect, render_template, request, send_from_directory, url_for
 
 from data import etl_dash_queries
 from extensions import FEEDBACK_POST_LIMITS, INTERACTIVE_LIMITS, NOT_FOUND_LIMITS, auth, db_cursor, limiter, log_page_visit
@@ -17,7 +17,7 @@ FEEDBACK_TOKEN_SALT = 'feedback-form'
 bp = Blueprint('misc', __name__)
 
 
-@bp.route("/", methods=["POST", "GET"])
+@bp.route("/")
 def run_index():
     if request.method == 'GET':
         # With visitor_hash, the people who landed here, against the solver
@@ -40,11 +40,6 @@ def jj_admin():
             rounds.setdefault(details['round'], []).append(details.get('label') or name)
     etl_rounds = [(r, etl_round_name(r), panels) for r, panels in sorted(rounds.items())]
     return render_template('jj_admin.html', etl_rounds=etl_rounds)
-
-
-@bp.route('/log-click', methods=['POST'])
-def log_click():
-    return jsonify({"status": "success"}), 200
 
 
 @bp.route('/dogs')
@@ -97,7 +92,10 @@ def thread_game():
 def game_play():
     """A game page's first move: {"game": one of GAME_PAGES}. Logged as
     '<page> (play)'; 204, or 400 for any other body, which logs nothing."""
-    data = request.get_json(silent=True)
+    try:
+        data = request.get_json(silent=True)
+    except RecursionError:   # nested too deep to parse: one more bad body
+        data = None
     page = GAME_PAGES.get(data.get('game')) if isinstance(data, dict) and isinstance(data.get('game'), str) else None
     if page is None:
         return '', 400

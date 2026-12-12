@@ -43,28 +43,30 @@
 </style>
 <script>
     function setBaseValue() {
-        var baseValue = prompt("Enter base value for the counter. It must be a number:");
+        var baseValue = prompt("Enter base value for the counter. It must be a whole number:");
         if (!baseValue) return;
-        while (isNaN(baseValue)) {
-            baseValue = prompt("Invalid input. Please enter a valid number:");
+        // Digits only: isNaN() lets ' ', '1e3' and '0x10' through.
+        while (!/^-?\d+$/.test(baseValue.trim())) {
+            baseValue = prompt("Invalid input. Please enter a whole number:");
             if (!baseValue) return;
         }
+        baseValue = parseInt(baseValue, 10);
         localStorage.setItem('counter', baseValue);
-        document.getElementById('counter-display').innerHTML = baseValue;
+        document.getElementById('counter-display').textContent = baseValue;
     }
     function incrementCounter() {
         var counter = parseInt(localStorage.getItem('counter') || 0) + 1;
         localStorage.setItem('counter', counter);
-        document.getElementById('counter-display').innerHTML = counter;
+        document.getElementById('counter-display').textContent = counter;
     }
     function decrementCounter() {
         var counter = parseInt(localStorage.getItem('counter') || 0) - 1;
         localStorage.setItem('counter', counter);
-        document.getElementById('counter-display').innerHTML = counter;
+        document.getElementById('counter-display').textContent = counter;
     }
     window.onload = function() {
         var counter = localStorage.getItem('counter');
-        if (counter) document.getElementById('counter-display').innerHTML = counter;
+        if (counter) document.getElementById('counter-display').textContent = counter;
     }
 </script>
 {% endblock %}

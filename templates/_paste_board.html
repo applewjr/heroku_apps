@@ -7,11 +7,13 @@
 
    A page imports them at the top:
    {% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
-   then puts paste_styles() in its approve-only CSS, paste_box() under its dev
-   note, and paste_script() in its approve-only script, where the page's own
-   parser calls wirePaste. #}
+   then calls paste_styles() in its head block after its own <style> (the
+   macro writes its own <style> tag), paste_box() under its dev note, and
+   paste_script() in its approve-only script, where the page's own parser
+   calls wirePaste. #}
 
 {% macro paste_styles() %}
+<style>
 /* James's paste box. Two classes on the textarea, to beat base.html's global
    input styles. */
 .jj-paste { box-sizing: border-box; width: min(92vw, 420px); margin: 12px auto 0; text-align: left; }
@@ -24,6 +26,7 @@
 .jj-paste .jj-paste-fill { margin-top: 8px; }
 .jj-paste-status { font-size: 13px; color: #6b7280; margin: 6px 0 0; min-height: 18px; line-height: 1.4; }
 .jj-paste-status.warn { color: #a55; }
+</style>
 {% endmacro %}
 
 {# lines: the ghost text, one entry per line of the paste. btn_class: the

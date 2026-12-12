@@ -82,6 +82,17 @@ def test_only_admin_pages_refuse_other_sites_frames(client, monkeypatch):
     assert 'X-Frame-Options' not in client.get('/smush').headers
 
 
+def test_every_reply_keeps_its_type_and_asks_for_https(client, monkeypatch):
+    # nosniff on public, admin and JSON replies alike (app.py). HSTS comes
+    # from Flask-SSLify, on secure requests only: the client fixture sends
+    # X-Forwarded-Proto https, as Heroku's router does, so these are. Whatever
+    # replaces SSLify must still send it.
+    for resp in (client.get('/'), client.get('/jj_admin', headers=_admin_headers(monkeypatch)),
+                 client.post('/wordiply', json={'search_string': 'row'})):
+        assert resp.headers['X-Content-Type-Options'] == 'nosniff'
+        assert resp.headers['Strict-Transport-Security'].startswith('max-age=')
+
+
 # Paths only an admin should reach. Every route on one needs the password
 # decorator: the walks above, in test_routes and in test_ads all start from
 # the routes that already have it, so a route that forgot it would be

@@ -281,7 +281,6 @@
 .cbc-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
 .cbc-approve .cbc-btn { margin-top: 10px; }
 .cbc-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
-{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -315,6 +314,7 @@
     .cbc-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
 }
 </style>
+{% if approve %}{{ paste_styles() }}{% endif %}
 {% endblock %}
 
 {% block content %}

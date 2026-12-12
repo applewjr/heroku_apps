@@ -81,8 +81,8 @@ def test_every_solver_links_every_other_solver_once(client, path):
     assert _hrefs(line) == [p for p in PLAIN if p != path and p not in sisters]
     assert strip.count('class="jj-more-tile"') == len(_hrefs(top)) + len(_hrefs(grid))
     # Links only: on /blossom the strip sits inside form1, where a button
-    # would submit it. And no click logging: /log-click stores nothing.
-    assert "<button" not in strip and "tracked-link" not in strip
+    # would submit it.
+    assert "<button" not in strip
 
 
 @pytest.mark.parametrize("path", sorted(PAGES))

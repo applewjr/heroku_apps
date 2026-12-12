@@ -66,7 +66,9 @@ def test_every_round_renders_under_its_name(client, monkeypatch, dash_db):
         for other, name in ETL_ROUND_NAMES.items():
             assert f'href="/etl_dash/{other}"' in html
             assert name in html
-        assert f'class="round-pill current" aria-current="page">{ETL_ROUND_NAMES[r]}</a>' in html
+        [(attrs, text)] = re.findall(r'<a\b([^>]*\baria-current="page"[^>]*)>([^<]*)</a>', html)
+        assert re.search(rf'\bhref="/etl_dash/{r}"', attrs) and text == ETL_ROUND_NAMES[r]
+        assert html.count('aria-current="page"') == 1
 
 
 def test_a_broken_panel_says_so_instead_of_vanishing(client, monkeypatch, dash_db):

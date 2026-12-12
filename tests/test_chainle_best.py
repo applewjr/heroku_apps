@@ -90,6 +90,13 @@ def _solve(client, clues, kind='bridge'):
     return resp.get_json()['suggestions']
 
 
+def _save_disabled(html):
+    """Whether the Save #1 words button carries the disabled attribute: its
+    attributes with every quoted value blanked, so a class can't count."""
+    attrs = re.search(r'<button([^>]*)>Save #1 words</button>', html).group(1)
+    return re.search(r'(?:^|\s)disabled(?:[\s=]|$)', re.sub(r'"[^"]*"|\'[^\']*\'', '""', attrs)) is not None
+
+
 def _save(client, headers, rounds=((1, R1),), words=None, day=DAY):
     data = {'played_on': day.isoformat(), 'tab': 'rounds'}
     for n, clues in rounds:
@@ -372,12 +379,12 @@ def test_the_tab_still_shows_if_the_words_cannot_be_read(client, tiny, best, rou
     assert _text(R1).replace(' ', ' + ') in html
     assert 'Has mysql_tables/chainle_best.sql been run?' in html
     assert html.count('placeholder="not loaded"') == 5 and html.count('aria-label="Round 1, the #1 word" disabled>') == 1
-    assert '<button type="submit" class="btn btn-primary" disabled>Save #1 words</button>' in html
+    assert _save_disabled(html)
     # Readable again: the boxes, the word and Save are back.
     best.fail = False
     html = client.get('/chainle_admin', headers=headers).get_data(as_text=True)
     assert html.count('placeholder="#1 word"') == 5 and 'value="ZEBRA"' in html
-    assert '<button type="submit" class="btn btn-primary">Save #1 words</button>' in html
+    assert not _save_disabled(html)
     assert 'Has mysql_tables/chainle_best.sql been run?' not in html
 
 

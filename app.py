@@ -61,6 +61,9 @@ cache.init_app(app, config={'CACHE_TYPE': 'SimpleCache'}) # SimpleCache is fine 
 
 sslify = SSLify(app)
 app.config['SESSION_COOKIE_SECURE'] = True
+# Only Blossom uses the session, always from its own pages, so another site's
+# form post or embedded request never needs to carry it.
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
 ##### Redirect #####
@@ -72,6 +75,15 @@ def redirect_non_www():
         return redirect(request.url.replace('://jamesapplewhite.com', '://www.jamesapplewhite.com'), code=301)
 
 app.after_request(keep_admin_out_of_frames)
+
+
+@app.after_request
+def no_type_sniffing(response):
+    # A browser takes every response as the type it says it is, so a text or
+    # JSON reply can never be run as a script. Safe here: every script and
+    # style is inline, and nosniff leaves images and fonts alone.
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    return response
 
 ##### blueprints #####
 

@@ -210,6 +210,13 @@ def test_blossom_toggle_word_round_trips_in_session(client):
     assert r2.get_json()["used_words"] == []
 
 
+def test_the_session_cookie_stays_on_this_site(client):
+    # SameSite=Lax (app.py): another site's form post never carries it.
+    resp = client.post("/blossom", json={"action": "toggle_word", "word": "tree"})
+    cookies = [c.lower() for c in resp.headers.getlist("Set-Cookie") if c.startswith("session=")]
+    assert cookies and "samesite=lax" in cookies[0] and "secure" in cookies[0]
+
+
 def test_blossom_reset_clears_session(client):
     client.post("/blossom", json={"action": "toggle_word", "word": "tree"})
     resp = client.get("/blossom/reset")

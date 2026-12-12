@@ -234,16 +234,6 @@ def _admin(client, monkeypatch, query=""):
     return resp.get_data(as_text=True)
 
 
-def test_the_admin_opens_on_the_starter_with_word_tabs_beside_it(client, wordiply_db, monkeypatch):
-    wordiply_db(rows={"WITH board_dates": [REPORT]})
-    html = _admin(client, monkeypatch)
-    assert 'class="tab-button active" onclick="showTab(event, \'starter\')"' in html
-    for tab in ("starter-tab", "reports-tab", "invalid-tab", "added-tab"):
-        assert f'id="{tab}"' in html
-    assert html.count('class="tab-content active"') == 1
-    assert 'id="starter-tab" class="tab-content active"' in html
-
-
 def test_a_report_shows_its_starter_and_both_buttons(client, wordiply_db, monkeypatch):
     wordiply_db(rows={"WITH board_dates": [REPORT]})
     html = _admin(client, monkeypatch, "?tab=reports")

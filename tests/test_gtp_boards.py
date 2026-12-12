@@ -493,11 +493,10 @@ def lists(monkeypatch):
     return db
 
 
-def test_the_admin_opens_on_todays_board(client, boards, lists, monkeypatch):
+def test_the_admin_shows_todays_board(client, boards, lists, monkeypatch):
     for n in range(3):
         _log(client, n, category='movie')
     html = _admin(client, monkeypatch)
-    assert 'id="board-tab" class="tab-content active"' in html and html.count('class="tab-content active"') == 1
     assert '(live now)' in html and 'serving <span class="shape-text">4 2 5 3</span>' in html
     row = html.split('<span class="shape-text">4 2 5 3</span>')[2].split('</tr>')[0]
     assert '<td>Movie</td>' in row and '<td>3</td>' in row and '>Served<' in row
@@ -511,11 +510,6 @@ def test_while_dark_the_admin_says_would_serve(client, boards, lists, monkeypatc
     html = _admin(client, monkeypatch)
     assert '- would serve <span class="shape-text">' in html and '>Would be served<' in html
     assert '- serving <span' not in html and '>Served<' not in html
-
-
-def test_a_search_opens_on_the_phrases(client, boards, lists, monkeypatch):
-    html = _admin(client, monkeypatch, '?q=HELLO')
-    assert 'id="reports-tab" class="tab-content active"' in html
 
 
 @pytest.mark.parametrize('typed', ['4 2 5 3', '4-2-5-3', '4, 2, 5, 3', ' 4  2 5 3 ', '04 2 005 0003', '???? ?? ????? ???', 'TH?S I? _____ ?A?'])

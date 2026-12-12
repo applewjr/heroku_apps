@@ -262,7 +262,6 @@ button.fbs-cell:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px;
 .fbs-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
 .fbs-approve-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fbs-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
-{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -302,6 +301,7 @@ button.fbs-cell:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px;
     .fbs-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
 }
 </style>
+{% if approve %}{{ paste_styles() }}{% endif %}
 {% endblock %}
 
 {% block content %}

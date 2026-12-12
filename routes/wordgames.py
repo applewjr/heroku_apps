@@ -194,7 +194,11 @@ def any_word():
         # Live-search endpoint (see any_word.html): a JSON body of filters in,
         # ranked matches out. get_json() yields a clean 415 for non-JSON bodies;
         # a JSON null / non-dict payload would 500 on .get, so guard the shape.
-        data = request.get_json()
+        # Nesting too deep to parse is a bad request, as in helpers.json_object.
+        try:
+            data = request.get_json()
+        except RecursionError:
+            raise ValidationError('expected a JSON object')
         if not isinstance(data, dict):
             data = {}
 
@@ -500,8 +504,12 @@ def run_wordiply():
     if request.method == "POST":
         # get_json() raises a clean 415 for non-JSON bodies (via the app-level
         # HTTPException handling); a JSON `null` body or a non-dict payload
-        # would 500 on .get, so guard the shape here too.
-        data = request.get_json()
+        # would 500 on .get, so guard the shape here too. Nesting too deep to
+        # parse is a bad request, as in helpers.json_object.
+        try:
+            data = request.get_json()
+        except RecursionError:
+            raise ValidationError('expected a JSON object')
         # A starter to log, today's starter to fetch, or a word report
         # (routes/wordiply.py): not a search.
         if isinstance(data, dict) and 'action' in data:

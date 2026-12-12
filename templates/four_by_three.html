@@ -321,7 +321,6 @@
 .fbt-btn.fbt-color-btn { min-height: 36px; padding: 4px 10px; font-size: 13px; }
 .fbt-btn.fbt-color-btn.on { background-color: #02484d; border-color: #02484d; color: #fff; }
 .fbt-btn.fbt-color-btn.on:disabled { background-color: #4f9a97; border-color: #4f9a97; color: #fff; }
-{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -358,6 +357,7 @@
     .fbt-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
 }
 </style>
+{% if approve %}{{ paste_styles() }}{% endif %}
 {% endblock %}
 
 {% block content %}

@@ -4,9 +4,181 @@ Living at the repo root so the app's top-level modules (``app``, ``data``,
 ``functions`` ...) are importable from the test files.
 """
 
+import errno
+import ipaddress
+import os
 import queue
+import smtplib
+import socket
+import threading
+import traceback
 
+import mysql.connector
+import mysql.connector.pooling
 import pytest
+
+
+# --- The guard: no test reaches a real database, mail server or the network.
+#
+# ``secret_pass.py`` points at the production JawsDB, so a local run carries
+# its credentials. The per-module fixtures below each swap one module's
+# db_cursor, which stops covering code the moment it moves to a shared module
+# (it happened in October, with crowd.py). These patches sit under every
+# module instead, set at import, before any app module connects: a MySQL
+# connect or pool build to a host off this machine, an SMTP session, a name
+# lookup, or a TCP connect to anywhere but this machine fails as in an
+# outage, and is recorded. (Not covered: UDP sends and asyncio's own
+# connects; the app uses neither.) App code swallows errors on its
+# best-effort paths, so the record is what makes a leak visible: any attempt
+# fails the run (pytest_sessionfinish). Loopback addresses and Unix sockets
+# stay open, for local servers and the throwaway MySQL on 127.0.0.1. The
+# record holds file, line and function names only, never a source line, so
+# never a host or credentials. A test that patches one of these names itself
+# gets the guarded version back when it ends.
+
+NETWORK_ATTEMPTS = []   # (kind, test, frames, thread id)
+_ATTEMPTS_LOCK = threading.Lock()
+
+
+def _record(kind):
+    frames = traceback.extract_stack(limit=12)[-8:-2]   # not the guard's frames
+    with _ATTEMPTS_LOCK:
+        NETWORK_ATTEMPTS.append((kind, os.environ.get('PYTEST_CURRENT_TEST', '?'),
+                                 ''.join(f'  {f.filename}:{f.lineno} in {f.name}\n' for f in frames),
+                                 threading.get_ident()))
+
+
+def _is_loopback(host):
+    """A numeric loopback address (IPv4, IPv6, or IPv4 inside IPv6), or
+    localhost, read as 127.0.0.1. Never judged by how a name looks:
+    127.0.0.1.example is a name like any other, resolved by public DNS."""
+    if isinstance(host, bytes):
+        host = host.decode('ascii', 'replace')
+    if not isinstance(host, str):
+        return False
+    if host == 'localhost':
+        host = '127.0.0.1'
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
+_real_mysql_connect = mysql.connector.connect
+_RealPool = mysql.connector.pooling.MySQLConnectionPool
+
+
+def _guarded_mysql_connect(*args, **kwargs):
+    if _is_loopback(kwargs.get('host')):
+        return _real_mysql_connect(*args, **kwargs)
+    _record('mysql.connect')
+    raise mysql.connector.errors.InterfaceError('tests never reach a real database')
+
+
+class _GuardedPool(_RealPool):
+    # A subclass, not a stand-in: the connector checks every pool it lends a
+    # connection from against this name (PooledMySQLConnection).
+    def __init__(self, *args, **kwargs):
+        if not _is_loopback(kwargs.get('host')):
+            _record('mysql.pool')
+            raise mysql.connector.errors.InterfaceError('tests never reach a real database')
+        super().__init__(*args, **kwargs)
+
+
+class _BlockedSMTP:
+    def __init__(self, *args, **kwargs):
+        _record('smtp')
+        raise OSError('tests never send mail')
+
+
+_AF_UNIX = getattr(socket, 'AF_UNIX', None)
+
+
+def _local(sock, address):
+    """A Unix socket (a file on this machine) or a loopback address."""
+    if _AF_UNIX is not None and sock.family == _AF_UNIX:
+        return True
+    return isinstance(address, tuple) and _is_loopback(address[0])
+
+
+_real_connect = socket.socket.connect
+_real_connect_ex = socket.socket.connect_ex
+
+
+def _guarded_connect(self, address):
+    if _local(self, address):
+        return _real_connect(self, address)
+    _record('socket')
+    raise OSError('tests never reach the network')
+
+
+def _guarded_connect_ex(self, address):
+    if _local(self, address):
+        return _real_connect_ex(self, address)
+    _record('socket')
+    return errno.ENETUNREACH
+
+
+def _guarded_lookup(real, host_of):
+    """A name or address lookup that only resolves loopback, or no host at
+    all (None or '' asks for a local address to listen on)."""
+    def lookup(*args, **kwargs):
+        host = host_of(args, kwargs)
+        if host in (None, '', b'') or _is_loopback(host):
+            return real(*args, **kwargs)
+        _record('dns')
+        raise socket.gaierror(socket.EAI_NONAME, 'tests never look up a name')
+    return lookup
+
+
+def _first(args, kwargs):
+    return kwargs.get('host', args[0] if args else None)
+
+
+def _sockaddr_host(args, kwargs):
+    return args[0][0] if args and isinstance(args[0], tuple) and args[0] else None
+
+
+mysql.connector.connect = _guarded_mysql_connect
+mysql.connector.pooling.MySQLConnectionPool = _GuardedPool
+smtplib.SMTP = smtplib.SMTP_SSL = _BlockedSMTP
+socket.socket.connect = _guarded_connect
+socket.socket.connect_ex = _guarded_connect_ex
+for _name in ('getaddrinfo', 'gethostbyname', 'gethostbyname_ex', 'gethostbyaddr'):
+    setattr(socket, _name, _guarded_lookup(getattr(socket, _name), _first))
+socket.getnameinfo = _guarded_lookup(socket.getnameinfo, _sockaddr_host)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    # Only a clean run turns red: an interrupted run, a usage error or no
+    # tests collected keep their own exit codes.
+    if NETWORK_ATTEMPTS and exitstatus == 0:
+        session.exitstatus = 1
+
+
+def pytest_terminal_summary(terminalreporter):
+    if not NETWORK_ATTEMPTS:
+        return
+    terminalreporter.section(
+        f'{len(NETWORK_ATTEMPTS)} reach(es) for a real database, mail server or the network', red=True)
+    for kind, test, frames, _thread in NETWORK_ATTEMPTS:
+        terminalreporter.write_line(f'{kind} in {test}')
+        terminalreporter.write_line(frames)
+
+
+@pytest.fixture
+def network_attempts():
+    """The guard's record, for the guard's own tests: what the test's own
+    thread adds is dropped when it ends, so those don't fail the run. A leak
+    from another thread meanwhile (an earlier test's background work) stays
+    in the record and still does."""
+    start, me = len(NETWORK_ATTEMPTS), threading.get_ident()
+    yield NETWORK_ATTEMPTS
+    with _ATTEMPTS_LOCK:
+        NETWORK_ATTEMPTS[start:] = [a for a in NETWORK_ATTEMPTS[start:] if a[3] != me]
 
 
 @pytest.fixture(autouse=True)

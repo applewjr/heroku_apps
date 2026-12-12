@@ -367,8 +367,8 @@ def test_admin_page_has_the_word_tabs(client, tiny, monkeypatch):
     reports = html.split('id="reports-tab"')[1].split('id="invalid-tab"')[0]
     assert 'with the box under the answers on /chainle' in reports
     assert '<strong>ball</strong>' in reports and 'FOOT<br>SNOW<br>' in reports
-    assert 'value="invalid" class="btn btn-danger">Remove now' in reports
-    assert 'value="missing" class="btn btn-success">Allow now' in reports
+    assert re.search(r'<button\b[^>]*\bvalue="invalid"[^>]*>Remove now', reports)
+    assert re.search(r'<button\b[^>]*\bvalue="missing"[^>]*>Allow now', reports)
     assert '<strong>cats</strong>' in html.split('id="invalid-tab"')[1].split('id="added-tab"')[0]
 
 
