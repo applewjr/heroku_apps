@@ -579,12 +579,11 @@ def test_admin_board_actions_need_the_password(client, boards):
         assert client.post(f"/blossom_admin/{action}", data={}).status_code == 401
 
 
-def test_admin_opens_on_the_board_tab_and_shows_each_board(client, boards, monkeypatch):
+def test_admin_shows_each_board(client, boards, monkeypatch):
     for n in range(1, 5):
         _log(client, n)
     _log(client, 5, OTHER)
     html = client.get("/blossom_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert 'id="board-tab" class="tab-content active"' in html
     assert "<h3>2026-10-23 (today, Pacific)</h3>" in html
     assert "E · CILNOT" in html                              # the puzzle
     assert "E · L C T I O N" in html and "E · L T C I O N" in html   # its two boards

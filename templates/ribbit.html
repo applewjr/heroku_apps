@@ -276,7 +276,6 @@
 .rb-approve-status { flex: 0 0 100%; margin: 0; font-size: 13px; color: #6b7280; }
 /* A board asked for from the Shared boards tab that couldn't be opened. */
 .rb-load-error { color: #a55; background-color: #fbf0f0; border: 1px solid #ecd3d3; }
-{{ paste_styles() }}
 {% endif %}
 
 /* ---------- board (fixed 4x4 grid) ---------- */
@@ -829,6 +828,7 @@
     .rb-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
 }
 </style>
+{% if approve %}{{ paste_styles() }}{% endif %}
 {% endblock %}
 
 {% block content %}

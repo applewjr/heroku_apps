@@ -323,7 +323,6 @@
 .fst-approve-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .fst-approve label { font-size: 14px; font-weight: 600; color: #02484d; }
 .fst-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
-{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -357,6 +356,7 @@
     .fst-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
 }
 </style>
+{% if approve %}{{ paste_styles() }}{% endif %}
 {% endblock %}
 
 {% block content %}

@@ -1035,7 +1035,10 @@ def ribbit_admin_board():
     letters) starts it with that board (see editor_board), and ?day= (the
     tab's day) is the Approve date."""
     if request.method == 'POST':
-        data = request.get_json(silent=True)
+        try:
+            data = request.get_json(silent=True)
+        except RecursionError:   # nested too deep to parse: not a dict either
+            data = None
         if not isinstance(data, dict) or data.get('action') not in ('shared_board', 'board_links'):
             raise ValidationError('only shared_board and board_links here')
         return handle_action(data, serve_dark=True)

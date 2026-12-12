@@ -361,11 +361,6 @@ def _fetch(sql, params):
         return cursor.fetchall()
 
 
-def rows_with_board(board):
-    """Every row for one board, any date."""
-    return _fetch(f"SELECT {_COLUMNS} FROM cube_clear_boards WHERE board = %s", (board,))
-
-
 def rows_logged_between(first, last):
     """Every row, any date, for each board logged between these days."""
     return _fetch(

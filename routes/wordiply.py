@@ -81,8 +81,6 @@ RETRY_SECONDS = 300
 ADMIN_DAYS_BACK = 2
 # What a starter can be: letters a-z, this many.
 MIN_LEN, MAX_LEN = 2, 15
-# What a JSON body to /wordiply asks for here, not a search.
-ACTIONS = ('log_starter', 'todays_starter', 'reject', 'restore')
 # How many words a search lists.
 LIST_LEN = 90
 

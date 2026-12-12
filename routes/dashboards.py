@@ -81,7 +81,7 @@ def _serve_youtube_fallback():
     abort(503, description="The trending dashboard is temporarily unavailable. Please try again shortly.")
 
 
-@bp.route("/youtube_trending", methods=["POST", "GET"])
+@bp.route("/youtube_trending")
 def youtube_trending():
     # Logged before any held render is served, so a cached view counts too.
     if request.method == "GET":
@@ -332,7 +332,7 @@ def _render_mtg(source):
     return rendered, today_price_date_str
 
 
-@bp.route("/mtg", methods=["POST", "GET"])
+@bp.route("/mtg")
 def mtg_prices():
     # Logged before any held render is served, so a cached view counts too.
     if request.method == "GET":

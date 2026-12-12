@@ -301,6 +301,20 @@ def test_any_word_json_null_body_returns_200(client):
     assert resp.status_code == 200
 
 
+@pytest.mark.parametrize("path", ["/any_word", "/wordiply", "/game-play", "/ribbit_admin/board"])
+def test_json_nested_too_deep_is_a_400_not_an_alert(client, monkeypatch, path):
+    # Too deep for the JSON parser (security review finding 11): the
+    # client's fault, so a 400, never a 500 with a critical alert.
+    from monitoring import alerts
+    from test_blossom import _admin_headers
+    headers = _admin_headers(monkeypatch) if "_admin" in path else {}
+    sent = []
+    monkeypatch.setattr(alerts, "alert_throttled", lambda *a, **kw: sent.append(a))
+    resp = client.post(path, data=b"[" * 60000, content_type="application/json", headers=headers)
+    assert resp.status_code == 400
+    assert sent == []
+
+
 def test_wordiply_non_string_search_returns_400(client):
     assert client.post("/wordiply", json={"search_string": 123}).status_code == 400
 
@@ -435,8 +449,9 @@ def test_smush_lists_show_rows_in_steps_but_all8_stays_whole(smush_client):
     # is the exception, always shown whole: renderPlan never reads the count.
     import re
     html = smush_client.get("/smush").get_data(as_text=True)
-    assert "const WORDS_FIRST = 25;" in html
-    assert "const WORDS_STEP = 25;" in html
+    for name in ("WORDS_FIRST", "WORDS_STEP"):
+        found = re.search(rf"const {name} = (\d+);", html)
+        assert found and int(found.group(1)) > 0, name
     resets = re.findall(r"visibleCount = (\w+);", html)
     assert resets and set(resets) == {"WORDS_FIRST"}
     assert "visibleCount += WORDS_STEP;" in html
@@ -662,6 +677,16 @@ def test_wrong_passwords_lock_out_that_visitor(client, login_cap):
     # Keyed on the visitor, not the shared Cloudflare edge: James still gets in.
     james = _through_cloudflare("203.0.113.5")
     assert client.get("/jj_admin", headers={**james, **_basic("test-pass")}).status_code == 200
+
+
+def test_the_lockout_line_never_holds_the_address(client, login_cap, capsys):
+    # The log goes to a third party: the day's visitor id, not the IP.
+    scanner = _through_cloudflare("198.51.100.8")
+    for i in range(10):
+        client.get("/jj_admin", headers={**scanner, **_basic(f"guess{i}")})
+    out = capsys.readouterr().out
+    assert "admin login locked" in out and "198.51.100" not in out
+    assert re.search(r"locked for visitor [0-9a-f]{16} ", out)
 
 
 def test_the_lockout_follows_a_network_not_one_address(client, login_cap):

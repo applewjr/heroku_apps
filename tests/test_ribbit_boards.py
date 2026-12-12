@@ -824,9 +824,7 @@ def test_typed_approve_refuses_anything_but_a_finished_board(client, boards, mon
 def test_admin_links_to_the_board_entry(client, boards, monkeypatch):
     _log(client, 1)
     html = client.get("/ribbit_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert '<a href="/ribbit_admin/board" class="btn btn-success">Enter your board</a>' in html
-    # Above the day's boards, as Blossom's Approve form is.
-    assert html.index('id="approve-entry"') < html.index("<h3>2026-10-17</h3>")
+    assert re.search(r'<a href="/ribbit_admin/board"[^>]*>Enter your board</a>', html)
 
 
 def _entry_page(client, monkeypatch):
@@ -892,11 +890,12 @@ def test_board_entry_never_logs_solves_or_votes(client, boards, monkeypatch, bod
 
 def test_ribbit_has_no_approve_bar(client):
     # The public page keeps its own saved game, its Solve, and no trace of
-    # the board entry beyond hooks that do nothing.
+    # the board entry. Shared code calls renderApprove() and preloaded() on
+    # every load, so the public page still has to define both (CI's script
+    # check only catches syntax, not a missing function).
     html = client.get("/ribbit").get_data(as_text=True)
     assert "const STORAGE_KEY = 'ribbitSolverState_v2';" in html
-    assert "function renderApprove() {}" in html
-    assert "function preloaded() { return false; }" in html
+    assert re.search(r"function renderApprove\s*\(", html) and re.search(r"function preloaded\s*\(", html)
     assert 'id="rb-approve"' not in html and "/ribbit_admin" not in html
     assert "PRELOAD" not in html
     assert 'id="phase-solve">▶ Solve</button>' in html

@@ -436,7 +436,6 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
 }
 .cc-approve-sites { display: flex; flex-wrap: wrap; gap: 8px; }
 .cc-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
-{{ paste_styles() }}
 {% endif %}
 
 /* ---------- shared bits ---------- */
@@ -498,6 +497,7 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
     .cc-mini { --mini: min(54px, calc((min(92vw, 440px) - 70px) / var(--cols, 3) - 3px)); }
 }
 </style>
+{% if approve %}{{ paste_styles() }}{% endif %}
 {% endblock %}
 
 {% block content %}

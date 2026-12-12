@@ -25,7 +25,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from limits import parse_many
 
 import config
-from helpers import PACIFIC, client_ip, hashable_ip, visitor_hash
+from helpers import PACIFIC, hashable_ip, visitor_hash
 from monitoring import alerts
 
 ##### cache / rate limiter #####
@@ -197,7 +197,11 @@ def verify_password(username, password):
         if _login_locked(key):
             # Once per lockout: later attempts return above without counting.
             # A log line, not an alert - the cap doing its job needs no action.
-            print(f"admin login locked for {client_ip()} after repeated wrong logins", flush=True)
+            # The log goes to a third party, so it names the day's visitor id
+            # (as in app_visits), never the address.
+            visitor = visitor_hash(datetime.now(PACIFIC).date(),
+                                   (request.user_agent.string or 'No User-Agent')[:250])
+            print(f"admin login locked for visitor {visitor} after repeated wrong logins", flush=True)
     return False
 
 

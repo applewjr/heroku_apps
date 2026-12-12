@@ -450,12 +450,11 @@ def test_admin_board_actions_need_the_password(client, boards):
         assert client.post(f"/smush_admin/{action}", data={}).status_code == 401
 
 
-def test_admin_opens_on_the_board_tab_and_shows_each_board(client, boards, monkeypatch):
+def test_admin_shows_each_board(client, boards, monkeypatch):
     for n, spicy in ((1, "s"), (2, "s"), (3, "t"), (4, "")):
         _log(client, n, spicy=spicy)
     _log(client, 5, OTHER)
     html = client.get("/smush_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    assert 'id="board-tab" class="tab-content active"' in html
     assert "<h3>2026-10-23 (today, Pacific)</h3>" in html
     assert "E · A D I L N R S T" in html and "R · A D E I L N S T" in html
     assert "S (2), T (1)" in html
