@@ -14,8 +14,8 @@
 {% endmacro %}
 
 {# The same, a whole unit at a time on the outside buttons and a tenth on the
-   inside ones, for what's read off a scale or the machine to a tenth. Beside
-   its name when there's room, under it on a narrow phone. #}
+   inside ones, for what's read off a scale or the machine to a tenth. As
+   wide as the two-button kind, so the rows line up. #}
 {% macro fine_stepper(name, value) %}
 <div class="esp-stepper fine">
     <button type="button" data-step="-1" aria-label="1 less">&minus;1</button>
@@ -103,15 +103,17 @@
 
 .esp-was { display: block; font-size: 13px; font-weight: 400; color: #ffd700; }
 
+/* Every control on the right is one width, so their edges line up down the
+   card: what the longest name ("Grams out") leaves, up to 260px. */
 .esp .esp-line .esp-stepper,
 .esp .esp-line select,
-.esp-aim { flex: none; width: 210px; box-sizing: border-box; }
+.esp-aim { flex: none; width: min(260px, calc(100% - 92px)); box-sizing: border-box; }
 
 .esp-stepper { display: flex; gap: 6px; }
 
 .esp-stepper button {
     flex: none;
-    width: 54px;
+    width: 64px;
     min-height: 48px;
     font-size: 26px;
     line-height: 1;
@@ -131,12 +133,11 @@
     text-align: center;
 }
 
-/* Four buttons the size of the others; the line wraps when they don't fit
-   beside the name. */
-.esp-line.wrap { flex-wrap: wrap; }
-.esp .esp-line .esp-stepper.fine { flex: 0 1 auto; width: auto; margin-left: auto; }
-.esp .esp-stepper.fine button { font-size: 20px; font-weight: 600; }
-.esp .esp-stepper.fine .esp-input { flex: 0 1 90px; }
+/* Five parts in that same width, beside the name: narrower buttons, and a
+   slightly smaller number on a narrow phone so 199.9 still fits. */
+.esp .esp-stepper.fine { gap: 4px; }
+.esp .esp-stepper.fine button { flex: 1 1 0; width: auto; min-width: 0; padding: 0; font-size: 18px; font-weight: 600; }
+.esp .esp-stepper.fine .esp-input { flex: 0 0 30%; font-size: min(24px, 6.2vw); }
 
 .esp input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 .esp input::-webkit-inner-spin-button { display: none; }
@@ -340,7 +341,7 @@
                 {% endif %}
                 <div class="esp-line"><label for="esp-grind">Grind {{ was('grind') }}</label>{{ stepper('grind', 0.5, values.grind) }}</div>
                 <div class="esp-line"><label for="esp-dose_g">Dose in, g {{ was('dose_g') }}</label>{{ stepper('dose_g', 0.1, values.dose_g) }}</div>
-                <div class="esp-line wrap"><label for="esp-temp_f">Water, F {{ was('temp_f') }}</label>{{ fine_stepper('temp_f', values.temp_f) }}</div>
+                <div class="esp-line"><label for="esp-temp_f">Water, F {{ was('temp_f') }}</label>{{ fine_stepper('temp_f', values.temp_f) }}</div>
                 <div class="esp-line">
                     <label for="esp-profile">Profile {{ was('profile_id') }}</label>
                     <select name="profile_id" id="esp-profile" class="esp-input">
@@ -404,7 +405,7 @@
                 </select>
             </div>
             {% endif %}
-            <div class="esp-line wrap" style="margin-top: 8px"><label for="esp-out_g">Grams out</label>{{ fine_stepper('out_g', values.out_g) }}</div>
+            <div class="esp-line" style="margin-top: 8px"><label for="esp-out_g">Grams out</label>{{ fine_stepper('out_g', values.out_g) }}</div>
             {% set waited = edit.total_s - edit.flow_s if edit and edit.total_s and edit.flow_s else None %}
             <div class="esp-grid esp-times">
                 {{ seconds('total_s', 'Total seconds', edit.total_s if edit else None) }}
