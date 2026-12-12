@@ -38,8 +38,8 @@ def _shot(**changes):
     return shot
 
 
-def _suggest(shots, bag=BAG, profiles=(1, 2, 3), taster='James'):
-    return esp.suggest(shots, bag, list(profiles), NOW, taster)
+def _suggest(shots, bag=BAG, profiles=(1, 2, 3), taster='James', era=None):
+    return esp.suggest(shots, bag, list(profiles), NOW, taster, era=era)
 
 
 def _picks(*args, **kwargs):
@@ -221,6 +221,36 @@ def test_grind_numbers_from_before_a_re_zero_are_not_used():
     assert esp.usual_grind(old, BAG['bean'], 2) == esp.START['grind']
 
 
+def test_a_re_zero_said_between_shots_starts_the_next_one_over():
+    shots = [_shot(pulled_at=NOW - timedelta(days=2)), _shot(pulled_at=NOW - timedelta(days=1), grind_era=2)]
+    hour = timedelta(hours=1)
+    assert esp.grind_era(shots, []) == 2
+    # Since the last shot, once or twice, is one more. Before it, or after
+    # the shot being saved, is none.
+    assert esp.grind_era(shots, [NOW - hour]) == 3
+    assert esp.grind_era(shots, [NOW - 2 * hour, NOW - hour]) == 3
+    assert esp.grind_era(shots, [NOW - timedelta(days=3)]) == 2
+    assert esp.grind_era(shots, [NOW - hour], at=NOW - 2 * hour) == 2
+    # The suggestion made right after it already leaves the old grinds behind.
+    old = [_shot(grind=20, taste=10.0)] * 10
+    for pick in _picks(old):
+        assert abs(pick['grind'] - 20) <= 1
+    after = _suggest(old, era=2)
+    for pick in (after['next'], after['safe']):
+        assert abs(pick['grind'] - esp.START['grind']) <= 1
+    assert 're-zeroed' in after['why']
+
+
+def test_days_in_the_freezer_dont_count_toward_days_off_roast():
+    bag = {'roast_date': date(2026, 11, 1), 'frozen': date(2026, 11, 3), 'thawed': date(2026, 11, 23)}
+    day = date(2026, 11, 30)
+    assert esp.days_off_roast(bag, day) == 29 - 20
+    # Still in there: its clock stopped the day it went in.
+    assert esp.days_off_roast({**bag, 'thawed': None}, day) == 2
+    assert esp.days_off_roast({**bag, 'frozen': None, 'thawed': None}, day) == 29
+    assert esp.days_off_roast({**bag, 'roast_date': None}, day) is None
+
+
 def test_a_bad_shot_teaches_it_nothing():
     good = [_shot(taste=5.0), _shot(grind=14, taste=6.0), _shot(temp_f=202, taste=7.0)]
     elsewhere = _shot(bag_id=9, grind=16, temp_f=195, taste=10.0, bad=1)
@@ -266,7 +296,7 @@ def _tables():
     with open(os.path.join(ROOT, 'mysql_tables', 'espresso_log.sql'), encoding='utf-8') as f:
         sql = re.sub(r'--.*', '', f.read())
     found = re.findall(r'CREATE TABLE (\w+) \((.*?)\n\) ENGINE', sql, re.S)
-    assert [name for name, _ in found] == ['espresso_bags', 'espresso_profiles', 'espresso_shots']
+    assert [name for name, _ in found] == ['espresso_bags', 'espresso_profiles', 'espresso_shots', 'espresso_rezeros']
     for name, body in found:
         lines = [line.strip() for line in re.split(r',\s*\n', body)]
         lines = [re.sub(r'^id\s+INT\s+NOT NULL AUTO_INCREMENT', 'id INTEGER', line) for line in lines]
@@ -344,8 +374,8 @@ FORM = {'form_id': 'abcd1234abcd1234', 'bag_id': '1', 'profile_id': '2', 'grind'
         'notes': 'ok', 'pulled_at': '2026-12-03T08:30', 'suggestions': '{}'}
 
 GETS = ['/espresso', '/espresso/history', '/espresso/setup']
-POSTS = ['/espresso/log', '/espresso/delete', '/espresso/bag', '/espresso/bag_finish', '/espresso/profile',
-         '/espresso/profile_active']
+POSTS = ['/espresso/log', '/espresso/delete', '/espresso/bag', '/espresso/bag_finish', '/espresso/bag_thaw',
+         '/espresso/rezero', '/espresso/profile', '/espresso/profile_active']
 
 
 def test_nothing_opens_without_the_password(client):
@@ -376,14 +406,24 @@ def test_every_page_opens_with_shots_logged(admin, log):
 
 
 def test_a_shot_is_saved(admin, log):
-    resp = admin.post('/espresso/log', data={**FORM, 'taste_half': '1'})
+    resp = admin.post('/espresso/log', data={**FORM, 'out_g': '40.3', 'temp_f': '200.1'})
     assert resp.status_code == 302 and resp.headers['Location'].startswith('/espresso?bag=1')
     shot = log.shots()[-1]
     assert {k: shot[k] for k in ('bag_id', 'profile_id', 'grind', 'dose_g', 'out_g', 'temp_f', 'total_s', 'flow_s',
                                  'taste', 'sour', 'bitter', 'bad', 'notes', 'grind_era', 'pick')} == {
-        'bag_id': 1, 'profile_id': 2, 'grind': 12.5, 'dose_g': 18, 'out_g': 40.5, 'temp_f': 200, 'total_s': 34,
-        'flow_s': 25, 'taste': 7.5, 'sour': 1, 'bitter': 0, 'bad': 0, 'notes': 'ok', 'grind_era': 2, 'pick': ''}
+        'bag_id': 1, 'profile_id': 2, 'grind': 12.5, 'dose_g': 18, 'out_g': 40.3, 'temp_f': 200.1, 'total_s': 34,
+        'flow_s': 25, 'taste': 7, 'sour': 1, 'bitter': 0, 'bad': 0, 'notes': 'ok', 'grind_era': 2, 'pick': ''}
     assert shot['pulled_at'] == datetime(2026, 12, 3, 8, 30)
+
+
+def test_taste_is_scored_whole_but_a_half_from_before_is_kept(admin, log):
+    log.conn.execute('UPDATE espresso_shots SET taste = 6.5 WHERE id = 1')
+    assert 'name="taste_half"' not in _page(admin, '/espresso')
+    # Changing a shot scored in halves shows its half, so saving keeps it.
+    assert 'name="taste_half" value="1" checked' in _page(admin, '/espresso?edit=1')
+    form = {**FORM, 'id': '1', 'taste': '6', 'taste_half': '1', 'pulled_at': ''}
+    assert admin.post('/espresso/log', data=form).status_code == 302
+    assert log.shots()[0]['taste'] == 6.5
 
 
 def test_only_the_settings_and_the_taste_are_needed(admin, log):
@@ -433,10 +473,48 @@ def test_a_form_sent_twice_saves_one_shot(admin, log):
     assert len(log.shots()) == 2
 
 
+def _rezeros(db):
+    return db.rows('SELECT * FROM espresso_rezeros')
+
+
 def test_re_zeroing_the_grinder_starts_its_numbers_over(admin, log):
     for form_id, extra in (('a', {}), ('b', {'rezeroed': '1'}), ('c', {})):
         admin.post('/espresso/log', data={**FORM, 'form_id': form_id, **extra})
     assert [s['grind_era'] for s in log.shots()] == [2, 2, 3, 3]
+    # Kept, so Setup can say when it was.
+    assert [z['zeroed_at'] for z in _rezeros(log)] == [datetime(2026, 12, 3, 8, 30)]
+
+
+def test_a_re_zero_said_on_setup_starts_the_next_shot_over_once(admin, log):
+    assert admin.post('/espresso/rezero', data={'notes': 'burrs cleaned'}).status_code == 302
+    assert admin.post('/espresso/rezero', data={}).status_code == 302   # a second tap
+    assert [z['notes'] for z in _rezeros(log)] == ['burrs cleaned']
+    for path in GETS:
+        assert admin.get(path).status_code == 200, path
+    # Ticking the shot's box too doesn't count it twice.
+    for form_id, extra in (('a', {'rezeroed': '1'}), ('b', {})):
+        assert admin.post('/espresso/log', data={**FORM, 'form_id': form_id, 'pulled_at': '', **extra}).status_code == 302
+    assert [s['grind_era'] for s in log.shots()] == [2, 3, 3] and len(_rezeros(log)) == 1
+    # A shot has its era now, so it's too late to undo.
+    admin.post('/espresso/rezero', data={'undo': '1'})
+    assert len(_rezeros(log)) == 1
+
+
+def test_a_re_zero_said_by_mistake_can_be_undone_before_the_next_shot(admin, log):
+    admin.post('/espresso/rezero', data={})
+    assert admin.post('/espresso/rezero', data={'undo': '1'}).status_code == 302
+    assert _rezeros(log) == []
+    admin.post('/espresso/log', data={**FORM, 'pulled_at': ''})
+    assert log.shots()[-1]['grind_era'] == 2
+
+
+def test_a_re_zero_isnt_taken_while_the_latest_shot_is_logged_after_it(admin, log):
+    # A shot's time can be typed a little ahead, and a re-zero only counts
+    # after the latest shot, so it would be lost without a word.
+    ahead = (route._now() + timedelta(minutes=5)).isoformat(timespec='minutes')
+    admin.post('/espresso/log', data={**FORM, 'pulled_at': ahead})
+    assert admin.post('/espresso/rezero', data={}).status_code == 400
+    assert _rezeros(log) == []
 
 
 def test_the_log_knows_which_suggestion_was_pulled(admin, log):
@@ -555,11 +633,59 @@ def test_a_bag_that_wont_save_changes_nothing(admin, log):
                                      {'opened': '12/9/2026'}, {'roast_date': '2026-02-30'}, {'size_g': 'big'},
                                      {'finish': 'x'}, {'id': '99'}, {'green_g': 'some'}, {'green_g': '300'},
                                      {'first_crack': '8.30'}, {'first_crack': '8:75'}, {'roast_time': '830'},
-                                     {'first_crack': '9:00', 'roast_time': '8:59'}])
+                                     {'first_crack': '9:00', 'roast_time': '8:59'},
+                                     # Out of the freezer, but never in it; out before in; open but never out;
+                                     # opened (2026-12-09) while still sealed in the freezer.
+                                     {'thawed': '2026-12-01'}, {'frozen': '2026-12-05', 'thawed': '2026-12-01'},
+                                     {'frozen': '2026-12-01'}, {'frozen': 'cold'},
+                                     {'frozen': '2026-12-01', 'thawed': '2026-12-10'},
+                                     {'id': '1', 'opening': '1', 'opened': ''}])
 def test_a_bag_with_a_typo_is_refused(admin, log, changes):
     before = _bags(log)
     assert admin.post('/espresso/bag', data={**NEW_BAG, **changes}).status_code == 400
     assert _bags(log) == before
+
+
+def test_a_bag_can_wait_in_the_freezer_then_be_opened(admin, log):
+    # Put in sealed: the form sends no opened date.
+    sealed = {k: v for k, v in NEW_BAG.items() if k != 'opened'}
+    resp = admin.post('/espresso/bag', data={**sealed, 'roast_date': '2026-11-18', 'frozen': '2026-11-20', 'finish': '1'})
+    assert resp.status_code == 302 and resp.headers['Location'].startswith('/espresso/setup')
+    bags = _bags(log)
+    assert bags[1]['finished'] is None   # the bag in use goes on
+    assert (bags[2]['frozen'], bags[2]['thawed'], bags[2]['opened']) == (date(2026, 11, 20), None, None)
+    for path in GETS + ['/espresso?bag=2', '/espresso/setup?edit=2', '/espresso/setup?open=2']:
+        assert admin.get(path).status_code == 200, path
+    # It isn't a bag to pull from until it's opened.
+    assert 'bag=2' not in _page(admin, '/espresso') and 'bag=2' not in _page(admin, '/espresso?bag=2')
+    assert admin.post('/espresso/log', data={**FORM, 'bag_id': '2'}).status_code == 400
+    # Taken out, then opened from the freezer list: it takes over.
+    admin.post('/espresso/bag_thaw', data={'id': '2'})
+    assert _bags(log)[2]['thawed'] == route.pacific_today()
+    opening = {**NEW_BAG, 'id': '2', 'opening': '1', 'roast_date': '2026-11-18', 'frozen': '2026-11-20',
+               'thawed': '2026-12-08', 'opened': '2026-12-09', 'finish': '1'}
+    resp = admin.post('/espresso/bag', data=opening)
+    assert resp.headers['Location'].startswith('/espresso?bag=2')
+    bags = _bags(log)
+    assert bags[1]['finished'] == date(2026, 12, 9) and bags[2]['opened'] == date(2026, 12, 9)
+    assert admin.post('/espresso/log', data={**FORM, 'bag_id': '2'}).status_code == 302
+    # Changing it later finishes nothing.
+    admin.post('/espresso/bag_finish', data={'id': '1', 'reopen': '1'})
+    admin.post('/espresso/bag', data={**opening, 'opening': '', 'name': 'Renamed'})
+    assert _bags(log)[1]['finished'] is None and _bags(log)[2]['name'] == 'Renamed'
+
+
+def test_taking_a_bag_out_of_the_freezer_keeps_its_dates_in_order(admin, log):
+    sealed = {k: v for k, v in NEW_BAG.items() if k != 'opened'}
+    soon = route.pacific_today() + timedelta(days=3)
+    admin.post('/espresso/bag', data={**sealed, 'frozen': soon.isoformat()})
+    # Its frozen date was typed wrong: it can't come out before it went in.
+    assert admin.post('/espresso/bag_thaw', data={'id': '2'}).status_code == 400
+    assert _bags(log)[2]['thawed'] is None
+    # Out already: tapping Take out again keeps the day it came out.
+    admin.post('/espresso/bag', data={**sealed, 'id': '2', 'frozen': '2026-11-20', 'thawed': '2026-12-01'})
+    assert admin.post('/espresso/bag_thaw', data={'id': '2'}).status_code == 302
+    assert _bags(log)[2]['thawed'] == date(2026, 12, 1)
 
 
 def test_a_home_roasts_numbers_are_saved_and_worked_out(admin, log):

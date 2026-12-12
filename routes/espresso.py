@@ -3,7 +3,7 @@
 /espresso          the next shot's settings, and the form that logs it: shots are
                    logged on a phone, while they're pulled
 /espresso/history  how taste is going, and what it goes with
-/espresso/setup    bags and pressure profiles
+/espresso/setup    bags (and the freezer), the grinder, and pressure profiles
 
 Every page is behind the admin password (James, 2026-10-11): it's a personal
 tool. Shots, bags and profiles are in MySQL (mysql_tables/espresso_log.sql);
@@ -49,10 +49,23 @@ FORM_NAMES = {'grind': 'Grind', 'dose_g': 'Dose', 'out_g': 'Grams out', 'temp_f'
 ##### reading #####
 
 BAGS_SQL = """
-SELECT id, roaster, name, roast, decaf, roast_date, opened, finished, size_g, notes, general_notes
+SELECT id, roaster, name, roast, decaf, roast_date, frozen, thawed, opened, finished, size_g, notes, general_notes
       ,green_g, first_crack_s, roast_s, roast_notes
 FROM espresso_bags
 ORDER BY opened DESC, id DESC
+"""
+
+REZEROS_SQL = """
+SELECT id, zeroed_at, notes
+FROM espresso_rezeros
+ORDER BY zeroed_at, id
+"""
+
+# A shot's era and time, for working out the next one's (esp.grind_era).
+ERAS_SQL = """
+SELECT grind_era, pulled_at
+FROM espresso_shots
+ORDER BY pulled_at, id
 """
 
 PROFILES_SQL = """
@@ -126,11 +139,16 @@ def _who(tasters):
 def _read_setup(cursor):
     """(bags newest first, profiles by letter)."""
     bags = _rows(cursor, BAGS_SQL)
+    today = pacific_today()
     for bag in bags:
         bag['bean'] = _bean(bag)
         bag['title'] = f"{bag['roaster']} {bag['name']}"
         bag['lost'] = _part_gone(bag['size_g'], bag['green_g'])
         bag['developed'] = _part_gone(bag['first_crack_s'], bag['roast_s'])
+        # As of today, or the day it was finished.
+        day = bag['finished'] or today
+        bag['off_roast'] = esp.days_off_roast(bag, day)
+        bag['freezer_days'] = esp.freezer_days(bag, day)
     profiles = _rows(cursor, PROFILES_SQL)
     for profile in profiles:
         profile['steps'] = _steps(profile)
@@ -140,6 +158,11 @@ def _read_setup(cursor):
 def _read(cursor):
     """(bags newest first, profiles by letter, shots oldest first)."""
     return (*_read_setup(cursor), read_shots(cursor))
+
+
+def _zeroed(cursor):
+    """When the grinder was re-zeroed, oldest first."""
+    return [row['zeroed_at'] for row in _rows(cursor, REZEROS_SQL)]
 
 
 @contextmanager
@@ -244,9 +267,10 @@ def _known(rows, row_id, name):
 ##### /espresso #####
 
 def _open_bags(bags, shots):
-    """The bags being used, the last one pulled from first."""
+    """The bags being used, the last one pulled from first. One still in the
+    freezer isn't open yet."""
     last = {shot['bag_id']: i for i, shot in enumerate(shots)}
-    return sorted((b for b in bags if b['finished'] is None), key=lambda b: -last.get(b['id'], -1))
+    return sorted((b for b in bags if b['opened'] and b['finished'] is None), key=lambda b: -last.get(b['id'], -1))
 
 
 def _card(pick, last):
@@ -271,6 +295,7 @@ def _card(pick, last):
 def espresso_log():
     with db_cursor() as (_conn, cursor):
         bags, profiles, shots = _read(cursor)
+        zeroed = _zeroed(cursor)
     edit = next((s for s in shots if str(s['id']) == request.args.get('edit')), None)
     tasters = _tasters(shots)
     who = edit['taster'] if edit else _who(tasters)
@@ -278,14 +303,15 @@ def espresso_log():
     # The bag: the one asked for, or the open one last pulled from.
     choices = _open_bags(bags, shots)
     wanted = str(edit['bag_id']) if edit else request.args.get('bag')
-    bag = next((b for b in bags if str(b['id']) == wanted), choices[0] if choices else None)
+    bag = next((b for b in bags if str(b['id']) == wanted and (edit or b['opened'])), choices[0] if choices else None)
     if bag and bag not in choices:
         choices = [bag] + choices
 
     picks, why, cards = None, None, {}
     if bag and not edit:
         last = next((s for s in reversed(shots) if s['bag_id'] == bag['id']), None)
-        picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], _now(), who)
+        picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], _now(), who,
+                            era=esp.grind_era(shots, zeroed))
         if picks:
             why = picks.pop('why')
             cards = {name: _card(pick, last) for name, pick in picks.items()}
@@ -296,7 +322,8 @@ def espresso_log():
         profiles=[p for p in profiles if p['active'] or (edit and p['id'] == edit['profile_id'])],
         values=edit or (cards['next']['set'] if cards else {}),
         form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON,
-        amounts=esp.AMOUNTS, recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'))
+        amounts=esp.AMOUNTS, recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'),
+        rezeroed=(esp.zeroed_since(shots, zeroed) or [None])[-1])
 
 
 def _shown():
@@ -366,7 +393,8 @@ def espresso_save():
 
     shot_id, form_id, saved = _id(), _text('form_id', 16), 'Saved.'
     with _writing() as cursor:
-        _known(_rows(cursor, BAGS_SQL), shot['bag_id'], 'That bag')
+        if not _known(_rows(cursor, BAGS_SQL), shot['bag_id'], 'That bag')['opened']:
+            raise ValidationError('That bag is still in the freezer: open it on Setup first')
         _known(_rows(cursor, PROFILES_SQL), shot['profile_id'], 'That profile')
         tasters = _tasters(_rows(cursor, 'SELECT DISTINCT taster FROM espresso_shots'))
         shot['taster'] = parse_choice(request.form.get('taster'), 'Taster', tasters, default=JAMES)
@@ -379,12 +407,19 @@ def espresso_save():
         elif form_id and _rows(cursor, 'SELECT id FROM espresso_shots WHERE form_id = %s', (form_id,)):
             saved = 'That one was already saved.'   # sent twice, by a double tap or a retry
         else:
-            era = _rows(cursor, 'SELECT COALESCE(MAX(grind_era), 1) AS era FROM espresso_shots')[0]['era']
+            # A re-zero since the last shot, said on Setup or ticked here,
+            # starts the grind numbers over. Ticked here, it's kept too, so
+            # Setup lists it.
+            eras, zeroed = _rows(cursor, ERAS_SQL), _zeroed(cursor)
+            era = esp.grind_era(eras, zeroed, at=shot['pulled_at'])
+            if request.form.get('rezeroed') and not esp.zeroed_since(eras, zeroed, at=shot['pulled_at']):
+                era += 1
+                cursor.execute('INSERT INTO espresso_rezeros (zeroed_at) VALUES (%s)', (shot['pulled_at'],))
             # What it was shown is kept, so whether it followed a suggestion
             # can be worked out again if esp.followed's rule changes.
             shown = _shown()
             kept = json.dumps(shown, separators=(',', ':')) if shown else None
-            shot.update(grind_era=era + bool(request.form.get('rezeroed')), pick=_picked(shot, shown),
+            shot.update(grind_era=era, pick=_picked(shot, shown),
                         shown=kept if kept and len(kept) <= SHOWN_MAX else None, form_id=form_id or None)
             cursor.execute(f"INSERT INTO espresso_shots ({', '.join(shot)}) "
                            f"VALUES ({', '.join(['%s'] * len(shot))})", tuple(shot.values()))
@@ -479,23 +514,36 @@ def espresso_history():
 def espresso_setup():
     with db_cursor() as (_conn, cursor):
         bags, profiles = _read_setup(cursor)
+        zeroed = _zeroed(cursor)
+        eras = _rows(cursor, ERAS_SQL)
     edit = next((b for b in bags if str(b['id']) == request.args.get('edit')), None)
+    # A bag out of the freezer, being opened: the edit form, with the bags
+    # it takes over from to finish.
+    opening = next((b for b in bags if str(b['id']) == request.args.get('open') and not b['opened']), None)
     beans = {}   # each bean once, its newest bag's details
     for bag in bags:
         beans.setdefault(bag['bean'], bag)
     return render_template(
-        'espresso_setup.html', bags=bags, edit=edit, beans=list(beans.values()), profiles=profiles,
-        roasts=esp.ROASTS, letters=LETTERS, steps=STEPS, today=pacific_today(), saved=request.args.get('saved'))
+        'espresso_setup.html', bags=bags, edit=edit or opening, opening=opening, beans=list(beans.values()),
+        profiles=profiles, roasts=esp.ROASTS, letters=LETTERS, steps=STEPS, today=pacific_today(),
+        saved=request.args.get('saved'), last_zeroed=zeroed[-1] if zeroed else None,
+        rezero_pending=bool(esp.zeroed_since(eras, zeroed)))
 
 
 @bp.route('/espresso/bag', methods=['POST'])
 @auth.login_required
 def espresso_bag():
-    """Open a bag, or with an id, change one."""
+    """Open a bag, put a new one in the freezer, or with an id, change one
+    (`opening` it out of the freezer, if it says so)."""
+    bag_id = _id()
+    new, opening = not bag_id, bool(bag_id and request.form.get('opening'))
+    frozen, thawed = _day('frozen', 'Frozen'), _day('thawed', 'Out of the freezer')
     bag = {'roaster': _text('roaster', 60, 'Roaster'), 'name': _text('name', 80, 'Name'),
            'roast': parse_choice(request.form.get('roast'), 'Roast', esp.ROASTS, default='Medium'),
            'decaf': int(bool(request.form.get('decaf'))), 'roast_date': _day('roast_date', 'Roast date'),
-           'opened': _day('opened', 'Opened', needed=True),
+           'frozen': frozen, 'thawed': thawed,
+           # A bag waiting in the freezer isn't opened yet.
+           'opened': _day('opened', 'Opened', needed=opening or not frozen),
            'size_g': parse_int(request.form.get('size_g'), 'Size', default=None, min_value=1, max_value=5000),
            'notes': _text('notes', 255), 'general_notes': _text('general_notes', 255),
            # These are for beans James roasted.
@@ -506,22 +554,78 @@ def espresso_bag():
         raise ValidationError('The yield must be less than the green weight')
     if bag['first_crack_s'] and bag['roast_s'] and bag['first_crack_s'] >= bag['roast_s']:
         raise ValidationError('First crack must be before the roast ends')
-    bag_id = _id()
+    if thawed and not frozen:
+        raise ValidationError('Out of the freezer needs the day it went in')
+    if thawed and thawed < frozen:
+        raise ValidationError("It can't come out of the freezer before it went in")
+    if frozen and bag['opened'] and not thawed:
+        raise ValidationError('An open bag that was frozen needs the day it came out')
+    if thawed and bag['opened'] and thawed > bag['opened']:
+        raise ValidationError("It went in the freezer sealed, so it can't be opened before it came out")
     with _writing() as cursor:
-        if bag_id:
+        if new:
+            cursor.execute(f"INSERT INTO espresso_bags ({', '.join(bag)}) "
+                           f"VALUES ({', '.join(['%s'] * len(bag))})", tuple(bag.values()))
+            bag_id = cursor.lastrowid
+        else:
             _known(_rows(cursor, BAGS_SQL), bag_id, 'That bag')
             cursor.execute(f"UPDATE espresso_bags SET {', '.join(f'{k} = %s' for k in bag)} WHERE id = %s",
                            (*bag.values(), bag_id))
-        else:
+        # The bags it takes over from, once it's open.
+        if bag['opened'] and (new or opening):
             for done in request.form.getlist('finish'):
-                cursor.execute('UPDATE espresso_bags SET finished = %s WHERE id = %s AND finished IS NULL',
-                               (bag['opened'], parse_int(done, 'finish', default=0)))
-            cursor.execute(f"INSERT INTO espresso_bags ({', '.join(bag)}) "
-                           f"VALUES ({', '.join(['%s'] * len(bag))})", tuple(bag.values()))
-            newest = cursor.lastrowid
-    if bag_id:
-        return redirect(url_for('espresso.espresso_setup', saved='Saved.'))
-    return redirect(url_for('espresso.espresso_log', bag=newest, saved='Bag opened.'))
+                cursor.execute('UPDATE espresso_bags SET finished = %s WHERE id = %s AND id <> %s AND finished IS NULL',
+                               (bag['opened'], parse_int(done, 'finish', default=0), bag_id))
+    if not bag['opened']:
+        return redirect(url_for('espresso.espresso_setup', saved='In the freezer.', _anchor='freezer'))
+    if new or opening:
+        return redirect(url_for('espresso.espresso_log', bag=bag_id, saved='Bag opened.'))
+    return redirect(url_for('espresso.espresso_setup', saved='Saved.'))
+
+
+@bp.route('/espresso/bag_thaw', methods=['POST'])
+@auth.login_required
+def espresso_bag_thaw():
+    """A bag came out of the freezer today. It's opened from the freezer list
+    when it's used."""
+    today = pacific_today()
+    with _writing() as cursor:
+        bag = _known(_rows(cursor, BAGS_SQL), _id(), 'That bag')
+        # Taken out already: a second tap changes nothing.
+        if bag['frozen'] and not bag['thawed']:
+            if bag['frozen'] > today:
+                raise ValidationError("Its frozen date is after today: fix it with Edit first")
+            cursor.execute('UPDATE espresso_bags SET thawed = %s WHERE id = %s', (today, bag['id']))
+    return redirect(url_for('espresso.espresso_setup', saved='Out of the freezer.', _anchor='freezer'))
+
+
+@bp.route('/espresso/rezero', methods=['POST'])
+@auth.login_required
+def espresso_rezero():
+    """The grinder was re-zeroed just now, so the next shot starts its grind
+    numbers over. With `undo`, it wasn't after all: only while no shot has
+    been logged since, since a shot's era is set when it's saved."""
+    with _writing() as cursor:
+        eras, rows = _rows(cursor, ERAS_SQL), _rows(cursor, REZEROS_SQL)
+        pending = esp.zeroed_since(eras, [row['zeroed_at'] for row in rows])
+        if request.form.get('undo'):
+            ids = [row['id'] for row in rows if row['zeroed_at'] in pending]
+            if ids:
+                cursor.execute(f"DELETE FROM espresso_rezeros WHERE id IN ({', '.join(['%s'] * len(ids))})", ids)
+            saved = 'Undone.' if ids else 'A shot has been logged since, so it stays.'
+        elif pending:
+            saved = 'Already noted.'   # a second tap
+        else:
+            # It only counts if it's after the latest shot (esp.zeroed_since),
+            # and a shot's time can be typed up to 10 minutes ahead.
+            now = _now()
+            if eras and eras[-1]['pulled_at'] >= now:
+                raise ValidationError(f"The latest shot is logged at {eras[-1]['pulled_at']:%H:%M:%S}, not before now: "
+                                      'try again after that, or change its time')
+            cursor.execute('INSERT INTO espresso_rezeros (zeroed_at, notes) VALUES (%s, %s)',
+                           (now, _text('notes', 255)))
+            saved = 'Noted: the next shot starts the grind numbers over.'
+    return redirect(url_for('espresso.espresso_setup', saved=saved, _anchor='grinder'))
 
 
 @bp.route('/espresso/bag_finish', methods=['POST'])

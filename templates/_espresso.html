@@ -199,4 +199,4 @@
 {% if saved %}<p class="esp-flash esp-around" role="status">{{ saved }}</p>{% endif %}
 {% endmacro %}
 
-{% macro day(date) %}{{ date.strftime('%b') }} {{ date.day }}, {{ date.year }}{% endmacro %}
+{% macro day(date) %}{% if date %}{{ date.strftime('%b') }} {{ date.day }}, {{ date.year }}{% endif %}{% endmacro %}

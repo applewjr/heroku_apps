@@ -20,7 +20,8 @@
 --
 -- Tables made from an earlier copy of this file get the columns they lack
 -- from espresso_shots_taster.sql, espresso_bags_roasting.sql,
--- espresso_sour_bitter.sql and espresso_shots_shown.sql instead.
+-- espresso_sour_bitter.sql, espresso_shots_shown.sql and
+-- espresso_freezer_rezero.sql (which also makes espresso_rezeros) instead.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -32,7 +33,9 @@ CREATE TABLE espresso_bags (
     roast           VARCHAR(12)   NOT NULL,   -- 'Light', 'Medium', 'Medium Dark' or 'Dark'
     decaf           TINYINT       NOT NULL DEFAULT 0,
     roast_date      DATE          NULL,       -- NULL: not printed on the bag
-    opened          DATE          NOT NULL,
+    frozen          DATE          NULL,       -- went in the freezer, still sealed; NULL: never frozen
+    thawed          DATE          NULL,       -- came out of the freezer; NULL: still in there, or never frozen
+    opened          DATE          NULL,       -- NULL only while it waits in the freezer
     finished        DATE          NULL,       -- NULL while it's open
     size_g          SMALLINT      NULL,
     notes           VARCHAR(255)  NOT NULL DEFAULT '',   -- tasting notes
@@ -81,7 +84,7 @@ CREATE TABLE espresso_shots (
     total_s         SMALLINT      NULL,       -- pump on to pump off: from 2026-12-10, tapped on the page; before, read off the machine
     flow_s          SMALLINT      NULL,       -- from 2026-12-10, first drip to pump off, tapped on the page; before, first drip to last drip, read off the scale
     taster          VARCHAR(20)   NOT NULL DEFAULT 'James',   -- whose taste and balance these are: each taster's suggestions come from their own
-    taste           DECIMAL(3,1)  NOT NULL,   -- 1 to 10, in halves
+    taste           DECIMAL(3,1)  NOT NULL,   -- 1 to 10: whole numbers from 2026-12-12, in halves before
     balance         TINYINT       NULL,       -- the first scale, no longer read: -2 sour, -1 a bit sour, 0 balanced, 1 a bit bitter, 2 bitter; NULL not said
     sour            TINYINT       NULL,       -- 0 not sour, 1 a bit, 2 very; NULL not said
     bitter          TINYINT       NULL,       -- the same for bitter: a shot can be both
@@ -93,6 +96,15 @@ CREATE TABLE espresso_shots (
     PRIMARY KEY (id),
     UNIQUE KEY uq_form (form_id),
     KEY ix_pulled_at (pulled_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- One row per time the grinder was re-zeroed. A new shot's grind_era is the
+-- last shot's, plus one if the grinder was re-zeroed since that shot.
+CREATE TABLE espresso_rezeros (
+    id              INT           NOT NULL AUTO_INCREMENT,
+    zeroed_at       DATETIME      NOT NULL,   -- Pacific time, stamped in Python
+    notes           VARCHAR(255)  NOT NULL DEFAULT '',
+    PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 
@@ -161,20 +173,30 @@ INNER JOIN espresso_profiles v
     ON v.version = p.profile_set
 ORDER BY d.pulled_at;
 
--- Check it: should say 46, 12, 233, 233.
+-- The one re-zero the shots show (the first shot of grind era 2).
+INSERT INTO espresso_rezeros (zeroed_at, notes)
+SELECT MIN(pulled_at), 'From the shot log'
+FROM espresso_shots
+WHERE grind_era > 1
+GROUP BY grind_era
+ORDER BY MIN(pulled_at);
+
+-- Check it: should say 46, 12, 233, 233, 1.
 SELECT (SELECT COUNT(*) FROM espresso_bags) AS bags
       ,(SELECT COUNT(*) FROM espresso_profiles) AS profiles
       ,(SELECT COUNT(*) FROM espresso_shots) AS shots
       ,(SELECT COUNT(*)
         FROM espresso_shots s
         INNER JOIN espresso_bags g ON g.id = s.bag_id
-        INNER JOIN espresso_profiles v ON v.id = s.profile_id) AS shots_with_a_bag_and_profile;
+        INNER JOIN espresso_profiles v ON v.id = s.profile_id) AS shots_with_a_bag_and_profile
+      ,(SELECT COUNT(*) FROM espresso_rezeros) AS rezeros;
 
 
 -- ---------------------------------------------------------------------------
 -- Rollback (deploy the previous code first; it never reads these). This
 -- loses any shot logged on /espresso since:
 --
+-- DROP TABLE espresso_rezeros;
 -- DROP TABLE espresso_shots;
 -- DROP TABLE espresso_bags;
 -- DROP TABLE espresso_profiles;

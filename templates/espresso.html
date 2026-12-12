@@ -13,6 +13,20 @@
 </div>
 {% endmacro %}
 
+{# The same, a whole unit at a time on the outside buttons and a tenth on the
+   inside ones, for what's read off a scale or the machine to a tenth. Beside
+   its name when there's room, under it on a narrow phone. #}
+{% macro fine_stepper(name, value) %}
+<div class="esp-stepper fine">
+    <button type="button" data-step="-1" aria-label="1 less">&minus;1</button>
+    <button type="button" data-step="-0.1" aria-label="0.1 less">&minus;.1</button>
+    <input type="number" inputmode="decimal" enterkeyhint="done" id="esp-{{ name }}" name="{{ name }}" class="esp-input"
+           step="0.1" min="{{ limits[name][0] }}" max="{{ limits[name][1] }}" value="{{ value|espresso_num }}" required>
+    <button type="button" data-step="0.1" aria-label="0.1 more">+.1</button>
+    <button type="button" data-step="1" aria-label="1 more">+1</button>
+</div>
+{% endmacro %}
+
 {# What a setting was on the last shot, for each suggestion that changes it:
    once when the two suggestions are the same. #}
 {% macro was(name) %}
@@ -117,6 +131,13 @@
     text-align: center;
 }
 
+/* Four buttons the size of the others; the line wraps when they don't fit
+   beside the name. */
+.esp-line.wrap { flex-wrap: wrap; }
+.esp .esp-line .esp-stepper.fine { flex: 0 1 auto; width: auto; margin-left: auto; }
+.esp .esp-stepper.fine button { font-size: 20px; font-weight: 600; }
+.esp .esp-stepper.fine .esp-input { flex: 0 1 90px; }
+
 .esp input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 .esp input::-webkit-inner-spin-button { display: none; }
 
@@ -177,18 +198,19 @@
 /* A row of choices, one tap each. */
 .esp-choices {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 6px;
     padding: 0;
     margin: 16px 0 0;
     border: none;
 }
 
-/* Sour and bitter side by side, three answers each: no taller than one row. */
-.esp-axes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
-.esp-choices.axis { grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0; min-width: 0; }
-.esp-choices.axis .esp-choice span { font-size: 14px; }
+/* Sour, then bitter, three answers each, with what each tastes like. */
+.esp-axes { display: grid; gap: 12px; margin-top: 16px; }
+.esp-choices.axis { grid-template-columns: repeat(3, 1fr); margin: 0; min-width: 0; }
+.esp-choices.axis .esp-choice span { font-size: 15px; }
 .esp-choices legend { grid-column: 1 / -1; padding: 0; }
+.esp-hint { font-weight: 400; color: #6b7280; }
 .esp-choice { position: relative; }
 .esp-choice.wide { grid-column: span 2; }
 
@@ -225,6 +247,20 @@
 .esp-score .esp-grid { margin-top: 6px; }
 .esp-score .esp-check { margin-top: 10px; }
 .esp-score .esp-grid .esp-input { font-size: 20px; text-align: center; }
+
+/* The two times typed in, and what they make: worked out, so not a box. A
+   name on two lines keeps its box level with the others. */
+.esp .esp-score .esp-grid.esp-times { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
+
+.esp-fyi {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    font-size: 20px;
+    color: #6b7280;
+    font-variant-numeric: tabular-nums;
+}
 
 /* Screens two and three have the phone to themselves. */
 .esp[data-showing=pull] .esp-around,
@@ -272,7 +308,7 @@
     {% endif %}
     <div class="esp-row esp-bags esp-around">
         {% for b in bags %}
-        <a href="{{ url_for('espresso.espresso_log', bag=b.id, who=other) }}" class="esp-chip small{% if b.id == bag.id %} on{% endif %}">{{ b.title }} <span>(Opened {{ b.opened.month }}/{{ b.opened.day }})</span></a>
+        <a href="{{ url_for('espresso.espresso_log', bag=b.id, who=other) }}" class="esp-chip small{% if b.id == bag.id %} on{% endif %}">{{ b.title }}{% if b.opened %} <span>(Opened {{ b.opened.month }}/{{ b.opened.day }})</span>{% endif %}</a>
         {% endfor %}
         <a href="/espresso/setup#bag" class="esp-chip small">+ New bag</a>
     </div>
@@ -302,7 +338,7 @@
                 {% endif %}
                 <div class="esp-line"><label for="esp-grind">Grind {{ was('grind') }}</label>{{ stepper('grind', 0.5, values.grind) }}</div>
                 <div class="esp-line"><label for="esp-dose_g">Dose in, g {{ was('dose_g') }}</label>{{ stepper('dose_g', 0.1, values.dose_g) }}</div>
-                <div class="esp-line"><label for="esp-temp_f">Water, F {{ was('temp_f') }}</label>{{ stepper('temp_f', 1, values.temp_f) }}</div>
+                <div class="esp-line wrap"><label for="esp-temp_f">Water, F {{ was('temp_f') }}</label>{{ fine_stepper('temp_f', values.temp_f) }}</div>
                 <div class="esp-line">
                     <label for="esp-profile">Profile {{ was('profile_id') }}</label>
                     <select name="profile_id" id="esp-profile" class="esp-input">
@@ -355,10 +391,15 @@
                 </select>
             </div>
             {% endif %}
-            <div class="esp-line" style="margin-top: 8px"><label for="esp-out_g">Grams out</label>{{ stepper('out_g', 0.5, values.out_g) }}</div>
-            <div class="esp-grid">
+            <div class="esp-line wrap" style="margin-top: 8px"><label for="esp-out_g">Grams out</label>{{ fine_stepper('out_g', values.out_g) }}</div>
+            {% set waited = edit.total_s - edit.flow_s if edit and edit.total_s and edit.flow_s else None %}
+            <div class="esp-grid esp-times">
                 {{ seconds('total_s', 'Total seconds', edit.total_s if edit else None) }}
                 {{ seconds('flow_s', 'First drip to off', edit.flow_s if edit else None) }}
+                <div>
+                    <span class="esp-label" id="esp-drip-name">To first drip</span>
+                    <output class="esp-fyi" id="esp-drip" for="esp-total_s esp-flow_s" aria-labelledby="esp-drip-name">{{ '%g s'|format(waited) if waited is not none and waited >= 0 else '-' }}</output>
+                </div>
             </div>
 
             <fieldset class="esp-choices">
@@ -367,13 +408,17 @@
                 {% for n in range(1, 11) %}
                 <label class="esp-choice"><input type="radio" name="taste" value="{{ n }}" required{% if n == whole %} checked{% endif %}><span>{{ n }}</span></label>
                 {% endfor %}
-                <label class="esp-choice text wide"><input type="checkbox" name="taste_half" value="1"{% if edit and edit.taste != whole %} checked{% endif %}><span>and a half</span></label>
+                {# Whole numbers since 2026-12-12. A shot scored in halves before
+                   keeps its half when it's changed. #}
+                {% if edit and edit.taste != whole %}
+                <label class="esp-choice text wide"><input type="checkbox" name="taste_half" value="1" checked><span>and a half</span></label>
+                {% endif %}
             </fieldset>
             {# Two answers, not one scale: a shot can be both. #}
             <div class="esp-axes">
-                {% for axis in ('sour', 'bitter') %}
+                {% for axis, hint in (('sour', 'Sharp, comes first and fades fast, like lemon.'), ('bitter', 'Comes late and lingers, like strong tea. Drying counts.')) %}
                 <fieldset class="esp-choices axis">
-                    <legend class="esp-label">{{ axis|title }}</legend>
+                    <legend class="esp-label">{{ axis|title }} <span class="esp-hint">{{ hint }}</span></legend>
                     {% for value, name in amounts.items() %}
                     <label class="esp-choice text"><input type="radio" name="{{ axis }}" value="{{ value }}"{% if edit and edit[axis] == value %} checked{% endif %}><span>{{ name }}</span></label>
                     {% endfor %}
@@ -382,11 +427,12 @@
             </div>
             <label class="esp-check"><input type="checkbox" name="bad" value="1"{% if edit and edit.bad %} checked{% endif %}> It channeled or gushed: don't learn from it</label>
 
+            <label class="esp-label" for="esp-notes" style="margin-top: 8px">Notes</label>
+            <input type="text" name="notes" id="esp-notes" class="esp-input" enterkeyhint="done" maxlength="255" value="{{ edit.notes if edit else '' }}">
+
             <details{% if edit %} open{% endif %}>
-                <summary>{{ 'Note, time, bag' if edit else 'Note, time, grinder re-zeroed' }}</summary>
-                <label class="esp-label" for="esp-notes">Notes</label>
-                <input type="text" name="notes" id="esp-notes" class="esp-input" enterkeyhint="done" maxlength="255" value="{{ edit.notes if edit else '' }}">
-                <label class="esp-label" for="esp-when" style="margin-top: 10px">When{% if not edit %}, if not just now{% endif %}</label>
+                <summary>{{ 'Time, bag' if edit else 'Time, grinder re-zeroed' }}</summary>
+                <label class="esp-label" for="esp-when">When{% if not edit %}, if not just now{% endif %}</label>
                 <input type="datetime-local" name="pulled_at" id="esp-when" class="esp-input" step="1" value="{{ edit.pulled_at.strftime('%Y-%m-%dT%H:%M:%S') if edit else '' }}">
                 {% if edit %}
                 <label class="esp-label" for="esp-bag" style="margin-top: 10px">Bag</label>
@@ -395,8 +441,11 @@
                     <option value="{{ b.id }}"{% if b.id == edit.bag_id %} selected{% endif %}>{{ b.title }}, opened {{ day(b.opened) }}</option>
                     {% endfor %}
                 </select>
+                {% elif rezeroed %}
+                <p class="esp-note">The grinder was re-zeroed on {{ day(rezeroed) }} (on Setup), so this shot starts the grind numbers over.</p>
                 {% else %}
                 <label class="esp-check"><input type="checkbox" name="rezeroed" value="1"> I re-zeroed the grinder before this shot</label>
+                <p class="esp-note">Re-zeroed earlier? Say so on <a href="/espresso/setup#grinder"><u>Setup</u></a>, so the suggestion knows too.</p>
                 {% endif %}
             </details>
             <div class="esp-bar"><button type="submit" class="esp-save" id="esp-save">{{ 'Save changes' if edit else 'Save shot' }}</button></div>
@@ -473,9 +522,15 @@
     });
 
     const total = form.elements.total_s, flow = form.elements.flow_s;
+    // The wait for the first drip: what the two times leave.
+    function drip() {
+        const waited = total.value && flow.value ? total.value - flow.value : -1;
+        el('esp-drip').textContent = waited >= 0 ? waited + ' s' : '-';
+    }
     form.addEventListener('input', function () {
         const over = total.value && flow.value && +flow.value > +total.value + {{ drips_on }};
         flow.setCustomValidity(over ? "This can't be that far past the total" : '');
+        drip();
     });
 
     // What's been filled in survives the phone dropping the page between
@@ -533,6 +588,7 @@
         const seconds = from => Math.max(1, Math.round((now - from) / 1000));
         total.value = seconds(timer.started);
         flow.value = timer.dripped ? seconds(timer.dripped) : '';
+        drip();
         rest();
         location.replace('#score');
     }
@@ -582,6 +638,7 @@
             }
         } catch (e) { /* no storage */ }
         form.addEventListener('input', saveDraft);
+        drip();
         show();
     }
 
