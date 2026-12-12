@@ -10,11 +10,18 @@
 {% if b.off_roast is not none %}<div class="esp-note">{{ days(b.off_roast) }} off roast{% if b.freezer_days %}, not counting {{ days(b.freezer_days) }} in the freezer{% endif %}</div>{% endif %}
 {% endmacro %}
 
+{# What its label said, if anything. #}
+{% macro label_said(b) %}
+{% set said = [b.origin, b.process, b.variety, b.altitude, ('labeled ' ~ b.roast_label) if b.roast_label]|select|list %}
+{% if said %}<div class="esp-note">{{ said|join(', ') }}</div>{% endif %}
+{% endmacro %}
+
 {% macro bag_row(b) %}
 <li class="esp-item">
     <div>
         <strong>{{ b.title }}</strong>
         <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}, opened {{ day(b.opened) }}{% if b.finished %}, finished {{ day(b.finished) }}{% endif %}{% if b.roast_date %}, roasted {{ day(b.roast_date) }}{% endif %}{% if b.frozen %}, frozen {{ day(b.frozen) }}{% if b.thawed %} to {{ day(b.thawed) }}{% endif %}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
+        {{ label_said(b) }}
         {% if not b.finished %}{{ off_roast(b) }}{% endif %}
         {% if b.lost or b.developed %}
         <div class="esp-note">{{ [('%.1f%% of its weight lost'|format(b.lost) if b.lost), ('%.0f%% development'|format(b.developed) if b.developed)]|select|join(', ') }}</div>
@@ -39,6 +46,7 @@
     <div>
         <strong>{{ b.title }}</strong>
         <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}{% if b.roast_date %}, roasted {{ day(b.roast_date) }}{% endif %}, frozen {{ day(b.frozen) }}{% if b.thawed %}, out since {{ day(b.thawed) }}{% endif %}</div>
+        {{ label_said(b) }}
         {{ off_roast(b) }}
     </div>
     <div class="esp-row">
@@ -51,6 +59,19 @@
         <a href="/espresso/setup?open={{ b.id }}#bag" class="esp-chip small">Open</a>
         <a href="/espresso/setup?edit={{ b.id }}#bag" class="esp-chip small">Edit</a>
     </div>
+</li>
+{% endmacro %}
+
+{# A prep tool or habit, and how it shows on the shot form: one tap to change. #}
+{% macro prep_row(p) %}
+<li class="esp-item">
+    <strong>{{ p.name }}</strong>
+    <form method="post" action="/espresso/prep" class="esp-row" aria-label="{{ p.name }} on the shot form">
+        <input type="hidden" name="id" value="{{ p.id }}">
+        {% for state, text in (('usual', 'Usual'), ('sometimes', 'Sometimes'), ('off', 'Off')) %}
+        <button type="submit" name="state" value="{{ state }}" class="esp-chip small{% if p.state == state %} on{% endif %}" aria-pressed="{{ 'true' if p.state == state else 'false' }}">{{ text }}</button>
+        {% endfor %}
+    </form>
 </li>
 {% endmacro %}
 
@@ -126,7 +147,7 @@
                 <select id="esp-again" class="esp-input">
                     <option value="">No, it's new</option>
                     {% for b in beans %}
-                    <option value="{{ b.id }}" data-roaster="{{ b.roaster }}" data-name="{{ b.name }}" data-roast="{{ b.roast }}" data-size_g="{{ b.size_g or '' }}" data-notes="{{ b.notes }}" data-decaf="{{ b.decaf or '' }}">{{ b.title }}</option>
+                    <option value="{{ b.id }}" data-roaster="{{ b.roaster }}" data-name="{{ b.name }}" data-roast="{{ b.roast }}" data-size_g="{{ b.size_g or '' }}" data-notes="{{ b.notes }}" data-decaf="{{ b.decaf or '' }}"{% for k in ('origin', 'process', 'variety', 'altitude', 'roast_label') %} data-{{ k }}="{{ b[k] }}"{% endfor %}>{{ b.title }}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -143,9 +164,10 @@
                 <input type="text" name="name" id="esp-name" class="esp-input" maxlength="80" required value="{{ edit.name if edit else '' }}">
             </div>
             <div>
-                <label class="esp-label" for="esp-roast">Roast</label>
-                <select name="roast" id="esp-roast" class="esp-input">
-                    {% for r in roasts %}<option{% if r == (edit.roast if edit else 'Medium') %} selected{% endif %}>{{ r }}</option>{% endfor %}
+                <label class="esp-label" for="esp-roast">Roast, by eye</label>
+                <select name="roast" id="esp-roast" class="esp-input" required>
+                    {% if not edit %}<option value="" selected>Pick one</option>{% endif %}
+                    {% for r in roasts %}<option{% if edit and r == edit.roast %} selected{% endif %}>{{ r }}</option>{% endfor %}
                 </select>
             </div>
             <div>
@@ -193,6 +215,16 @@
                 <label class="esp-label" for="esp-roast-notes">Roast Notes</label>
                 <input type="text" name="roast_notes" id="esp-roast-notes" class="esp-input" maxlength="255" value="{{ edit.roast_notes if edit else '' }}">
             </div>
+            {# Whatever the label says, as it says it. Earlier answers are
+               offered as you type; anything else goes too. #}
+            <p class="wide esp-note" style="margin: 6px 0 -4px">What the label says, if it does</p>
+            {% for k, text in (('origin', 'Origin'), ('process', 'Process'), ('variety', 'Variety'), ('altitude', 'Altitude'), ('roast_label', 'Roast, as labeled')) %}
+            <div>
+                <label class="esp-label" for="esp-{{ k }}">{{ text }}</label>
+                <input type="text" name="{{ k }}" id="esp-{{ k }}" class="esp-input" maxlength="{{ widths[k] }}"{% if said.get(k) %} list="esp-said-{{ k }}"{% endif %} autocomplete="off" value="{{ edit[k] if edit else '' }}">
+                {% if said.get(k) %}<datalist id="esp-said-{{ k }}">{% for v in said.get(k) %}<option value="{{ v }}">{% endfor %}</datalist>{% endif %}
+            </div>
+            {% endfor %}
             <div class="wide">
                 <label class="esp-label" for="esp-notes">Tasting Notes</label>
                 <input type="text" name="notes" id="esp-notes" class="esp-input" maxlength="255" value="{{ edit.notes if edit else '' }}">
@@ -239,6 +271,28 @@
             <input type="text" name="notes" id="esp-rezero-notes" class="esp-input" maxlength="255">
             <button type="submit" class="esp-save">I re-zeroed the grinder</button>
         </form>
+    </details>
+    {% endif %}
+
+    <h2 id="prep">Prep</h2>
+    <p class="esp-note">What a shot can say it used. Usual ones start ticked on the shot form, Sometimes ones unticked.</p>
+    <ul class="esp-list">
+        {% for p in prep if p.state != 'off' %}{{ prep_row(p) }}{% else %}<li class="esp-note">None yet.</li>{% endfor %}
+    </ul>
+    <details>
+        <summary>Add one</summary>
+        <form method="post" action="/espresso/prep" class="esp-box">
+            <label class="esp-label" for="esp-prep-name">Name</label>
+            <input type="text" name="name" id="esp-prep-name" class="esp-input" maxlength="40" required>
+            <label class="esp-check"><input type="checkbox" name="state" value="usual"> I usually use it: start it ticked</label>
+            <button type="submit" class="esp-save">Add it</button>
+        </form>
+    </details>
+    {% set off = prep|selectattr('state', 'equalto', 'off')|list %}
+    {% if off %}
+    <details>
+        <summary>Prep that's off</summary>
+        <ul class="esp-list">{% for p in off %}{{ prep_row(p) }}{% endfor %}</ul>
     </details>
     {% endif %}
 
@@ -358,7 +412,9 @@
     if (again) again.addEventListener('change', function () {
         const bag = again.selectedOptions[0].dataset;
         if (!bag.name) return;
-        for (const name of ['roaster', 'name', 'roast', 'size_g', 'notes']) field[name].value = bag[name];
+        for (const name of ['roaster', 'name', 'roast', 'size_g', 'notes', 'origin', 'process', 'variety', 'altitude', 'roast_label']) {
+            field[name].value = bag[name];
+        }
         field.decaf.checked = !!bag.decaf;
         self.checked = bag.roaster === 'Self';
         if (self.checked) field.size_g.value = '';   // each roast yields its own

@@ -20,8 +20,9 @@
 --
 -- Tables made from an earlier copy of this file get the columns they lack
 -- from espresso_shots_taster.sql, espresso_bags_roasting.sql,
--- espresso_sour_bitter.sql, espresso_shots_shown.sql and
--- espresso_freezer_rezero.sql (which also makes espresso_rezeros) instead.
+-- espresso_sour_bitter.sql, espresso_shots_shown.sql,
+-- espresso_freezer_rezero.sql (which also makes espresso_rezeros) and
+-- espresso_prep_bag_label.sql (which also makes espresso_prep) instead.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -30,7 +31,12 @@ CREATE TABLE espresso_bags (
     id              INT           NOT NULL AUTO_INCREMENT,
     roaster         VARCHAR(60)   NOT NULL,
     name            VARCHAR(80)   NOT NULL,   -- roaster + name is the bean: another bag of it has the same two
-    roast           VARCHAR(12)   NOT NULL,   -- 'Light', 'Medium', 'Medium Dark' or 'Dark'
+    roast           VARCHAR(12)   NOT NULL,   -- 'Light', 'Medium', 'Medium Dark' or 'Dark': James's own call, by eye
+    roast_label     VARCHAR(40)   NOT NULL DEFAULT '',   -- the roast as the bag puts it ('Omni', 'filter'). This and the next four are what the bag says, as it says it: '' if it doesn't
+    origin          VARCHAR(80)   NOT NULL DEFAULT '',
+    process         VARCHAR(60)   NOT NULL DEFAULT '',
+    variety         VARCHAR(80)   NOT NULL DEFAULT '',
+    altitude        VARCHAR(40)   NOT NULL DEFAULT '',   -- as printed: '1,900-2,100 masl'
     decaf           TINYINT       NOT NULL DEFAULT 0,
     roast_date      DATE          NULL,       -- NULL: not printed on the bag
     frozen          DATE          NULL,       -- went in the freezer, still sealed; NULL: never frozen
@@ -89,7 +95,8 @@ CREATE TABLE espresso_shots (
     sour            TINYINT       NULL,       -- 0 not sour, 1 a bit, 2 very; NULL not said
     bitter          TINYINT       NULL,       -- the same for bitter: a shot can be both
     bad             TINYINT       NOT NULL DEFAULT 0,   -- channeled, gushed or otherwise went wrong: left out of the model
-    pick            VARCHAR(4)    NULL,       -- 'next' or 'safe': pulled as that suggestion said; '' the taster's own settings; NULL before there were suggestions, or if they were for someone else
+    prep            VARCHAR(255)  NULL,       -- the espresso_prep ids used, as FIND_IN_SET reads them ('1,4'); '' none; NULL not asked (before prep was logged, or none listed yet)
+    pick           VARCHAR(4)    NULL,       -- 'next' or 'safe': pulled as that suggestion said; '' the taster's own settings; NULL before there were suggestions, or if they were for someone else
     shown           VARCHAR(500)  NULL,       -- the suggestions the page showed, as JSON ({"who", "next", "safe"}), so pick can be worked out again; NULL before 2026-12, or none shown
     notes           VARCHAR(255)  NOT NULL DEFAULT '',
     form_id         CHAR(16)      NULL,       -- made by the page with each form, so a form sent twice saves one shot
@@ -104,6 +111,16 @@ CREATE TABLE espresso_rezeros (
     id              INT           NOT NULL AUTO_INCREMENT,
     zeroed_at       DATETIME      NOT NULL,   -- Pacific time, stamped in Python
     notes           VARCHAR(255)  NOT NULL DEFAULT '',
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- One row per prep tool or habit a shot can say it used (WDT, a puck
+-- screen), listed on Setup. Rows are never deleted, so each shot keeps what
+-- it used.
+CREATE TABLE espresso_prep (
+    id              INT           NOT NULL AUTO_INCREMENT,
+    name            VARCHAR(40)   NOT NULL,
+    state           VARCHAR(9)    NOT NULL DEFAULT 'usual',   -- 'usual': on the shot form, ticked to start; 'sometimes': on it, not ticked; 'off': not on it
     PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -196,6 +213,7 @@ SELECT (SELECT COUNT(*) FROM espresso_bags) AS bags
 -- Rollback (deploy the previous code first; it never reads these). This
 -- loses any shot logged on /espresso since:
 --
+-- DROP TABLE espresso_prep;
 -- DROP TABLE espresso_rezeros;
 -- DROP TABLE espresso_shots;
 -- DROP TABLE espresso_bags;

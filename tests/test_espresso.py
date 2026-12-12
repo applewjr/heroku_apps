@@ -296,7 +296,8 @@ def _tables():
     with open(os.path.join(ROOT, 'mysql_tables', 'espresso_log.sql'), encoding='utf-8') as f:
         sql = re.sub(r'--.*', '', f.read())
     found = re.findall(r'CREATE TABLE (\w+) \((.*?)\n\) ENGINE', sql, re.S)
-    assert [name for name, _ in found] == ['espresso_bags', 'espresso_profiles', 'espresso_shots', 'espresso_rezeros']
+    assert [name for name, _ in found] == ['espresso_bags', 'espresso_profiles', 'espresso_shots', 'espresso_rezeros',
+                                           'espresso_prep']
     for name, body in found:
         lines = [line.strip() for line in re.split(r',\s*\n', body)]
         lines = [re.sub(r'^id\s+INT\s+NOT NULL AUTO_INCREMENT', 'id INTEGER', line) for line in lines]
@@ -375,7 +376,7 @@ FORM = {'form_id': 'abcd1234abcd1234', 'bag_id': '1', 'profile_id': '2', 'grind'
 
 GETS = ['/espresso', '/espresso/history', '/espresso/setup']
 POSTS = ['/espresso/log', '/espresso/delete', '/espresso/bag', '/espresso/bag_finish', '/espresso/bag_thaw',
-         '/espresso/rezero', '/espresso/profile', '/espresso/profile_active']
+         '/espresso/rezero', '/espresso/prep', '/espresso/profile', '/espresso/profile_active']
 
 
 def test_nothing_opens_without_the_password(client):
@@ -508,6 +509,56 @@ def test_a_re_zero_said_by_mistake_can_be_undone_before_the_next_shot(admin, log
     assert log.shots()[-1]['grind_era'] == 2
 
 
+def _prep_list(admin, *items):
+    """Prep listed on Setup: (name, state) each."""
+    for name, state in items:
+        assert admin.post('/espresso/prep', data={'name': name, 'state': state}).status_code == 302
+
+
+def _offered(page):
+    """The prep on the shot form: {id: ticked}."""
+    return {int(i): bool(on) for i, on in re.findall(r'name="prep" value="(\d+)"( checked)?', page)}
+
+
+def test_the_usual_prep_is_ticked_and_each_shot_keeps_what_it_used(admin, log):
+    _prep_list(admin, ('WDT', 'usual'), ('Puck screen', 'usual'), ('Blind shaker', 'sometimes'), ('Old tamper', 'usual'))
+    admin.post('/espresso/prep', data={'id': '4', 'state': 'off'})
+    assert _offered(_page(admin, '/espresso')) == {1: True, 2: True, 3: False}
+    # As ticked, with the shaker instead, and with nothing.
+    for form_id, used in (('a', ['1', '2']), ('b', ['2', '3']), ('c', [])):
+        form = {**FORM, 'form_id': form_id, 'prep_asked': '1', 'prep': used}
+        assert admin.post('/espresso/log', data=form).status_code == 302
+    # A form from before prep was asked (or with none listed) says nothing.
+    admin.post('/espresso/log', data={**FORM, 'form_id': 'd'})
+    assert [s['prep'] for s in log.shots()] == [None, '1,2', '2,3', '', None]
+    # Changing a shot shows what it used, even prep that's off now.
+    admin.post('/espresso/prep', data={'id': '3', 'state': 'off'})
+    assert _offered(_page(admin, '/espresso?edit=3')) == {1: False, 2: True, 3: True}
+    # One from before prep was asked isn't asked now, and keeps its NULL.
+    assert _offered(_page(admin, '/espresso?edit=1')) == {}
+    assert admin.post('/espresso/log', data={**FORM, 'id': '1', 'pulled_at': ''}).status_code == 302
+    assert log.shots()[0]['prep'] is None
+    # Changing which is usual changes new shots' form only.
+    admin.post('/espresso/prep', data={'id': '1', 'state': 'sometimes'})
+    assert _offered(_page(admin, '/espresso')) == {1: False, 2: True}
+    assert [s['prep'] for s in log.shots()][1:3] == ['1,2', '2,3']
+
+
+@pytest.mark.parametrize('form', [{'name': 'wdt'}, {'name': ' '}, {'name': 'New', 'state': 'always'},
+                                  {'id': '9', 'state': 'off'}, {'id': '1', 'state': 'gone'}])
+def test_prep_with_a_typo_is_refused(admin, log, form):
+    _prep_list(admin, ('WDT', 'usual'))
+    assert admin.post('/espresso/prep', data=form).status_code == 400
+    assert log.rows('SELECT id, name, state FROM espresso_prep') == [{'id': 1, 'name': 'WDT', 'state': 'usual'}]
+
+
+def test_a_shot_with_prep_that_isnt_listed_is_refused(admin, log):
+    _prep_list(admin, ('WDT', 'usual'))
+    for used in (['2'], ['x']):
+        assert admin.post('/espresso/log', data={**FORM, 'prep_asked': '1', 'prep': used}).status_code == 400
+    assert len(log.shots()) == 1
+
+
 def test_a_re_zero_isnt_taken_while_the_latest_shot_is_logged_after_it(admin, log):
     # A shot's time can be typed a little ahead, and a re-zero only counts
     # after the latest shot, so it would be lost without a word.
@@ -629,7 +680,7 @@ def test_a_bag_that_wont_save_changes_nothing(admin, log):
     assert admin.post('/espresso/log', data=FORM).status_code == 302 and len(log.shots()) == 2
 
 
-@pytest.mark.parametrize('changes', [{'roaster': ' '}, {'name': ''}, {'roast': 'Burnt'}, {'opened': ''},
+@pytest.mark.parametrize('changes', [{'roaster': ' '}, {'name': ''}, {'roast': 'Burnt'}, {'roast': ''}, {'opened': ''},
                                      {'opened': '12/9/2026'}, {'roast_date': '2026-02-30'}, {'size_g': 'big'},
                                      {'finish': 'x'}, {'id': '99'}, {'green_g': 'some'}, {'green_g': '300'},
                                      {'first_crack': '8.30'}, {'first_crack': '8:75'}, {'roast_time': '830'},
@@ -686,6 +737,19 @@ def test_taking_a_bag_out_of_the_freezer_keeps_its_dates_in_order(admin, log):
     admin.post('/espresso/bag', data={**sealed, 'id': '2', 'frozen': '2026-11-20', 'thawed': '2026-12-01'})
     assert admin.post('/espresso/bag_thaw', data={'id': '2'}).status_code == 302
     assert _bags(log)[2]['thawed'] == date(2026, 12, 1)
+
+
+def test_what_a_label_says_is_kept_as_it_says_it(admin, log):
+    said = {'origin': 'Ethiopia, Guji', 'process': 'Anaerobic natural, 72 h', 'variety': '74110 & 74112',
+            'altitude': '1,900-2,100 masl', 'roast_label': 'Omni'}
+    admin.post('/espresso/bag', data={**NEW_BAG, **said})
+    assert {k: _bags(log)[2][k] for k in said} == said
+    # Shown with the bag, and offered when the next label is typed in.
+    page = _page(admin, '/espresso/setup')
+    assert 'Ethiopia, Guji, Anaerobic natural, 72 h' in page and '<option value="Anaerobic natural, 72 h">' in page
+    # A bag that says none of it is fine too.
+    assert admin.post('/espresso/bag', data={**NEW_BAG, 'name': 'Plain'}).status_code == 302
+    assert all(_bags(log)[3][k] == '' for k in said)
 
 
 def test_a_home_roasts_numbers_are_saved_and_worked_out(admin, log):

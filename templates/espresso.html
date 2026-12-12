@@ -241,6 +241,8 @@
 }
 
 .esp-choice.text span { padding: 2px 5px; font-size: 13px; line-height: 1.15; }
+.esp-choices.prep { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
+.esp-choices.prep .esp-choice span { min-height: 44px; font-size: 15px; }
 .esp-choice input:checked + span { color: white; background: #02484d; border-color: #02484d; }
 .esp-choice input:focus-visible + span { outline: 2px solid #02484d; outline-offset: 2px; }
 
@@ -354,6 +356,17 @@
                 {% endfor %}
                 {% endif %}
             </div>
+            {# The puck is prepped after the settings, before the pull. Listed
+               on Setup; in sight, so a shot done another way gets noticed. #}
+            {% if prep %}
+            <input type="hidden" name="prep_asked" value="1">
+            <fieldset class="esp-choices prep">
+                <legend class="esp-label">Prep{% if not edit %} <span class="esp-hint">Your usual is ticked.</span>{% endif %}</legend>
+                {% for p in prep %}
+                <label class="esp-choice text"><input type="checkbox" name="prep" value="{{ p.id }}"{% if p.ticked %} checked{% endif %}><span>{{ p.name }}</span></label>
+                {% endfor %}
+            </fieldset>
+            {% endif %}
             {% if not edit %}
             <div class="esp-bar"><button type="button" class="esp-save" id="esp-start">Start timer</button></div>
             <p class="esp-under"><button type="button" class="esp-chip small" id="esp-skip">Skip the timer</button></p>
@@ -627,10 +640,14 @@
             }
             const draft = JSON.parse(localStorage.getItem(KEY));
             if (draft && draft.home === home && Date.now() - draft.at < 3 * 3600 * 1000) {
+                // A box isn't in the draft when it was unticked, and some
+                // start ticked (the usual prep): each is as the draft had it.
+                const ticked = new Set(draft.fields.map(([name, value]) => name + '=' + value));
+                form.querySelectorAll('input[type=checkbox]').forEach(b => { b.checked = ticked.has(b.name + '=' + b.value); });
                 for (const [name, value] of draft.fields) {
                     for (const field of form.querySelectorAll('[name="' + name + '"]')) {
-                        if (field.type === 'radio' || field.type === 'checkbox') field.checked = field.checked || field.value === value;
-                        else field.value = value;
+                        if (field.type === 'radio') field.checked = field.checked || field.value === value;
+                        else if (field.type !== 'checkbox') field.value = value;
                     }
                 }
                 if (draft.timer && Date.now() - draft.timer.started < 180 * 1000) run(draft.timer);
