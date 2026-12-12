@@ -149,13 +149,13 @@
         <summary>{{ shots|length }} shots, newest first</summary>
         <div class="esp-scroll">
             <table class="esp-table">
-                <tr><th>Date</th><th class="num">Taste</th><th>Bag</th><th class="num">Grind</th><th class="num">In</th><th class="num">Out</th><th class="num">Temp</th><th>Profile</th><th class="num">Total s</th><th class="num">Flow s</th><th>Balance</th><th>Pick</th><th></th></tr>
+                <tr><th>Date</th><th class="num">Taste</th><th>Bag</th><th class="num">Grind</th><th class="num">In</th><th class="num">Out</th><th class="num">Temp</th><th>Profile</th><th class="num">Total s</th><th class="num">Flow s</th><th>Sour/bitter</th><th>Pick</th><th></th></tr>
                 {% for s in shots %}
                 <tr>
                     <td>{{ day(s.pulled_at) }}</td><td class="num">{{ s.taste|espresso_num }}{% if s.bad %} (bad){% endif %}</td><td>{{ s.title }}</td>
                     <td class="num">{{ s.grind|espresso_num }}</td><td class="num">{{ s.dose_g|espresso_num }}</td><td class="num">{{ s.out_g|espresso_num }}</td>
                     <td class="num">{{ s.temp_f|espresso_num }}</td><td>{{ s.version }}</td><td class="num">{{ s.total_s|espresso_num }}</td><td class="num">{{ s.flow_s|espresso_num }}</td>
-                    <td>{{ balance.get(s.balance, '') }}</td><td>{{ {'next': 'Try next', 'safe': 'Safe pick', '': 'Own'}.get(s.pick, '') }}</td>
+                    <td>{{ s|espresso_sour_bitter }}</td><td>{{ {'next': 'Try next', 'safe': 'Safe pick', '': 'Own'}.get(s.pick, '') }}</td>
                     <td><a href="/espresso?edit={{ s.id }}" class="esp-chip small">Edit</a></td>
                 </tr>
                 {% endfor %}

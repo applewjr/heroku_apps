@@ -34,7 +34,7 @@ BAG = {'id': 1, 'bean': 'roaster beans'}
 def _shot(**changes):
     shot = {'pulled_at': NOW - timedelta(days=1), 'bag_id': 1, 'profile_id': 1, 'grind': 13.0, 'grind_era': 1,
             'dose_g': 18.0, 'out_g': 38.0, 'temp_f': 200.0, 'total_s': 33, 'flow_s': 23, 'taste': 6.0,
-            'balance': None, 'bad': 0, 'pick': None, 'bean': 'roaster beans', 'taster': 'James', **changes}
+            'sour': None, 'bitter': None, 'bad': 0, 'pick': None, 'bean': 'roaster beans', 'taster': 'James', **changes}
     return shot
 
 
@@ -56,7 +56,8 @@ def test_no_suggestion_ever_leaves_the_limits():
                        profile_id=int(rng.integers(1, 5)), grind=float(rng.uniform(0, 50)),
                        grind_era=1 + (i > 15), dose_g=float(rng.uniform(5, 30)), out_g=float(rng.uniform(5, 120)),
                        temp_f=float(rng.uniform(185, 212)), flow_s=[None, int(rng.integers(1, 90))][i % 2],
-                       taste=float(rng.integers(1, 11)), balance=[None, -2, -1, 0, 1, 2][int(rng.integers(0, 6))],
+                       taste=float(rng.integers(1, 11)), sour=[None, 0, 1, 2][int(rng.integers(0, 4))],
+                       bitter=[None, 0, 1, 2][int(rng.integers(0, 4))],
                        bad=int(rng.random() < 0.2), bean=f'bean {rng.integers(1, 4)}')
                  for i in range(int(rng.integers(1, 30)))]
         for pick in _picks(shots):
@@ -70,7 +71,7 @@ def test_no_suggestion_ever_leaves_the_limits():
 def test_a_suggestion_is_never_far_from_the_last_shot():
     # Even with the best shots on record far away from it.
     shots = ([_shot(grind=12, out_g=50, temp_f=205, taste=9.0)] * 8
-             + [_shot(grind=13.5, out_g=30, temp_f=195, taste=6.0, balance=0)])
+             + [_shot(grind=13.5, out_g=30, temp_f=195, taste=6.0, sour=0, bitter=0)])
     for pick in _picks(shots):
         assert abs(pick['grind'] - 13.5) <= 1
         assert abs(pick['temp_f'] - 195) <= 4
@@ -139,12 +140,13 @@ def test_the_taste_to_expect_is_of_the_numbers_shown():
         assert pick['expect'] == pytest.approx(model.predict([shown], BAG['bean'], usual)[0][0])
 
 
-@pytest.mark.parametrize('balance, out_g', [(-1, 39), (1, 38)])
-def test_rounding_the_grams_out_never_makes_a_shot_worse(balance, out_g):
+@pytest.mark.parametrize('sour, bitter, out_g', [(1, 0, 39), (0, 1, 38)])
+def test_rounding_the_grams_out_never_makes_a_shot_worse(sour, bitter, out_g):
     # 38.4 g rounds to 38: shorter, so sourer.
-    for pick in _picks([_shot(out_g=38.4)] * 5 + [_shot(out_g=38.4, balance=balance)], profiles=[1]):
-        assert (pick['out_g'] / pick['dose_g'] - 38.4 / 18) * -balance >= 0
-    assert _suggest([_shot(out_g=38.4, balance=balance)], profiles=[1])['safe']['out_g'] == out_g
+    last = _shot(out_g=38.4, sour=sour, bitter=bitter)
+    for pick in _picks([_shot(out_g=38.4)] * 5 + [last], profiles=[1]):
+        assert (pick['out_g'] / pick['dose_g'] - 38.4 / 18) * (sour - bitter) >= 0
+    assert _suggest([last], profiles=[1])['safe']['out_g'] == out_g
 
 
 def test_the_model_learns_from_the_newest_shots_only(monkeypatch):
@@ -156,16 +158,30 @@ def test_the_model_learns_from_the_newest_shots_only(monkeypatch):
     assert learned == [shots[50:]]
 
 
-@pytest.mark.parametrize('balance', [-2, -1, 1, 2])
-def test_a_sour_or_bitter_shot_is_never_made_worse(balance):
+@pytest.mark.parametrize('sour, bitter', [(2, 0), (1, None), (0, 1), (None, 2), (2, 1), (1, 2)])
+def test_a_sour_or_bitter_shot_is_never_made_worse(sour, bitter):
     # Coarser, cooler and shorter pull toward sour, so the history says those
-    # taste best after a sour shot, and the opposite after a bitter one.
-    way = 1 if balance < 0 else -1
+    # taste best after a sour shot, and the opposite after a bitter one. A
+    # shot that was more one than the other counts as that one.
+    way = 1 if (sour or 0) > (bitter or 0) else -1
     lure = [_shot(grind=13 + way, temp_f=200 - 4 * way, out_g=38 - 6 * way, taste=10.0)] * 10
-    for pick in _picks(lure + [_shot(balance=balance, taste=4.0)]):
+    for pick in _picks(lure + [_shot(sour=sour, bitter=bitter, taste=4.0)]):
         assert way * (13 - pick['grind']) >= 0
         assert way * (pick['temp_f'] - 200) >= 0
         assert way * (pick['out_g'] - 38) >= 0
+
+
+def test_a_shot_both_sour_and_bitter_points_to_the_puck_not_one_knob():
+    # Moving one knob would only trade one taste for the other.
+    both = _shot(sour=1, bitter=1, taste=4.0)
+    assert esp._way(both) == 0
+    assert esp.UNEVEN in _suggest([_shot()] * 5 + [both])['why']
+    # Said too when it ran fast and the grind comes first.
+    fast = _suggest([_shot()] * 5 + [_shot(sour=2, bitter=1, flow_s=12, taste=3.0)])
+    assert fast['next'] == fast['safe'] and esp.UNEVEN in fast['why']
+    # Not after a shot that went wrong anyway, nor one that was only sour.
+    for last in (_shot(sour=1, bitter=1, bad=1), _shot(sour=2, bitter=0)):
+        assert esp.UNEVEN not in (_suggest([_shot()] * 5 + [last])['why'] or '')
 
 
 def test_a_new_bag_of_a_known_bean_starts_from_its_best_shots():
@@ -215,7 +231,7 @@ def test_each_taster_gets_suggestions_from_their_own_taste():
     james = [_shot(temp_f=198, taste=9.0)] * 8 + [_shot(temp_f=202, taste=3.0)] * 8
     # Someone who likes the opposite, and whose last shot was bitter.
     sam = [_shot(temp_f=202, taste=9.0, taster='Sam')] * 8 + [_shot(temp_f=198, taste=3.0, taster='Sam')] * 8
-    bitter = _shot(temp_f=202, taste=8.0, balance=2, taster='Sam')
+    bitter = _shot(temp_f=202, taste=8.0, bitter=2, taster='Sam')
     assert _picks(james + sam + [bitter]) == _picks(james)
     assert _picks(sam + james, taster='Sam') == _picks(sam, taster='Sam')
     assert _picks(james)[1]['temp_f'] < 200 < _picks(sam, taster='Sam')[1]['temp_f']
@@ -227,10 +243,15 @@ def test_each_taster_gets_suggestions_from_their_own_taste():
     assert after == safe and after['expect'] is None
 
 
-def test_a_suggestion_counts_as_followed_within_what_a_scale_is_off_by():
+def test_a_suggestion_counts_as_followed_when_what_was_set_matches():
     pick = {'grind': 13.0, 'dose_g': 18.0, 'out_g': 38, 'temp_f': 200.0, 'profile_id': 1}
-    assert esp.followed(_shot(dose_g=18.2, out_g=40.0), pick)
-    for changed in ({'grind': 13.5}, {'out_g': 45.0}, {'temp_f': 202.0}, {'profile_id': 2}):
+    # A little more coffee, and a shot that ran on a few grams past the
+    # target: still following it.
+    assert esp.followed(_shot(dose_g=18.4, out_g=42.0), pick)
+    assert esp.followed(_shot(out_g=31.0), pick)
+    # A setting chosen differently, or a shot nowhere near the target, is not.
+    for changed in ({'grind': 13.5}, {'temp_f': 202.0}, {'profile_id': 2}, {'dose_g': 18.5},
+                    {'out_g': 46.0}, {'out_g': 30.0}):
         assert not esp.followed(_shot(**changed), pick)
 
 
@@ -319,7 +340,7 @@ def log(db):
 
 # What the log form sends for a shot.
 FORM = {'form_id': 'abcd1234abcd1234', 'bag_id': '1', 'profile_id': '2', 'grind': '12.5', 'dose_g': '18',
-        'out_g': '40.5', 'temp_f': '200', 'total_s': '34', 'flow_s': '25', 'taste': '7', 'balance': '-1',
+        'out_g': '40.5', 'temp_f': '200', 'total_s': '34', 'flow_s': '25', 'taste': '7', 'sour': '1', 'bitter': '0',
         'notes': 'ok', 'pulled_at': '2026-12-03T08:30', 'suggestions': '{}'}
 
 GETS = ['/espresso', '/espresso/history', '/espresso/setup']
@@ -359,24 +380,24 @@ def test_a_shot_is_saved(admin, log):
     assert resp.status_code == 302 and resp.headers['Location'].startswith('/espresso?bag=1')
     shot = log.shots()[-1]
     assert {k: shot[k] for k in ('bag_id', 'profile_id', 'grind', 'dose_g', 'out_g', 'temp_f', 'total_s', 'flow_s',
-                                 'taste', 'balance', 'bad', 'notes', 'grind_era', 'pick')} == {
+                                 'taste', 'sour', 'bitter', 'bad', 'notes', 'grind_era', 'pick')} == {
         'bag_id': 1, 'profile_id': 2, 'grind': 12.5, 'dose_g': 18, 'out_g': 40.5, 'temp_f': 200, 'total_s': 34,
-        'flow_s': 25, 'taste': 7.5, 'balance': -1, 'bad': 0, 'notes': 'ok', 'grind_era': 2, 'pick': ''}
+        'flow_s': 25, 'taste': 7.5, 'sour': 1, 'bitter': 0, 'bad': 0, 'notes': 'ok', 'grind_era': 2, 'pick': ''}
     assert shot['pulled_at'] == datetime(2026, 12, 3, 8, 30)
 
 
 def test_only_the_settings_and_the_taste_are_needed(admin, log):
-    skipped = dict.fromkeys(('total_s', 'flow_s', 'balance', 'notes', 'pulled_at', 'suggestions', 'form_id'), '')
+    skipped = dict.fromkeys(('total_s', 'flow_s', 'sour', 'bitter', 'notes', 'pulled_at', 'suggestions', 'form_id'), '')
     assert admin.post('/espresso/log', data={**FORM, **skipped}).status_code == 302
     shot = log.shots()[-1]
-    assert shot['total_s'] is None and shot['flow_s'] is None and shot['balance'] is None
+    assert shot['total_s'] is None and shot['flow_s'] is None and shot['sour'] is None and shot['bitter'] is None
     assert abs(shot['pulled_at'] - route._now()) < timedelta(minutes=1)
 
 
 @pytest.mark.parametrize('changes', [
     {'grind': ''}, {'grind': 'fine'}, {'grind': '60'}, {'grind': 'nan'}, {'dose_g': '180'}, {'out_g': '-1'},
     {'temp_f': '90'}, {'temp_f': 'inf'}, {'flow_s': '50'}, {'total_s': '999'},
-    {'taste': ''}, {'taste': '11'}, {'taste': '10', 'taste_half': '1'}, {'taste': '0'}, {'balance': '3'},
+    {'taste': ''}, {'taste': '11'}, {'taste': '10', 'taste_half': '1'}, {'taste': '0'}, {'sour': '3'}, {'bitter': '-1'},
     {'bag_id': '99'}, {'bag_id': ''}, {'profile_id': '99'}, {'profile_id': "1' OR 1=1"}, {'id': '99'}, {'id': 'x'},
     {'taster': 'Nobody'}, {'pulled_at': 'yesterday'}, {'pulled_at': '2999-01-01T08:00'}, {'pulled_at': '2026-12-03T08:30+02:00'},
 ])
@@ -384,6 +405,21 @@ def test_a_typo_is_refused_and_nothing_is_saved(admin, log, changes):
     before = log.shots()
     assert admin.post('/espresso/log', data={**FORM, **changes}).status_code == 400
     assert log.shots() == before
+
+
+def test_a_shot_can_be_sour_and_bitter_and_the_form_to_change_it_says_so(admin, log):
+    assert admin.post('/espresso/log', data={**FORM, 'sour': '1', 'bitter': '2'}).status_code == 302
+    assert (log.shots()[-1]['sour'], log.shots()[-1]['bitter']) == (1, 2)
+    page = _page(admin, '/espresso?edit=2')
+    assert 'name="sour" value="1" checked' in page and 'name="bitter" value="2" checked' in page
+
+
+def test_what_a_setting_was_shows_once_when_both_picks_are_the_same(admin, log):
+    # A shot that ran fast: both suggestions fix the grind, and are the same.
+    assert admin.post('/espresso/log', data={**FORM, 'flow_s': '12', 'taste': '3'}).status_code == 302
+    page = _page(admin, '/espresso?bag=1')
+    assert _suggested(page)['next'] == _suggested(page)['safe']
+    assert page.count('>was 12.5<') == 1
 
 
 def test_a_fast_shot_can_drip_on_after_the_machine_stops(admin, log):
@@ -417,6 +453,11 @@ def test_the_log_knows_which_suggestion_was_pulled(admin, log):
         assert admin.post('/espresso/log', data={**FORM, 'form_id': f'junk{i}',
                                                  'suggestions': junk}).status_code == 302
     assert [s['pick'] for s in log.shots()] == [None, 'next', 'safe', '', '', '', '', '']
+    # What each was shown is kept, so the rule can change and every shot be
+    # labelled again. Junk keeps nothing.
+    kept = [json.loads(s['shown']) if s['shown'] else None for s in log.shots()]
+    assert kept[1:4] == [picks] * 3 and kept[4:] == [None] * 4 and kept[0] is None
+    assert all(esp.followed(shot, kept[1][name]) for shot, name in zip(log.shots()[1:3], ('next', 'safe')))
 
 
 @pytest.fixture

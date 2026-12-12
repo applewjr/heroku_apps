@@ -13,9 +13,10 @@
 </div>
 {% endmacro %}
 
-{# What a setting was on the last shot, for each suggestion that changes it. #}
+{# What a setting was on the last shot, for each suggestion that changes it:
+   once when the two suggestions are the same. #}
 {% macro was(name) %}
-{% for pick, card in cards.items() if card.was[name] %}<span class="esp-was" data-card="{{ pick }}"{% if pick == 'safe' and not same %} hidden{% endif %}>was {{ card.was[name] }}</span>{% endfor %}
+{% for pick, card in cards.items() if card.was[name] and (pick == 'next' or not same) %}<span class="esp-was" data-card="{{ pick }}"{% if pick == 'safe' %} hidden{% endif %}>was {{ card.was[name] }}</span>{% endfor %}
 {% endmacro %}
 
 {% macro seconds(name, label, value) %}
@@ -183,7 +184,10 @@
     border: none;
 }
 
-.esp-choices.five { grid-template-columns: repeat(5, 1fr); }
+/* Sour and bitter side by side, three answers each: no taller than one row. */
+.esp-axes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+.esp-choices.axis { grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0; min-width: 0; }
+.esp-choices.axis .esp-choice span { font-size: 14px; }
 .esp-choices legend { grid-column: 1 / -1; padding: 0; }
 .esp-choice { position: relative; }
 .esp-choice.wide { grid-column: span 2; }
@@ -365,12 +369,17 @@
                 {% endfor %}
                 <label class="esp-choice text wide"><input type="checkbox" name="taste_half" value="1"{% if edit and edit.taste != whole %} checked{% endif %}><span>and a half</span></label>
             </fieldset>
-            <fieldset class="esp-choices five">
-                <legend class="esp-label">Sour or bitter?</legend>
-                {% for value, name in balance.items() %}
-                <label class="esp-choice text"><input type="radio" name="balance" value="{{ value }}"{% if edit and edit.balance == value %} checked{% endif %}><span>{{ name }}</span></label>
+            {# Two answers, not one scale: a shot can be both. #}
+            <div class="esp-axes">
+                {% for axis in ('sour', 'bitter') %}
+                <fieldset class="esp-choices axis">
+                    <legend class="esp-label">{{ axis|title }}</legend>
+                    {% for value, name in amounts.items() %}
+                    <label class="esp-choice text"><input type="radio" name="{{ axis }}" value="{{ value }}"{% if edit and edit[axis] == value %} checked{% endif %}><span>{{ name }}</span></label>
+                    {% endfor %}
+                </fieldset>
                 {% endfor %}
-            </fieldset>
+            </div>
             <label class="esp-check"><input type="checkbox" name="bad" value="1"{% if edit and edit.bad %} checked{% endif %}> It channeled or gushed: don't learn from it</label>
 
             <details{% if edit %} open{% endif %}>
@@ -410,8 +419,8 @@
                 <div class="esp-shot-about">
                     <strong>{{ s.title }}</strong>, {{ day(s.pulled_at) }}{% if s.taster != tasters[0] %}, {{ s.taster }}{% endif %}
                     <div>{{ shot_facts(s) }}</div>
-                    {% if s.balance is not none or s.bad or s.notes %}
-                    <div>{{ [balance.get(s.balance), 'Bad shot' if s.bad else '', s.notes]|select|join('. ') }}</div>
+                    {% if s.sour is not none or s.bitter is not none or s.bad or s.notes %}
+                    <div>{{ [s|espresso_sour_bitter, 'Bad shot' if s.bad else '', s.notes]|select|join('. ') }}</div>
                     {% endif %}
                 </div>
                 <a href="/espresso?edit={{ s.id }}" class="esp-chip small">Edit</a>
