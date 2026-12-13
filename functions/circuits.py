@@ -42,7 +42,14 @@ ROWS = 5
 COLS = 3
 MAX_SIDE = 8
 BOX = '?'
-MAX_CELL_LEN = 24
+# A tile's text, up to MAX_CELL_LEN characters: 24 until 2026-12-13, when a
+# real clue ran 28 (YOU GLAD I DIDN'T SAY BANANA). A box's word stays up to
+# MAX_WORD_LEN letters. A board's cells, '|'-joined, fit its stored column
+# (circuits_boards.cells, VARCHAR(2000)): parse_board refuses a longer one,
+# which no real board comes near, rather than have MySQL cut it short.
+MAX_CELL_LEN = 40
+MAX_WORD_LEN = 24
+MAX_BOARD_TEXT = 2000
 # A tile starts and ends with a letter, a digit ("AS 123", 2026-11-30) or a
 # symbol clues print ("& BLUES" after RHYTHM, 2026-12-03; 100%, ST. LOUIS,
 # YAHOO!, A+, C#, $5, 24/7), or an apostrophe before or after one ('TIS BUT
@@ -63,7 +70,7 @@ _GIVEN = re.compile(TILE_PATTERN)
 _UNSPELLED = str.maketrans('', '', "'.,!")
 # Curly quotes a phone keyboard types for an apostrophe.
 CURLY_QUOTES = str.maketrans(dict.fromkeys(map(chr, (0x2018, 0x2019, 0x02BC)), "'"))
-_WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_CELL_LEN)
+_WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_WORD_LEN)
 
 # Data layout. flags bit: the word may be an answer (a common single word).
 ANSWER = 1
@@ -361,6 +368,8 @@ def parse_board(cells, arrows, rows=ROWS, cols=COLS):
     if not isinstance(cells, list) or len(cells) != rows * cols:
         raise BoardError(f'a board has {rows * cols} cells')
     cells = [clean_cell(c) for c in cells]
+    if len('|'.join(cells)) > MAX_BOARD_TEXT:
+        raise BoardError('the board has too much text')
     if BOX not in cells:
         raise BoardError('a board needs at least one box')
     if not isinstance(arrows, list) or len(arrows) > 2 * rows * cols:

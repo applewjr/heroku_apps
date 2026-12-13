@@ -53,7 +53,7 @@ bp = Blueprint('circuits', __name__)
 
 PAGE = 'circuits.html'
 # A box's word, as the page sends a kept one or the admin an answer.
-_WORD = re.compile(r'[A-Za-z]{1,%d}' % cz.MAX_CELL_LEN)
+_WORD = re.compile(r'[A-Za-z]{1,%d}' % cz.MAX_WORD_LEN)
 # One side of an added pair: a word, or a tile's whole text (as cz.clean_cell
 # allows, "& blues" too; the form lower-cases it). The length is checked
 # where it's used.
@@ -125,7 +125,7 @@ def page_context():
     never touches the database."""
     data = get_data()
     return {'data_ok': data is not None, 'rows': cz.ROWS, 'cols': cz.COLS, 'max_side': cz.MAX_SIDE,
-            'max_cell': cz.MAX_CELL_LEN, 'box': cz.BOX}
+            'max_cell': cz.MAX_CELL_LEN, 'max_word': cz.MAX_WORD_LEN, 'box': cz.BOX}
 
 
 # The offensive-word list (datasets/phrase_blocklist.txt), read once. A board
@@ -1230,7 +1230,7 @@ def circuits_admin():
                            serve_identical=SERVE_IDENTICAL, serve_majority=SERVE_MAJORITY,
                            todays_boards_max=TODAYS_BOARDS_MAX, accuracy_days=ACCURACY_DAYS,
                            entered_prefill=ENTERED_PREFILL,
-                           shape_cols=range(1, cz.MAX_SIDE + 1))
+                           shape_cols=range(1, cz.MAX_SIDE + 1), max_cell=cz.MAX_CELL_LEN)
 
 
 def editor_board(key):
@@ -1455,6 +1455,9 @@ def _pair_from_form():
         return ' '.join(cz.plain(text).split())
 
     first, second = clean('first'), clean('second')
+    # Up to a tile's length: circuits_pairs holds that many since
+    # circuits_pairs_longer.sql (JawsDB isn't strict: a longer one would be
+    # stored cut short, with no error).
     if all(len(side) <= cz.MAX_CELL_LEN and _PAIR_SIDE.fullmatch(side) for side in (first, second)):
         return first, second
     return None

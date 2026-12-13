@@ -92,7 +92,7 @@ def test_two_word_units_are_known_but_never_answers(data):
     (['--SNOW', B] + [''] * 13, [[0, 1]], 'letters'),
     (['- SNOW', B] + [''] * 13, [[0, 1]], 'letters'),
     (['SNOW--', B] + [''] * 13, [[0, 1]], 'letters'),
-    (["'" + 'A' * 24, B] + [''] * 13, [[0, 1]], 'letters'),
+    (["'" + 'A' * cz.MAX_CELL_LEN, B] + [''] * 13, [[0, 1]], 'letters'),
     (['SNOW', B] + [''] * 13, [[0, True]], 'pair'),
     (['SNOW', B, '', '', '', ''] + [''] * 9, [[2, 3]], 'right or down'),
 ])
@@ -129,6 +129,29 @@ def test_a_tile_may_start_or_end_with_a_hyphen(data):
     assert cz.plain('-THINKING') == cz.plain('THINKING-') == 'THINKING' and cz.plain('X-RAY') == 'X-RAY'
     plain = words(cz.solve(data, board(blank_rows(['SNOW', B, 'ROOM']), [(0, 1), (1, 2)])))
     assert words(cz.solve(data, board(blank_rows(['SNOW', B, '-ROOM']), [(0, 1), (1, 2)]))) == plain == ['BALL']
+
+
+def test_a_tile_holds_a_long_clue():
+    # The game printed YOU GLAD I DIDN'T SAY BANANA (28 characters, after
+    # ORANGE) on 2026-12-13, past the old 24.
+    b = cz.parse_board(["you glad i didn't say banana", B] + [''] * 13, [[0, 1]])
+    assert b.cells[0] == "YOU GLAD I DIDN'T SAY BANANA"
+    assert cz.parse_board(['A' * cz.MAX_CELL_LEN, B] + [''] * 13, [[0, 1]]).cells[0] == 'A' * cz.MAX_CELL_LEN
+    # A box's word stays up to MAX_WORD_LEN letters.
+    assert cz.MAX_WORD_LEN < cz.MAX_CELL_LEN
+    assert not cz._WORD.fullmatch('A' * (cz.MAX_WORD_LEN + 1))
+
+
+def test_a_board_always_fits_its_stored_column():
+    # circuits_boards.cells holds MAX_BOARD_TEXT characters and JawsDB would
+    # cut a longer board short without an error, so parse_board refuses one.
+    full = ['A' * cz.MAX_CELL_LEN] * 63 + [B]
+    assert len('|'.join(full)) > cz.MAX_BOARD_TEXT
+    with pytest.raises(cz.BoardError, match='too much text'):
+        cz.parse_board(full, [[62, 63]], 8, 8)
+    # A realistic big board fits: half its squares long tiles.
+    half = (['A' * cz.MAX_CELL_LEN, B] + [''] * 2) * 16
+    assert cz.parse_board(half, [[0, 1]], 8, 8).cells[0] == 'A' * cz.MAX_CELL_LEN
 
 
 def test_a_tile_may_hold_digits(data):
