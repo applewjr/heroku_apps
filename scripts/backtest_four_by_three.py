@@ -55,7 +55,7 @@ def read_boards(path):
     return boards
 
 
-def prepared(boards, words, pairs, seed):
+def prepared(boards, words, pairs, seed, sounds=None):
     """Each board shuffled, with its Signals and the right answer's index."""
     rng = random.Random(seed)
     out = []
@@ -66,7 +66,7 @@ def prepared(boards, words, pairs, seed):
         at = {t: i for i, t in enumerate(tiles)}
         right = fbt.answer_index(at[hub], [(at[a], at[b]) for a, b in groups])
         start = time.perf_counter()
-        signals = fbt.Signals.build(tiles, words, pairs)
+        signals = fbt.Signals.build(tiles, words, pairs, sounds)
         build_ms = 1000 * (time.perf_counter() - start)
         truth = {frozenset((hub, a, b)) for a, b in groups}
         out.append({'tiles': tiles, 'hub': hub, 'truth': truth, 'right': right,
@@ -145,9 +145,10 @@ def main():
     start = time.perf_counter()
     words = ch.Data.from_file(os.path.join(ROOT, 'datasets', 'chainle_data.npz'))
     pairs = cz.Data.from_file(os.path.join(ROOT, 'datasets', 'circuits_data.npz'))
+    sounds = fbt.load_sound_alikes(os.path.join(ROOT, 'datasets', 'sound_alikes.tsv.gz'))
     print(f'data loaded in {time.perf_counter() - start:.1f}s')
 
-    board_list = prepared(boards, words, pairs, args.seed)
+    board_list = prepared(boards, words, pairs, args.seed, sounds)
     unknown = sorted({t for b in board_list for t, k in zip(b['tiles'], b['signals'].known) if not k})
     print(f"{len(board_list)} boards from {os.path.basename(args.boards)}; words the data lacks: "
           f"{', '.join(unknown) or 'none'}")
@@ -174,7 +175,7 @@ def main():
 
     tracemalloc.start()
     b = board_list[0]
-    signals = fbt.Signals.build(b['tiles'], words, pairs)
+    signals = fbt.Signals.build(b['tiles'], words, pairs, sounds)
     fbt.solve(signals, fbt.DEFAULT_WEIGHTS)
     _current, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()

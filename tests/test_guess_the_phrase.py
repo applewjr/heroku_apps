@@ -463,6 +463,21 @@ def test_admin_add_refuses_a_shipped_phrase(client, gtp_db, monkeypatch):
     assert not db.statements('INSERT')
 
 
+def test_a_the_phrase_the_solver_makes_counts_as_listed(client, gtp_db, monkeypatch):
+    # THE + a listed phrase is offered (phrase_solver.THE_PENALTY), so the
+    # search says so and Add refuses it, as for a shipped phrase.
+    from urllib.parse import parse_qs, urlsplit
+    db = gtp_db()
+    text = _admin_text(client, monkeypatch, 'The Hotel California')
+    assert ("<strong>THE HOTEL CALIFORNIA</strong> is in the solver's list: "
+            "offered as THE + HOTEL CALIFORNIA, which is listed.") in text
+    resp = client.post('/guess_the_phrase_admin/add_word', headers=_admin_headers(monkeypatch),
+                       data={'word': 'The Hotel California', 'word_type': 'missing'})
+    args = parse_qs(urlsplit(resp.headers['Location']).query)
+    assert args['error'] == ['THE HOTEL CALIFORNIA is already offered, as THE + HOTEL CALIFORNIA - nothing changed']
+    assert not db.statements('INSERT')
+
+
 def test_admin_add_takes_an_unlisted_or_removed_phrase(client, gtp_db, monkeypatch):
     from urllib.parse import parse_qs, urlsplit
     db = gtp_db(rows={'SELECT word FROM gtp_invalid_words': [('STAR WARS',)]})

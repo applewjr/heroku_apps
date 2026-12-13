@@ -4,8 +4,9 @@
 The solver (functions/four_by_three.py) works on data the app already holds
 for two other pages: Chainle's word vectors and WordNet lists
 (routes/chainle.py get_data) and Circuits' compound pairs
-(routes/circuits.py get_data), both loaded once per process and shared.
-Nothing is fetched at runtime: the solver never contacts the game.
+(routes/circuits.py get_data), both loaded once per process and shared; and
+its own small list of words that sound alike (get_sounds). Nothing is
+fetched at runtime: the solver never contacts the game.
 
 A new 4x3 puzzle comes out at each player's own midnight: the game's page
 builds today's date from the device's clock and asks for that date's puzzle
@@ -32,13 +33,16 @@ one enough marked as a miss is never suggested. Players are never told how
 many it takes.
 
 Tuning. Each of James's answers is also an example for the solver: of its
-board's 945 answers, his is the right one. From MIN_TUNING_BOARDS of them,
-the weights are fit to make his answers most likely (four_by_three.fit) and
-refit after every change, with no deploy. Players' marks never tune.
+board's 945 answers, his is the right one. With AUTO_TUNE on, from
+MIN_TUNING_BOARDS of them, the weights are fit to make his answers most
+likely (four_by_three.fit) and refit after every change, with no deploy.
+It is off: weights fit that way did worse than the defaults on boards they
+weren't fit on. Players' marks never tune.
 """
 
 import hashlib
 import json
+import os
 import threading
 import time
 from collections import defaultdict
@@ -47,6 +51,7 @@ from datetime import date, timedelta
 from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
+from data import data_folder
 from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
                         pst_now_str)
 from functions import four_by_three as fbt
@@ -80,6 +85,34 @@ def get_pairs():
     return circuits.get_data()
 
 
+# Words that sound alike: a module memo (a few thousand short entries), with
+# when a failed load may be tried again.
+_sounds = {'value': None, 'failed_at': 0.0}
+_sounds_lock = threading.Lock()
+SOUNDS_FILE = 'sound_alikes.tsv.gz'
+
+
+def get_sounds():
+    """{word: words that sound the same} (four_by_three.load_sound_alikes),
+    read once per process; None if the file won't load (the solver then goes
+    without sound-alikes)."""
+    if _sounds['value'] is not None:
+        return _sounds['value']
+    with _sounds_lock:
+        if _sounds['value'] is None and time.time() - _sounds['failed_at'] > READ_RETRY_SECONDS:
+            try:
+                _sounds['value'] = fbt.load_sound_alikes(os.path.join(data_folder, SOUNDS_FILE))
+            except Exception as e:
+                _sounds['failed_at'] = time.time()
+                alerts.alert_throttled('four_by_three_sounds_failed', exc=type(e).__name__, msg=e)
+    return _sounds['value']
+
+
+def build_signals(tiles, words):
+    """four_by_three.Signals for a board, with all the data it can use."""
+    return fbt.Signals.build(tiles, words, get_pairs(), get_sounds())
+
+
 def page_context():
     """What the page template needs besides the SEO blob. Rendering the page
     never touches the database."""
@@ -96,8 +129,11 @@ MIN_TUNING_BOARDS = 10
 # Read the approvals again this often anyway (staging and local runs write
 # the same table, and this process wouldn't hear of them).
 TUNING_REFRESH_SECONDS = 6 * 3600
-# False keeps the default weights whatever James has approved.
-AUTO_TUNE = True
+# False keeps the default weights whatever James has approved. Off since
+# 2026-12-13: on his answered boards, weights fit on the others did worse on
+# the one left out than the defaults (69 groups of 100 against 74). fit,
+# _tune and the Accuracy tab stay, for a re-check.
+AUTO_TUNE = False
 READ_RETRY_SECONDS = 300
 
 # The weights in use: (weights, answers fit on), with when to look again. A
@@ -114,7 +150,7 @@ def _forget_tuning():
         _tuning['expires'] = 0.0
 
 
-def _example(row, words, pairs):
+def _example(row, words, pairs, sounds):
     """(answer features, index of James's answer) for one approval, or None
     if its answer doesn't fit its board."""
     try:
@@ -126,7 +162,7 @@ def _example(row, words, pairs):
         return None
     if right is None:
         return None
-    feats = fbt.Signals.build(tiles, words, pairs).answer_features().astype('float32')
+    feats = fbt.Signals.build(tiles, words, pairs, sounds).answer_features().astype('float32')
     return feats, right
 
 
@@ -136,13 +172,13 @@ def _tune():
     words = get_words()
     if words is None:
         return fbt.DEFAULT_WEIGHTS, 0
-    pairs = get_pairs()
+    pairs, sounds = get_pairs(), get_sounds()
     examples, seen = [], set()
     for row in approved_rows(TUNING_WINDOW):
         if row[KEY] in seen:
             continue
         seen.add(row[KEY])
-        example = _example(row, words, pairs)
+        example = _example(row, words, pairs, sounds)
         if example is not None:
             examples.append(example)
     n = len(examples)
@@ -280,7 +316,7 @@ def solve_request(data, live):
                 fixed.setdefault(fbt.mask_of(at[t] for t in trio), 'players')
         refused = {fbt.mask_of(at[t] for t in trio) for trio in known['refused'] if set(trio) <= set(at)}
     weights, _n = current_weights()
-    signals = fbt.Signals.build(board, words, get_pairs())
+    signals = build_signals(board, words)
     result = fbt.solve(signals, weights, [(tuple(at[t] for t in tiles), verdict) for tiles, verdict in marks],
                        fixed=fixed, refused=refused, names=names, colors=colors)
     result['checked'] = checked
@@ -934,7 +970,7 @@ def _is_key(value):
 
 def _first_pass(tiles, words, weights):
     """The solver's own answer for a board: four_by_three.first_pass."""
-    return fbt.first_pass(fbt.Signals.build(tiles, words, get_pairs()), weights)
+    return fbt.first_pass(build_signals(tiles, words), weights)
 
 
 def _marks_table(rows):
@@ -1125,7 +1161,7 @@ def editor_board(key, day=None):
         at = {t: i for i, t in enumerate(tiles)}
         fixed = {fbt.mask_of(at[t] for t in trio): 'players' for trio in known['players'] if set(trio) <= set(tiles)}
         weights, _n = current_weights()
-        result = fbt.solve(fbt.Signals.build(tiles, words, get_pairs()), weights, fixed=fixed)
+        result = fbt.solve(build_signals(tiles, words), weights, fixed=fixed)
         preload['hub'] = result['hub']['tile']
         preload['pairs'] = [g['pair'] for g in result['groups']]
         preload['note'] += (", with the groups players confirmed and the solver's for the rest"

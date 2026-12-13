@@ -1,9 +1,9 @@
 """Circuits: the /circuits page and its solves, today's boards, and
 /circuits_admin.
 
-Self-contained: the word data ships in datasets/circuits_data.npz (see
-datasets/CIRCUITS_DATA.md and functions/circuits.py), and nothing is fetched
-at runtime. The solver never contacts Puzzmo or Yahoo.
+Self-contained: the word data ships in datasets/circuits_data.npz and
+circuits_units.npz (see datasets/CIRCUITS_DATA.md and functions/circuits.py),
+and nothing is fetched at runtime. The solver never contacts Puzzmo or Yahoo.
 
 Today's boards. Entering a Circuits board means typing every tile and
 checking every arrow, so the first players each day do it for the players
@@ -84,14 +84,17 @@ LOAD_RETRY_SECONDS = 300
 
 
 def get_data():
-    """The shipped word data, read once per process (~0.1 s, ~18 MB). None
-    if it won't load; the page then says the solver is unavailable."""
+    """The shipped word data, read once per process (~0.1 s, ~18 MB), with
+    its phrase units (_units). None if it won't load; the page then says the
+    solver is unavailable."""
     if _static['data'] is not None:
         return _static['data']
     with _load_lock:
         if _static['data'] is None and time.time() - _static['failed_at'] > LOAD_RETRY_SECONDS:
             try:
-                _static['data'] = cz.Data.from_file(os.path.join(data_folder, 'circuits_data.npz'))
+                data = cz.Data.from_file(os.path.join(data_folder, 'circuits_data.npz'))
+                data.units = _units(data)
+                _static['data'] = data
                 # Decompressing the file goes through buffers glibc would
                 # otherwise keep.
                 release_memory()
@@ -99,6 +102,21 @@ def get_data():
                 _static['failed_at'] = time.time()
                 alerts.alert_throttled('circuits_data_failed', sev='crit', exc=type(e).__name__, msg=e)
     return _static['data']
+
+
+def _units(data):
+    """The phrase units for multi-word tiles (cz.Units, datasets/
+    circuits_units.npz), or None if they won't load or were built on another
+    circuits_data.npz: the solver then goes without them."""
+    try:
+        units = cz.Units.from_file(os.path.join(data_folder, 'circuits_units.npz'))
+        if units.fits(data):
+            return units
+        alerts.alert_throttled('circuits_units_failed', exc='VocabMismatch',
+                               msg='circuits_units.npz was built on another circuits_data.npz: rebuild it')
+    except Exception as e:
+        alerts.alert_throttled('circuits_units_failed', exc=type(e).__name__, msg=e)
+    return None
 
 
 def solver_version():
@@ -116,6 +134,11 @@ def solver_version():
             a = np.ascontiguousarray(getattr(data, name))
             h.update(f'{name} {a.dtype.str} {a.shape}'.encode())
             h.update(a)
+        if data.units is not None:
+            for name in cz.UNIT_FIELDS:
+                a = np.ascontiguousarray(getattr(data.units, name))
+                h.update(f'units {name} {a.dtype.str} {a.shape}'.encode())
+                h.update(a)
         _static['version'] = h.hexdigest()[:8]
     return _static['version']
 
@@ -1052,7 +1075,7 @@ def missing_pairs(solver, extra, cells, arrows, answers):
     stores, an answer or a tile's whole text (cz.tile_word: SHOW AND, never
     just its AND); note says why a pair can't be added."""
     words = dict(zip(_boxes(cells), answers))
-    pairs = cz.lookup(solver, extra)
+    pairs = cz.lookup(solver, extra, cells)
     out = []
     for i, j in sorted(arrows):
         sides, ids = [], []

@@ -56,6 +56,14 @@ SYN_P = 0.7
 FAMILY_P = 0.4
 # The game scores broad words (thing, good, great) lower in bridge rounds.
 BROAD_FACTOR = 0.6
+# Words at full strength with every clue all score 1000, and then the
+# game's answer is mostly the one closest to the clues (James's confirmed
+# words, 2026-12-13: 4 of 11 misses were such ties, which otherwise fall to
+# alphabetical order). So a bridge score adds TIE_BREAK times a second
+# estimate, on a curve that saturates at TIE_FULL instead: at most 1 point,
+# so it reorders only ties and near-ties.
+TIE_BREAK = 0.001
+TIE_FULL = 0.6
 # The game's answers are common words: almost all logged on /chainle_admin
 # had a wordfreq Zipf of 4.0 or more, so the solver suggests only those,
 # except the clue's synonyms in the closest-meaning round, which the game
@@ -332,6 +340,7 @@ def _bridge_scores(data, clue_ids, removed=(), kept=()):
     cos = _cosines(data, clue_ids)
     score = estimate(100 * np.clip((cos - CLOSE_ZERO) / (CLOSE_FULL - CLOSE_ZERO), 0, 1))
     score = np.where((data.flags & BROAD) != 0, score * BROAD_FACTOR, score)
+    score = score + TIE_BREAK * estimate(100 * np.clip((cos - CLOSE_ZERO) / (TIE_FULL - CLOSE_ZERO), 0, 1))
     weights = np.zeros((len(clue_ids), data.size), dtype=np.float32)
     for j, c in enumerate(clue_ids):
         s, e = data.link_ptr[c], data.link_ptr[c + 1]
@@ -340,16 +349,15 @@ def _bridge_scores(data, clue_ids, removed=(), kept=()):
 
 
 def _closest_scores(data, clue_id, removed=(), kept=()):
-    """(expected points, synonym mask, family mask, allowed) for every word."""
-    syn, fam, ant = set(), set(), set()
+    """(expected points, synonym mask, family mask, allowed) for every word.
+    WordNet's opposites are not left out: it lists them over every sense of
+    a word, and the game has scored one of them in full."""
+    syn, fam = set(), set()
     for b in data.bases(clue_id):
         syn.update(data.synonyms(b).tolist())
         fam.update(data.related(b).tolist())
-        ant.update(data.antonyms(b).tolist())
     fam -= syn
     allowed = _candidates(data, [clue_id], spare=syn, removed=removed, kept=kept)
-    # The game scores an opposite at most 100.
-    allowed[list(ant)] = False
     # A synonym shares a part of speech with the clue (HARD: not COME).
     if data.pos[clue_id]:
         allowed &= (data.pos == 0) | ((data.pos & data.pos[clue_id]) != 0)
@@ -477,8 +485,7 @@ def bridge(data, clue_ids, top=TOP, removed=(), kept=()):
 def closest(data, clue_id, top=TOP, removed=(), kept=()):
     """Words nearest in meaning to one clue: [{word, type, score}], type
     'synonym' (WordNet, main senses), 'related' (a main sense's family) or
-    'meaning' (word vectors). Opposites are left out. removed / kept are
-    word ids (see solve)."""
+    'meaning' (word vectors). removed / kept are word ids (see solve)."""
     score, is_syn, is_fam, allowed = _closest_scores(data, clue_id, removed, kept)
     forms = _forms(data, [clue_id])
     out, seen = [], set()

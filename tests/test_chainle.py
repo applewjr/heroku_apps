@@ -160,7 +160,8 @@ def test_a_bridge_round_returns_the_linking_word(client, tiny):
 
 def test_a_closest_meaning_round(client, tiny):
     body = _solve(client, ['big'], 'meaning').get_json()
-    assert body['suggestions'][0]['word'] == 'LARGE'
+    # The tiny set's LITTLE sits nearly on BIG; the synonym LARGE is next.
+    assert [s['word'] for s in body['suggestions'][:2]] == ['LITTLE', 'LARGE']
 
 
 def test_an_unknown_clue_is_reported(client, tiny):

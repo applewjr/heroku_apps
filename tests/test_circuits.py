@@ -439,6 +439,52 @@ def test_a_word_in_an_added_pair_may_be_an_answer():
     assert words(cz.solve(small, b, extra=extra)) == ['GNU']
 
 
+# --- phrase units ---------------------------------------------------------------
+
+def _with_units(entries):
+    """The tiny data with phrase units: {(text, after, word): weight}."""
+    d = cz.Data(**cz.pack(PAIRS, zipf=ZIPF))
+    d.units = cz.Units(**cz.pack_units({(t, after, d.id(w)): x for (t, after, w), x in entries.items()}, d))
+    return d
+
+
+def test_phrase_units_name_the_words_a_tile_starts_or_finishes():
+    d = _with_units({('over the', 1, 'moon'): 1.7, ('the fire', 0, 'light'): 1.2})
+    units, moon, light = d.units, d.id('moon'), d.id('light')
+    assert units.pairs('OVER THE') == {('OVER THE', moon): pytest.approx(1.7, abs=1 / 32)}
+    # Spelled as the data spells it: case, spaces, a hyphen or an apostrophe.
+    assert list(units.pairs("over-the'")) == [("over-the'", moon)]
+    assert list(units.pairs('THE  FIRE')) == [(light, 'THE  FIRE')]
+    # What the pair data leaves out goes here too, but never a digit or a
+    # symbol that means something: OVER & THE is not OVER THE.
+    assert list(units.pairs('OVER, THE.')) == [('OVER, THE.', moon)]
+    assert all(units.pairs(t) == {} for t in ('OVER & THE', 'OVER 2 THE', 'OVER THE+', 'OVER/THE'))
+    # One word is the pair data's; an unknown tile has none.
+    assert units.pairs('MOON') == {} and units.pairs('UNDER THE') == {}
+    assert units.fits(d) and not units.fits(cz.Data(**cz.pack({('snow', 'ball'): 2.0})))
+
+
+def test_a_multi_word_tile_solves_through_its_units():
+    # Neither OVER nor THE is in the tiny data, so the box has nothing to go
+    # on without the unit OVER THE + MOON.
+    b = board(blank_rows(['OVER THE', B, '']), [(0, 1)])
+    plain = cz.Data(**cz.pack(PAIRS, zipf=ZIPF))
+    assert words(cz.solve(plain, b)) == [None]
+    d = _with_units({('over the', 1, 'moon'): 2.0})
+    r = cz.solve(d, b)
+    assert words(r) == ['MOON'] and r['unknown'] == [] and r['boxes'][0]['arcs'][0]['known']
+    # The admin's lookups see it too, for a board with that tile.
+    pairs = cz.lookup(d, None, b.cells)
+    tile, factor = pairs.given_id('OVER THE', True)
+    assert factor == 1.0 and pairs.weight(tile, d.id('moon')) == pytest.approx(2.0)
+
+
+def test_an_added_pair_outweighs_a_unit():
+    b = board(blank_rows(['OVER THE', B, '']), [(0, 1)])
+    d = _with_units({('over the', 1, 'moon'): 2.0})
+    assert words(cz.solve(d, b, extra={('over the', d.id('boat')): 3.0})) == ['BOAT']
+
+
 # --- the shipped file -----------------------------------------------------------
 
 DATA_FILE = os.path.join(os.path.dirname(__file__), os.pardir, 'datasets', 'circuits_data.npz')
@@ -466,6 +512,29 @@ def test_dump_listing_keeps_only_the_newest_copy_of_each_part(tmp_path):
     listing.write_text(f'{name(1, 1, 100)} 5000000\n{name(2, 90, 200)} 4500000\n', encoding='utf-8')
     with pytest.raises(SystemExit):
         build.dump_parts(str(tmp_path))
+
+
+UNITS_FILE = os.path.join(os.path.dirname(__file__), os.pardir, 'datasets', 'circuits_units.npz')
+
+
+@pytest.mark.skipif(not os.path.exists(UNITS_FILE), reason='circuits_units.npz not built yet')
+def test_shipped_units_fit_the_shipped_data():
+    # Built on this circuits_data.npz's vocabulary (a rebuild of one needs
+    # the other), sorted for lookups, and every word a possible answer.
+    shipped = cz.Data.from_file(DATA_FILE)
+    units = cz.Units.from_file(UNITS_FILE)
+    assert units.fits(shipped)
+    assert len(units.ptr) == len(units.text) + 1 and units.ptr[-1] == len(units.ids) == len(units.w)
+    assert np.all(np.diff(units.ptr) > 0) and np.all(units.text[1:] > units.text[:-1])
+    assert np.all(shipped.flags[units.ids] & cz.ANSWER)
+
+
+def test_units_built_on_another_vocabulary_are_left_out(tiny, capsys):
+    import routes.circuits as rc
+    from monitoring import alerts
+    alerts.reset_throttle()
+    assert rc._units(tiny) is None
+    assert 'check=circuits_units_failed' in capsys.readouterr().out
 
 
 @pytest.mark.skipif(not os.path.exists(DATA_FILE), reason='circuits_data.npz not built yet')

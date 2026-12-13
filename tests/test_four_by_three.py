@@ -9,6 +9,7 @@ words (one of datasets/four_by_three_eval.tsv's). Nothing reaches a database
 
 import itertools
 import json
+import os
 import random
 import re
 from collections import defaultdict
@@ -98,10 +99,10 @@ def words():
     return FakeWords(_vectors())
 
 
-def _signals(words, tiles=BOARD, pairs=None, seed=3):
+def _signals(words, tiles=BOARD, pairs=None, seed=3, sounds=None):
     tiles = list(tiles)
     random.Random(seed).shuffle(tiles)
-    return fbt.Signals.build(fbt.parse_board(tiles), words, pairs)
+    return fbt.Signals.build(fbt.parse_board(tiles), words, pairs, sounds)
 
 
 def _groups(result):
@@ -313,6 +314,69 @@ def test_a_shared_partner_names_the_theme_but_never_on_a_guess(words):
     assert all(g['theme'] is None for g in guesses['groups'] if g['label'] == 'guess')
 
 
+def _group(signals, trio):
+    """The GROUP_LIST index of three tiles, the first as the hub."""
+    h, a, b = _at(signals, trio)
+    return fbt.GROUP_INDEX[(h, min(a, b), max(a, b))]
+
+
+def test_a_strong_shared_partner_counts_even_far_down_each_list(words):
+    # Each of HUB, ANT and BEE has 30 stronger partners of its own, so GLUE
+    # ranks low in all three lists, but its pairs with them are strong.
+    others = [(w, f'{w}{k:02d}', 6.0) for w in ('hub', 'ant', 'bee') for k in range(30)]
+    glue = [(w, 'glue', 4.0) for w in ('hub', 'ant', 'bee')] + [('cat', 'glue', 1.0), ('dog', 'glue', 2.0)]
+    signals = _signals(words, pairs=FakePairs(others + glue))
+    col = fbt.FEATURES.index
+    assert signals.feats[_group(signals, (HUB, 'ANT', 'BEE')), col('partner')] < 0.2
+    assert signals.feats[_group(signals, (HUB, 'ANT', 'BEE')), col('partner_weight')] == pytest.approx(0.5)
+    # The weakest of the three pairs is what counts; no shared partner, nothing.
+    assert signals.feats[_group(signals, (HUB, 'CAT', 'DOG')), col('partner_weight')] == pytest.approx(1 / 8)
+    assert signals.feats[_group(signals, (HUB, 'ELM', 'FIR')), col('partner_weight')] == 0
+
+
+def _sound_words():
+    """The test words, and made-up sound-alikes of ANT, BEE and FIR that sit
+    together in a direction of their own: alike in meaning only once
+    swapped in."""
+    vectors = {w: np.append(v, 0.0) for w, v in _vectors().items()}
+    for k, w in enumerate(('aunt', 'be', 'fur')):
+        vectors[w] = np.eye(9)[8] + 0.1 * np.eye(9)[4 + k]
+    return FakeWords(vectors)
+
+
+SOUNDS = {'ant': ('aunt',), 'bee': ('be',), 'fir': ('fur',)}
+
+
+def test_sound_alikes_bring_three_tiles_together():
+    signals = _signals(_sound_words(), sounds=SOUNDS)
+    assert len(fbt.DEFAULT_WEIGHTS) == fbt.NF == signals.feats.shape[1]
+    sound = lambda trio: signals.feats[_group(signals, trio), fbt.FEATURES.index('sound')]
+    # AUNT, BE and FUR are much closer than ANT, BEE and FIR.
+    assert sound(('ANT', 'BEE', 'FIR')) > 1
+    assert sound(('ANT', 'BEE', 'FIR')) == sound(('FIR', 'ANT', 'BEE'))
+    # One swap alone is no sign, and no swap is nothing.
+    assert sound(('ANT', 'CAT', 'DOG')) == 0
+    assert sound(('CAT', 'DOG', 'ELM')) == 0
+
+
+def test_without_sound_alikes_the_signals_are_as_before():
+    words = _sound_words()
+    plain = _signals(words)
+    assert not plain.feats[:, fbt.FEATURES.index('sound')].any()
+    others = [i for i, f in enumerate(fbt.FEATURES) if f != 'sound']
+    assert np.array_equal(_signals(words, sounds=SOUNDS).feats[:, others], plain.feats[:, others])
+    # Sound-alikes of words not on the board change nothing.
+    assert np.array_equal(_signals(words, sounds={'yak': ('yack',)}).feats, plain.feats)
+
+
+def test_the_shipped_sound_alikes_load():
+    sounds = fbt.load_sound_alikes(os.path.join(os.path.dirname(__file__), os.pardir, 'datasets',
+                                                'sound_alikes.tsv.gz'))
+    assert len(sounds) > 3000 and 'flower' in sounds['flour']
+    # Both ways round, and never the word itself.
+    assert all(w not in alikes and all(w in sounds[a] for a in alikes) for w, alikes in sounds.items())
+
+
 def test_the_first_pass_is_compact(words):
     top = fbt.first_pass(_signals(words), fbt.DEFAULT_WEIGHTS)
     assert top['hub'] == HUB and top['hub_label'] == 'sure'
@@ -378,6 +442,19 @@ def test_without_colors_the_plan_guesses_hardest_looking_first():
     assert [g['p'] for g in result['groups']] == sorted((g['p'] for g in result['groups']), reverse=True)
 
 
+def test_wordplay_signals_leave_the_plans_order_alone():
+    # The order reads the features up to partner: a group the sound-alikes
+    # or a strong shared partner find still looks as hard as it did, here
+    # even with the hardest-looking group the loudest on both.
+    signals = _signals(_ranked_words())
+    plain = _planned(fbt.solve(signals, fbt.DEFAULT_WEIGHTS))
+    feats = signals.feats.copy()
+    for k, p in enumerate(PAIRS):
+        feats[_group(signals, (HUB,) + p), fbt.PLAN_FEATURES:] = len(PAIRS) - k
+    louder = fbt.Signals(signals.tiles, feats, signals.partner_of, signals.known)
+    assert _planned(fbt.solve(louder, fbt.DEFAULT_WEIGHTS)) == plain == [PAIR_SETS[p] for p in PAIRS]
+
+
 def test_jamess_colors_set_the_plan_purple_blue_green_yellow():
     signals = _signals(_ranked_words())
     checked = {fbt.mask_of(_at(signals, (HUB,) + p)): 'checked' for p in PAIRS}
@@ -433,7 +510,7 @@ def _synthetic(true_w, n, seed):
 
 
 def test_fit_finds_the_weights_the_answers_came_from():
-    true_w = np.array([1.5, 0.5, 2.0, 0.0, 1.0, 0.3, 2.5])
+    true_w = np.array([1.5, 0.5, 2.0, 0.0, 1.0, 0.3, 2.5, 1.2, 0.8])
     fitted = fbt.fit(_synthetic(true_w, 400, seed=5), prior=np.ones(fbt.NF), strength=0.01)
     assert np.abs(fitted - true_w).max() < 0.35
 
@@ -441,7 +518,7 @@ def test_fit_finds_the_weights_the_answers_came_from():
 def test_fit_stays_near_the_prior_with_few_answers_and_never_goes_negative():
     prior = np.asarray(fbt.DEFAULT_WEIGHTS)
     assert np.array_equal(fbt.fit([], prior=prior), prior)
-    examples = _synthetic(np.array([-3.0, 0, 0, 0, 0, 0, 0]), 3, seed=2)
+    examples = _synthetic(np.array([-3.0] + [0.0] * (fbt.NF - 1)), 3, seed=2)
     fitted = fbt.fit(examples, prior=prior)
     assert (fitted >= 0).all()
     assert np.abs(fitted - prior).max() < np.abs(prior).max()
@@ -470,7 +547,7 @@ def test_fit_reaches_the_best_weights_when_some_are_held_at_zero():
     # hold those at 0 (where the objective rises as they grow) and leave the
     # objective flat along every other one.
     prior, strength = np.asarray(fbt.DEFAULT_WEIGHTS), 0.5
-    examples = _correlated(np.array([4.0, -3.0, 2.0, -2.0, 1.0, 0.5, 3.0]), 20, seed=3)
+    examples = _correlated(np.array([4.0, -3.0, 2.0, -2.0, 1.0, 0.5, 3.0, -1.0, 1.5]), 20, seed=3)
     w = fbt.fit(examples, prior=prior, strength=strength)
     grad = strength * (w - prior)
     for feats, right in examples:

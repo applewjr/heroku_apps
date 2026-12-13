@@ -120,7 +120,7 @@
             The phrase list didn't load, so <strong>{{ phrase.key }}</strong> can't be checked right now.
         {% elif phrase.offered %}
             <strong>{{ phrase.key }}</strong> is in the solver's list:
-            {% if phrase.shipped %}shipped{% if phrase.shipped.display %} as "{{ phrase.shipped.display }}"{% endif %}, tagged {{ phrase.shipped.tags|join(', ') or 'nothing' }}, popularity {{ '%.1f' % phrase.shipped.popularity }}{% endif %}{% if phrase.shipped and phrase.added %}, and {% endif %}{% if phrase.added %}added (see Added Phrases){% endif %}.
+            {% if phrase.shipped %}shipped{% if phrase.shipped.display %} as "{{ phrase.shipped.display }}"{% endif %}, tagged {{ phrase.shipped.tags|join(', ') or 'nothing' }}, popularity {{ '%.1f' % phrase.shipped.popularity }}{% endif %}{% if phrase.shipped and phrase.added %}, and {% endif %}{% if phrase.added %}added (see Added Phrases){% endif %}{% if phrase.the_rule %}offered as THE + {{ phrase.the_rule }}, which is listed{% endif %}.
         {% elif phrase.removed %}
             <strong>{{ phrase.key }}</strong> is removed{% if phrase.shipped %} from the shipped list{% endif %}, so players don't see it. Undo is on the Removed Phrases tab.
         {% else %}
