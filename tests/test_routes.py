@@ -41,19 +41,39 @@ GET_OK = [
     "/privacy-policy",
     "/feedback",
     "/blossom_feedback",
+    "/feedback_received",
     "/robots.txt",
     "/sitemap.xml",
     "/ads.txt",
 ]
 
-# (legacy path, where it should 301 to)
+# (path, where it redirects to, status): legacy paths move for good (301);
+# the rest are plain redirects.
 REDIRECTS = [
-    ("/hex", "/umbra"),
-    ("/wordle_og", "/wordle"),
-    ("/antiwordle_og", "/antiwordle"),
-    ("/blossom_bee", "/blossom"),
-    ("/quordle_mobile", "/quordle"),
+    ("/hex", "/umbra", 301),
+    ("/wordle_og", "/wordle", 301),
+    ("/antiwordle_og", "/antiwordle", 301),
+    ("/blossom_bee", "/blossom", 301),
+    ("/quordle_mobile", "/quordle", 301),
+    ("/blossom/reset", "/blossom", 302),
+    ("/favicon.ico", "/static/favicon.ico", 302),
+    ("/etl_dash", "/etl_dash/1", 302),
 ]
+
+# Public GET pages that aren't in GET_OK, each with where it is tested instead.
+NOT_SMOKED = {
+    "/youtube_trending": "reads the database on every load; tests/test_youtube.py",
+    "/mtg": "fetches its price file on a cold load; tests/test_mtg.py",
+    "/doghorse/puzzle": "the page's data call, it needs ?day=; tests/test_doghorse.py",
+}
+
+# Public routes with a part of the path as an argument, so no fixed path to
+# load: each says why it's fine.
+DYNAMIC_ROUTES = {
+    "/<path:path>": "the 404 page; test_unknown_path_returns_404",
+    "/<path:icon_name>.png": "redirects an icon to /static/",
+    "/static/<path:filename>": "Flask's static files",
+}
 
 
 @pytest.mark.parametrize("path", GET_OK)
@@ -62,11 +82,54 @@ def test_get_returns_200(client, path):
     assert resp.status_code == 200, f"{path} returned {resp.status_code}"
 
 
-@pytest.mark.parametrize("path,target", REDIRECTS)
-def test_legacy_redirects(client, path, target):
+@pytest.mark.parametrize("path,target,status", REDIRECTS)
+def test_redirects(client, path, target, status):
     resp = client.get(path)
-    assert resp.status_code == 301
+    assert resp.status_code == status
     assert resp.headers["Location"].endswith(target)
+
+
+def _public_get_rules(flask_app):
+    return [rule for rule in flask_app.url_map.iter_rules()
+            if "GET" in rule.methods and not _needs_password(flask_app.view_functions[rule.endpoint])]
+
+
+def test_route_inventory_every_public_page_has_a_decision(flask_app):
+    # A new public page must land in GET_OK (rendered here, loaded in a
+    # browser by tests/browser, and so on), REDIRECTS or NOT_SMOKED, so a
+    # page can't ship with no test by accident.
+    decided = set(GET_OK) | {path for path, _target, _status in REDIRECTS} | set(NOT_SMOKED)
+    fixed, dynamic = set(), set()
+    for rule in _public_get_rules(flask_app):
+        (dynamic if rule.arguments else fixed).add(rule.rule)
+    assert fixed - decided == set(), "add these to GET_OK, REDIRECTS or NOT_SMOKED"
+    assert dynamic - set(DYNAMIC_ROUTES) == set(), "add these to DYNAMIC_ROUTES, saying why"
+    # And no list keeps a page that's gone.
+    assert decided - fixed == set(), "no longer public routes: take these off the lists"
+    assert set(DYNAMIC_ROUTES) - dynamic == set(), "no longer routes: take these off DYNAMIC_ROUTES"
+
+
+def test_route_inventory_every_sitemap_page_is_rendered_or_explained(client):
+    xml = client.get("/sitemap.xml").get_data(as_text=True)
+    paths = {re.sub(r"^https://[^/]+", "", loc) for loc in re.findall(r"<loc>([^<]+)</loc>", xml)}
+    assert paths
+    assert paths - set(GET_OK) - set(NOT_SMOKED) == set()
+
+
+def test_route_inventory_every_probe_is_a_public_page(flask_app):
+    # The hourly probe and the deploy check load these: each is a public
+    # page, or a file in static/.
+    import os
+    from monitoring import deploy_check, run_checks
+    fixed = {rule.rule for rule in _public_get_rules(flask_app) if not rule.arguments}
+    probes = {spec["path"] for spec in run_checks.load_web_checks().values()}
+    assert probes - fixed == set()
+    for page in deploy_check.EXTRA_PAGES:
+        path = page["path"].split("?")[0]
+        if path.startswith("/static/"):
+            assert os.path.isfile(os.path.join(flask_app.static_folder, path[len("/static/"):])), path
+        else:
+            assert path in fixed, path
 
 
 def _new_until(monkeypatch, day):

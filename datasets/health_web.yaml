@@ -31,10 +31,12 @@
 # not evidence of a slow site.
 
 
+# The home page's own canonical link: until 2026-12-13 this was "JJ Apps",
+# which every page shows (the error page too) through base.html.
 home:
     path: "/"
     max_ms: 2500
-    expect: "JJ Apps"
+    expect: '<link rel="canonical" href="https://www.jamesapplewhite.com/">'
     sev: crit
 
 blossom:

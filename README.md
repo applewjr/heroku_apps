@@ -93,7 +93,7 @@ These are the hobby part of the hobby.
 | `mysql_tables/`, `mysql_views/` | Table changes and dashboard views |
 | `datasets/` | Word lists, phrase, Chainle and Circuits data, dashboard and health check YAML |
 | `scripts/` | Offline data builds, backtests, and evaluations |
-| `tests/` | pytest suite |
+| `tests/` | pytest suite (`pytest`); `tests/browser/` runs every page in Chrome and only when named (`pytest tests/browser --no-cov`) |
 | `_archived_scheduled_tasks_*/` | Retired jobs (Riot Games, Spotify, a Twitter bot, web scraping), kept for reference |
 
 ## Licensing

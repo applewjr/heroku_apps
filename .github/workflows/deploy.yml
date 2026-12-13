@@ -8,7 +8,8 @@ name: Deploy
 #   test      Runs only when CI has no passing run for this commit (it failed,
 #             is still running, or never ran). Deploy waits for it.
 #   deploy    Pushes to Heroku, then monitoring/deploy_check.py waits for the
-#             new release to be running and loads the hourly probe's pages.
+#             new release to be running and loads every sitemap page, the
+#             hourly probe's pages and a few extras.
 on:
   workflow_dispatch:
     inputs:

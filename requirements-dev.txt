@@ -10,8 +10,13 @@ pytest-cov==7.1.0
 # is missing. Note it only understands up to ES2017, so no ?. or ?? in code it
 # is pointed at.
 esprima==4.0.1
+# Drives Chrome for tests/browser (pytest tests/browser --no-cov). It carries
+# its own driver, so no Node install, and uses the Chrome already installed.
+playwright==1.66.0
 
 # Installed by pytest and pytest-cov (packaging is pinned in requirements.txt).
 coverage==7.17.5
 iniconfig==2.3.1
 pluggy==1.7.0
+# Installed by playwright.
+greenlet==3.5.6
