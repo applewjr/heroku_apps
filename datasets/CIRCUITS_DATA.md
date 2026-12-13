@@ -1,8 +1,10 @@
 # Circuits solver data
 
-One file backs the `/circuits` solver (`functions/circuits.py`):
-`circuits_data.npz`. `scripts/build_circuits_data.py` builds it offline. The
-deployed app reads it from disk and never fetches anything.
+Two files back the `/circuits` solver (`functions/circuits.py`):
+`circuits_data.npz`, built offline by `scripts/build_circuits_data.py`, and
+`circuits_units.npz` (see [Phrase units](#phrase-units)), built by
+`scripts/build_circuits_units.py`. The deployed app reads them from disk and
+never fetches anything.
 
 The solver needs directed word pairs: "A B" or "AB" is a compound term with
 A written first (SNOWBALL, FIRE STATION). Each pair has a weight for how well
@@ -97,12 +99,40 @@ publicly.
   present, HOUSE + BOAT and BOAT + HOUSE both present, THRO + UGH absent, or the
   build writes nothing.
 
+## Phrase units
+
+A tile of several words often starts or finishes a longer phrase: OVER THE
+takes MOON after it. `circuits_data.npz` has units only for two-word phrases
+(and three-word ones split around a two-word phrase it also has), so
+`circuits_units.npz` holds the rest. Every phrase bank entry of 3 to 6 words
+gives two units: its words but the last, with the last word after them, and
+its words but the first, with the first word before them. A unit is kept
+when its text fits a tile and its word may be an answer in
+`circuits_data.npz`, at the weight the bank gives the phrase. A solve adds
+the units of the board's multi-word tiles under the pairs James adds by
+hand, which count at the cap, so a unit never outweighs one.
+
+| Arrays | What they hold |
+|---|---|
+| `text` | The tile texts, lower-case letters and single spaces, sorted |
+| `ptr`, `ids`, `w`, `after` | For each text, its words (ids in `circuits_data.npz`), their weights (uint8, weight x 32), and whether each comes after the text |
+| `vocab_sha` | A hash of the `circuits_data.npz` vocabulary the ids belong to: the app won't use the file with any other |
+
+The current file was built on 2026-12-13: 260,850 units over 202,360 tile
+texts, 2.2 MB on disk and about 10.5 MB mapped (the texts are stored 40
+bytes wide). On 50 real boards with their answers, the shipped data alone
+filled 64% of boxes right; with the units, 75%. It comes from the phrase
+bank alone, so its sources and licence are those of the phrase bank rows
+above: it is shared under CC BY-SA 4.0 like `circuits_data.npz`, with the
+same WordNet notice.
+
 ## Rebuilding
 
 ```
 python scripts/build_circuits_data.py --count    # count word pairs in Wikipedia's text (downloads 27 GB once)
 python scripts/build_circuits_data.py --report   # sizes, canaries and sample rows, without writing
 python scripts/build_circuits_data.py            # write datasets/circuits_data.npz
+python scripts/build_circuits_units.py           # then the phrase units, on its vocabulary
 python scripts/backtest_circuits.py              # the solver on made-up boards
 ```
 

@@ -136,6 +136,19 @@ def test_a_word_close_to_every_clue_beats_one_closest_to_a_single_clue():
     assert res['suggestions'][1]['strength'] < 0.85
 
 
+def test_words_at_full_strength_go_closest_first():
+    # NIB and VELLUM are both past CLOSE_FULL with both clues, so both score
+    # in full; VELLUM, closer to both, goes first, whatever the alphabet
+    # says. The bars don't show the difference.
+    vecs = {'quill': [1, 0, 0], 'ink': [0, 1, 0],
+            'nib': [.4, .4, .8246],          # 0.4 with each clue
+            'vellum': [.55, .55, .6285]}     # 0.55 with each clue
+    d = ch.Data(**ch.pack(vecs, zipf={w: 4.0 for w in vecs}))
+    res = ch.solve(d, ['quill', 'ink'], 'bridge')
+    assert _words(res) == ['VELLUM', 'NIB']
+    assert res['suggestions'][1]['strength'] == 1.0
+
+
 def test_a_third_clue_narrows_the_links(data):
     words = _words(ch.solve(data, ['snow', 'foot', 'basket'], 'bridge'))
     assert words[0] == 'BALL'
@@ -255,12 +268,17 @@ def test_a_clue_spelled_the_other_way_is_too_close():
 
 # --- closest-meaning rounds -----------------------------------------------------------
 
-def test_closest_meaning_prefers_synonyms_and_drops_opposites(data):
+def test_closest_meaning_prefers_synonyms_but_keeps_opposites(data):
+    # WordNet lists opposites over every sense of a word, and the game has
+    # scored one in full, so they rank by closeness like any word: LITTLE,
+    # nearly BIG's own vector here, leads. A synonym still beats a word a
+    # little closer (LARGE: SMALL).
     res = ch.solve(data, ['big'], 'meaning', top=30)
     words = _words(res)
-    assert words[:2] == ['LARGE', 'HUGE']
-    assert [s['type'] for s in res['suggestions'][:2]] == ['synonym', 'synonym']
-    assert 'SMALL' not in words and 'LITTLE' not in words
+    assert words[0] == 'LITTLE'
+    assert words.index('LARGE') < words.index('SMALL')
+    kinds = {s['word']: s['type'] for s in res['suggestions']}
+    assert kinds['LARGE'] == kinds['HUGE'] == 'synonym'
     assert 'BIG' not in words
 
 

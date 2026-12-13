@@ -19,14 +19,21 @@ A group (the hub h with the words a and b) is described by FEATURES:
                              and "X b" (BALL ___), scored by how high X sits in
                              each word's own partner list, so a specific X
                              beats one that follows everything
+  partner_weight             the shared partner whose weakest pair with the
+                             three is strongest, scored by that pair's weight:
+                             it counts an X far down a long list
+  sound                      how much closer in meaning the three get with two
+                             or three of them swapped for a word that sounds
+                             the same (a spelling the data knows)
 An answer's features are its four groups' added up, its score is weights .
 features, and P(answer) is proportional to exp(score). The weights' size is
 the confidence: nothing here divides by a temperature.
 
 The data is the app's own, already in memory for /chainle and /circuits:
 functions/chainle.py Data (Numberbatch vectors, WordNet synonyms and
-families) and functions/circuits.py Data (directed compound pairs). No game
-data, no network, no LLM.
+families) and functions/circuits.py Data (directed compound pairs), plus
+datasets/sound_alikes.tsv.gz (from CMUdict, scripts/build_sound_alikes.py).
+No game data, no network, no LLM.
 
 Marks are what the game said about a player's guess, in the order they made
 them (MARK_VERDICTS). Groups known from elsewhere (James's answer, or groups
@@ -35,12 +42,15 @@ the route. solve() keeps only the answers that fit all of them.
 
 fit() tunes the weights from James's approved answers: each approved board
 is one example, his answer the right one of its 945 (a conditional logit).
+The route keeps it off (routes/four_by_three.py AUTO_TUNE): on his boards,
+weights fit on the others did worse on the one left out than the defaults.
 
 solve() also plans the game for the most points (game_points): the groups
 in the order 4x3 pays most for, by their colors when James's answer has
 them, else hardest-looking first.
 """
 
+import gzip
 import hashlib
 import itertools
 import re
@@ -57,13 +67,20 @@ _TILE_CHARS = re.compile(r"[A-Z0-9 '&.\-]+")
 # The words in a tile, for the word data.
 _PARTS = re.compile(r"[a-z]+")
 
-FEATURES = ('hub_cos', 'pair_cos', 'hub_syn', 'pair_syn', 'hub_family', 'pair_family', 'partner')
+FEATURES = ('hub_cos', 'pair_cos', 'hub_syn', 'pair_syn', 'hub_family', 'pair_family', 'partner',
+            'partner_weight', 'sound')
 NF = len(FEATURES)
-# The weights before enough answers are in to tune them (see fit): set with
-# scripts/backtest_four_by_three.py on made-up boards, and cautious on
-# purpose: James's real 11-20 board scored two wrong groups high with
-# sharper ones.
-DEFAULT_WEIGHTS = (10.0, 10.0, 3.0, 3.0, 2.0, 2.0, 5.0)
+# The weights the solver uses (fit can tune them, but the route keeps these:
+# tuned ones did worse on boards they weren't fit on). The first seven were
+# set with scripts/backtest_four_by_three.py on made-up boards, and are
+# cautious on purpose: James's real 11-20 board scored two wrong groups high
+# with sharper ones. The last two count like the features they resemble
+# (partner, and the cosines), set before they were measured on his answers.
+DEFAULT_WEIGHTS = (10.0, 10.0, 3.0, 3.0, 2.0, 2.0, 5.0, 5.0, 10.0)
+# The plan's hardest-looking-first order reads only the features up to
+# partner: the wordplay ones after it would make 4x3's hardest groups (a
+# shared partner, sound-alikes) look easy.
+PLAN_FEATURES = FEATURES.index('partner') + 1
 
 # A group's label from its share of the answers that fit (see solve).
 SURE_P = 0.9
@@ -83,6 +100,9 @@ PARTNER_RANK_SCALE = 5.0
 # A group's best partner shows as its theme ("___ BALL") from this score up:
 # X is within about the top 7 partners of all three words.
 THEME_MIN = 0.4
+# partner_weight is the weakest pair's weight over this: functions/circuits.py
+# pair weights run 0 to 255 / W_SCALE, about 8.
+PARTNER_WEIGHT_FULL = 8.0
 
 # What a player can say the game did with a guess, in the page's words:
 #   right      4x3 took the three words: a group
@@ -250,10 +270,11 @@ def _unit_vector(words, ids):
     return mean / norm if norm > 0 else None
 
 
-def _ranks(pairs, ids, weights):
-    """{partner id: rank} for one side of a tile: its PARTNERS_KEPT strongest
-    partners that could be a category's shared word (the data's answer
-    flag drops fragments like ING)."""
+def _side(pairs, ids, weights):
+    """One side of a tile, as ({partner id: rank}, {partner id: pair
+    weight}): the partners that could be a category's shared word (the
+    data's answer flag drops fragments like ING), the PARTNERS_KEPT
+    strongest by rank and every one by weight."""
     ids = np.asarray(ids)
     weights = np.asarray(weights, dtype=np.float64)
     flags = getattr(pairs, 'flags', None)
@@ -261,22 +282,22 @@ def _ranks(pairs, ids, weights):
         keep = (np.asarray(flags)[ids] & 1) > 0
         ids, weights = ids[keep], weights[keep]
     order = np.argsort(-weights, kind='stable')[:PARTNERS_KEPT]
-    return {int(ids[j]): r for r, j in enumerate(order)}
+    return {int(ids[j]): r for r, j in enumerate(order)}, dict(zip(ids.tolist(), weights.tolist()))
 
 
 def _partner_sides(pairs, tile):
-    """(after, before): the {partner id: rank} of words that can follow the
-    tile and of words that can come before it. The tile as a whole if the
-    data knows it (ICE CREAM), else its last word for what follows and its
-    first for what comes before."""
+    """(after, before), each a _side: the words that can follow the tile and
+    the words that can come before it. The tile as a whole if the data knows
+    it (ICE CREAM), else its last word for what follows and its first for
+    what comes before."""
     parts = _tile_parts(tile)
     if pairs is None or not parts:
-        return {}, {}
+        return ({}, {}), ({}, {})
     unit = pairs.id(tile)
     last = unit if unit >= 0 else (pairs.id(parts[-1]) if parts else -1)
     first = unit if unit >= 0 else (pairs.id(parts[0]) if parts else -1)
-    after = _ranks(pairs, *pairs.follows(last)) if last >= 0 else {}
-    before = _ranks(pairs, *pairs.precedes(first)) if first >= 0 else {}
+    after = _side(pairs, *pairs.follows(last)) if last >= 0 else ({}, {})
+    before = _side(pairs, *pairs.precedes(first)) if first >= 0 else ({}, {})
     return after, before
 
 
@@ -285,12 +306,72 @@ def _best_partner(sides):
     the shared partner whose worst rank among them is best."""
     best = (0.0, -1, True)
     for k, after in ((0, True), (1, False)):
-        lists = [s[k] for s in sides]
+        lists = [s[k][0] for s in sides]
         common = set(lists[0]).intersection(lists[1], lists[2])
         for x in common:
             score = min(1.0 / (1.0 + lst[x] / PARTNER_RANK_SCALE) for lst in lists)
             if score > best[0]:
                 best = (score, x, after)
+    return best
+
+
+def _strongest_partner(sides):
+    """partner_weight for three tiles' sides (see _partner_sides): of the
+    partners they share, the one whose weakest pair with them is strongest,
+    that pair's weight over PARTNER_WEIGHT_FULL. A partner far down a long
+    list still counts here, where _best_partner's ranks would bury it."""
+    best = 0.0
+    for k in (0, 1):
+        maps = sorted((s[k][1] for s in sides), key=len)
+        for x, w in maps[0].items():
+            if x in maps[1] and x in maps[2]:
+                best = max(best, min(w, maps[1][x], maps[2][x]))
+    return best / PARTNER_WEIGHT_FULL
+
+
+def load_sound_alikes(path):
+    """{word: words that sound the same}, from datasets/sound_alikes.tsv.gz
+    (scripts/build_sound_alikes.py): a line a word, then a tab and its
+    sound-alikes, space-separated."""
+    out = {}
+    with gzip.open(path, 'rt', encoding='utf-8') as fh:
+        for line in fh:
+            word, _, alikes = line.rstrip('\n').partition('\t')
+            if word and alikes.strip():
+                out[word] = tuple(alikes.split())
+    return out
+
+
+def _sound_alike_vectors(words, sounds, tiles):
+    """Each tile's sound-alikes as unit vectors: for a tile of one word, the
+    words `sounds` ({word: words}) says sound the same that the word data
+    knows; none for other tiles."""
+    out = []
+    for t in tiles:
+        parts = _tile_parts(t)
+        alikes = (sounds or {}).get(parts[0], ()) if len(parts) == 1 else ()
+        vecs = (_unit_vector(words, _word_ids(words, a)) for a in alikes)
+        out.append([v for v in vecs if v is not None])
+    return out
+
+
+def _sound_gain(vecs, alikes):
+    """sound for three tiles: how much more their three cosines add up to
+    with two or three of them swapped for a sound-alike (FLOUR: FLOWER),
+    floored at 0. vecs: the tiles' unit vectors; alikes: their sound-alikes'
+    (_sound_alike_vectors). One swap alone is no sign: any word has a
+    sound-alike near something."""
+    if any(v is None for v in vecs) or sum(1 for a in alikes if a) < 2:
+        return 0.0
+
+    def total(vs):
+        return float(vs[0] @ vs[1] + vs[0] @ vs[2] + vs[1] @ vs[2])
+    base = total(vecs)
+    best = 0.0
+    options = [[(v, 0)] + [(alike, 1) for alike in a] for v, a in zip(vecs, alikes)]
+    for combo in itertools.product(*options):
+        if sum(swapped for _v, swapped in combo) >= 2:
+            best = max(best, total([v for v, _swapped in combo]) - base)
     return best
 
 
@@ -306,9 +387,11 @@ class Signals:
         self.known = known
 
     @classmethod
-    def build(cls, tiles, words, pairs=None):
+    def build(cls, tiles, words, pairs=None, sounds=None):
         """tiles: the nine (parse_board). words: functions/chainle.py Data.
-        pairs: functions/circuits.py Data, or None (no partners then)."""
+        pairs: functions/circuits.py Data, or None (no partners then).
+        sounds: {word: words that sound the same} (load_sound_alikes), or
+        None (no sound-alikes then)."""
         ids = [_word_ids(words, t) for t in tiles]
         vecs = [_unit_vector(words, i) for i in ids]
         known = [v is not None for v in vecs]
@@ -329,20 +412,23 @@ class Signals:
                 same_fam[x, y] = same_fam[y, x] = float(single[y] in fam[x] or single[x] in fam[y])
 
         sides = [_partner_sides(pairs, t) for t in tiles]
+        alikes = _sound_alike_vectors(words, sounds, tiles)
         by_set = {}
         for trio in itertools.combinations(range(TILES), 3):
-            score, x, after = _best_partner([sides[i] for i in trio])
-            by_set[trio] = (score, pairs.word(x) if x >= 0 else '', after)
+            three = [sides[i] for i in trio]
+            score, x, after = _best_partner(three)
+            by_set[trio] = ((score, pairs.word(x) if x >= 0 else '', after), _strongest_partner(three),
+                            _sound_gain([vecs[i] for i in trio], [alikes[i] for i in trio]))
 
         feats = np.zeros((len(GROUP_LIST), NF))
         partner_of = {}
         for n, (h, a, b) in enumerate(GROUP_LIST):
-            partner = by_set[tuple(sorted((h, a, b)))]
+            partner, strongest, sound = by_set[tuple(sorted((h, a, b)))]
             partner_of[n] = partner
             feats[n] = (cos[h, a] + cos[h, b], cos[a, b],
                         same_syn[h, a] + same_syn[h, b], same_syn[a, b],
                         same_fam[h, a] + same_fam[h, b], same_fam[a, b],
-                        partner[0])
+                        partner[0], strongest, sound)
         return cls(tiles, feats, partner_of, known)
 
     def answer_features(self):
@@ -591,7 +677,7 @@ def solve(signals, weights, marks=(), fixed=None, refused=(), names=None, colors
     out_groups.sort(key=lambda x: (LABELS.index(x[1]['label']), -x[1]['p']))
     listed = [g for g, _out in out_groups]
     out_groups = [out for _g, out in out_groups]
-    group_score = signals.feats @ w
+    group_score = signals.feats[:, :PLAN_FEATURES] @ w[:PLAN_FEATURES]
     plan = _plan(listed, solved_order, colors, lambda g: group_score[g], misses_at, called)
     plan['order'] = [listed.index(g) for g in plan['order']]
 

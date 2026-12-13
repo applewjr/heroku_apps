@@ -760,7 +760,11 @@ def _phrase_status(query):
         'removed': key in solver.bank.removed,
         'added': any(r[0] == key for r in solver.bank.extra.search(patterns, set(), limit=1)),
         'shipped': None,
+        # Offered only as THE + a listed phrase (phrase_solver.THE_PENALTY).
+        'the_rule': None,
     }
+    if status['offered'] and not solver.bank.listed(key):
+        status['the_rule'] = ps.the_rest(key)
     if shipped:
         _, display, pop, tags = shipped
         # Not 'pop': in the template, shipped.pop would be the dict's method.
@@ -910,6 +914,9 @@ def gtp_add_word():
         # categories the phrase isn't tagged for.
         if status and status.get('shipped') and not status['removed']:
             return _back(error=f'{key} is already in the shipped phrase list - nothing changed')
+        # Nor is one the solver already offers as THE + a listed phrase.
+        if status and status.get('the_rule'):
+            return _back(error=f"{key} is already offered, as THE + {status['the_rule']} - nothing changed")
     try:
         GTP_CROWD.admin_set(key, kind)
     except Exception as e:

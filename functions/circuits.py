@@ -21,9 +21,13 @@ beats the best one with a different word in that box.
 The data (datasets/circuits_data.npz, built by scripts/build_circuits_data.py)
 is flat numpy arrays: each word's pairs as the first word (succ_*) and as the
 second (pred_*), CSR lists sorted by word id. pack() builds them from plain
-Python structures, for the build script and for tests.
+Python structures, for the build script and for tests. A second file,
+datasets/circuits_units.npz (scripts/build_circuits_units.py, see Units),
+holds the longer phrases a multi-word tile starts or finishes (OVER THE +
+MOON); a solve adds the board's tiles' ones under James's added pairs.
 """
 
+import hashlib
 import heapq
 import re
 import time
@@ -42,7 +46,14 @@ ROWS = 5
 COLS = 3
 MAX_SIDE = 8
 BOX = '?'
-MAX_CELL_LEN = 24
+# A tile's text, up to MAX_CELL_LEN characters: 24 until 2026-12-13, when a
+# real clue ran 28 (YOU GLAD I DIDN'T SAY BANANA). A box's word stays up to
+# MAX_WORD_LEN letters. A board's cells, '|'-joined, fit its stored column
+# (circuits_boards.cells, VARCHAR(2000)): parse_board refuses a longer one,
+# which no real board comes near, rather than have MySQL cut it short.
+MAX_CELL_LEN = 40
+MAX_WORD_LEN = 24
+MAX_BOARD_TEXT = 2000
 # A tile starts and ends with a letter, a digit ("AS 123", 2026-11-30) or a
 # symbol clues print ("& BLUES" after RHYTHM, 2026-12-03; 100%, ST. LOUIS,
 # YAHOO!, A+, C#, $5, 24/7), or an apostrophe before or after one ('TIS BUT
@@ -63,7 +74,7 @@ _GIVEN = re.compile(TILE_PATTERN)
 _UNSPELLED = str.maketrans('', '', "'.,!")
 # Curly quotes a phone keyboard types for an apostrophe.
 CURLY_QUOTES = str.maketrans(dict.fromkeys(map(chr, (0x2018, 0x2019, 0x02BC)), "'"))
-_WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_CELL_LEN)
+_WORD = re.compile(r"[A-Za-z]{1,%d}" % MAX_WORD_LEN)
 
 # Data layout. flags bit: the word may be an answer (a common single word).
 ANSWER = 1
@@ -124,6 +135,10 @@ class Data:
     word i (i written first); pred_* the words that can come before it.
     Each row is sorted by id.
     """
+
+    # The phrase units for multi-word tiles (Units), or None: the loader
+    # sets them (routes/circuits.py get_data).
+    units = None
 
     def __init__(self, **arrays):
         for name in FIELDS:
@@ -218,6 +233,86 @@ def pack(pairs, zipf=None, answer=None, words=()):
         'flags': flags,
         'succ_ptr': succ_ptr, 'succ_ids': succ_ids, 'succ_w': succ_w,
         'pred_ptr': pred_ptr, 'pred_ids': pred_ids, 'pred_w': pred_w,
+    }
+
+
+# --- phrase units ---------------------------------------------------------------
+
+UNIT_FIELDS = ('text', 'ptr', 'ids', 'w', 'after', 'vocab_sha')
+
+
+def vocab_sha(data):
+    """A short hash of the pair data's vocabulary: units name words by its
+    ids, so they hold only for the vocabulary they were built on."""
+    return hashlib.sha1(np.ascontiguousarray(data.vocab).tobytes()).hexdigest()[:16]
+
+
+def unit_key(text):
+    """A tile's text as the units file spells it: lower-case letters and
+    single spaces, less what the pair data leaves out too (DON'T SAY is dont
+    say, WELL-WORN well worn, ST. LOUIS st louis). '' for a tile with a digit
+    or a symbol that means something (& % $ # + /): dropping it would make
+    another phrase (OVER & THE is not over the), so no unit matches it."""
+    text = plain(text).translate(CURLY_QUOTES).lower().translate(_UNSPELLED).replace('-', ' ')
+    return '' if re.search(r'[^a-z\s]', text) else ' '.join(text.split())
+
+
+class Units:
+    """Longer phrases for multi-word tiles: for a tile's text (unit_key), the
+    box words that finish a phrase it starts (OVER THE + MOON, after) or
+    start one it finishes (the word, then the tile), each with its weight.
+    Arrays named in UNIT_FIELDS: text (sorted bytes), CSR ptr over it, the
+    words' ids in the pair data and their weights (uint8 at W_SCALE), and
+    after (1 when the word comes after the tile)."""
+
+    def __init__(self, **arrays):
+        for name in UNIT_FIELDS:
+            setattr(self, name, arrays[name])
+
+    @classmethod
+    def from_file(cls, path):
+        """Memory-mapped like Data's arrays."""
+        return cls(**mapped.load_npz(path, UNIT_FIELDS))
+
+    def fits(self, data):
+        """True if these units were built on data's vocabulary."""
+        return np.asarray(self.vocab_sha).item().decode() == vocab_sha(data)
+
+    def pairs(self, tile):
+        """{(tile, word id) or (word id, tile): weight}, the tile's text as
+        given, for added pairs (see _Pairs). None of a one-word tile's (the
+        pair data has those), nor of a tile unit_key refuses."""
+        key = unit_key(tile)
+        if ' ' not in key:
+            return {}
+        raw = key.encode('ascii')
+        i = int(np.searchsorted(self.text, raw))
+        if i >= len(self.text) or self.text[i] != raw:
+            return {}
+        s, e = int(self.ptr[i]), int(self.ptr[i + 1])
+        return {((tile, x) if after else (x, tile)): w / W_SCALE
+                for x, w, after in zip(self.ids[s:e].tolist(), self.w[s:e].tolist(), self.after[s:e].tolist())}
+
+
+def pack_units(entries, data):
+    """The arrays Units needs, from {(text, after, word id): weight}, for
+    data (the pair data the ids are in). For the build script and tests."""
+    merged = {}
+    for (text, after, i), w in entries.items():
+        k = (unit_key(text).encode('ascii'), int(bool(after)), int(i))
+        merged[k] = max(w, merged.get(k, 0.0))
+    keys = sorted(merged)
+    order = sorted({k[0] for k in keys})
+    index = {t: n for n, t in enumerate(order)}
+    rows = np.array([index[k[0]] for k in keys], dtype=np.int64)
+    weights = np.array([merged[k] for k in keys], dtype=np.float64)
+    return {
+        'text': np.array(order, dtype=f'S{max(map(len, order), default=1)}'),
+        'ptr': np.searchsorted(rows, np.arange(len(order) + 1)).astype(np.int32),
+        'ids': np.array([k[2] for k in keys], dtype=np.int32),
+        'w': np.clip(np.round(weights * W_SCALE), 1, 255).astype(np.uint8),
+        'after': np.array([k[1] for k in keys], dtype=np.uint8),
+        'vocab_sha': np.array(vocab_sha(data).encode('ascii')),
     }
 
 
@@ -361,6 +456,8 @@ def parse_board(cells, arrows, rows=ROWS, cols=COLS):
     if not isinstance(cells, list) or len(cells) != rows * cols:
         raise BoardError(f'a board has {rows * cols} cells')
     cells = [clean_cell(c) for c in cells]
+    if len('|'.join(cells)) > MAX_BOARD_TEXT:
+        raise BoardError('the board has too much text')
     if BOX not in cells:
         raise BoardError('a board needs at least one box')
     if not isinstance(arrows, list) or len(arrows) > 2 * rows * cols:
@@ -553,11 +650,29 @@ def tile_word(data, text):
     return data.word(i) if i >= 0 else _norm(text)
 
 
-def lookup(data, extra=None):
-    """The solver's pair lookups, with James's added pairs (as solve takes
-    them): given_id(text, given_first) for a tile and weight(a, b) for a
-    pair, exactly as a solve uses them. For the admin page."""
-    return _Pairs(data, extra)
+def _with_units(data, tiles, extra):
+    """James's added pairs (extra) on top of the phrase units (data.units)
+    for the multi-word tiles among `tiles`. His count at CAP, the most any
+    pair counts, so a unit never outweighs one."""
+    units = getattr(data, 'units', None)
+    if units is None:
+        return extra
+    merged = {}
+    for text in tiles:
+        if text and text != BOX:
+            merged.update(units.pairs(text))
+    if not merged:
+        return extra
+    merged.update(extra or {})
+    return merged
+
+
+def lookup(data, extra=None, tiles=()):
+    """The solver's pair lookups for a board's tiles (its cells will do),
+    with James's added pairs (as solve takes them): given_id(text,
+    given_first) for a tile and weight(a, b) for a pair, exactly as a solve
+    uses them. For the admin page."""
+    return _Pairs(data, _with_units(data, tiles, extra))
 
 
 def _locked_ids(data, board, locked):
@@ -611,11 +726,12 @@ def solve(data, board, locked=None, extra=None, budget_s=BUDGET_S, top=TOP_SOLUT
 
     locked  {box cell: word} the player already has; each is a tile to the
             boxes next to it
-    extra   {(first id, second id): weight}: James's added pairs
+    extra   {(first id, second id): weight}: James's added pairs (the phrase
+            units for the board's multi-word tiles go under them: _with_units)
     starts  {box cell: letters} a box's word is known to begin with
     """
     deadline = time.monotonic() + budget_s
-    pairs = _Pairs(data, extra)
+    pairs = _Pairs(data, _with_units(data, board.cells, extra))
     lock_ids, lock_words = _locked_ids(data, board, locked)
     prefix = _starts(board, starts, lock_ids)
     cells = board.cells

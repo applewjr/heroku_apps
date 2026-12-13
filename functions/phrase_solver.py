@@ -47,6 +47,11 @@ _SPLIT = re.compile(r'[\s\-&/]+')
 # as if it were 10^(25/20) ~ 18x less famous.
 CATEGORY_PENALTY = 25.0
 MASHUP_PENALTY = 12.0
+# A board whose first word could be THE also takes the bank's phrases for the
+# rest of it, as "THE ...": answers often carry a THE the lists leave out (7
+# of the 24 answers James had to add by 2026-12-13 were THE + a listed
+# phrase). One ranks this far below the phrase it's made from.
+THE_PENALTY = 2.0
 # Per-request memory bounds (measured 2026-10-11 under 8 threads: holding
 # every match instead of these caps cost ~20 MB more at the plateau, with no
 # change in results on the benchmark).
@@ -199,14 +204,15 @@ class PhraseBank:
         bank._finish()
         return bank
 
-    def search_top(self, patterns, exclude, tag_mask, k):
+    def search_top(self, patterns, exclude, tag_mask, k, skip=frozenset()):
         """(how many phrases fit, the best k as (key, display, score)).
 
         In-category phrases score their popularity, the rest CATEGORY_PENALTY
         less. A bucket is sorted by popularity, so each group's first k are
         its best: every other fit is only counted, never built. A blank
         board can fit 20k+ phrases, and a list of them all is what used to
-        make a request cost megabytes.
+        make a request cost megabytes. Keys in `skip` are neither counted
+        nor returned.
         """
         bucket = self.buckets.get(sum(map(len, patterns)) + len(patterns) - 1)
         if bucket is None:
@@ -215,6 +221,8 @@ class PhraseBank:
         rx = re.compile('^' + ' '.join(_word_regex(p, allowed) for p in patterns) + '$', re.M)
         total, inside, outside, w = 0, [], [], bucket.width
         for m in rx.finditer(bucket.blob):
+            if skip and m.group() in skip:
+                continue
             total += 1
             i = m.start() // w
             if not tag_mask or bucket.tags[i] & tag_mask:
@@ -461,6 +469,21 @@ def solve(data, board, tried=(), tags=(), mashup='also', limit=50):
 
     total, ranked = (0, []) if mashup == 'only' else data.bank.search_top(
         patterns, exclude, tag_mask, ADVICE_POOL)
+    if mashup != 'only' and len(patterns) >= 2 and fits_board('THE', patterns[:1], exclude):
+        # THE + a phrase for the rest is new unless it's listed itself (it
+        # keeps its own score, in the pool or not), removed, or THE THE ...
+        # (the_rest). Those rest phrases are skipped outright, so the count
+        # takes in every fit, not just the best ADVICE_POOL.
+        tail = patterns[1:]
+        removed = getattr(data.bank, 'removed', frozenset())
+        listed = [r[0] for r in data.bank.search(('THE',) + tail, exclude)]
+        skip = {x for x in map(the_rest, [*listed, *removed]) if x} | {'THE'}
+        if len(tail) >= 2 and fits_board('THE', tail[:1], exclude):
+            skip.update(r[0] for r in data.bank.search(('THE',) + tail[1:], exclude))
+        more, rest = data.bank.search_top(tail, exclude, tag_mask, ADVICE_POOL, skip)
+        total += more
+        ranked = sorted(ranked + [('THE ' + k, 'THE ' + d, s - THE_PENALTY) for k, d, s in rest],
+                        key=lambda t: -t[2])[:ADVICE_POOL]
     if mashup != 'no' and len(patterns) >= 3:
         penalty = 0.0 if mashup == 'only' else MASHUP_PENALTY
         have = {k for k, _, _ in ranked}
@@ -571,27 +594,46 @@ class OverlayBank:
                 out = out[:limit]
         return out
 
-    def search_top(self, patterns, exclude, tag_mask, k):
+    def search_top(self, patterns, exclude, tag_mask, k, skip=frozenset()):
         """As PhraseBank.search_top. Added phrases are in every category.
         A removed phrase outside the base bank's best k is still counted in
         the total: it is never shown, and finding it would mean building
         every match again."""
-        total, rows = self.base.search_top(patterns, exclude, tag_mask, k)
+        total, rows = self.base.search_top(patterns, exclude, tag_mask, k, skip)
         if self.removed:
             kept = [r for r in rows if r[0] not in self.removed]
             total -= len(rows) - len(kept)
             rows = kept
         if self.extra.size:
             have = {r[0] for r in rows}
-            _, extra = self.extra.search_top(patterns, exclude, 0, k)
+            _, extra = self.extra.search_top(patterns, exclude, 0, k, skip)
             extra = [r for r in extra if r[0] not in have]
             total += len(extra)
             rows = sorted(rows + extra, key=lambda r: -r[2])[:k]
         return total, rows
 
     def __contains__(self, key):
+        """Is the phrase offered to players: listed, or THE + a listed
+        phrase (THE_PENALTY), and not removed?"""
+        if self.listed(key):
+            return True
+        rest = the_rest(key)
+        return rest is not None and key not in self.removed and self.listed(rest)
+
+    def listed(self, key):
+        """Is the phrase itself in the list (shipped or added, not removed)?"""
         patterns = tuple(key.split(' '))
         return any(k == key for k, _, _, _ in self.search(patterns, set()))
+
+
+def the_rest(key):
+    """For a phrase key THE + more, the more: the listed phrase solve()
+    can offer it from (THE_PENALTY). None for any other key, and for THE THE
+    ..., which the rule never makes."""
+    if not key.startswith('THE '):
+        return None
+    rest = key[4:]
+    return rest if rest and not rest.startswith('THE ') and rest != 'THE' else None
 
 
 def fits_board(key, patterns, exclude):

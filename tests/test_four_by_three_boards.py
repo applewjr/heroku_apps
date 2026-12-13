@@ -672,7 +672,7 @@ def test_the_admin_page_shows_each_date_and_why(client, boards, monkeypatch):
     assert f'/4x3_admin/board?key={_key()}&amp;day=2026-11-20' in html
     assert '<span>BAT</span>' in html and 'Hub BAT' in html
     assert 'BAT + MOTH + OWL: <span class="right">1</span>' in html
-    assert 'defaults (0 of 10 answers to start tuning)' in html
+    assert 'defaults (tuning is off)' in html
 
 
 def test_the_accuracy_tab_scores_the_first_pass_before_each_answer(client, boards, monkeypatch):
@@ -765,7 +765,10 @@ def _answer_boards(boards, n):
 
 @pytest.fixture
 def stale_tuning(monkeypatch):
+    """Tuning on (the route keeps it off, but the code stays for a
+    re-check), with nothing read yet."""
     import routes.four_by_three as rt
+    monkeypatch.setattr(rt, 'AUTO_TUNE', True)
     monkeypatch.setattr(rt, '_tuning', {'value': None, 'expires': 0.0})
 
 

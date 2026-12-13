@@ -126,6 +126,65 @@ def test_total_is_every_fit_even_past_the_advice_pool(monkeypatch):
     assert len(res['candidates']) == 2
 
 
+# --- the THE rule -------------------------------------------------------------
+
+LANTERNS = bank(('PAPER LANTERN', ['THING'], 30), ('OLD PAPER LANTERN', ['THING'], 30),
+                ('SILVER KETTLE', ['THING'], 20))
+
+
+def _keys(res):
+    return [ps.phrase_key(d) for d, _s, _share in res['candidates']]
+
+
+def test_a_first_word_that_could_be_the_takes_the_rest_from_the_list():
+    res = ps.solve(Data(LANTERNS), '??? ????? ???????', mashup='no')
+    # THE + a listed phrase ranks a little below an exact match as popular.
+    assert _keys(res) == ['OLD PAPER LANTERN', 'THE PAPER LANTERN']
+    assert res['total'] == 2
+    scores = dict(zip(_keys(res), (s for _d, s, _share in res['candidates'])))
+    assert scores['OLD PAPER LANTERN'] - scores['THE PAPER LANTERN'] == ps.THE_PENALTY
+
+
+def test_no_the_where_the_board_rules_it_out():
+    # A miss on E, or a T shown elsewhere (THE's would be shown too).
+    assert 'THE PAPER LANTERN' not in _keys(ps.solve(Data(LANTERNS), '??? ????? ???????', tried='E', mashup='no'))
+    assert 'THE PAPER LANTERN' not in _keys(ps.solve(Data(LANTERNS), '??? ????? ???T???', mashup='no'))
+    # A first word that isn't three letters, and a board of one word.
+    assert _keys(ps.solve(Data(LANTERNS), '?????? ??????', mashup='no')) == ['SILVER KETTLE']
+    assert _keys(ps.solve(Data(bank(('KETTLE', [], 20))), '???', mashup='no')) == []
+
+
+def test_the_rule_keeps_a_listed_the_phrase_and_skips_a_removed_one():
+    listed = bank(('PAPER LANTERN', [], 30), ('THE PAPER LANTERN', [], 10))
+    res = ps.solve(Data(listed), '??? ????? ???????', mashup='no')
+    assert res['candidates'] == [('THE PAPER LANTERN', 10.0, 1.0)]
+    removed = ps.OverlayBank(bank(('PAPER LANTERN', [], 30)), removed=['THE PAPER LANTERN'])
+    assert _keys(ps.solve(Data(removed), '??? ????? ???????', mashup='no')) == []
+
+
+def test_the_rule_counts_each_new_phrase_once_past_the_advice_pool(monkeypatch):
+    monkeypatch.setattr(ps, 'ADVICE_POOL', 2)
+    rest = [('BUN', [], 21), ('FUN', [], 22), ('GUN', [], 50), ('PUN', [], 24), ('RUN', [], 45), ('SUN', [], 60)]
+    ob = ps.OverlayBank(bank(('BIG BUN', [], 40), ('RED SUN', [], 35), ('THE SUN', [], 5), *rest),
+                        removed=['THE GUN'])
+    res = ps.solve(Data(ob), '??? ?UN', mashup='no')
+    # THE SUN is listed, outside the pool: it keeps its own score (5), not
+    # SUN's less THE_PENALTY. THE GUN was removed. Every other rest word
+    # counts, pool or not: 3 listed + THE BUN, FUN, PUN, RUN.
+    assert _keys(res) == ['THE RUN', 'BIG BUN']
+    assert res['total'] == 3 + 4
+    # A rest phrase that starts with THE makes nothing: no THE THE.
+    assert ps.solve(Data(bank(('THE SUN', [], 30))), '??? ??? ?UN', mashup='no')['total'] == 0
+
+
+def test_a_the_phrase_counts_as_listed():
+    # So a player's "missing" vote and the admin's Add treat it as offered.
+    ob = ps.OverlayBank(bank(('PAPER LANTERN', [], 30)), removed=['THE SILVER KETTLE'])
+    assert 'THE PAPER LANTERN' in ob and not ob.listed('THE PAPER LANTERN')
+    assert 'THE SILVER KETTLE' not in ob and 'THE THE PAPER LANTERN' not in ob
+    assert ps.the_rest('THE PAPER LANTERN') == 'PAPER LANTERN' and ps.the_rest('THEN AGAIN') is None
+
+
 # --- solve() ----------------------------------------------------------------
 
 def test_solve_counts_fits_and_blanks():

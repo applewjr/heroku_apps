@@ -215,6 +215,7 @@
 .cc-cell .fit { display: block; width: 100%; min-width: 0; overflow-wrap: normal; word-break: normal; }
 .cc-cell .fit.one { white-space: nowrap; }
 .cc-cell .fit.split { white-space: normal; hyphens: manual; }
+.cc-cell .fit.any { white-space: normal; overflow-wrap: anywhere; }
 .cc-cell.box.kept { border-color: #e0a800; background-color: #fffbe6; }
 .cc-cell.selected { box-shadow: 0 0 0 3px #ffd700; }
 .cc-cell:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px; }
@@ -761,7 +762,7 @@ function ccOfferPicks(boards) {
   <h2 style="font-size: 16px; color: #333; margin-bottom: 12px; text-align: center;">Data sources and licences</h2>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;">This helper is not affiliated with, endorsed by or sponsored by Puzzmo or Yahoo. Its word data comes from the public sources below. Boxes marked Checked show a day's real answers, entered by hand, and when those answers need a word pair the sources lack, the pair is added too.</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Word pairs from text.</strong> How often words sit side by side in <a href="https://en.wikipedia.org" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Wikipedia</a>'s articles, and its article titles, by Wikipedia contributors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>.</p>
-  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Compound words and phrases.</strong> Compound words from the public-domain ENABLE word list. Two-word phrases from <a href="https://en.wiktionary.org" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Wiktionary</a>, by Wiktionary contributors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>, from <a href="https://wordnet.princeton.edu" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet 3.0</a> (WordNet 3.0 Copyright 2006 by Princeton University, used under the <a href="https://wordnet.princeton.edu/license-and-commercial-use" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet licence</a>), and from <a href="https://www.wikidata.org" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Wikidata</a> (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC0</a>).</p>
+  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Compound words and phrases.</strong> Compound words from the public-domain ENABLE word list. Phrases from <a href="https://en.wiktionary.org" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Wiktionary</a>, by Wiktionary contributors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>, from <a href="https://wordnet.princeton.edu" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet 3.0</a> (WordNet 3.0 Copyright 2006 by Princeton University, used under the <a href="https://wordnet.princeton.edu/license-and-commercial-use" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet licence</a>), and from <a href="https://www.wikidata.org" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Wikidata</a> (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC0</a>).</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Word frequencies.</strong> From <a href="https://github.com/rspeer/wordfreq" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">wordfreq</a> by Robyn Speer (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>), which draws on <a href="http://books.google.com/ngrams" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Google Books Ngrams</a>, Wikipedia, the Leeds Internet Corpus, ParaCrawl, <a href="http://www.opensubtitles.org/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">OpenSubtitles</a>, Twitter, and the SUBTLEX word lists by Marc Brysbaert et al. SUBTLEX is freely available <a href="http://crr.ugent.be/programs-data/subtitle-frequencies" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">from Ghent University</a>.</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Checking compound words.</strong> While the data was built, semantic vectors from <a href="https://github.com/commonsense/conceptnet-numberbatch" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">ConceptNet Numberbatch</a> 19.08, by Luminoso Technologies, Inc., used under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>, helped tell real compound words from accidental splits.</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Filtering.</strong> Offensive words are kept off this page with the <a href="https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">List of Dirty, Naughty, Obscene, and Otherwise Bad Words</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY 4.0</a>).</p>
@@ -782,7 +783,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let ROWS = START_ROWS, COLS = START_COLS, N = ROWS * COLS;
     const fits = (r, c) => Number.isInteger(r) && Number.isInteger(c) && r >= 1 && c >= 1 && r <= MAX_SIDE && c <= MAX_SIDE;
     const BOX = {{ box | tojson }};
-    const MAX_CELL = {{ max_cell }};
+    // A tile's text and a box's word, at most this long (functions/circuits.py).
+    const MAX_CELL = {{ max_cell }}, MAX_WORD = {{ max_word }};
     // Where this copy posts, and whether it offers today's boards.
     const POST_URL = {{ post_url | tojson }};
     const BOARDS_ON = {{ 'true' if boards_on else 'false' }};
@@ -801,14 +803,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // hyphen at either end (-THINKING: the box's word joins it with one),
     // with a letter, a digit or one of & % $ # + somewhere
     // (functions/circuits.py TILE_PATTERN). Never | or ?.
-    const TILE = /^(?=.{1,24}$)(?=.*[A-Z0-9&%$#+])-?'?[A-Z0-9&%.,!$#+\/](?:[A-Z0-9&%.,!$#+\/ '\-]*[A-Z0-9&%.,!$#+\/])?'?-?$/;
+    const TILE = new RegExp('^(?=.{1,' + MAX_CELL + "}$)(?=.*[A-Z0-9&%$#+])-?'?[A-Z0-9&%.,!$#+\\/](?:[A-Z0-9&%.,!$#+\\/ '\\-]*[A-Z0-9&%.,!$#+\\/])?'?-?$");
     // What a tile may hold, one character at a time: what typing keeps.
     const TILE_CHARS = /[^A-Z0-9 '\-&%.,!$#+\/]/g;
     // Something a tile can be, beyond a lone ? (which makes a box).
     const TILE_TEXT = /[A-Z0-9&%$#+]/;
     // Curly quotes a phone keyboard types for an apostrophe (U+2018, U+2019, U+02BC).
     const CURLY_QUOTES = new RegExp('[' + String.fromCharCode(0x2018, 0x2019, 0x2BC) + ']', 'g');
-    const WORD = /^[A-Za-z]{1,24}$/;
+    const WORD = new RegExp('^[A-Za-z]{1,' + MAX_WORD + '}$');
 
     /* ---------- state ---------- */
     let cells = Array(N).fill('');   // '' blank, BOX, or the tile's word
@@ -1139,27 +1141,37 @@ document.addEventListener('DOMContentLoaded', () => {
     // until its longest word fits on a line (never below 8px).
     // If even 8px is too wide (a long word in a narrow square, as on a 4 wide
     // board on a phone), the long words split in two (in three if that's
-    // still too wide, on a board 6 or more wide), at a hyphen (a mask breaks
-    // without one), and are fitted again: two lines read better than one
-    // squeezed past legible.
+    // still too wide, on a board 6 or more wide; in as many more as it takes
+    // for a tile of up to MAX_CELL letters in one word), at a hyphen (a mask
+    // breaks without one), and are fitted again: two lines read better than
+    // one squeezed past legible. A short word still too wide for its square
+    // breaks anywhere: the text never spills out of it.
     function fitCells() {
+        const fits = span => span.scrollWidth <= span.clientWidth + 0.5;
         boardEl.querySelectorAll('.fit').forEach(span => {
             if (span.dataset.text !== undefined) {
                 span.textContent = span.dataset.text;
                 delete span.dataset.text;
             }
-            span.classList.remove('split');
+            span.classList.remove('split', 'any');
             shrinkToFit(span);
-            if (span.scrollWidth <= span.clientWidth + 0.5) return;
+            if (fits(span)) return;
             const mark = span.classList.contains('mask') ? '​' : '­';
             const text = span.textContent;
             span.dataset.text = text;
-            for (const parts of [2, 3]) {
+            const longest = Math.max(...text.split(' ').map(w => w.length));
+            for (let parts = 2; parts <= longest;) {
                 span.textContent = text.split(' ').map(w => (w.length >= 6 ? pieces(w, parts).join(mark) : w)).join(' ');
                 span.classList.add('split');
                 shrinkToFit(span);
-                if (span.scrollWidth <= span.clientWidth + 0.5) break;
+                if (fits(span)) return;
+                // Past three, straight to about as many pieces as it's too wide.
+                parts = parts < 3 ? parts + 1 : Math.max(parts + 1, Math.ceil(parts * span.scrollWidth / span.clientWidth));
             }
+            span.textContent = text;
+            span.classList.remove('split');
+            span.classList.add('any');
+            shrinkToFit(span);
         });
     }
 
@@ -1271,7 +1283,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // as it does while marking boxes.
     function typeAnswer(raw) {
         if (raw === '?') { editInput.value = boxAnswer(selected); advance(); return; }
-        const letters = raw.replace(/[^A-Z]/g, '').slice(0, MAX_CELL);
+        const letters = raw.replace(/[^A-Z]/g, '').slice(0, MAX_WORD);
         boxNote = /[^A-Z?]/.test(raw);
         if (letters !== editInput.value) editInput.value = letters;
         if (APPROVE) {
@@ -1501,7 +1513,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const first = starts[b.cell]
             ? '<div class="cc-kept">Starts with ' + esc(starts[b.cell]) + '. <button type="button" class="cc-btn" data-act="unstart" data-cell="' + b.cell + '">Undo</button></div>'
             : '';
-        return first + '<div class="cc-keep"><input type="text" class="cc-keep-input" maxlength="24" autocomplete="off" ' +
+        return first + '<div class="cc-keep"><input type="text" class="cc-keep-input" maxlength="' + MAX_WORD + '" autocomplete="off" ' +
             'autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Your word for box ' + b.n +
             ', or its first letters" placeholder="' + esc(hint) + '" data-cell="' + b.cell + '">' +
             '<button type="button" class="cc-btn" data-act="keep" data-cell="' + b.cell + '"' +
@@ -1863,7 +1875,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 : (savedAnswers && savedAnswers[cell]) || (b && b.word) || '';
             return '<label for="cc-ans-' + cell + '">Box ' + (k + 1) + '</label>' +
                 '<input type="text" class="cc-approve-word" id="cc-ans-' + cell + '" data-cell="' + cell +
-                '" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" value="' + esc(value) + '">';
+                '" maxlength="' + MAX_WORD + '" autocomplete="off" autocapitalize="characters" spellcheck="false" value="' + esc(value) + '">';
         });
         const focused = document.activeElement && document.activeElement.classList.contains('cc-approve-word')
             ? document.activeElement.dataset.cell : null;
@@ -1880,7 +1892,7 @@ document.addEventListener('DOMContentLoaded', () => {
     approveAnswers.addEventListener('input', e => {
         const input = e.target.closest('.cc-approve-word');
         if (!input) return;
-        const clean = input.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 24);
+        const clean = input.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, MAX_WORD);
         if (clean !== input.value) input.value = clean;
         approveWords[Number(input.dataset.cell)] = clean;
     });
@@ -2070,12 +2082,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         reveals = {};
         if (s.reveals && typeof s.reveals === 'object') {
-            Object.entries(s.reveals).forEach(([k, v]) => { if (isBox(Number(k)) && Number.isInteger(v) && v > 0 && v <= 24) reveals[Number(k)] = v; });
+            Object.entries(s.reveals).forEach(([k, v]) => { if (isBox(Number(k)) && Number.isInteger(v) && v > 0 && v <= MAX_WORD) reveals[Number(k)] = v; });
         }
         // A typed answer may be '' on purpose (cleared): it stays ''.
         approveWords = {};
         if (s.approveWords && typeof s.approveWords === 'object') {
-            Object.entries(s.approveWords).forEach(([k, v]) => { if (isBox(Number(k)) && typeof v === 'string' && /^[A-Z]{0,24}$/.test(v)) approveWords[Number(k)] = v; });
+            Object.entries(s.approveWords).forEach(([k, v]) => { if (isBox(Number(k)) && typeof v === 'string' && v.length <= MAX_WORD && /^[A-Z]*$/.test(v)) approveWords[Number(k)] = v; });
         }
         savedAnswers = null;
         if (s.savedAnswers && typeof s.savedAnswers === 'object') {
