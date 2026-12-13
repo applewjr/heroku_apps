@@ -163,6 +163,36 @@ def _usuals(shots):
     return {key: _usual(group) for key, group in _groups(shots, lambda s: (s['bean'], s['grind_era'])).items()}
 
 
+def zeroed_since(shots, zeroed, at=None):
+    """The times the grinder was re-zeroed after the latest of these shots
+    (oldest first), and no later than `at` if given. `shots` are oldest first;
+    `zeroed` is when each re-zero was."""
+    latest = shots[-1]['pulled_at'] if shots else None
+    return sorted(z for z in zeroed if (latest is None or z > latest) and (at is None or z <= at))
+
+
+def grind_era(shots, zeroed, at=None):
+    """The grind era a shot pulled now (or at `at`) is in: the latest one's,
+    or the next if the grinder was re-zeroed since that shot. Its numbers
+    mean nothing next to the ones before a re-zero."""
+    return max((s['grind_era'] for s in shots), default=1) + bool(zeroed_since(shots, zeroed, at))
+
+
+def days_off_roast(bag, day):
+    """Days from the roast to `day`, less any spent in the freezer, which all
+    but stops the clock; None with no roast date."""
+    if not bag['roast_date']:
+        return None
+    return (day - bag['roast_date']).days - freezer_days(bag, day)
+
+
+def freezer_days(bag, day):
+    """Days the bag spent in the freezer by `day`."""
+    if not bag['frozen'] or bag['frozen'] > day:
+        return 0
+    return (min(bag['thawed'] or day, day) - bag['frozen']).days
+
+
 def usual_grind(shots, bean, era):
     """The grind this bean usually takes, from its shots since the grinder was
     last re-zeroed. For a new bean, what the last ten shots of anything took:
@@ -329,21 +359,23 @@ def _settable(setting, way=0):
             'temp_f': round(setting['temp_f'], 1), 'profile_id': setting['profile_id']}
 
 
-def suggest(shots, bag, profile_ids, now, taster):
+def suggest(shots, bag, profile_ids, now, taster, era=None):
     """What to set for this taster's next shot from this bag: {'next': ...,
     'safe': ..., 'why': ...}, or None with no profile to use.
 
     `shots` is everyone's every shot, oldest first; `bag` has its id and bean;
-    `profile_ids` are the profiles on the machine. 'next' and 'safe' are
-    settings (see _settable), each with the taste to `expect`, how far `out`
-    that could be and how many shots were `near` it, all None where they mean
-    nothing. 'why' is what a rule had to say about them, if one did.
+    `profile_ids` are the profiles on the machine; `era` is the grind era the
+    next shot is in (grind_era), the latest shot's unless said. 'next' and
+    'safe' are settings (see _settable), each with the taste to `expect`, how
+    far `out` that could be and how many shots were `near` it, all None where
+    they mean nothing. 'why' is what a rule had to say about them, if one did.
     """
     if not profile_ids:
         return None
     good = [s for s in shots if not s['bad']]
     theirs = [s for s in shots if s['taster'] == taster]
-    era = max((s['grind_era'] for s in shots), default=1)
+    latest_era = max((s['grind_era'] for s in shots), default=1)
+    era = latest_era if era is None else era
     usual = usual_grind(good, bag['bean'], era)
     last = next((s for s in reversed(theirs) if s['bag_id'] == bag['id']), None)
     if last and last['grind_era'] != era:
@@ -360,6 +392,8 @@ def suggest(shots, bag, profile_ids, now, taster):
         return {**setting, 'expect': expected, 'out': doubt, 'near': near}
 
     why = []
+    if era > latest_era and shots:
+        why.append("The grinder was re-zeroed since the last shot, so grinds from before don't count.")
     if last:
         # What it was, and the nearest to that a suggestion may ask for. A
         # knob too far outside the limits to step back in goes there at once.
