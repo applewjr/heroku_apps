@@ -273,6 +273,38 @@ def test_each_taster_gets_suggestions_from_their_own_taste():
     assert after == safe and after['expect'] is None
 
 
+@pytest.mark.parametrize('flow, grinds', [(12, (8, 11)), (15, (8, 12)), (38, (14, 24)), (45, (15, 24))])
+def test_a_shot_that_ran_fast_or_slow_for_someone_else_limits_your_grind(flow, grinds):
+    # The grinder and the beans are everyone's, so it would run the same for
+    # James, however it tasted to Sam.
+    james = [_shot()] * 5
+    sams = _shot(flow_s=flow, taste=9.0, taster='Sam')
+    out = _suggest(james + [sams])
+    for pick in (out['next'], out['safe']):
+        assert grinds[0] <= pick['grind'] <= grinds[1]
+        assert (pick['dose_g'], pick['temp_f']) == (18, 200)   # the rest is still James's own
+    assert out['why'].startswith(f"Sam's last shot from this bag, at grind 13, ran {'fast' if flow < 23 else 'slow'}")
+    # Also on a bag James hasn't pulled from yet, and for someone with no
+    # shots at all.
+    elsewhere = [_shot(bag_id=2)] * 5
+    for pick in _picks(elsewhere + [sams]) + _picks([{**sams, 'taster': 'James'}], taster='Sam'):
+        assert grinds[0] <= pick['grind'] <= grinds[1]
+    # Not once James has pulled from it since, nor from a shot that gushed,
+    # nor one from another bag.
+    assert 'Sam' not in (_suggest(james + [sams, _shot()])['why'] or '')
+    assert _picks(james + [{**sams, 'bad': 1}]) == _picks(james)
+    assert 'Sam' not in (_suggest(james + [{**sams, 'bag_id': 2}])['why'] or '')
+
+
+def test_your_own_fast_shot_still_counts_after_someone_elses():
+    out = _suggest([_shot()] * 5 + [_shot(flow_s=12, taste=3.0), _shot(taster='Sam')])
+    assert out['next'] == out['safe'] and out['next']['grind'] == 11
+    assert out['why'] == 'Your last shot ran fast (12 s), so grind finer first.'
+    # And someone else's since can hold it back further.
+    out = _suggest([_shot()] * 5 + [_shot(flow_s=15, taste=3.0), _shot(grind=11, flow_s=12, taster='Sam')])
+    assert out['next']['grind'] == 9 and out['why'].startswith("Sam's last shot")
+
+
 def test_a_suggestion_counts_as_followed_when_what_was_set_matches():
     pick = {'grind': 13.0, 'dose_g': 18.0, 'out_g': 38, 'temp_f': 200.0, 'profile_id': 1}
     # A little more coffee, and a shot that ran on a few grams past the
