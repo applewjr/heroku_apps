@@ -7,13 +7,14 @@ can be inspected directly instead of being written somewhere.
 
 import datetime
 import os
+import re
 from contextlib import contextmanager
 
 import pytest
 import requests
 
 import extensions
-from monitoring import alerts, daily_digest, run_checks, run_job
+from monitoring import alerts, daily_digest, deploy_check, run_checks, run_job
 
 
 ##### alerts #####
@@ -873,6 +874,37 @@ def test_every_web_probe_finds_its_text_on_its_page(client, name):
     resp = client.get(spec['path'])
     assert resp.status_code == 200, (name, resp.status_code)
     assert spec['expect'] in resp.get_data(as_text=True), name
+
+
+# Sitemap pages the test client can't draw (they read the database or fetch
+# a file on every cold load), so their canonical link is checked in the template.
+CANONICAL_TEMPLATES = {'/youtube_trending': 'youtube_trending.html', '/mtg': 'mtg_prices.html'}
+
+
+def _sitemap_paths(client):
+    xml = client.get('/sitemap.xml').get_data(as_text=True)
+    return [re.sub(r'^https://[^/]+', '', loc) or '/' for loc in re.findall(r'<loc>([^<]+)</loc>', xml)]
+
+
+def test_every_sitemap_page_carries_its_own_canonical_link(client):
+    # The deploy check loads each sitemap page and requires this link, which
+    # proves the page's own template rendered (not the error page or another
+    # page). A new page without one would fail every deploy; this says so first.
+    for path in _sitemap_paths(client):
+        tag = deploy_check.canonical_tag(path)
+        if path in CANONICAL_TEMPLATES:
+            with open(os.path.join(run_checks.APP_ROOT, 'templates', CANONICAL_TEMPLATES[path]),
+                      encoding='utf-8') as handle:
+                assert tag in handle.read(), path
+            continue
+        resp = client.get(path)
+        assert resp.status_code == 200, path
+        assert tag in resp.get_data(as_text=True), path
+
+
+def test_the_sitemap_clears_the_deploy_checks_floor(client):
+    # Below the floor, the deploy check takes the sitemap for broken.
+    assert len(_sitemap_paths(client)) >= deploy_check.SITEMAP_MIN_PAGES
 
 
 def test_web_probe_passes_when_fast_and_correct(capsys, monkeypatch):

@@ -1,0 +1,297 @@
+"""One short solve per solver page, and one move per game, through the
+page's own controls on a phone-sized screen.
+
+Each solver journey types a made-up input the way a player would, waits for
+the page's solve request to answer 200 and for results drawn from it to
+show, and fails on any JavaScript error or failed request on the way. That
+runs the page script, the POST, the Python engine, the JSON between them and
+the rendering in one pass: the Python/JS contract no other test sees.
+
+Inputs are made up, never a real game's board or answers. Selectors are ids
+and the data-* hooks the page scripts already use (a class only on /fixer,
+whose results have neither), so a restyle doesn't break a journey; a change
+to a page's input flow does, and its journey changes with it.
+"""
+
+import json
+from urllib.parse import urlsplit
+
+import pytest
+
+
+def _is_solve(path):
+    """A POST to `path` that isn't one of the page's side actions (logging a
+    board, a vote): those carry an "action" key, a solve doesn't."""
+    def match(response):
+        request = response.request
+        if request.method != 'POST' or urlsplit(response.url).path != path:
+            return False
+        try:
+            body = json.loads(request.post_data or '')
+        except ValueError:
+            return True          # a form post (Blossom, Fixer)
+        return not (isinstance(body, dict) and 'action' in body)
+    return match
+
+
+def solve(v, path, act, results):
+    """On a fresh `path`, run act(page); the solve POST must answer 200 and
+    `results` must show, drawn from that answer, with nothing going wrong on
+    the page."""
+    v.open(path)
+    page = v.page
+    # Results already on the page (Wordle's opening picks) are marked, so only
+    # ones drawn after the solve count.
+    page.evaluate("sel => document.querySelectorAll(sel).forEach(el => el.dataset.stale = '1')", results)
+    with page.expect_response(_is_solve(path), timeout=30_000) as reply:
+        act(page)
+    answer = reply.value
+    assert answer.status == 200, '%s solve answered %d' % (path, answer.status)
+    try:
+        page.locator(':is(%s):not([data-stale])' % results).first.wait_for(state='visible', timeout=15_000)
+    except Exception:
+        try:
+            said = answer.text()[:400]
+        except Exception:
+            said = '(page left)'
+        raise AssertionError('no %s on %s after the solve.\nThe solve answered: %s\nOn the page: %s' % (
+            results, path, said, v.problems)) from None
+    v.settle()
+    v.assert_clean()
+
+
+def tap_keys(page, keyboard, word):
+    for letter in word:
+        page.locator('%s [data-key="%s"]' % (keyboard, letter)).click()
+
+
+@pytest.fixture
+def phone(visit):
+    return visit(phone=True)
+
+
+# ---- the Wordle family: tap a guess in on the page's own keyboard ----
+
+@pytest.mark.parametrize('path,picks', [('/wordle', '#recommendations'), ('/antiwordle', '#recommendations'),
+                                        ('/quordle', '#global-recommendations')])
+def test_wordle_family(phone, path, picks):
+    solve(phone, path, lambda page: tap_keys(page, '#solver-keyboard', 'CLAMP'), picks + ' button')
+
+
+def test_fixer(phone):
+    def act(page):
+        page.locator('input[name="must_be_present"]').fill('LMNRS')
+        page.locator('input[type="submit"]').click()
+    solve(phone, '/fixer', act, '.results-section')
+
+
+def test_any_word(phone):
+    solve(phone, '/any_word', lambda page: page.locator('#aw-starts').fill('pre'),
+          '#aw-results [data-word]')
+
+
+def test_wordiply(phone):
+    solve(phone, '/wordiply', lambda page: page.locator('#search-input').fill('ran'),
+          '#results-container [data-reject]')
+
+
+def test_smush(phone):
+    def act(page):
+        page.locator('#smush-board input').first.click()
+        page.keyboard.type('stareling')
+    solve(phone, '/smush', act, '#results-container [data-play]')
+
+
+def test_blossom(phone):
+    def act(page):
+        page.locator('#center-input').fill('e')
+        for i, letter in enumerate('rstanl'):
+            page.locator('#petal-%d' % i).fill(letter)
+        page.locator('[onclick="selectPetal(0)"]').click()
+    solve(phone, '/blossom', act, '#words table')
+
+
+def test_ribbit(phone):
+    # Ribbit's words follow links between squares: type STAR across the top
+    # row, then link it with one drag of the Link tool, as a player does.
+    def act(page):
+        page.locator('[data-i="0"] input').click()
+        page.keyboard.type('star')
+        page.locator('[data-tool="link"]').click()
+        centers = []
+        for i in range(4):
+            box = page.locator('[data-i="%d"]' % i).first.bounding_box()
+            centers.append((box['x'] + box['width'] / 2, box['y'] + box['height'] / 2))
+        page.mouse.move(*centers[0])
+        page.mouse.down()
+        for x, y in centers[1:]:
+            page.mouse.move(x, y, steps=5)
+        page.mouse.up()
+        page.locator('#phase-solve').click()
+    solve(phone, '/ribbit', act, '#results-container [data-play]')
+
+
+def test_guess_the_phrase(phone):
+    def act(page):
+        page.locator('#gtp-type-toggle').click()
+        page.locator('#gtp-shape').fill('???? ????')
+        page.locator('#gtp-set').click()
+    solve(phone, '/guess_the_phrase', act, '#gtp-answer-list [data-idx]')
+
+
+def test_chainle(phone):
+    def act(page):
+        clues = page.locator('[data-n]')
+        clues.nth(0).fill('fire')
+        clues.nth(1).fill('house')
+    solve(phone, '/chainle', act, '#chn-results [data-idx], #chn-results [data-copy]')
+
+
+def test_semantle(phone):
+    # Scores for two guesses against a word picked here, worked out with the
+    # app's own data, so the solve has exactly one word to find.
+    from functions import semantle as sm
+    from routes import semantle as rt
+    data = rt.get_data()
+    secret = data.index('garden')
+    guesses = [(word, '%.2f' % sm.score(data, data.index(word), secret)) for word in ('water', 'house')]
+    assert all(float(score) > 0 for _word, score in guesses)
+
+    def act(page):
+        page.locator('#sem-rows input').first.click()
+        for word, score in guesses:
+            page.keyboard.type(word)
+            page.keyboard.press('Enter')
+            page.keyboard.type(score)
+            page.keyboard.press('Enter')
+    solve(phone, '/semantle', act, '#sem-results button')
+
+
+def test_cube_clear(phone):
+    # 36 tiles on the page's keyboard; the last one finishes the board.
+    solve(phone, '/cube_clear', lambda page: tap_keys(page, '#cbc-keys', 'TRAINSTONELAMPRIDEXCOVERBLINDSHOPEAU'),
+          '#cbc-results [data-act], #cbc-results [data-word]')
+
+
+def test_circuits(phone):
+    # A tile, then a box beside it: the page draws the arrow between them.
+    def act(page):
+        page.locator('#cc-edit').fill('SUN')
+        page.locator('#cc-edit').press('Enter')
+        page.locator('#cc-make-box').click()
+    solve(phone, '/circuits', act, '#cc-results [data-cell]')
+
+
+def test_typeshift(phone):
+    def act(page):
+        for i, column in enumerate(['CBH', 'AO', 'TG']):
+            page.locator('[data-i="%d"]' % i).first.fill(column)
+    solve(phone, '/typeshift', act, '#ts-results [data-word]')
+
+
+def test_four_by_three(phone):
+    def act(page):
+        for i, word in enumerate(['RED', 'BLUE', 'GREEN', 'CAT', 'DOG', 'COW', 'APPLE', 'PEAR', 'PLUM']):
+            page.locator('[data-i="%d"]' % i).first.fill(word)
+    solve(phone, '/4x3', act, '#fbt-results [data-act]')
+
+
+def _solvable_four_by_six():
+    """A made-up 4x6 board the engine can finish: most shuffles can't be, so
+    seeded shuffles are tried until one can, the same one every run."""
+    import random
+
+    from functions import four_by_six as fbs
+    rng = random.Random(6)
+    tiles = list(fbs.COLORS * fbs.WIDTH)
+    for _ in range(200):
+        rng.shuffle(tiles)
+        try:
+            if fbs.solve(fbs.parse_board(''.join(tiles))):
+                return ''.join(tiles)
+        except fbs.SearchLimit:
+            pass
+    raise AssertionError('no solvable 4x6 board in 200 shuffles')
+
+
+def test_four_by_six(phone):
+    board = _solvable_four_by_six()
+
+    def act(page):
+        for color in board:
+            page.locator('[data-c="%s"]' % color).first.click()
+    solve(phone, '/4x6', act, '#fbs-results > *')
+
+
+def test_firsts(phone):
+    # Every tile, then (the page switches to marking by itself) one green
+    # starting tile, and one clue's length.
+    def act(page):
+        tap_keys(page, '#fst-keys', 'STARELINGOPADUMCHKE')
+        page.locator('#fst-board [data-i="0"]').click()
+        page.locator('[data-len="0"]').fill('4')
+    solve(phone, '/firsts', act, '#fst-results [data-show], #fst-results [data-step]')
+
+
+def _tap_until_played(page, canvas, tries=20):
+    """Tap the middle of a game's board until the game takes it as a move:
+    games ignore taps while an opening animation runs."""
+    played = []
+    page.on('request', lambda r: urlsplit(r.url).path == '/game-play' and played.append(r))
+    box = page.locator(canvas).bounding_box()
+    for _ in range(tries):
+        page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+        page.wait_for_timeout(300)
+        if played:
+            return
+
+
+def _umbra(page):
+    _tap_until_played(page, '#gameCanvas')
+
+
+def _kintsugi(page):
+    page.locator('#hexModalConfirm').click()
+    _tap_until_played(page, '#gameCanvas')
+
+
+def _tilt_connect4(page):
+    page.locator('[data-value="pvc_coral"]').click()
+    page.locator('[data-value="1"]').click()      # Beginner
+    _tap_until_played(page, '#game')
+
+
+def _thread(page):
+    page.locator('#runBtn').click()
+
+
+# ---- the games that run in the page: one move each ----
+# A game's first move is logged (templates/_game_play.html), so that request
+# answering proves the move went through the game's own code.
+
+@pytest.mark.parametrize('path,move', [('/umbra', _umbra), ('/kintsugi', _kintsugi),
+                                       ('/tiltconnect4', _tilt_connect4), ('/thread', _thread)])
+def test_game_first_move(phone, path, move):
+    phone.open(path)
+    with phone.page.expect_response(lambda r: urlsplit(r.url).path == '/game-play') as reply:
+        move(phone.page)
+    assert reply.value.status == 204
+    phone.settle()
+    phone.assert_clean()
+
+
+def test_doghorse_round(phone):
+    # Round 1 of a made-up puzzle (tests/browser/conftest.py): move a word
+    # with the keyboard, as the board allows, lock in, and get a score back.
+    phone.open('/doghorse')
+    page = phone.page
+    page.locator('#dgh-demo-go').click()
+    page.locator('#dgh-board button').nth(1).focus()
+    for _ in range(4):
+        page.keyboard.press('Shift+ArrowRight')
+    with page.expect_response(lambda r: urlsplit(r.url).path == '/doghorse/score') as reply:
+        page.locator('#dgh-lock').click()
+    assert reply.value.status == 200
+    page.locator('#dgh-score').wait_for(state='visible')
+    phone.settle()
+    phone.assert_clean()

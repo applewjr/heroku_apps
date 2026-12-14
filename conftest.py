@@ -152,6 +152,23 @@ for _name in ('getaddrinfo', 'gethostbyname', 'gethostbyname_ex', 'gethostbyaddr
 socket.getnameinfo = _guarded_lookup(socket.getnameinfo, _sockaddr_host)
 
 
+def _norm(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+BROWSER_TESTS = _norm(os.path.join(os.path.dirname(__file__), 'tests', 'browser'))
+
+
+def pytest_ignore_collect(collection_path, config):
+    """tests/browser runs only when named (`pytest tests/browser`): it drives
+    a real Chrome and takes minutes, so a plain `pytest`, CI's pytest job and
+    the quick local run leave it out. CI runs it in its own job."""
+    if _norm(collection_path) != BROWSER_TESTS:
+        return None
+    named = any(_norm(arg.split('::')[0]).startswith(BROWSER_TESTS) for arg in config.args)
+    return None if named else True
+
+
 def pytest_sessionfinish(session, exitstatus):
     # Only a clean run turns red: an interrupted run, a usage error or no
     # tests collected keep their own exit codes.

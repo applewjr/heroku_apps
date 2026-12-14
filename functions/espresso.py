@@ -20,7 +20,9 @@ fixes the grind first, and one more sour than bitter (or more bitter than
 sour) is never followed by a change that would make it worse.
 
 Taste is personal, so each taster's suggestions come from their own shots
-alone. Only a bean's usual grind comes from everyone's.
+alone. How the beans run is not: the grinder and the bag are everyone's. So a
+bean's usual grind comes from everyone's shots, and someone else's shot that
+ran far too fast or slow since yours limits your grind too (_edge).
 
 scripts/backtest_espresso.py tests all this and is where the model's numbers
 came from.
@@ -322,19 +324,47 @@ def _no_worse(setting, last, way):
             and way * (setting['ratio'] - last['ratio']) > -1e-9)
 
 
-def _grind_fix(last):
+def _grind_fix(last, mine=True):
     """How far to move the grind after a shot that ran far too fast or slow,
-    what the shot did, and which way that is; None when it ran all right, or
-    tasted good anyway."""
+    what the shot did ('ran fast (13 s)'), and which way that is; None when it
+    ran all right, or tasted good anyway. Someone else's shot (not `mine`)
+    says how the beans run but not what this taster likes, so tasting good to
+    them doesn't let it off."""
     flow = _flow(last)
-    if not flow or last['taste'] >= TASTED_GOOD:
+    if not flow or (mine and last['taste'] >= TASTED_GOOD):
         return None
     ran = f"{last['flow_s']:.0f} s"
     if flow < FLOW_FAST:
-        return (-2 if flow < FLOW_VERY_FAST else -1), f'The last shot ran fast ({ran})', 'finer'
+        return (-2 if flow < FLOW_VERY_FAST else -1), f'ran fast ({ran})', 'finer'
     if flow > FLOW_SLOW:
-        return (2 if flow > FLOW_VERY_SLOW else 1), f'The last shot ran slow ({ran})', 'coarser'
+        return (2 if flow > FLOW_VERY_SLOW else 1), f'ran slow ({ran})', 'coarser'
     return None
+
+
+def _edge(shots, bag, taster, era):
+    """(grind, way, what to say) when the newest good shot from this bag is
+    someone else's and ran far too fast or slow: nothing past `grind` that way
+    (-1 coarser, 1 finer) is suggested, since it would run the same for
+    anyone. Otherwise (None, None, what to say, if anything)."""
+    newest = next((s for s in reversed(shots) if s['bag_id'] == bag['id'] and not s['bad']), None)
+    if not newest or newest['taster'] == taster or newest['grind_era'] != era:
+        return None, None, None
+    fix = _grind_fix(newest, mine=False)
+    if not fix:
+        return None, None, None
+    move, ran, finer = fix
+    shot = f"{newest['taster']}'s last shot from this bag, at grind {newest['grind']:g}, {ran}"
+    grind = _clip(round((newest['grind'] + move) * 2) / 2, KNOBS['grind'].low, KNOBS['grind'].high)
+    if (grind - newest['grind']) * move <= 0:
+        return None, None, f"{shot}, but the grind is at its limit and can't go {finer}."
+    return grind, (move > 0) - (move < 0), f"{shot}, so nothing {'finer' if move > 0 else 'coarser'} than {grind:g}."
+
+
+def _short_of(setting, edge, way):
+    """The setting, with its grind pulled back to the edge if it's past it."""
+    if edge is None or (setting['grind'] - edge) * way >= -1e-9:
+        return setting
+    return {**setting, 'grind': edge}
 
 
 def _say_reset(knobs, but=None):
@@ -394,6 +424,9 @@ def suggest(shots, bag, profile_ids, now, taster, era=None):
     why = []
     if era > latest_era and shots:
         why.append("The grinder was re-zeroed since the last shot, so grinds from before don't count.")
+    edge, edge_way, said = _edge(shots, bag, taster, era)
+    if said:
+        why.append(said)
     if last:
         # What it was, and the nearest to that a suggestion may ask for. A
         # knob too far outside the limits to step back in goes there at once.
@@ -404,21 +437,25 @@ def suggest(shots, bag, profile_ids, now, taster, era=None):
         fix = _grind_fix(last)
         if fix:
             move, ran, finer = fix
+            # "Your" when someone else has pulled from the bag since.
+            newest = next(s for s in reversed(shots) if s['bag_id'] == bag['id'])
+            ran = f"{'The' if newest is last else 'Your'} last shot {ran}"
             # From where it really was: a grind this far out may be past the
             # bean's usual range, which is what needs finding.
             grind = _clip(round((last['grind'] + move) * 2) / 2, KNOBS['grind'].low, KNOBS['grind'].high)
             if (grind - last['grind']) * move > 0:
                 on = [was['profile_id']] if was['profile_id'] in profile_ids else profile_ids
-                fixed = [_settable({**was, 'grind': grind, 'profile_id': p}) for p in on]
+                fixed = [_settable(_short_of({**was, 'grind': grind, 'profile_id': p}, edge, edge_way)) for p in on]
                 only = pick(fixed[int(np.argmax(model.predict(fixed, bag['bean'], usual)[0])) if model else 0])
                 return {'next': only, 'safe': only,
-                        'why': ' '.join([f'{ran}, so grind {finer} first.'] + _say_reset(reset, but='grind')
-                                        + uneven)}
+                        'why': ' '.join(why + [f'{ran}, so grind {finer} first.']
+                                        + _say_reset(reset, but='grind') + uneven)}
             why.append(f"{ran}, but the grind is at its limit and can't go {finer}.")
         why += _say_reset(reset) + uneven
 
     if not model:
-        only = pick(_settable(_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual)))
+        only = pick(_settable(_short_of(_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual),
+                                        edge, edge_way)))
         why.append('Nothing logged yet, so this is a standard starting point.')
         return {'next': only, 'safe': only, 'why': ' '.join(why)}
 
@@ -435,7 +472,7 @@ def suggest(shots, bag, profile_ids, now, taster, era=None):
         options = [s for s in options + _around(was, usual, profile_ids)
                    if s['profile_id'] in profile_ids and _reachable(s, start)]
     way = _way(last) if last and not last['bad'] else 0
-    options = [_settable(s, way) for s in options]
+    options = [_settable(_short_of(s, edge, edge_way), way) for s in options]
     if way:
         options = [s for s in options if _no_worse(s, was, way)] or options
     expected, doubt, _near = model.predict(options, bag['bean'], usual)

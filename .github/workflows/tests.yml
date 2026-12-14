@@ -6,6 +6,12 @@ name: Tests
 #
 # It lives in its own file rather than inside ci.yml so that CI's
 # "cancel the older run" rule can never cancel a deploy's tests.
+#
+# Two jobs, side by side. A run passes only when both do, and Deploy looks
+# for a passing run, so a red browser job stops a deploy like a red pytest.
+#   pytest   the suite. A plain `pytest` leaves tests/browser out (conftest.py).
+#   browser  tests/browser: every page in Chrome against a local copy of the
+#            app, one solve per solver and one move per game.
 on:
   workflow_call:
 
@@ -33,3 +39,37 @@ jobs:
 
       - name: Run tests
         run: pytest
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      SESSION_KEY: ci-test-session-key
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      # GitHub's Ubuntu image comes with Google Chrome, which the tests use.
+      # Should an image ever ship without it, fetch Playwright's own Chromium.
+      - name: Find Chrome
+        run: |
+          if [ -x /opt/google/chrome/chrome ]; then
+            /opt/google/chrome/chrome --version
+          else
+            python -m playwright install --with-deps chromium
+          fi
+
+      - name: Run browser tests
+        run: pytest tests/browser --no-cov

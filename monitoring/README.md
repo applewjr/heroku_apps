@@ -179,7 +179,7 @@ idle checks depend on.
 | `alerts.py` | `alert()`, `pulse()`, `alert_throttled()`. Scrubbing and rate limiting. No import side effects. |
 | `run_job.py` | Runs an existing scheduled script under `runpy`, adding a failure alert. No edits to the script. |
 | `run_checks.py` | Hourly checks against JawsDB and the live site. Refuses any check SQL that is not a SELECT. |
-| `deploy_check.py` | Run by the Deploy workflow after the push: confirms Heroku's latest release runs the deployed commit, waits for its web dynos to be up, then loads the pages in `health_web.yaml`. Fails the deploy run (red, emailed) if a dyno crashed or a page is broken. |
+| `deploy_check.py` | Run by the Deploy workflow after the push: confirms Heroku's latest release runs the deployed commit, waits for its web dynos to be up, then loads every page in the deployed `/sitemap.xml`, the pages in `health_web.yaml` and a short `EXTRA_PAGES` list (robots.txt, the icon, the font, DogHorse's puzzle call...). Each must answer 200 itself (no redirect) with the right content type; an HTML page must be whole, a sitemap page must carry its own canonical link, and a probe's marker must show. Fails the deploy run (red, emailed) if a dyno crashed or a page is broken. |
 | `daily_digest.py` | Email, twice a day: every check value, latency, storage, feedback, what players changed in the word lists. A second notification channel that does not depend on Papertrail. |
 | `../datasets/health_checks.yaml` | The SQL checks: SQL, threshold, severity, active window. |
 | `../datasets/health_web.yaml` | The web probes: path, latency ceiling, expected content. |
@@ -1256,6 +1256,15 @@ so a page that loads without rendering is caught within the hour. What is still
 missing is a page that renders correctly while the *engine behind it* returns
 garbage - a probe would have to POST a known input and check the answer. That
 is the next step for `health_web.yaml`.
+
+Narrowed again on 2026-12-13, before a deploy rather than after it. CI's
+`browser` job (`tests/browser`) loads every page in Chrome against a local copy
+of the app, solves one made-up board on every solver through the page's own
+controls and makes one move in every game, so a page whose JavaScript breaks,
+or whose script and Python stop agreeing on the JSON between them, fails CI
+and can't be deployed. It runs on fake data, so it still says nothing about
+the deployed app's engines or data files, or what players' own browsers
+(Safari) do.
 
 `mtg_prices_bsky.py` already handles its own staleness and failure alerting
 and was left alone.
