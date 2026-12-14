@@ -60,12 +60,19 @@ class LiveServer:
     def __init__(self, app):
         self._busy = 0
         self._lock = threading.Lock()
+        # Only while a test has a page open: a request a closed page sent
+        # late (a background log) must not reach the app between tests,
+        # when the database fake is not in place.
+        self.accepting = False
 
         def wsgi(environ, start_response):
             # Heroku's router sets this; without it Flask-SSLify redirects
             # every request to https.
             environ['HTTP_X_FORWARDED_PROTO'] = 'https'
             with self._lock:
+                if not self.accepting:
+                    start_response('503 Service Unavailable', [('Content-Type', 'text/plain')])
+                    return [b'no test is open']
                 self._busy += 1
             try:
                 # Read the whole body here, so "busy" covers all the work, and
@@ -296,6 +303,7 @@ def visit(browser, live_server):
     """visit(phone=True) -> a Visit on a fresh context. Every page the test
     opens is closed afterwards, once the server has finished its requests."""
     opened = []
+    live_server.accepting = True
 
     def open_visit(phone=True):
         v = Visit(browser, live_server.url, PHONE if phone else DESKTOP, phone)
@@ -305,4 +313,6 @@ def visit(browser, live_server):
     yield open_visit
     for v in opened:
         v.close()
+    live_server.wait_idle()
+    live_server.accepting = False
     live_server.wait_idle()
