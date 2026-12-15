@@ -242,6 +242,33 @@
 }
 
 .esp-choice.text span { padding: 2px 5px; font-size: 13px; line-height: 1.15; }
+
+/* Not tasted: seldom picked, so a small pill in the gap beside "Tasted by",
+   whose box gives up what it needs for it on a narrow phone. */
+.esp-who > label[for] { flex: none; }
+.esp .esp-line.esp-who select { flex: 0 1 auto; min-width: 0; }
+.esp-choice.quiet { flex: none; }
+
+.esp-choice.quiet span {
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+    color: #6b7280;
+    white-space: nowrap;
+    border-color: #d1d5db;
+    border-radius: 999px;
+}
+
+/* Picked, the taste answers go grey. The scores can still be tapped, if it
+   was tasted after all; sour and bitter can't, and aren't saved. */
+.esp-score:has(.esp-choice.quiet input:checked) :is(.esp-taste, .esp-axes) .esp-choice span {
+    color: #9ca3af;
+    background: #f3f4f6;
+    border-color: #e5e7eb;
+}
+
+.esp-score:has(.esp-choice.quiet input:checked) .esp-axes { pointer-events: none; }
+.esp-score:has(.esp-choice.quiet input:checked) .esp-axes :is(legend, .esp-hint) { color: #9ca3af; }
 .esp-choices.prep { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
 .esp-choices.prep .esp-choice span { min-height: 44px; font-size: 15px; }
 .esp-choice input:checked + span { color: white; background: #02484d; border-color: #02484d; }
@@ -395,16 +422,20 @@
                 <button type="button" class="esp-chip small" id="esp-over">Start over</button>
             </div>
             {% endif %}
-            {% if tasters|length > 1 %}
-            <div class="esp-line" style="margin-top: 8px">
-                <label for="esp-taster">Tasted by</label>
+            {# Who it's for, and in the gap, Not tasted: pulled for someone who
+               didn't say, it still shows how the beans ran. One of the taste
+               answers, not a blank, so a missed tap is still caught. #}
+            <div class="esp-line esp-who" style="margin-top: 8px">
+                {% if tasters|length > 1 %}<label for="esp-taster">Tasted by</label>{% endif %}
+                <label class="esp-choice quiet"><input type="radio" name="taste" value="{{ not_tasted }}" required{% if edit and edit.taste is none %} checked{% endif %}><span>Not tasted</span></label>
+                {% if tasters|length > 1 %}
                 <select name="taster" id="esp-taster" class="esp-input">
                     {% for name in tasters %}
                     <option value="{{ name }}"{% if name == who %} selected{% endif %}>{{ name }}</option>
                     {% endfor %}
                 </select>
+                {% endif %}
             </div>
-            {% endif %}
             <div class="esp-line" style="margin-top: 8px"><label for="esp-out_g">Grams out</label>{{ fine_stepper('out_g', values.out_g) }}</div>
             {% set waited = edit.total_s - edit.flow_s if edit and edit.total_s and edit.flow_s else None %}
             <div class="esp-grid esp-times">
@@ -416,15 +447,15 @@
                 </div>
             </div>
 
-            <fieldset class="esp-choices">
+            <fieldset class="esp-choices esp-taste">
                 <legend class="esp-label">Taste: 5 is drinkable, 7 good, 9 the best you get</legend>
-                {% set whole = edit.taste|int if edit else 0 %}
+                {% set whole = edit.taste|int if edit and edit.taste is not none else 0 %}
                 {% for n in range(1, 11) %}
                 <label class="esp-choice"><input type="radio" name="taste" value="{{ n }}" required{% if n == whole %} checked{% endif %}><span>{{ n }}</span></label>
                 {% endfor %}
                 {# Whole numbers since 2026-12-12. A shot scored in halves before
                    keeps its half when it's changed. #}
-                {% if edit and edit.taste != whole %}
+                {% if edit and edit.taste is not none and edit.taste != whole %}
                 <label class="esp-choice text wide"><input type="checkbox" name="taste_half" value="1" checked><span>and a half</span></label>
                 {% endif %}
             </fieldset>
@@ -478,7 +509,7 @@
         <ul class="esp-shots">
             {% for s in recent %}
             <li class="esp-shot{% if s.bad %} bad{% endif %}">
-                <div class="esp-shot-taste">{{ s.taste|espresso_num }}</div>
+                <div class="esp-shot-taste">{{ s.taste|espresso_num or '-' }}</div>
                 <div class="esp-shot-about">
                     <strong>{{ s.title }}</strong>, {{ day(s.pulled_at) }}{% if s.taster != tasters[0] %}, {{ s.taster }}{% endif %}
                     <div>{{ shot_facts(s) }}</div>
@@ -533,6 +564,33 @@
             document.querySelectorAll('[data-aim]').forEach(a => { a.textContent = set.out_g; });
             saveDraft();
         });
+    });
+
+    // An answer (taste, Not tasted, sour, bitter) tapped again is undone,
+    // which a radio button won't do by itself: by the click it's already
+    // ticked, so note which one was ticked before. A tap near an answer's
+    // edge lands on its label, not the button.
+    let ticked = null;
+    const note = function (e) {
+        const label = e.target.closest('label');
+        const radio = e.target.type === 'radio' ? e.target : label && label.control;
+        ticked = radio && radio.type === 'radio' && radio.checked ? radio : null;
+    };
+    form.addEventListener('pointerdown', note);
+    form.addEventListener('keydown', note);
+    form.addEventListener('click', function (e) {
+        if (e.target !== ticked) return;
+        ticked.checked = false;
+        ticked = null;
+        form.dispatchEvent(new Event('input'));   // keeps the draft in step
+    });
+
+    // Not tasted clears sour and bitter, as it does the score, so undoing it
+    // leaves all three to answer.
+    const untasted = form.querySelector('.esp-choice.quiet input');
+    untasted.addEventListener('change', function () {
+        form.querySelectorAll('.esp-axes input:checked').forEach(b => { b.checked = false; });
+        form.dispatchEvent(new Event('input'));
     });
 
     const total = form.elements.total_s, flow = form.elements.flow_s;
