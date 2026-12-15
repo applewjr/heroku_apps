@@ -2,6 +2,72 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    {# First, so the charset is inside the first 1024 bytes as the HTML spec asks. #}
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="ie=edge">
+
+    {# Reports this page's own script errors to POST /js-error (routes/misc.py),
+       which emails James once a day per page and message and stores nothing.
+       Before every script, so it's listening before any page script runs.
+       - Only an error from this page's own address counts. Every page script
+         is inline, so one from an extension, an ad, Google Analytics or the
+         devtools console has another address (or none) and is skipped.
+       - A rejected promise counts when a frame of its stack is at this page's
+         own address (not when the address only appears in the message, which
+         Chrome puts at the top of the stack). A SyntaxError or TypeError with
+         no frames at all counts too: the browser made it, as when
+         `await res.json()` meets an HTML error page in Firefox or Safari.
+         (Chrome fires no unhandledrejection for that one, so it's never sent.)
+       - At most 3 a page load. Known noise (JS_ERROR_IGNORE, which the server
+         drops anyway) and a message already sent don't count, so they can't
+         hide a real error that comes after them.
+       - navigator.sendBeacon is looked up when sending, so browser_check's
+         stub on staging applies. The body is a plain string: Chrome refuses
+         some Blob types in sendBeacon.
+       - Every step is wrapped, so the reporter itself can never break a page. #}
+    <script>
+    (function () {
+      var page = location.href.split(/[?#]/)[0], path = location.pathname, left = 3, sent = {},
+          noise = {{ js_error_ignore|tojson }};
+      function send(kind, message, line, col) {
+        var i;
+        // As the server does: runs of whitespace to one space, then 200 at most.
+        message = String(message || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+        if (left < 1 || !message || sent['m' + message] || !navigator.sendBeacon) return;
+        for (i = 0; i < noise.length; i++) if (message.indexOf(noise[i]) >= 0) return;
+        sent['m' + message] = true;
+        left -= 1;
+        navigator.sendBeacon('/js-error', JSON.stringify({
+          kind: kind, path: path, message: message, line: line || 0, col: col || 0
+        }));
+      }
+      window.addEventListener('error', function (e) {
+        try {
+          if (String(e.filename || '').split(/[?#]/)[0] === page) send('error', e.message, e.lineno, e.colno);
+        } catch (x) {}
+      });
+      // [line, col] of the first stack frame at this page's own address;
+      // [0, 0] for a SyntaxError or TypeError with no frames at all; or null.
+      function ownFrame(r) {
+        var stack = String((r && r.stack) || ''), head = String(r), framed = false, lines, i, m;
+        if (stack.indexOf(head) === 0) stack = stack.slice(head.length);
+        lines = stack.split('\n');
+        for (i = 0; i < lines.length; i++) {
+          m = /(?:^|[\s(@])([a-z][\w+.-]*:\/\/[^\s()]*?):(\d+):(\d+)\)?$/i.exec(lines[i].trim());
+          if (m && m[1].split(/[?#]/)[0] === page) return [+m[2], +m[3]];
+          if (m) framed = true;
+        }
+        return !framed && r && (r.name === 'SyntaxError' || r.name === 'TypeError') ? [0, 0] : null;
+      }
+      window.addEventListener('unhandledrejection', function (e) {
+        try {
+          var r = e.reason, spot = ownFrame(r);
+          if (spot) send('rejection', r.message ? (r.name || 'Error') + ': ' + r.message : String(r), spot[0], spot[1]);
+        } catch (x) {}
+      });
+    })();
+    </script>
 
     <script>
     // Global, so a page script can send its own events (Smush's Show more).
@@ -29,10 +95,6 @@
     });
     </script>
     {% endif %}
-
-     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="X-UA-Compatible" content="ie=edge">
 
     <meta name="author" content="JJ Apps">
     <meta name="robots" content="index, follow">

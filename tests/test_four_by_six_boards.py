@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from functions import four_by_six as fbs
+from routes import misc
 from test_blossom import _admin_headers, _ScriptedDB
 
 DAY = date(2026, 11, 23)
@@ -216,7 +217,9 @@ def test_the_faq_matches_its_json_ld(client):
 
 
 def test_the_page_never_rushes_players_or_says_how_boards_are_served(client):
-    html = client.get('/4x6').get_data(as_text=True).lower()
+    # Less base.html's error reporter's list of browser messages, which isn't
+    # copy ('Failed to fetch', 'The network connection was lost').
+    html = client.get('/4x6').get_data(as_text=True).replace(json.dumps(list(misc.JS_ERROR_IGNORE)), '').lower()
     for word in ('under 90 seconds', 'under 45 seconds', 'blitz', 'lightning', 'network', 'two players'):
         assert word not in html, word
 

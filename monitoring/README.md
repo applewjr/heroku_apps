@@ -1244,6 +1244,51 @@ nobody is paged for.
 alone - `error.html (500: '98766')` is a `KeyError` naming the exact rejected
 value.
 
+## Reading a js_error
+
+    JJ_ALERT check=js_error sev=warn path=/smush kind=error at=1412:23 browser="iOS 17 Safari" msg="TypeError: ..."
+
+A page's own script failed in a visitor's browser. `templates/base.html`
+reports it to `POST /js-error` (`routes/misc.py`), which prints this line and
+stores nothing: no database row, no visit.
+
+- **Where.** `at` is line:column counted from the top of the page's HTML, since
+  every page script is inline. Open the page's source in a browser and go to
+  that line. `kind=rejection` is a promise nobody caught; `at=0:0` is one the
+  browser made with no stack at all, such as `res.json()` meeting an HTML
+  error page in Firefox or Safari (Chrome never reports that one).
+- **Which browser.** Platform, browser and major version; on iOS, the iOS
+  version, because every iOS browser runs the system's WebKit. From iOS 26
+  the user agent's iOS version is frozen at 18.x, so it's read from Safari's
+  own version where the browser sends one; `iOS 18.6+` is a browser that
+  doesn't (Chrome, Firefox, in-app), on 18.6 or anything later. `app` is an
+  in-app browser (Facebook, Instagram, an Android WebView). Never the IP or
+  the full user agent.
+- **How often.** Once a day per page and message. In any 24 hours, at most
+  30 alerts site-wide, 5 for one page and 5 from one visitor, so neither one
+  bug worded differently in each browser nor a bot making up reports can use
+  them all (a dyno restart starts the count over). The last 10 of the 30 go
+  only to an error a second visitor has reported too, so a few senders
+  making up reports stop at 20; the 20th alert says so with
+  `note="20 alerts in a day..."`, and from then on an error only one
+  person hit is dropped unseen. The first new error over the 30 still
+  alerts, with `note="site-wide cap of 30 reached..."`: until older alerts
+  are a day old, newer errors are dropped unseen. A real bug many players
+  hit still sends one email a day, so look at the first one. A page with
+  arguments in its address (`/etl_dash/<round>`) counts as one page.
+- **Noise.** Only errors from the page's own address are reported, which
+  leaves out extensions' own files, ads, Google's scripts and the devtools
+  console. What still gets through is code a browser or app injects into the
+  page itself, which shows up as the same few messages on `app` or iOS
+  Chrome. To silence one, add a distinctive piece of its `msg=` to
+  `JS_ERROR_IGNORE` in `routes/misc.py`; it takes effect with the next deploy.
+  The page gets the same list, so noise never uses up one of its three
+  reports a load.
+- **Deploys.** `js_error` is in `deploy_check.LOG_IGNORE_ALERTS`, so a
+  player's error in the minutes after a release never turns the deploy run
+  red; the email still comes. Staging never sends one: `browser_check` stubs
+  `navigator.sendBeacon`.
+
 ## What this does not catch
 
 Anything wrong that produces neither a log line, a measurable database
@@ -1274,6 +1319,11 @@ reads the release's logs, so a database read that fails safe behind a 200
 still turns the run red. Left: answers that are valid but worse, how a page
 looks, Safari, and anything that happens after the deploy run ends (the
 hourly probe and Papertrail cover that).
+
+Narrowed again on 2026-12-14, in players' own browsers: every page reports
+its own script errors (`check=js_error`, see "Reading a js_error" above),
+Safari and iPhones included. It says so only after a player has hit the
+error, not before the deploy.
 
 `mtg_prices_bsky.py` already handles its own staleness and failure alerting
 and was left alone.

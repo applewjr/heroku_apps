@@ -587,6 +587,8 @@ LOG = '\n'.join([
            'msg="1054 (42S22): Unknown column \'secret_text\'"'),
     _at(2, 'app[web.1]: JJ_ALERT check=feedback_new sev=info msg="hello there"'),
     _at(2, 'app[web.1]: JJ_ALERT check=feedback_flood sev=warn referrer=x'),
+    _at(2, 'app[web.1]: JJ_ALERT check=js_error sev=warn path=/about kind=error at=1:1 '
+           'browser="iOS 17 Safari" msg="TypeError: x"'),
     _at(3, 'app[scheduler.4321]: JJ_ALERT check=youtube_trending_today sev=crit'),
     _at(4, 'app[web.1]: 2026-12-13 18:00:04,000 ERROR: Exception on /smush [POST]'),
     _at(4, 'app[web.1]: Traceback (most recent call last):'),
@@ -612,7 +614,7 @@ def test_the_log_scan_finds_what_went_wrong_since_the_release():
         '18:00:05 web.1: Error R14 (Memory quota exceeded)',
         '18:00:07 router: H12 Request timeout, POST /circuits',
     ]
-    assert oldest < since and scanned == 13
+    assert oldest < since and scanned == 14
     # Run logs are public: nothing a visitor typed or sent from shows.
     for private in ('secret_text', 'typed by someone', '203.0.113.9', 'staging.example', 'private'):
         assert private not in '\n'.join(findings)
