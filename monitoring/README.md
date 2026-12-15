@@ -179,7 +179,8 @@ idle checks depend on.
 | `alerts.py` | `alert()`, `pulse()`, `alert_throttled()`. Scrubbing and rate limiting. No import side effects. |
 | `run_job.py` | Runs an existing scheduled script under `runpy`, adding a failure alert. No edits to the script. |
 | `run_checks.py` | Hourly checks against JawsDB and the live site. Refuses any check SQL that is not a SELECT. |
-| `deploy_check.py` | Run by the Deploy workflow after the push: confirms Heroku's latest release runs the deployed commit, waits for its web dynos to be up, then loads every page in the deployed `/sitemap.xml`, the pages in `health_web.yaml` and a short `EXTRA_PAGES` list (robots.txt, the icon, the font, DogHorse's puzzle call...). Each must answer 200 itself (no redirect) with the right content type; an HTML page must be whole, a sitemap page must carry its own canonical link, and a probe's marker must show. Fails the deploy run (red, emailed) if a dyno crashed or a page is broken. |
+| `deploy_check.py` | Run by the Deploy workflow after the push: confirms Heroku's latest release runs the deployed commit, waits for its web dynos to be up, then loads every page in the deployed `/sitemap.xml`, the pages in `health_web.yaml` and a short `EXTRA_PAGES` list (robots.txt, the icon, the font, DogHorse's puzzle call...). Each must answer 200 itself (no redirect) with the right content type; an HTML page must be whole, a sitemap page must carry its own canonical link, and a probe's marker must show. On staging only, it then sends one made-up solve to each solver (`ENGINE_PROBES`, never Blossom, whose solves always write) and each must answer; never on prod, so the data a solve loads stays off prod's dyno. As the job's last step, `deploy_check logs` reads the release's log lines and fails on a `JJ_ALERT` at warn or crit, a traceback, R10/R14/R15 or H10/H12/H13 from a web dyno. Fails the deploy run (red, emailed) if anything does. |
+| `browser_check.py` | Staging deploys only, after `deploy_check`: loads every sitemap page in headless Chrome on a phone and a desktop screen, on real data, and fails on a JS error, a console error, a failed request or one answering 400+, or sideways scroll. Staging shares prod's database, so a page may send only reads (GETs, a plain solve with `first_solve` taken out, today's-board actions); anything else is blocked and fails the run. Its `Visit` class is the one `tests/browser` uses. |
 | `daily_digest.py` | Email, twice a day: every check value, latency, storage, feedback, what players changed in the word lists. A second notification channel that does not depend on Papertrail. |
 | `../datasets/health_checks.yaml` | The SQL checks: SQL, threshold, severity, active window. |
 | `../datasets/health_web.yaml` | The web probes: path, latency ceiling, expected content. |
@@ -1265,6 +1266,14 @@ or whose script and Python stop agreeing on the JSON between them, fails CI
 and can't be deployed. It runs on fake data, so it still says nothing about
 the deployed app's engines or data files, or what players' own browsers
 (Safari) do.
+
+Narrowed again the same day, on the deployed app. A staging deploy solves one
+made-up board on every solver but Blossom (`deploy_check.ENGINE_PROBES`) and
+loads every page in Chrome on real data (`browser_check.py`), and every deploy
+reads the release's logs, so a database read that fails safe behind a 200
+still turns the run red. Left: answers that are valid but worse, how a page
+looks, Safari, and anything that happens after the deploy run ends (the
+hourly probe and Papertrail cover that).
 
 `mtg_prices_bsky.py` already handles its own staleness and failure alerting
 and was left alone.
