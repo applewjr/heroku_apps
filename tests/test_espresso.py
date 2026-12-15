@@ -305,6 +305,36 @@ def test_your_own_fast_shot_still_counts_after_someone_elses():
     assert out['next']['grind'] == 9 and out['why'].startswith("Sam's last shot")
 
 
+def test_a_shot_nobody_tasted_says_how_the_beans_ran_but_not_how_they_taste():
+    tasted = [_shot(taste=5.0), _shot(grind=14, taste=6.0), _shot(temp_f=202, taste=7.0)]
+    # Its settings teach the model nothing.
+    elsewhere = _shot(bag_id=9, bean='other beans', grind=16, temp_f=195, taste=None)
+    assert _picks([elsewhere] + tasted) == _picks(tasted)
+    # One that ran fast still fixes the grind, as one that tasted bad would;
+    # one that tasted good is let off.
+    out = _suggest([_shot()] * 5 + [_shot(flow_s=12, taste=None)])
+    assert out['next'] == out['safe'] and out['next']['grind'] == 11
+    assert out['why'] == 'The last shot ran fast (12 s), so grind finer first.'
+    assert 'fast' not in (_suggest([_shot()] * 5 + [_shot(flow_s=12, taste=9.0)])['why'] or '')
+    # Someone else's limits your grind, and counts toward the bean's usual grind.
+    james = [_shot()] * 5
+    for pick in _picks(james + [_shot(flow_s=12, taste=None, taster='Sam')]):
+        assert 8 <= pick['grind'] <= 11
+    finer = [_shot(grind=10, taster='Sam', taste=None)] * 10
+    assert _picks([_shot(bag_id=2, bean='another', grind=18)] + finer)[1]['grind'] <= 12
+    # Someone who has only ever had untasted shots starts from the standard.
+    out = _suggest([_shot(taster='Sam', taste=None)], taster='Sam')
+    assert out['next']['expect'] is None and out['why'] == 'Nothing tasted yet, so this is a standard starting point.'
+
+
+def test_a_shot_nobody_tasted_is_in_no_taste_average():
+    tasted = [_shot(taste=5.0, pick=''), _shot(grind=14, taste=6.0, pick='next'), _shot(temp_f=202, taste=7.0)]
+    shots = tasted + [_shot(taste=None, pick=''), _shot(bag_id=2, taste=None)]
+    assert esp.summary(shots) == esp.summary(tasted)
+    assert esp.averages(shots, lambda s: s['bag_id']) == esp.averages(tasted, lambda s: s['bag_id'])
+    assert esp.against(shots, 'temp_f') == esp.against(tasted, 'temp_f')
+
+
 def test_a_suggestion_counts_as_followed_when_what_was_set_matches():
     pick = {'grind': 13.0, 'dose_g': 18.0, 'out_g': 38, 'temp_f': 200.0, 'profile_id': 1}
     # A little more coffee, and a shot that ran on a few grams past the
@@ -465,6 +495,24 @@ def test_only_the_settings_and_the_taste_are_needed(admin, log):
     shot = log.shots()[-1]
     assert shot['total_s'] is None and shot['flow_s'] is None and shot['sour'] is None and shot['bitter'] is None
     assert abs(shot['pulled_at'] - route._now()) < timedelta(minutes=1)
+
+
+def test_a_shot_nobody_tasted_is_saved_and_can_be_tasted_later(admin, log):
+    # Said on purpose: a taste left out is still refused (test_a_typo_...).
+    assert admin.post('/espresso/log', data={**FORM, 'taste': 'none', 'taste_half': '1'}).status_code == 302
+    shot = log.shots()[-1]
+    # How it ran is kept; sour and bitter, greyed out on the page, aren't.
+    assert shot['taste'] is None and (shot['sour'], shot['bitter'], shot['flow_s']) == (None, None, 25)
+    assert 'esp-shot-taste">-<' in _page(admin, '/espresso')
+    assert '<td class="num">-</td>' in _page(admin, '/espresso/history')
+    for path in ['/espresso/setup'] + [f'/espresso/history?knob={knob}' for knob in esp.PLOTS]:
+        _page(admin, path)
+    # Changing it shows it untasted, with no half to keep, and it can be
+    # given a taste after all.
+    edit = _page(admin, f"/espresso?edit={shot['id']}")
+    assert 'value="none" required checked' in edit and 'name="taste_half"' not in edit
+    assert admin.post('/espresso/log', data={**FORM, 'id': str(shot['id']), 'pulled_at': ''}).status_code == 302
+    assert log.shots()[-1]['taste'] == 7
 
 
 @pytest.mark.parametrize('changes', [

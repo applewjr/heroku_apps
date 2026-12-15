@@ -41,6 +41,7 @@ LETTERS = ('A', 'B', 'C', 'D', 'E')   # the machine's five profile slots
 STEPS = range(1, 6)                   # a profile's steps
 JAMES = 'James'                       # whose shot it is, unless the form says
 SHOWN_MAX = 500                       # espresso_shots.shown's width
+NOT_TASTED = 'none'                   # the taste answer for a shot nobody tasted
 
 FORM_NAMES = {'grind': 'Grind', 'dose_g': 'Dose', 'out_g': 'Grams out', 'temp_f': 'Water temp',
               'total_s': 'Total seconds', 'flow_s': 'Flow seconds'}
@@ -352,7 +353,7 @@ def espresso_log():
         values=edit or (cards['next']['set'] if cards else {}),
         form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON,
         amounts=esp.AMOUNTS, recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'),
-        rezeroed=(esp.zeroed_since(shots, zeroed) or [None])[-1], prep=prep)
+        rezeroed=(esp.zeroed_since(shots, zeroed) or [None])[-1], prep=prep, not_tasted=NOT_TASTED)
 
 
 def _shown():
@@ -383,6 +384,10 @@ def _picked(shot, shown):
 
 
 def _taste():
+    """1 to 10, or None for a shot nobody tasted: said on purpose, so a taste
+    left out by mistake is still refused."""
+    if request.form.get('taste') == NOT_TASTED:
+        return None
     taste = parse_int(request.form.get('taste'), 'Taste', default=None)
     if taste is None:
         raise ValidationError('Taste is needed')
@@ -418,7 +423,9 @@ def espresso_save():
         raise ValidationError("Flow seconds can't be that far past total seconds")
     for k in ('sour', 'bitter'):
         amount = parse_choice(request.form.get(k), k.title(), [str(a) for a in esp.AMOUNTS], default=None)
-        shot[k] = None if amount is None else int(amount)
+        # Not tasted says nothing of how it tasted, so nothing ticked here
+        # before it counts (the page clears these and greys them out).
+        shot[k] = None if amount is None or shot['taste'] is None else int(amount)
 
     shot_id, form_id, saved = _id(), _text('form_id', 16), 'Saved.'
     with _writing() as cursor:
@@ -492,7 +499,7 @@ def _shot_line(shot):
 
 def _taste_chart(shots):
     """Taste shot by shot, with the average of the last ten."""
-    good = [s for s in shots if not s['bad']]
+    good = esp.scored(shots)
     average = esp.running([s['taste'] for s in good])
     good, average = good[-CHART_SHOTS:], average[-CHART_SHOTS:]
     if not good:

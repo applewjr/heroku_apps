@@ -35,16 +35,21 @@ EXPLORES = (0.0, 0.3, 0.7, 1.0)
 
 
 def forward(shots):
-    good = [s for s in shots if not s['bad']]
+    # As the page does: how the beans ran (the usual grind) is every shot but
+    # the bad ones, tasted or not; taste is learned from the tasted ones.
+    ran = [s for s in shots if not s['bad']]
+    place = {id(s): i for i, s in enumerate(ran)}
+    good = esp.scored(shots)
     if len(good) <= FIRST:
         print(f'Forward: not enough shots to test on ({len(good)}, and it learns from {FIRST} first)')
         return
     predicted, guessed, real = [], [], []
     for i in range(FIRST, len(good)):
         past, shot = good[:i], good[i]
-        usual = esp.usual_grind(past, shot['bean'], shot['grind_era'])
+        before = ran[:place[id(shot)]]   # nothing from after the shot
+        usual = esp.usual_grind(before, shot['bean'], shot['grind_era'])
         setting = {**shot, 'ratio': shot['out_g'] / shot['dose_g']}
-        predicted.append(esp.Model(past, shot['pulled_at'], esp._usuals(past)).predict([setting], shot['bean'], usual)[0][0])
+        predicted.append(esp.Model(past, shot['pulled_at'], esp._usuals(before)).predict([setting], shot['bean'], usual)[0][0])
         guessed.append(np.mean([s['taste'] for s in past]))
         real.append(shot['taste'])
     predicted, guessed, real = map(np.array, (predicted, guessed, real))

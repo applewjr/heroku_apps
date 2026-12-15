@@ -24,6 +24,11 @@ alone. How the beans run is not: the grinder and the bag are everyone's. So a
 bean's usual grind comes from everyone's shots, and someone else's shot that
 ran far too fast or slow since yours limits your grind too (_edge).
 
+A shot can be logged without a taste (pulled for someone who didn't say). It
+still says how the beans ran, so it counts for all of the above, and a fast
+or slow one fixes the grind for its taster's next shot. It teaches the model
+nothing, and no taste average or chart counts it (scored).
+
 scripts/backtest_espresso.py tests all this and is where the model's numbers
 came from.
 """
@@ -145,6 +150,12 @@ def _average(values):
     return sum(values) / len(values) if values else None
 
 
+def scored(shots):
+    """The shots that say something about taste: tasted, and not channeled
+    or gushed."""
+    return [s for s in shots if not s['bad'] and s['taste'] is not None]
+
+
 def _flow(shot):
     """A shot's seconds of flow, as the scale would have them."""
     flow = shot['flow_s']
@@ -208,8 +219,8 @@ def usual_grind(shots, bean, era):
 
 
 class Model:
-    """The taste to expect from a setting. `shots` are one taster's good ones,
-    at least one; `usual` is _usuals() of everyone's."""
+    """The taste to expect from a setting. `shots` are one taster's scored
+    ones, at least one; `usual` is _usuals() of everyone's."""
 
     def __init__(self, shots, now, usual):
         self.offsets = [s['grind'] - usual[s['bean'], s['grind_era']] for s in shots]
@@ -329,9 +340,9 @@ def _grind_fix(last, mine=True):
     what the shot did ('ran fast (13 s)'), and which way that is; None when it
     ran all right, or tasted good anyway. Someone else's shot (not `mine`)
     says how the beans run but not what this taster likes, so tasting good to
-    them doesn't let it off."""
+    them doesn't let it off, and nor does one nobody tasted."""
     flow = _flow(last)
-    if not flow or (mine and last['taste'] >= TASTED_GOOD):
+    if not flow or (mine and last['taste'] is not None and last['taste'] >= TASTED_GOOD):
         return None
     ran = f"{last['flow_s']:.0f} s"
     if flow < FLOW_FAST:
@@ -411,7 +422,7 @@ def suggest(shots, bag, profile_ids, now, taster, era=None):
     if last and last['grind_era'] != era:
         last = None   # its grind can't be set any more
 
-    known = [s for s in theirs if not s['bad']][-MODEL_SHOTS:]
+    known = scored(theirs)[-MODEL_SHOTS:]
     model = Model(known, now, _usuals(good)) if known else None
 
     def pick(setting):
@@ -456,7 +467,7 @@ def suggest(shots, bag, profile_ids, now, taster, era=None):
     if not model:
         only = pick(_settable(_short_of(_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual),
                                         edge, edge_way)))
-        why.append('Nothing logged yet, so this is a standard starting point.')
+        why.append('Nothing tasted yet, so this is a standard starting point.')
         return {'next': only, 'safe': only, 'why': ' '.join(why)}
 
     # The best setting pulled so far, as it would be on this bean.
@@ -510,7 +521,7 @@ def followed(shot, suggestion):
 def summary(shots):
     """The numbers at the top of the history page. `pick` is None on shots
     from before there were suggestions."""
-    good = [s for s in shots if not s['bad']]
+    good = scored(shots)
     taken = [s['taste'] for s in good if s['pick']]
     own = [s['taste'] for s in good if s['pick'] == '']
     return {'last_10': _average(s['taste'] for s in good[-10:]), 'all': _average(s['taste'] for s in good),
@@ -518,10 +529,10 @@ def summary(shots):
 
 
 def averages(shots, key):
-    """[(key, shots, average taste, best taste)] over the good shots, the best
-    average first."""
+    """[(key, shots, average taste, best taste)] over the scored shots, the
+    best average first."""
     rows = [(k, len(group), _average(s['taste'] for s in group), max(s['taste'] for s in group))
-            for k, group in _groups([s for s in shots if not s['bad']], key).items()]
+            for k, group in _groups(scored(shots), key).items()]
     return sorted(rows, key=lambda row: -row[2])
 
 
@@ -542,10 +553,9 @@ def against(shots, knob):
     above its bag's average, shot): a bag James just didn't like doesn't count
     against its settings. Bags with under 3 shots are left out. A band is
     (middle value, average, shots), at least 3 shots each."""
-    good = [s for s in shots if not s['bad']]
-    usual = _usuals(good)
+    usual = _usuals([s for s in shots if not s['bad']])
     points = []
-    for group in _groups(good, lambda s: s['bag_id']).values():
+    for group in _groups(scored(shots), lambda s: s['bag_id']).values():
         if len(group) < 3:
             continue
         mean = _average(s['taste'] for s in group)

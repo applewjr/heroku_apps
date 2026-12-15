@@ -21,8 +21,9 @@
 -- Tables made from an earlier copy of this file get the columns they lack
 -- from espresso_shots_taster.sql, espresso_bags_roasting.sql,
 -- espresso_sour_bitter.sql, espresso_shots_shown.sql,
--- espresso_freezer_rezero.sql (which also makes espresso_rezeros) and
--- espresso_prep_bag_label.sql (which also makes espresso_prep) instead.
+-- espresso_freezer_rezero.sql (which also makes espresso_rezeros),
+-- espresso_prep_bag_label.sql (which also makes espresso_prep) and
+-- espresso_taste_optional.sql instead.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -90,7 +91,7 @@ CREATE TABLE espresso_shots (
     total_s         SMALLINT      NULL,       -- pump on to pump off: from 2026-12-10, tapped on the page; before, read off the machine
     flow_s          SMALLINT      NULL,       -- from 2026-12-10, first drip to pump off, tapped on the page; before, first drip to last drip, read off the scale
     taster          VARCHAR(20)   NOT NULL DEFAULT 'James',   -- whose taste and balance these are: each taster's suggestions come from their own
-    taste           DECIMAL(3,1)  NOT NULL,   -- 1 to 10: whole numbers from 2026-12-12, in halves before
+    taste           DECIMAL(3,1)  NULL,       -- 1 to 10: whole numbers from 2026-12-12, in halves before; NULL not tasted (the shot still says how the beans ran)
     balance         TINYINT       NULL,       -- the first scale, no longer read: -2 sour, -1 a bit sour, 0 balanced, 1 a bit bitter, 2 bitter; NULL not said
     sour            TINYINT       NULL,       -- 0 not sour, 1 a bit, 2 very; NULL not said
     bitter          TINYINT       NULL,       -- the same for bitter: a shot can be both
