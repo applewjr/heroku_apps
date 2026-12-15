@@ -4,6 +4,12 @@ No network: every request goes through deploy_check._get or heroku_get, which
 these tests script, and a fake clock stands in for waiting.
 """
 
+import contextlib
+import json
+import re
+import sys
+from datetime import datetime
+
 import pytest
 import requests
 
@@ -239,6 +245,9 @@ class _ClientResp:
         self.text = resp.get_data().decode('utf-8', 'replace')   # the font and icon too
         self.url = url
 
+    def json(self):
+        return json.loads(self.text)
+
 
 def test_every_page_the_deploy_check_loads_passes_it_on_this_code(client, monkeypatch, clock):
     # The deploy check's own rules, against the app as built here: a page that
@@ -399,3 +408,298 @@ def test_main_skips_pages_with_a_warning_when_site_url_is_unset(monkeypatch, cap
     assert deploy_check.main() == 0
     assert waited == [42]
     assert '::warning::SITE_URL is not set' in capsys.readouterr().out
+
+
+# --- engine probes (staging deploys only) -----------------------------------
+
+def _json_resp(payload, status=200):
+    return _Resp(status, text=json.dumps(payload), payload=payload, headers={'Content-Type': 'application/json'})
+
+
+def test_an_engine_probe_needs_its_answer():
+    deep = {'path': '/firsts', 'json': {}, 'answer': 'clues.0.items'}
+    assert deploy_check.engine_problem(_json_resp({'clues': [{'items': ['CAT']}]}), deep) is None
+    assert deploy_check.engine_problem(_json_resp({'clues': [{'items': []}]}), deep) == \
+        'no answer (clues.0.items is empty)'
+    assert deploy_check.engine_problem(_json_resp({'clues': []}), deep) == 'no answer (clues.0.items is empty)'
+    assert deploy_check.engine_problem(_json_resp({'error': 'no data'}, 503), deep) == 'status 503'
+    # Wordle's errors come back as a 200 too.
+    pick = {'path': '/wordle', 'json': {}, 'answer': 'final_out1', 'contains': 'Pick'}
+    assert deploy_check.engine_problem(_json_resp({'final_out1': 'No words found'}), pick) == \
+        "no answer (final_out1 has no 'Pick')"
+    page = {'path': '/fixer', 'form': {}, 'text': 'class="result-word"'}
+    assert deploy_check.engine_problem(_Resp(text='<div class="result-word">x</div>'), page) is None
+    assert deploy_check.engine_problem(_Resp(text='<p>none</p>'), page) == \
+        'no answer (\'class="result-word"\' missing)'
+    assert deploy_check.engine_problem(_Resp(text='{}', headers={'Content-Type': 'text/plain'}), deep) == \
+        "content type 'text/plain', not application/json"
+
+
+@pytest.mark.parametrize('environment, posted', [('staging', True), ('prod', False), (None, False)])
+def test_engine_probes_run_on_staging_deploys_only(monkeypatch, clock, capsys, environment, posted):
+    # Never on prod: a solve loads data the app otherwise frees or never loads.
+    _release_on(monkeypatch, SHA)
+    if environment:
+        monkeypatch.setenv('DEPLOY_ENVIRONMENT', environment)
+    else:
+        monkeypatch.delenv('DEPLOY_ENVIRONMENT', raising=False)
+    monkeypatch.setattr(deploy_check, 'load_probes', lambda: {})
+    monkeypatch.setattr(deploy_check, 'ENGINE_PROBES', [{'path': '/chainle', 'json': {'clues': ['a']},
+                                                         'answer': 'suggestions'}])
+    _site(monkeypatch, [_sitemap('/chainle')], {'https://x/chainle': [_Resp(text=_page('/chainle'))]})
+    posts = []
+
+    def fake_post(url, headers, timeout, json=None, data=None):
+        posts.append((url, json, headers['User-Agent']))
+        return _json_resp({'suggestions': [{'word': 'BLANKET'}]})
+
+    monkeypatch.setattr(deploy_check, '_post', fake_post)
+    assert deploy_check.main() == 0
+    assert posts == ([('https://x/chainle', {'clues': ['a']}, 'jj-healthcheck')] if posted else [])
+    out = capsys.readouterr().out
+    assert ('ok   POST /chainle' in out) == posted
+
+
+_WRITE = re.compile(r'^\s*(INSERT|UPDATE|DELETE|REPLACE)\b', re.I)
+
+
+class _RecordingCursor:
+    """A cursor that answers every read with nothing and keeps every
+    statement, so a solve that would write when a row is missing shows it."""
+    rowcount = 0
+    lastrowid = None
+    description = None
+
+    def __init__(self, seen):
+        self.seen = seen
+
+    def execute(self, sql, params=None):
+        self.seen.append(sql)
+
+    def executemany(self, sql, rows):
+        self.seen.append(sql)
+
+    def fetchone(self):
+        return None
+
+    def fetchall(self):
+        return []
+
+    def fetchmany(self, size=None):
+        return []
+
+    def close(self):
+        pass
+
+    def __iter__(self):
+        return iter(())
+
+
+class _RecordingConn:
+    def __init__(self, seen):
+        self.seen = seen
+
+    def cursor(self, *args, **kwargs):
+        return _RecordingCursor(self.seen)
+
+    def commit(self):
+        self.seen.append('COMMIT')
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def recorded_sql(flask_app, monkeypatch):
+    """Every statement the app sends, from every module that opens a cursor."""
+    import extensions
+
+    seen = []
+
+    @contextlib.contextmanager
+    def recording(*args, **kwargs):
+        conn = _RecordingConn(seen)
+        yield conn, conn.cursor()
+
+    for name, module in list(sys.modules.items()):
+        if (name.startswith('routes.') or name in ('crowd', 'extensions', 'helpers')) \
+                and hasattr(module, 'db_cursor'):
+            monkeypatch.setattr(module, 'db_cursor', recording)
+    monkeypatch.setattr(extensions, 'get_db_connection', lambda *args, **kwargs: _RecordingConn(seen))
+    return seen
+
+
+def _writes(client, recorded_sql, capsys, probe):
+    """(reply, what the probe wrote or tried to): statements that write, rows
+    queued for the write-behind drain, and write alerts. The last catch a
+    write that gave up on the recorder's empty reads (Semantle's waits on a
+    lock first)."""
+    import extensions
+
+    headers = {'User-Agent': deploy_check.USER_AGENT}
+    if 'form' in probe:
+        resp = client.post(probe['path'], data=probe['form'], headers=headers)
+    else:
+        resp = client.post(probe['path'], json=probe['json'], headers=headers)
+    wrote = [sql for sql in recorded_sql if sql == 'COMMIT' or _WRITE.match(sql)]
+    wrote += ['queued: %s' % (sql,) for sql, _params in list(extensions._log_queue.queue)]
+    wrote += re.findall(r'check=\S*(?:log|write)\S*_failed', capsys.readouterr().out)
+    return resp, wrote
+
+
+@pytest.mark.parametrize('probe', deploy_check.ENGINE_PROBES, ids=lambda probe: probe['path'])
+def test_every_engine_probe_answers_and_writes_nothing_on_this_code(client, recorded_sql, capsys, probe):
+    # Staging shares prod's database, so a probe must leave no row behind.
+    # And its expectation must hold on this code and these data files, or
+    # every staging deploy would go red.
+    resp, wrote = _writes(client, recorded_sql, capsys, probe)
+    assert deploy_check.engine_problem(_ClientResp(resp, probe['path']), probe) is None, \
+        resp.get_data(as_text=True)[:300]
+    assert wrote == []
+
+
+@pytest.mark.parametrize('probe', [
+    {'path': '/wordiply', 'json': {'search_string': 'ab', 'first_solve': True}},     # logs a use
+    {'path': '/semantle', 'json': {'rows': [{'word': 'house', 'score': '100.00'}]}},  # pins the answer
+], ids=['first_solve', 'semantle_answer'])
+def test_the_write_check_sees_a_solve_that_writes(client, recorded_sql, capsys, probe):
+    # So a green probe test means the probes write nothing, not that the
+    # check is deaf.
+    _resp, wrote = _writes(client, recorded_sql, capsys, probe)
+    assert wrote
+
+
+# --- the log scan (python -m monitoring.deploy_check logs) --------------------
+
+RELEASE_AT = '2026-12-13T18:00:00Z'
+
+
+def _at(second, rest):
+    return '2026-12-13T18:00:%02d.000000+00:00 %s' % (second, rest)
+
+
+LOG = '\n'.join([
+    '2026-12-13T17:59:59.000000+00:00 app[web.1]: JJ_ALERT check=before_the_release sev=crit',
+    _at(1, 'app[web.1]: JJ_ALERT check=chainle_board_read_failed sev=warn exc=ProgrammingError '
+           'msg="1054 (42S22): Unknown column \'secret_text\'"'),
+    _at(2, 'app[web.1]: JJ_ALERT check=feedback_new sev=info msg="hello there"'),
+    _at(2, 'app[web.1]: JJ_ALERT check=feedback_flood sev=warn referrer=x'),
+    _at(3, 'app[scheduler.4321]: JJ_ALERT check=youtube_trending_today sev=crit'),
+    _at(4, 'app[web.1]: 2026-12-13 18:00:04,000 ERROR: Exception on /smush [POST]'),
+    _at(4, 'app[web.1]: Traceback (most recent call last):'),
+    _at(4, 'app[web.1]:   File "/app/routes/smush.py", line 1, in solve'),
+    _at(4, "app[web.1]: KeyError: 'typed by someone'"),
+    _at(5, 'heroku[web.1]: Process running mem=600M(117.2%)'),
+    _at(5, 'heroku[web.1]: Error R14 (Memory quota exceeded)'),
+    _at(6, 'heroku[web.1]: Error R12 (Exit timeout)'),
+    _at(7, 'heroku[router]: at=error code=H12 desc="Request timeout" method=POST path="/circuits?q=private" '
+           'host=staging.example request_id=abc fwd="203.0.113.9" dyno=web.1 connect=0ms service=30000ms '
+           'status=503 bytes=0 protocol=https'),
+    _at(8, 'heroku[router]: at=info method=GET path="/" host=staging.example fwd="203.0.113.9" dyno=web.1 '
+           'status=200 bytes=10 protocol=https'),
+]) + '\n'
+
+
+def test_the_log_scan_finds_what_went_wrong_since_the_release():
+    since = datetime.fromisoformat(RELEASE_AT)
+    findings, oldest, scanned = deploy_check.scan_logs(LOG, since)
+    assert findings == [
+        '18:00:01 web.1: JJ_ALERT check=chainle_board_read_failed sev=warn exc=ProgrammingError',
+        '18:00:04 web.1: Traceback (KeyError)',
+        '18:00:05 web.1: Error R14 (Memory quota exceeded)',
+        '18:00:07 router: H12 Request timeout, POST /circuits',
+    ]
+    assert oldest < since and scanned == 13
+    # Run logs are public: nothing a visitor typed or sent from shows.
+    for private in ('secret_text', 'typed by someone', '203.0.113.9', 'staging.example', 'private'):
+        assert private not in '\n'.join(findings)
+
+
+def test_a_traceback_with_no_exception_line_after_it_still_counts():
+    # Another thread's line can land before the exception's: it is read as
+    # itself, and the traceback stays reported.
+    log = '\n'.join([
+        _at(1, 'app[web.1]: Traceback (most recent call last):'),
+        _at(1, 'app[web.1]:   File "/app/x.py", line 1, in y'),
+        _at(2, 'app[web.1]: JJ_ALERT check=gtp_board_read_failed sev=warn exc=OperationalError'),
+    ])
+    findings, _, _ = deploy_check.scan_logs(log, datetime.fromisoformat(RELEASE_AT))
+    assert findings == ['18:00:01 web.1: Traceback',
+                        '18:00:02 web.1: JJ_ALERT check=gtp_board_read_failed sev=warn exc=OperationalError']
+
+
+SESSION_URL = 'https://logs.example/sessions/abc?srv=1&sig=SECRET-TOKEN'
+
+
+def _logs_release(monkeypatch, commit=SHA):
+    monkeypatch.setenv('HEROKU_API_KEY', 'k')
+    monkeypatch.setenv('HEROKU_APP', 'some-app')
+    monkeypatch.setenv('GITHUB_SHA', SHA)
+    monkeypatch.setattr(deploy_check, 'latest_release',
+                        lambda app, key: {'version': 42, 'slug': {'id': 's1'}, 'created_at': RELEASE_AT})
+    monkeypatch.setattr(deploy_check, 'release_commit', lambda app, key, release: commit)
+
+
+def _log_session(monkeypatch, answers):
+    """heroku_post hands out SESSION_URL; reading it gives the next answer."""
+    asked = []
+
+    def fake_post(path, key, body):
+        asked.append((path, body))
+        return {'logplex_url': SESSION_URL}
+
+    monkeypatch.setattr(deploy_check, 'heroku_post', fake_post)
+    _script_pages(monkeypatch, {SESSION_URL: list(answers)})
+    return asked
+
+
+def test_the_log_scan_fails_on_what_it_finds_without_naming_the_session(monkeypatch, clock, capsys):
+    _logs_release(monkeypatch)
+    asked = _log_session(monkeypatch, [_Resp(text=LOG)])
+    assert deploy_check.logs_main() == 1
+    assert asked == [('/apps/some-app/log-sessions', {'lines': 1500, 'tail': False})]
+    out = capsys.readouterr().out
+    assert '::error::deploy_check logs: 18:00:05 web.1: Error R14 (Memory quota exceeded)' in out
+    assert 'SECRET-TOKEN' not in out and 'logs.example' not in out
+    assert clock.now >= deploy_check.LOG_SETTLE_SECONDS
+
+
+def test_a_clean_log_passes(monkeypatch, clock, capsys):
+    _logs_release(monkeypatch)
+    _log_session(monkeypatch, [_Resp(text=_at(1, 'heroku[router]: at=info method=GET path="/" status=200'))])
+    assert deploy_check.logs_main() == 0
+    assert 'nothing wrong' in capsys.readouterr().out
+
+
+def test_a_log_that_cant_be_read_fails_without_naming_the_session(monkeypatch, clock, capsys):
+    # Checked nothing is not the same as found nothing.
+    _logs_release(monkeypatch)
+    lost = requests.ConnectionError('Max retries exceeded with url: ' + SESSION_URL)
+    _log_session(monkeypatch, [lost, lost])
+    assert deploy_check.logs_main() == 1
+    out = capsys.readouterr().out
+    assert '::error::deploy_check logs: log read: ConnectionError' in out
+    assert 'SECRET-TOKEN' not in out
+
+
+@pytest.mark.parametrize('text', [
+    '',
+    # Lines, but none since the release: its own were never read.
+    '2026-12-13T17:59:59.000000+00:00 heroku[router]: at=info method=GET path="/" status=200\n',
+], ids=['empty', 'only_older_lines'])
+def test_a_log_with_nothing_since_the_release_fails(monkeypatch, clock, capsys, text):
+    _logs_release(monkeypatch)
+    _log_session(monkeypatch, [_Resp(text=text)])
+    assert deploy_check.logs_main() == 1
+    assert 'no log line since release v42 started' in capsys.readouterr().out
+
+
+def test_the_log_scan_fails_on_a_release_of_another_commit(monkeypatch, clock, capsys):
+    # Those logs belong to some other commit: reading them would check nothing.
+    _logs_release(monkeypatch, commit='b' * 40)
+    monkeypatch.setattr(deploy_check, 'heroku_post', lambda *args: pytest.fail('read the logs'))
+    assert deploy_check.logs_main() == 1
+    assert 'release v42 runs commit bbbbbbb, not aaaaaaa' in capsys.readouterr().out

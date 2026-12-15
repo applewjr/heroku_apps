@@ -19,10 +19,12 @@ How it works:
   localStorage, a cookie) carries over from the test before.
 - A test fails on a JavaScript error, a console error from the page, a local
   request that failed or answered 400 or more, and, where asked, a page wider
-  than the screen.
+  than the screen. Those checks are monitoring/browser_check.py's Visit,
+  which the staging deploy uses too.
 
-Never point this at staging or prod: page scripts log boards and votes, and
-staging shares prod's database.
+Never point this at staging or prod: the journeys log boards and votes, and
+staging shares prod's database. monitoring/browser_check.py is the staging
+check: page loads only, with every write blocked.
 """
 
 import json
@@ -30,7 +32,6 @@ import os
 import sys
 import threading
 import time
-from urllib.parse import urlsplit
 
 import pytest
 from werkzeug.serving import make_server
@@ -38,20 +39,14 @@ from werkzeug.serving import make_server
 # tests/, so the page lists in test_routes.py can be imported from here.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from monitoring.browser_check import DESKTOP, PHONE, Visit, launch  # noqa: E402
+
 try:
-    from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
 except ImportError:          # not installed: the tests skip (or fail in CI)
     sync_playwright = None
 
 IN_CI = bool(os.environ.get('CI'))
-
-# Belt and braces with the route() block below: Chrome can't resolve any host
-# but this machine's, so nothing reaches Google even if a request slipped by.
-HOST_RULES = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'
-
-PHONE = {'width': 360, 'height': 740}
-DESKTOP = {'width': 1280, 'height': 800}
 
 
 class LiveServer:
@@ -151,18 +146,6 @@ def live_server(flask_app):
     server.stop()
 
 
-def _launch(playwright):
-    """The installed Chrome; failing that, Playwright's own Chromium (CI
-    fetches it only when the runner image has no Chrome)."""
-    try:
-        return playwright.chromium.launch(channel='chrome', args=[HOST_RULES])
-    except PlaywrightError as chrome_error:
-        try:
-            return playwright.chromium.launch(args=[HOST_RULES])
-        except PlaywrightError:
-            raise chrome_error from None
-
-
 @pytest.fixture(scope='session')
 def browser():
     if sync_playwright is None:
@@ -171,142 +154,21 @@ def browser():
             pytest.fail(message)
         pytest.skip(message)
     with sync_playwright() as playwright:
-        chrome = _launch(playwright)
+        chrome = launch(playwright)
         yield chrome
         chrome.close()
 
 
-class Visit:
-    """One fresh browser context and page, and what went wrong on it."""
-
-    def __init__(self, browser, base, size, phone):
-        self.base = base
-        self.problems = []
-        self.context = browser.new_context(
-            viewport=size, is_mobile=phone, has_touch=phone, base_url=base,
-            service_workers='block')
-        self.context.route('**/*', self._only_local)
-        self.page = self.context.new_page()
-        self.page.set_default_timeout(10_000)
-        self._pending = set()
-        self._last_activity = time.monotonic()
-        self.page.on('pageerror', self._error)
-        self.page.on('console', self._console)
-        self.page.on('request', self._started)
-        self.page.on('requestfinished', self._finished)
-        self.page.on('response', self._response)
-        self.page.on('requestfailed', self._failed)
-
-    def _local(self, url):
-        return url.startswith(self.base)
-
-    def _error(self, error):
-        where = (error.stack or '').split('\n')[1:2]
-        self.problems.append('JS error: %s %s' % (error.message, where[0].strip() if where else ''))
-
-    def _only_local(self, route):
-        if self._local(route.request.url) or urlsplit(route.request.url).scheme in ('data', 'blob'):
-            route.continue_()
-        else:
-            route.abort()
-
-    def _console(self, message):
-        if message.type != 'error':
-            return
-        # A blocked Google script logs a load failure under its own URL.
-        where = (message.location or {}).get('url', '')
-        if where and not self._local(where):
-            return
-        self.problems.append('console error: %s' % message.text)
-
-    def _response(self, response):
-        if self._local(response.url) and response.status >= 400:
-            self.problems.append('%d from %s %s' % (response.status, response.request.method,
-                                                    response.url[len(self.base):]))
-
-    def _started(self, request):
-        self._pending.add(request)
-        self._last_activity = time.monotonic()
-
-    def _finished(self, request):
-        self._pending.discard(request)
-        self._last_activity = time.monotonic()
-
-    def _failed(self, request):
-        self._finished(request)
-        # ERR_ABORTED is the page cancelling its own request, for one when a
-        # form submit leaves the page while a keepalive log is in flight (it
-        # still reaches the server); not a failure.
-        if self._local(request.url) and request.failure != 'net::ERR_ABORTED':
-            self.problems.append('request failed: %s %s (%s)' % (request.method, request.url[len(self.base):],
-                                                                request.failure))
-
-    def open(self, path):
-        """Load a page and wait until it has finished its first fetches."""
-        response = self.page.goto(path, wait_until='load')
-        assert response is not None and response.status == 200, \
-            '%s answered %s' % (path, response and response.status)
-        self.settle()
-
-    def settle(self, quiet=0.5, timeout=15):
-        """Until no request has started or ended for `quiet` seconds, timed
-        from the last request event, so a fetch that starts and ends between
-        two polls still counts, or from this call if that's later: a request
-        the page has just made may not have reached us as an event yet.
-        (Playwright's own 'networkidle' only waits for the first load.)"""
-        started = time.monotonic()
-        deadline = started + timeout
-        while True:
-            now = time.monotonic()
-            if not self._pending and now - max(self._last_activity, started) >= quiet:
-                return
-            if now > deadline:
-                raise AssertionError('requests still open after %ds: %s' % (
-                    timeout, [r.url for r in self._pending]))
-            self.page.wait_for_timeout(50)   # lets the page's events arrive
-
-    def overflow(self):
-        """How far the page is wider than the screen, and the widest
-        elements that stick out (empty when it fits). Measured against the
-        layout width: a phone zooms out to fit a page that's too wide, which
-        widens innerWidth along with it."""
-        return self.page.evaluate("""() => {
-            const width = document.documentElement.clientWidth;
-            const over = document.documentElement.scrollWidth - width;
-            if (over <= 0) return [0, []];
-            const out = [];
-            for (const el of document.querySelectorAll('body *')) {
-                const right = el.getBoundingClientRect().right;
-                if (right > width + 1) {
-                    const name = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
-                        (el.classList.length ? '.' + [...el.classList].join('.') : '');
-                    out.push([Math.round(right), name]);
-                }
-            }
-            out.sort((a, b) => b[0] - a[0]);
-            return [over, out.slice(0, 5)];
-        }""")
-
-    def assert_clean(self, fits=False):
-        if fits:
-            over, widest = self.overflow()
-            if over > 0:
-                self.problems.append('page is %dpx wider than the screen; widest: %s' % (over, widest))
-        assert not self.problems, '\n'.join(self.problems)
-
-    def close(self):
-        self.context.close()
-
-
 @pytest.fixture
 def visit(browser, live_server):
-    """visit(phone=True) -> a Visit on a fresh context. Every page the test
+    """visit(phone=True, live=False) -> a Visit on a fresh context (live: as
+    monitoring/browser_check.py loads a deployed site). Every page the test
     opens is closed afterwards, once the server has finished its requests."""
     opened = []
     live_server.accepting = True
 
-    def open_visit(phone=True):
-        v = Visit(browser, live_server.url, PHONE if phone else DESKTOP, phone)
+    def open_visit(phone=True, live=False):
+        v = Visit(browser, live_server.url, PHONE if phone else DESKTOP, phone, live=live)
         opened.append(v)
         return v
 
