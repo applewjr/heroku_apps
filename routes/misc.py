@@ -126,6 +126,7 @@ JS_ERROR_IGNORE = (
     # Scripts a browser or app puts into the page, so their errors carry the
     # page's own address.
     '__gCrWeb',                     # Chrome on iOS
+    '__firefox__',                  # Firefox on iOS
     'instantSearchSDKJSBridge',     # Facebook's and Instagram's in-app browser
     'webkit.messageHandlers',       # other in-app browsers
     'ResizeObserver loop',          # a harmless Chrome warning

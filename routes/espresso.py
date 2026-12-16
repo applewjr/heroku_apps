@@ -23,7 +23,7 @@ import math
 import re
 import secrets
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from flask import Blueprint, redirect, render_template, request, url_for
@@ -484,6 +484,12 @@ def espresso_delete():
 # keeps its size there.
 CHART = {'width': 360, 'height': 220, 'left': 28, 'right': 352, 'top': 10, 'bottom': 192}
 
+# The Best coffee tables show this many rows until Show all.
+BEST_SHOWN = 10
+# A row on fewer scored shots than this is greyed: the same settings on the
+# same bag move taste by about 1.2 points, so a few shots can be luck.
+FEW_SHOTS = 5
+
 
 def _scale(low, high, start, end):
     return lambda v: round(start + (v - low) / ((high - low) or 1) * (end - start), 1)
@@ -530,6 +536,20 @@ def _knob_chart(shots, knob):
             'xs': [(x(v), f'{v:.1f}') for v in ((low, (low + high) / 2, high) if high > low else (low,))]}
 
 
+def _best(shots, bags, key):
+    """One Best coffee table, the best average first: each row {'n' (scored
+    shots), 'average', 'best', 'bags' (how many), 'newest' (the newest of
+    them, which names the row and gives its roast and when last opened)}.
+    James asked for roasters and coffees as well as bags, to see which are
+    worth buying again (2026-12-15)."""
+    ids = esp.bags_of(shots, key)
+    rows = []
+    for k, n, average, best in esp.averages(shots, key):
+        newest = max((bags[i] for i in ids[k]), key=lambda b: (b['opened'] or date.min, b['id']))
+        rows.append({'n': n, 'average': average, 'best': best, 'bags': len(ids[k]), 'newest': newest})
+    return rows
+
+
 @bp.route('/espresso/history')
 @auth.login_required
 def espresso_history():
@@ -547,6 +567,10 @@ def espresso_history():
         taste=_taste_chart(shots), against=_knob_chart(shots, knob), knob=knob, plots=esp.PLOTS,
         chart_shots=CHART_SHOTS, who=who, tasters=tasters,
         by_bag=by_bag, roasted=any(b['lost'] or b['developed'] for b, *_ in by_bag),
+        # A roaster is the same whatever its case, like a bean (_bean).
+        by_roaster=_best(shots, titles, lambda s: s['roaster'].lower()),
+        by_coffee=_best(shots, titles, lambda s: s['bean']),
+        best_shown=BEST_SHOWN, few_shots=FEW_SHOTS,
         by_profile=[(labels[p], *row) for p, *row in esp.averages(shots, lambda s: s['profile_id'])])
 
 

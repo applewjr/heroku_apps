@@ -273,6 +273,7 @@
 .rb-approve-btn:disabled, .rb-approve-btn:disabled:hover {
     background-color: #e5e7eb; color: #9ca3af; border-color: #e5e7eb; cursor: not-allowed;
 }
+.rb-approve-sites { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .rb-approve-status { flex: 0 0 100%; margin: 0; font-size: 13px; color: #6b7280; }
 /* A board asked for from the Shared boards tab that couldn't be opened. */
 .rb-load-error { color: #a55; background-color: #fbf0f0; border: 1px solid #ecd3d3; }
@@ -955,7 +956,12 @@
     <input type="hidden" name="cells" id="rb-approve-cells">
     <input type="hidden" name="links" id="rb-approve-links">
     <input type="hidden" name="tab" value="boards">
-    <button type="submit" class="rb-ctrl rb-approve-btn" id="rb-approve-btn" disabled>✅ Approve this board</button>
+    {# One button per game, so saying which game it's from takes no extra tap. #}
+    <span class="rb-approve-sites">
+        {% for site, name in sites.items() %}
+        <button type="submit" name="site" value="{{ site }}" class="rb-ctrl rb-approve-btn rb-approve-site" data-site="{{ name }}" disabled>Approve for {{ name }}</button>
+        {% endfor %}
+    </span>
     <p class="rb-approve-status" id="rb-approve-status" aria-live="polite"></p>
 </form>
 {% endif %}
@@ -2200,13 +2206,14 @@ document.addEventListener('DOMContentLoaded', () => {
             missing ? missing + (missing === 1 ? ' letter' : ' letters') + ' to go.'
             : unlinked ? unlinked + (unlinked === 1 ? ' tile has' : ' tiles have') + ' no link yet.'
             : 'Ready: ' + edges.length + ' links.';
-        document.getElementById('rb-approve-btn').disabled = Boolean(missing || unlinked);
+        approveForm.querySelectorAll('.rb-approve-site').forEach(btn => { btn.disabled = Boolean(missing || unlinked); });
     }
     approveForm.addEventListener('submit', e => {
         renderApprove();
         const day = document.getElementById('rb-approve-date').value;
-        if (document.getElementById('rb-approve-btn').disabled ||
-            !confirm('Serve this board to every player whose date is ' + day + '?')) {
+        const site = e.submitter ? e.submitter.dataset.site : '';
+        if (!e.submitter || e.submitter.disabled ||
+            !confirm('Serve this ' + site + ' board to every player whose date is ' + day + '?')) {
             e.preventDefault();
             return;
         }

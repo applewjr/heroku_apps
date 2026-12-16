@@ -708,6 +708,49 @@ def test_each_taster_has_their_own_pages(admin, sam):
     assert tiles == ['6.0', '9.0']
 
 
+def _best(page, tab):
+    """A Best coffee table on History: each row's (classes, cells)."""
+    panel = re.search(rf'id="esp-by-{tab}".*?</table>', page, re.S).group(0)
+    return [(classes, re.findall(r'<td[^>]*>(.*?)</td>', cells))
+            for classes, cells in re.findall(r'<tr(?: class="([^"]*)")?>(<td.*?)</tr>', panel, re.S)]
+
+
+def test_history_ranks_roasters_and_coffees_as_well_as_bags(admin, db, monkeypatch):
+    # James asked, to see which roasters and coffees are worth buying again
+    # (2026-12-15). Two bags of one coffee, its roaster spelled two ways.
+    db.conn.executescript("""
+        INSERT INTO espresso_profiles (id, version, letter, label, t1, p1, active) VALUES (1, 'A1', 'A', 'Flat', 30, 9, 1);
+        INSERT INTO espresso_bags (id, roaster, name, roast, opened) VALUES
+            (1, 'Onyx', 'Geometry', 'Medium', '2026-11-01'), (2, 'onyx', 'Geometry', 'Light', '2026-12-01'),
+            (3, 'Onyx', 'Southern', 'Dark', '2026-11-15'), (4, 'Other', 'Blend', 'Medium', '2026-11-20');
+    """)
+    tastes = [(1, 6), (1, 7), (2, 9), (2, 8), (2, 9), (2, 9), (3, 5), (4, 8), (4, 8), (4, 8), (4, 8), (4, 9)]
+    shots = [(i, f'2026-12-{i:02d} 08:00:00', bag, taste, 'James', 0) for i, (bag, taste) in enumerate(tastes, 1)]
+    shots += [(20, '2026-12-14 08:00:00', 3, 10, 'Sam', 0),        # someone else's taste
+              (21, '2026-12-14 09:00:00', 4, 1, 'James', 1),       # a bad shot
+              (22, '2026-12-14 10:00:00', 4, None, 'James', 0)]    # not tasted
+    db.conn.executemany(
+        'INSERT INTO espresso_shots (id, pulled_at, bag_id, profile_id, grind, grind_era, dose_g, out_g, temp_f,'
+        ' taste, taster, bad) VALUES (?, ?, ?, 1, 13, 1, 18, 38, 200, ?, ?, ?)', shots)
+    monkeypatch.setattr(route, 'BEST_SHOWN', 2)
+    page = _page(admin, '/espresso/history')
+    # Best average first, over each scored shot; named and dated by the
+    # newest bag; under FEW_SHOTS greyed.
+    assert _best(page, 'roaster') == [
+        ('', ['Other', '8.2', '9', '1', '5', 'Nov 20, 2026']),
+        ('', ['onyx', '7.6', '9', '3', '7', 'Dec 1, 2026'])]
+    assert _best(page, 'coffee') == [
+        ('', ['Other Blend', '8.2', '9', '1', '5', 'Medium', 'Nov 20, 2026']),
+        ('', ['onyx Geometry', '8.0', '9', '2', '6', 'Light', 'Dec 1, 2026']),
+        ('more few', ['Onyx Southern', '5.0', '5', '1', '1', 'Dark', 'Nov 15, 2026'])]
+    assert [cells[0] for _, cells in _best(page, 'bag')] == ['onyx Geometry', 'Other Blend', 'Onyx Geometry', 'Onyx Southern']
+    # Past BEST_SHOWN rows wait for Show all; the roasters all fit.
+    assert page.count('data-more="Show all') == 2 and 'Show all 4' in page and 'Show all 3' in page
+    # Each taster's own.
+    assert _best(_page(admin, '/espresso/history?who=Sam'), 'roaster') == [
+        ('few', ['Onyx', '10.0', '10', '1', '1', 'Nov 15, 2026'])]
+
+
 def test_someone_elses_suggestion_doesnt_count_as_followed_or_not(admin, sam):
     shown = _suggested(_page(admin, '/espresso'))
     form = {**FORM, **shown['next'], 'suggestions': json.dumps(shown)}
