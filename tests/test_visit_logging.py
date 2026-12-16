@@ -58,6 +58,8 @@ SOLVES = {
     "/connections": ("connections.html", {"tiles": ["APPLE", "PEAR", "PLUM", "GRAPE", "DOG", "CAT", "HORSE", "COW",
                                                     "OAK", "PINE", "ELM", "BIRCH", "PIANO", "GUITAR", "VIOLIN",
                                                     "DRUM"]}),
+    # A made-up board: WOODLAND down the left side, a tree on each row.
+    "/strands": ("strands.html", {"letters": "WMAPLEOBIRCHOCEDARDASPENLLARCHAALDERNROWANDHAZEL", "theme": "Trees"}),
     "/guess_the_phrase": ("guess_the_phrase.html", {"board": BOARD, "tried": "", "category": "song"}),
     "/wordiply": ("wordiply.html", {"search_string": "ab"}),
     "/wordle": ("wordle_revamp.html", {"wordle_data": []}),
@@ -100,6 +102,7 @@ def no_db(monkeypatch):
     import routes.semantle
     import routes.smush
     import routes.smush_ice
+    import routes.strands
     import routes.typeshift
 
     def down():
@@ -108,7 +111,7 @@ def no_db(monkeypatch):
     for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.connections,
                    routes.cube_clear, routes.dashboards,
                    routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit,
-                   routes.semantle, routes.smush, routes.smush_ice, routes.typeshift):
+                   routes.semantle, routes.smush, routes.smush_ice, routes.strands, routes.typeshift):
         monkeypatch.setattr(module, "db_cursor", down)
 
 
@@ -274,6 +277,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.ribbit as ribbit
     import routes.semantle as semantle
     import routes.smush as smush
+    import routes.strands as strands
     import routes.typeshift as typeshift
 
     def reply(*args, **kwargs):
@@ -286,6 +290,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (typeshift, ("handle_action",)),
                           (four_by_three, ("handle_action",)),
                           (connections, ("handle_action",)),
+                          (strands, ("handle_action",)),
                           (four_by_six, ("handle_action",)),
                           (firsts, ("handle_action",)),
                           (cube_clear, ("handle_action",)),
@@ -303,6 +308,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/typeshift": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
         "/4x3": ("todays_boards", "log_board", "marks"),
         "/connections": ("todays_boards", "log_board", "marks", "match_board"),
+        "/strands": ("todays_boards", "log_board", "marks", "match_board"),
         "/4x6": ("todays_boards", "log_board"),
         "/firsts": ("todays_boards", "log_board", "marks"),
         "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
@@ -323,7 +329,7 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     auth = _admin_headers(monkeypatch)
     for path in ("/ribbit_admin/board", "/circuits_admin/board", "/typeshift_admin/board",
                  "/4x3_admin/board", "/4x6_admin/board", "/firsts_admin/board", "/cube_clear_admin/board",
-                 "/connections_admin/board"):
+                 "/connections_admin/board", "/strands_admin/board"):
         assert client.get(path, headers=auth).status_code == 200, path
     board = {"action": "shared_board", "played_on": "2026-10-27", "first_solve": True}
     assert client.post("/ribbit_admin/board", json=board, headers=auth).status_code == 200
@@ -335,6 +341,8 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     assert client.post("/4x3_admin/board", json=four_by_three, headers=auth).status_code == 200
     connections = dict(SOLVES["/connections"][1], first_solve=True)
     assert client.post("/connections_admin/board", json=connections, headers=auth).status_code == 200
+    strands = dict(SOLVES["/strands"][1], first_solve=True)
+    assert client.post("/strands_admin/board", json=strands, headers=auth).status_code == 200
     four_by_six = dict(SOLVES["/4x6"][1], first_solve=True)
     assert client.post("/4x6_admin/board", json=four_by_six, headers=auth).status_code == 200
     firsts = dict(SOLVES["/firsts"][1], first_solve=True)

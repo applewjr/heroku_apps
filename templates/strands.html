@@ -1,0 +1,1760 @@
+{% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
+
+{# The questions, once: the page's FAQ and its JSON-LD both loop over these. #}
+{% set faq = [
+    ('What is Strands?',
+     "Strands is The New York Times' daily word search. A grid of 48 letters, 6 across and 8 down, hides a handful of theme words that fit a clue. Words run through letters that touch, sideways, up and down or on a slant, and the theme words use every letter on the board exactly once."),
+    ('What is the spangram?',
+     "One of the theme words is the spangram: it names the theme and runs from one side of the board to the other, top to bottom or left to right. It can be more than one word run together. The solver shows which way it runs and how long it is before it shows the word."),
+    ('How many theme words are there?',
+     "Usually six to nine, counting the spangram. The game says how many under the clue (\"0 of 7 theme words found\"): tap that number here and the solver only looks at answers with that many words."),
+    ('How do hints work in Strands?',
+     "Every three words you find that aren't theme words earn a hint, which lights up the letters of one theme word. Under the answers, this page lists common words on your board that aren't theme words, each hidden until you tap it, so you can earn hints without giving anything away."),
+    ('How does this solver help without spoiling the puzzle?',
+     "Load or type the letters, then pick Hints or Answers. Hints keep each word hidden until you ask, one step at a time: the square it starts on, then all its squares, then the path, then the word. Answers show every theme word at once. The page remembers which one you like."),
+    ('How sure is the solver?',
+     "Each word says how sure the solver is: sure, likely or a guess. Checked means the day's answer was entered by hand on this site, and confirmed by players means other players marked the word after the game took it. Some theme words aren't in any word list (a brand, a new word): the solver then shows the squares left over as one more word it can't name."),
+] %}
+{% set faq_offer = [
+    ('Do I have to type the letters in?',
+     "Often not. Once today's board is in, it's offered above the empty board: tap it and the letters and the theme fill in. Check it matches your game."),
+] if boards_on else [] %}
+{% set faq_more = [
+    ('What do I do after I find a word in the game?',
+     "Trace it here: tap its letters on the board in order, then say whether the game took it as a theme word or the spangram. The solver keeps what you found and works out the rest again."),
+    ('When does a new Strands puzzle come out?',
+     "At midnight where you are. The game picks the puzzle by your device's date, so players in different time zones get each day's puzzle at their own midnight."),
+    ('Does it work for older puzzles?',
+     "Yes. The solver only needs the 48 letters, so it works for today's puzzle and for older ones from the archive."
+     ~ (" If an older puzzle you're typing has been checked, it's offered under the board after two rows: tap it, and its answers come up checked." if boards_on else "")),
+    ('About this tool',
+     "This is an unofficial helper for Strands, provided for assistance and entertainment purposes only. It is not affiliated with or endorsed by The New York Times. It never connects to the game: its word data comes from public sources, listed under Data sources and licences below."),
+] %}
+{% set questions = faq + faq_offer + faq_more %}
+
+{% block title %}{% if approve %}Approve your Strands board{% else %}{{ title }}{% endif %}{% endblock %}
+
+{% block meta %}
+<meta name="description" content="{{ description }}">
+<link rel="canonical" href="https://www.jamesapplewhite.com/strands">
+<meta name="keywords" content="strands hints, strands answers, strands spangram, strands today, nyt strands, nyt strands hints, strands solver, strands hints today, strands theme words">
+<meta property="og:title" content="{{ title }}">
+<meta property="og:description" content="Load today's NYT Strands board for step-by-step hints to each theme word and the spangram, or the answers. Mark the words you find and it works out the rest.">
+<meta property="og:url" content="https://www.jamesapplewhite.com/strands">
+<meta property="og:type" content="website">
+
+{% if schema_data %}
+<script type="application/ld+json">{{ schema_data | tojson }}</script>
+{% endif %}
+
+{% if not approve %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {% for q, a in questions %}
+    {"@type": "Question", "name": {{ q | tojson }}, "acceptedAnswer": {"@type": "Answer", "text": {{ a | tojson }}}}{% if not loop.last %},{% endif %}
+
+    {% endfor %}
+  ]
+}
+</script>
+{% endif %}
+{% endblock %}
+
+{% block head %}
+<style>
+/* ---------- intro ---------- */
+.str-sub { font-size: 14px; color: #6b7280; margin: 4px auto 0; max-width: 560px; line-height: 1.5; padding: 0 12px; }
+.str-unofficial { font-size: 12px; color: #6b7280; margin: 6px auto 0; padding: 0 12px; }
+.str-notice {
+    max-width: 560px; margin: 14px auto 0; padding: 10px 14px; border-radius: 8px;
+    background-color: #fbf0f0; border: 1px solid #ecd3d3; color: #a55; font-size: 14px;
+}
+.str-h1 { text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2; }
+.str-h1 .jj-beta-tag { font-size: 0.4em; vertical-align: 0.6em; }
+
+/* ---------- mode pills (as on /connections) ---------- */
+.str-modes { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; margin: 14px auto 0; padding: 0 12px; }
+.str-modes[hidden] { display: none; }
+.str-modes-label { font-size: 13px; color: #6b7280; margin-right: 2px; }
+.str-mode {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 999px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 7px 16px; min-height: 40px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.str-mode.active { background-color: #02484d; border-color: #02484d; color: #fff; }
+
+/* ---------- today's boards ---------- */
+.str-shared {
+    box-sizing: border-box; width: min(92vw, 400px); margin: 12px auto 0; padding: 12px 14px;
+    background-color: #fffbe6; border: 1px solid #f0d97a; border-radius: 10px; text-align: center;
+}
+.str-shared[hidden] { display: none; }
+.str-shared-day { font-size: 15px; font-weight: 700; color: #02484d; margin: 0 0 4px; line-height: 1.3; }
+.str-shared-day:empty { display: none; }
+.str-shared-text { font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; margin: 0 0 10px; }
+.str-shared-text[hidden] { display: none; }
+.str-shared-picks { display: flex; flex-direction: column; gap: 10px; }
+.str-shared-pick {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px;
+    width: 100%; box-sizing: border-box; padding: 10px 12px; background-color: #fff;
+    border: 2px solid #02484d; border-radius: 10px; font-family: inherit; cursor: pointer;
+}
+.str-shared-pick:hover, .str-shared-pick:focus-visible { border-color: #ffd700; box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.45); outline: none; }
+.str-letters { display: grid; grid-template-columns: repeat(6, 14px); gap: 2px; }
+.str-letters span {
+    display: flex; align-items: center; justify-content: center; height: 14px; border-radius: 3px;
+    background-color: #02484d; color: #fff; font-size: 9px; font-weight: 700; line-height: 1;
+}
+.str-shared-side { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 190px; }
+.str-shared-theme { font-size: 13px; font-weight: 700; color: #02484d; line-height: 1.3; overflow-wrap: anywhere; }
+.str-shared-theme:empty { display: none; }
+.str-shared-btn {
+    background-color: #02484d; border-radius: 8px; color: #fff; font-size: 15px; font-weight: 600;
+    padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: flex; align-items: center;
+}
+.str-shared-when { flex-basis: 100%; font-size: 12px; font-weight: 600; color: #6b7280; }
+/* A board like the one being typed, under the board. */
+.str-shared.str-match { margin-top: 10px; }
+
+/* ---------- the board ---------- */
+.str-wrap { box-sizing: border-box; width: min(92vw, 360px); margin: 14px auto 0; }
+.str-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; min-height: 44px; }
+.str-head-text { flex: 1 1 160px; font-size: 13px; color: #374151; margin: 0; line-height: 1.4; text-align: left; }
+.str-head .str-btn { flex: 0 0 auto; }
+.str-board-box {
+    position: relative; box-sizing: border-box; width: 100%; padding: 8px;
+    background-color: #f4f8f8; border: 2px solid #cfe0e0; border-radius: 14px;
+}
+.str-board { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+.str-tile {
+    position: relative; z-index: 1; display: flex; align-items: center; justify-content: center;
+    aspect-ratio: 1 / 1; width: 100%; box-sizing: border-box; margin: 0; padding: 0;
+    border: 2px solid #02484d; border-radius: 50%; background-color: #fff; color: #02484d;
+    font-family: inherit; font-size: clamp(16px, 5.5vw, 24px); font-weight: 700; line-height: 1;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.str-tile:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px; }
+.str-tile.blank { border-style: dashed; border-color: #9cc3c1; background-color: #f9fbfb; }
+.str-tile.cursor { box-shadow: 0 0 0 3px #ffd700; border-color: #02484d; border-style: solid; }
+/* Words the player found: teal for a theme word, gold for the spangram. */
+.str-tile.found { background-color: #b9dcd8; }
+.str-tile.found-sp { background-color: #ffd700; border-color: #e0a800; }
+.str-tile.trace { background-color: #02484d; border-color: #02484d; color: #fff; }
+/* The lines that join a word's letters, under the tiles. */
+.str-lines { position: absolute; left: 8px; top: 8px; width: calc(100% - 16px); height: calc(100% - 16px); pointer-events: none; z-index: 0; overflow: visible; }
+.str-hint { font-size: 13px; color: #6b7280; margin: 8px auto 0; min-height: 18px; line-height: 1.5; text-align: center; }
+.str-hint.warn { color: #a55; }
+
+/* Tracing a word the player found. */
+.str-trace {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; padding: 8px 10px;
+    border: 1px solid #9cc3c1; border-radius: 8px; background-color: #eef4f4; text-align: left;
+}
+.str-trace[hidden] { display: none; }
+.str-trace-word {
+    flex: 1 1 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 17px; font-weight: 700; letter-spacing: 2px; color: #02484d; overflow-wrap: anywhere;
+}
+
+/* While typing the board: the keyboard and the paste box. */
+.str-keys { margin: 10px 0 0; user-select: none; }
+.str-keys[hidden] { display: none; }
+.str-key-row { display: flex; justify-content: center; gap: 4px; margin: 0 0 4px; }
+.str-key {
+    flex: 1 1 0; max-width: 38px; min-height: 44px; padding: 0; border: 1px solid #cdd8d7; border-radius: 6px;
+    background-color: #f4f8f8; color: #02484d; font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.str-key.wide { flex: 1.6 1 0; max-width: 64px; font-size: 12px; }
+.str-key:active { background-color: #ffd700; }
+.str-paste { display: flex; gap: 6px; margin: 6px 0 0; }
+/* Two classes, to beat base.html's input[type=text] padding. */
+.str-keys .str-paste-input, .str-clue .str-theme-input {
+    flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: 40px; margin: 0; padding: 6px 10px;
+    border: 1px solid #cdd8d7; border-radius: 8px; background-color: #fff; color: #1f2937;
+    font-family: inherit; font-size: 16px;
+}
+
+/* The clue and the count. */
+.str-clue { box-sizing: border-box; width: min(92vw, 360px); margin: 12px auto 0; text-align: left; }
+.str-clue-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.str-clue label, .str-clue-label { font-size: 13px; font-weight: 600; color: #02484d; white-space: nowrap; }
+/* The count's label sits over its pills, so the seven fit one line on a phone. */
+.str-clue-row.stack { flex-direction: column; align-items: flex-start; gap: 4px; }
+.str-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.str-count {
+    min-width: 38px; min-height: 38px; padding: 0 6px; border: 1px solid #cdd8d7; border-radius: 999px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.str-count.on { background-color: #02484d; border-color: #02484d; color: #fff; }
+
+/* The player's own words. */
+.str-marks { box-sizing: border-box; width: min(92vw, 360px); margin: 10px auto 0; text-align: left; }
+.str-marks[hidden] { display: none; }
+.str-marks-title { font-size: 13px; font-weight: 700; color: #02484d; margin: 0 0 6px; }
+.str-mark-row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 6px;
+    padding: 6px 8px; border: 1px solid #e9ecef; border-radius: 8px; background-color: #f8f9fa; font-size: 14px;
+}
+.str-mark-word { font-weight: 700; color: #02484d; overflow-wrap: anywhere; }
+.str-mark-said { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.str-mark-said.theme { color: #02484d; background-color: #b9dcd8; }
+.str-mark-said.spangram { color: #02484d; background-color: #ffd700; }
+.str-mark-said.miss { color: #a55; border: 1px solid #ecd3d3; background-color: #fbf0f0; }
+.str-mark-said.dropped { color: #6b7280; border: 1px dashed #cdd8d7; }
+.str-mark-undo {
+    margin-left: auto; min-width: 40px; min-height: 34px; padding: 0 10px; border: 1px solid #cdd8d7;
+    border-radius: 8px; background-color: #fff; color: #02484d; font-family: inherit; font-size: 13px;
+    font-weight: 600; cursor: pointer;
+}
+
+/* ---------- results ---------- */
+.str-results { max-width: 600px; margin: 6px auto 0; text-align: left; }
+.str-results[hidden] { display: none; }
+.str-results.stale { opacity: 0.55; }
+.str-summary { font-size: 15px; font-weight: 600; color: #02484d; margin: 12px 12px 0; line-height: 1.5; text-align: center; }
+.str-note { font-size: 13px; color: #374151; margin: 8px 12px 0; line-height: 1.5; text-align: center; }
+.str-card { margin: 12px 12px; padding: 12px 14px; border: 1px solid #9cc3c1; border-radius: 8px; background-color: #f4f8f8; }
+.str-card.sp { border-color: #f0d97a; background-color: #fffdf3; }
+.str-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 15px; font-weight: 700; color: #02484d; margin: 0; overflow-wrap: anywhere; }
+.str-big { font-size: 20px; font-weight: 700; color: #02484d; margin: 8px 0 0; letter-spacing: 1px; overflow-wrap: anywhere; }
+.str-line { font-size: 14px; color: #374151; margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.str-line strong { color: #02484d; }
+.str-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.str-btn {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 8px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 44px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 0.15s ease;
+}
+.str-btn:hover { background-color: #eef4f4; }
+.str-btn.primary { background-color: #02484d; border-color: #02484d; color: #fff; }
+.str-btn.primary:hover { background-color: #03595f; }
+.str-btn.gold { background-color: #ffd700; border-color: #e0a800; color: #02484d; }
+.str-btn.miss { color: #a55; }
+.str-btn:disabled, .str-btn:disabled:hover { background-color: #e5e7eb; color: #9ca3af; border-color: #e5e7eb; cursor: not-allowed; }
+.str-label { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.str-label.checked, .str-label.players, .str-label.found { color: #fff; background-color: #02484d; }
+.str-label.sure { color: #02484d; border: 1px solid #02484d; background-color: #fff; }
+.str-label.likely { color: #02484d; border: 1px dashed #4f9a97; background-color: #fff; }
+.str-label.guess { color: #a55; border: 1px dashed #e0a3a3; background-color: #fff; }
+.str-row { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid #9cc3c1; border-radius: 8px; background-color: #f4f8f8; }
+.str-row.sp { border-color: #f0d97a; background-color: #fffdf3; }
+.str-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.str-row-word { font-size: 17px; font-weight: 700; color: #02484d; letter-spacing: 1px; overflow-wrap: anywhere; }
+.str-row-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 8px; }
+.str-section { font-size: 14px; font-weight: 700; color: #02484d; margin: 16px 12px 6px; }
+.str-step {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+    width: 24px; height: 24px; border-radius: 50%; background-color: #02484d; color: #fff;
+    font-size: 13px; font-weight: 700;
+}
+.str-step.sp { background-color: #ffd700; color: #02484d; }
+/* A small copy of the board with one word lit, inside a card: on a phone
+   the board itself is off screen by then. */
+.str-mini { position: relative; flex: 0 0 auto; width: 150px; padding: 4px; box-sizing: border-box; background-color: #fff; border: 1px solid #cfe0e0; border-radius: 8px; margin-top: 8px; }
+.str-mini-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.str-mini-grid span {
+    position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1;
+    border-radius: 50%; color: #c4cad0; font-size: 10px; font-weight: 700; line-height: 1;
+}
+.str-mini-grid span.on { background-color: #b9dcd8; color: #02484d; }
+.str-mini.sp .str-mini-grid span.on { background-color: #ffd700; }
+.str-mini-grid span.first { box-shadow: 0 0 0 2px #02484d; color: #02484d; }
+.str-mini .str-lines { left: 4px; top: 4px; width: calc(100% - 8px); height: calc(100% - 8px); }
+.str-hint-words { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.str-hint-word {
+    min-height: 36px; padding: 4px 12px; border: 1px dashed #4f9a97; border-radius: 999px; background-color: #fff;
+    color: #02484d; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer; letter-spacing: 1px;
+}
+.str-hint-word.shown { border-style: solid; background-color: #eef4f4; }
+.str-hint-word.on { border-color: #02484d; box-shadow: 0 0 0 2px #ffd700; }
+{% if approve %}
+/* ---------- James's board entry ---------- */
+.str-dev-note {
+    box-sizing: border-box; width: calc(100% - 24px); max-width: 460px; margin: 8px auto 0;
+    padding: 8px 12px; font-size: 13px; line-height: 1.4; color: #02484d;
+    background-color: #eef4f4; border: 1px dashed #4f9a97; border-radius: 8px;
+}
+.str-load-error { color: #a55; background-color: #fbf0f0; border: 1px solid #ecd3d3; }
+.str-approve {
+    box-sizing: border-box; width: min(92vw, 520px); margin: 14px auto 0;
+    padding: 12px; background-color: #eef4f4; border: 1px solid #4f9a97; border-radius: 8px; text-align: left;
+}
+.str-approve-title { font-size: 15px; font-weight: 700; color: #02484d; margin: 0 0 6px; }
+.str-approve label { font-size: 14px; font-weight: 600; color: #02484d; }
+.str-approve-help { font-size: 13px; color: #374151; margin: 6px 0; line-height: 1.4; }
+.str-approve .str-approve-answers {
+    display: block; width: 100%; box-sizing: border-box; min-height: 150px; margin: 6px 0 0; padding: 6px 8px;
+    border: 1px solid #cdd8d7; border-radius: 6px; font-family: inherit; font-size: 16px; line-height: 1.35;
+}
+.str-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
+.str-approve-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.str-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{% endif %}
+
+/* ---------- shared bits ---------- */
+.str-play-row { margin: 20px 0; text-align: center; min-height: 51px; }
+.str-clear-btn {
+    background-color: #f8f9fa; color: #495057; border: 1px solid #e9ecef; padding: 12px 20px;
+    border-radius: 8px; display: inline-block; margin: 4px; font-family: inherit; font-size: 14px;
+    white-space: nowrap; cursor: pointer; transition: all 0.2s ease;
+}
+.str-clear-btn:hover { background-color: #e9ecef; }
+/* A side gutter on phones, like the rest of the page. */
+.instructions {
+    background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; max-width: 600px; font-size: 14px;
+    border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
+    width: calc(100% - 24px); box-sizing: border-box;
+}
+.instructions-header {
+    display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin: 0;
+    padding: 10px 15px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none;
+}
+.instructions-header:focus-visible { outline: 3px solid #ffd700; outline-offset: -3px; }
+.instructions-header:hover { background-color: #e9ecef; }
+.instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
+.instructions-body { padding: 0 15px 15px 15px; text-align: left; }
+.instructions.collapsed .instructions-body { display: none; }
+.instructions.collapsed .instructions-toggle-icon { transform: rotate(-90deg); }
+.str-faq { max-width: 700px; margin: 30px auto 10px; padding: 0 20px; text-align: left; }
+.str-faq h2 { font-size: 18px; color: #333; margin-bottom: 16px; text-align: center; }
+.str-faq-item { padding: 14px 0; border-bottom: 1px solid #e9ecef; }
+.str-faq-item:first-of-type { border-top: 1px solid #e9ecef; }
+.str-faq-q { font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px; }
+.str-faq-a { font-size: 14px; color: #555; margin: 0; line-height: 1.6; }
+.str-sources { max-width: 700px; margin: 20px auto 10px; padding: 0 20px; text-align: left; }
+.str-sources h2 { font-size: 16px; color: #333; margin-bottom: 12px; text-align: center; }
+.str-sources p { font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6; }
+.str-sources a, .str-faq a { color: #02484d; text-decoration: underline; }
+.str-toast {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background-color: #333; color: white;
+    padding: 12px 20px; border-radius: 6px; font-weight: bold; box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+    z-index: 2001; font-size: 14px; max-width: 90vw; text-align: center;
+}
+.str-toast.warn { background-color: #ff6b6b; border: 2px solid #e55555; }
+
+@media (max-width: 480px) {
+    .str-board { gap: 4px; }
+    .str-card { margin: 12px 8px; padding: 12px; }
+    .str-row { margin: 0 8px 8px; }
+    .str-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
+}
+</style>
+{% if approve %}{{ paste_styles() }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<center>
+<br>
+<h1 class="str-h1">{% if approve %}Approve your game's board{% else %}Strands Hints &amp; Answers{% if is_beta('/strands') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+{% if approve %}
+<p class="str-dev-note">Enter your game's board, its theme and its answers (paste them below and tap Fill the board, or type them), then Approve: it's served to every player whose date you pick, first of that date's boards, with your words shown as checked. Nothing here counts as a player. <a href="/strands_admin">Back to Strands admin</a></p>
+{% if load_error %}<p class="str-dev-note str-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('str', 'str-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'The theme', 'The 8 rows of 6 letters, one row a line (or all 48 letters on one line)',
+    'Then the answers, one a line, the spangram with a * after it (optional)'], rows=14) }}
+{% endif %}
+{% if data_ok %}
+<p class="str-sub" id="str-data-ok">Help with the NYT's daily Strands: step-by-step hints to each theme word and the spangram, or the answers.</p>
+{% else %}
+<div class="str-notice" role="alert">The solver is unavailable right now. Please try again in a few minutes.</div>
+{% endif %}
+<p class="str-unofficial">Unofficial helper. Not affiliated with or endorsed by The New York Times.</p>
+
+{# Hidden, not left out, on the approve page: the script below wires it. #}
+<div class="instructions collapsed" id="instructions-panel"{% if approve %} style="display: none;"{% endif %}>
+    <button type="button" class="instructions-header" id="instructions-toggle" aria-expanded="false" aria-controls="instructions-body">
+        <strong>How to use</strong>
+        <span class="instructions-toggle-icon" aria-hidden="true">&#9660;</span>
+    </button>
+    <div class="instructions-body" id="instructions-body">
+        <strong>1. Load or type the board.</strong>{% if boards_on %} Once today's board is in, it's offered above the
+        empty board: tap it and the letters fill in.{% endif %} Otherwise type the 48 letters row by row, from the top
+        left, with your keyboard or the one under the board, or paste them all at once. Add the theme from the game,
+        and the number of theme words it says ("of 7"), if you like: both help the solver.
+        <br><br>
+        <strong>2. Hints or Answers.</strong> Once the board is in, pick one above the results. <strong>Hints</strong>
+        keep each word hidden until you ask, one step at a time: the square it starts on, then all its squares, then
+        the path, then the word. <strong>Answers</strong> show every theme word at once. Each word says how sure the
+        solver is: sure, likely or a guess.
+        <br><br>
+        <strong>3. Trace the words you find.</strong> Found a word in Strands? Tap its letters on the board here in
+        order, then say whether the game took it as a theme word or the spangram. The solver keeps what you found and
+        works out the rest again, and your words help other players with the same board.
+        <br><br>
+        <strong>4. Earn the game's hints.</strong> Every three words you find that aren't theme words earn a hint in
+        Strands. Under the answers, <strong>Words that earn hints</strong> lists common words on your board that
+        aren't theme words, each hidden until you tap it.
+    </div>
+</div>
+
+{% if boards_on %}
+{# Pacific's today's boards are in the HTML as it comes from the server, with
+   the puzzle's number and date; the script right under it swaps in the
+   player's own date's boards (or hides them) before anything is drawn. #}
+<div class="str-shared" id="str-shared"{% if not todays_boards %} hidden{% endif %}>
+    <h2 class="str-shared-day" id="str-shared-day">{{ todays_label or '' }}</h2>
+    <p class="str-shared-text" id="str-shared-one"{% if todays_boards | length > 1 %} hidden{% endif %}>Today's board is already in. Tap it to load it.</p>
+    <p class="str-shared-text" id="str-shared-many"{% if todays_boards | length <= 1 %} hidden{% endif %}>Players entered more than one board today. Tap the one that matches your game.</p>
+    <div class="str-shared-picks" id="str-shared-picks">{% for b in todays_boards %}<button type="button" class="str-shared-pick" data-pick="{{ loop.index0 }}" aria-label="Load the board{% if b.theme %} with the theme {{ b.theme }}{% endif %}, starting {{ b.letters[:6] }}"><span class="str-letters" aria-hidden="true">{% for ch in b.letters %}<span>{{ ch }}</span>{% endfor %}</span><span class="str-shared-side"><span class="str-shared-theme">{{ b.theme }}</span><span class="str-shared-btn">Load this board</span></span></button>{% endfor %}</div>
+</div>
+<script>
+/* The offer of today's boards, drawn here while the page is still arriving,
+   from what the server last looked up for the dates around today
+   (routes/strands.py first_paint_boards), so it's in the first paint: drawn
+   later, it would push the board down, a layout shift. The page takes the
+   player's own date, as the game does. The main script draws the offer with
+   this same function, and still asks for the newest boards. */
+const STR_PUZZLE_ZERO = {{ puzzle_zero | tojson }};
+/* "Strands #N, Weekday, Month D" for a YYYY-MM-DD date, as
+   functions/strands.py puzzle_label writes it. */
+function strLabel(day) {
+    try {
+        const [y, m, d] = day.split('-').map(Number), [y0, m0, d0] = STR_PUZZLE_ZERO.split('-').map(Number);
+        const at = Date.UTC(y, m - 1, d);
+        const n = Math.round((at - Date.UTC(y0, m0 - 1, d0)) / 864e5);
+        if (!(n > 0)) return '';
+        return 'Strands #' + n + ', ' + new Date(at).toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC'});
+    } catch (_) { return ''; }
+}
+function strShowOffer(boards, day) {
+    const one = document.getElementById('str-shared-one');
+    one.hidden = boards.length > 1;
+    document.getElementById('str-shared-many').hidden = !one.hidden;
+    document.getElementById('str-shared-day').textContent = day ? strLabel(day) : '';
+    document.getElementById('str-shared-picks').replaceChildren(...strOfferPicks(boards));
+    document.getElementById('str-shared').hidden = false;
+}
+/* A button per board: its letters, its theme, "Load this board", and b.when
+   (a day the caller names), if any. Also the match offer's, under the board. */
+function strOfferPicks(boards) {
+    return boards.map((b, k) => {
+        const pickEl = document.createElement('button');
+        pickEl.type = 'button';
+        pickEl.className = 'str-shared-pick';
+        pickEl.dataset.pick = String(k);
+        pickEl.setAttribute('aria-label', 'Load the board' + (b.theme ? ' with the theme ' + b.theme : '') + ', starting ' + b.letters.slice(0, 6));
+        const grid = document.createElement('span');
+        grid.className = 'str-letters';
+        grid.setAttribute('aria-hidden', 'true');
+        [...b.letters].forEach(ch => {
+            const s = document.createElement('span');
+            s.textContent = ch;
+            grid.appendChild(s);
+        });
+        const side = document.createElement('span');
+        side.className = 'str-shared-side';
+        const theme = document.createElement('span');
+        theme.className = 'str-shared-theme';
+        theme.textContent = b.theme || '';
+        const label = document.createElement('span');
+        label.className = 'str-shared-btn';
+        label.textContent = 'Load this board';
+        side.append(theme, label);
+        pickEl.append(grid, side);
+        if (typeof b.when === 'string' && b.when) {
+            const when = document.createElement('span');
+            when.className = 'str-shared-when';
+            when.textContent = b.when;
+            pickEl.appendChild(when);
+        }
+        return pickEl;
+    });
+}
+(function () {
+    const byDay = {{ first_boards | default(none) | tojson }};
+    const d = new Date();
+    const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const boards = byDay && byDay[day];
+    let saved = false;
+    // A saved board of the player's own comes back instead (restore). One
+    // from an earlier day is cleared there, and the offer then comes late.
+    try {
+        const s = JSON.parse(localStorage.getItem('strandsState_v1'));
+        saved = !!(s && typeof s.letters === 'string' && /[A-Z]/.test(s.letters));
+    } catch (_) {}
+    if (saved || !Array.isArray(boards) || !boards.length) {
+        document.getElementById('str-shared').hidden = true;
+        return;
+    }
+    strShowOffer(boards, day);
+})();
+</script>
+{% endif %}
+
+<div class="str-wrap" id="str-wrap">
+    <div class="str-head">
+        <p class="str-head-text" id="str-head-text">{% if approve %}Type the 48 letters, or paste the board above.{% else %}Type the 48 letters row by row, from the top left.{% endif %}</p>
+        <button type="button" class="str-btn" id="str-edit" hidden>Edit the letters</button>
+        <button type="button" class="str-btn primary" id="str-done" hidden>Done</button>
+    </div>
+    {# The 48 squares are in the page, empty, so the board is in the first
+       paint; the script fills them. #}
+    <div class="str-board-box">
+        <svg class="str-lines" id="str-lines" viewBox="0 0 6 8" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="str-board" id="str-board" role="grid" aria-label="Your board">
+            {% for i in range(48) %}<button type="button" class="str-tile blank" data-i="{{ i }}" aria-label="Row {{ i // 6 + 1 }}, column {{ i % 6 + 1 }}"></button>{% endfor %}
+        </div>
+    </div>
+    <div class="str-trace" id="str-trace" hidden>
+        <span class="str-trace-word" id="str-trace-word"></span>
+        <button type="button" class="str-btn primary" id="str-trace-theme" disabled>&#10003; Theme word</button>
+        <button type="button" class="str-btn gold" id="str-trace-sp" disabled>&#10003; Spangram</button>
+        {% if not approve %}<button type="button" class="str-btn miss" id="str-trace-not" disabled>&#10007; Not a theme word</button>{% endif %}
+        <button type="button" class="str-btn" id="str-trace-cancel">Cancel</button>
+    </div>
+    <div class="str-keys" id="str-keys" role="group" aria-label="Keyboard">
+        {% for row in ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM<'] %}<div class="str-key-row">{% for k in row %}{% if k == '<' %}<button type="button" class="str-key wide" data-key="back" aria-label="Delete">&#9003;</button>{% else %}<button type="button" class="str-key" data-key="{{ k }}">{{ k }}</button>{% endif %}{% endfor %}</div>{% endfor %}
+        <div class="str-paste">
+            <input type="text" class="str-paste-input" id="str-paste" autocomplete="off" autocorrect="off" autocapitalize="characters"
+                   spellcheck="false" maxlength="300" placeholder="Or paste the 48 letters here" aria-label="Paste the board's letters, row by row">
+        </div>
+    </div>
+    <p class="str-hint" id="str-hint" aria-live="polite"></p>
+</div>
+<script>
+/* A finished board saved from last time comes back without the keyboard
+   (restore), so it's hidden now, before the first paint, not after. */
+(function () {
+    try {
+        const s = JSON.parse(localStorage.getItem({{ ('strandsApproveState_v1' if approve else 'strandsState_v1') | tojson }}));
+        if (s && typeof s.letters === 'string' && /^[A-Z]{48}$/.test(s.letters) && s.editing === false) {
+            document.getElementById('str-keys').hidden = true;
+        }
+    } catch (_) {}
+})();
+</script>
+{% if boards_on and not approve %}
+{# A board James answered (any day) or players entered that looks like the
+   one being typed: under the board, so it never moves while typing. #}
+<div class="str-shared str-match" id="str-match" hidden>
+    <p class="str-shared-text">This looks like a board that's already in. Tap it to load it in place of yours.</p>
+    <div class="str-shared-picks" id="str-match-picks"></div>
+</div>
+{% endif %}
+
+<div class="str-clue" id="str-clue">
+    <div class="str-clue-row">
+        <label for="str-theme">Theme</label>
+        <input type="text" class="str-theme-input" id="str-theme" maxlength="{{ theme_max }}" autocomplete="off"
+               placeholder="The clue from the game (optional)" spellcheck="false">
+    </div>
+    <div class="str-clue-row stack">
+        <span class="str-clue-label" id="str-count-label">How many theme words the game says (optional)</span>
+        <div class="str-counts" id="str-counts" role="group" aria-labelledby="str-count-label">
+            {% for n in counts if 5 <= n <= 11 %}<button type="button" class="str-count" data-count="{{ n }}" aria-pressed="false">{{ n }}</button>{% endfor %}
+        </div>
+    </div>
+</div>
+
+<div class="str-marks" id="str-marks" hidden></div>
+
+{% if approve %}
+{# The answers and the board go in the form when Approve is pressed (see the
+   approve section of the script); routes/strands.py checks it all again. #}
+<div class="str-approve" id="str-approve">
+    <p class="str-approve-title">Your game's answer</p>
+    <p class="str-approve-help">The theme words, one a line, the spangram with a * after it (spaces are fine: MAIL CARRIER*). They must fill the board exactly. Leave it empty to approve the board alone, with the count above.</p>
+    <div class="str-actions">
+        <button type="button" class="str-btn" id="str-solver-answer">Use the solver's answer</button>
+        <button type="button" class="str-btn" id="str-clear-answer">Clear</button>
+    </div>
+    <form method="POST" action="/strands_admin/approve_typed_board" class="str-approve-form" id="str-approve-form">
+        <textarea class="str-approve-answers" name="answers" id="str-approve-answers" rows="9" spellcheck="false"
+                  autocapitalize="characters" aria-label="The answers, one a line"></textarea>
+        <label>Date <input type="date" name="played_on" id="str-approve-date" value="{{ approve_day.strftime('%Y-%m-%d') }}" required></label>
+        <input type="hidden" name="letters" id="str-approve-letters">
+        <input type="hidden" name="theme" id="str-approve-theme">
+        <input type="hidden" name="count" id="str-approve-count">
+        <input type="hidden" name="tab" value="boards">
+        <button type="submit" class="str-btn primary" id="str-approve-btn" disabled>Approve</button>
+    </form>
+    <p class="str-approve-status" id="str-approve-status" aria-live="polite"></p>
+</div>
+{% endif %}
+
+{# Hints or Answers, right above what it changes: hidden until the board is
+   in (renderResults), and never on the approve page. #}
+<div class="str-modes" id="str-modes" role="group" aria-label="Show me" hidden>
+    <span class="str-modes-label">Show me:</span>
+    <button type="button" class="str-mode" data-mode="help">Hints</button>
+    <button type="button" class="str-mode" data-mode="solve">Answers</button>
+</div>
+
+<div class="str-results" id="str-results" aria-live="polite" hidden></div>
+
+<br>
+<div class="str-play-row">
+    {% if not approve %}
+    <a href="https://www.nytimes.com/games/strands" class="action-btn" target="_blank" rel="noopener noreferrer">&#8862; Play Strands</a>
+    <a href="/feedback" class="action-btn">&#128172; Give Feedback</a>
+    {% endif %}
+    <button type="button" class="str-clear-btn" id="str-clear">&#128260; Clear board</button>
+</div>
+
+{% if not approve %}
+{% with current='/strands' %}{% include '_related_solvers.html' %}{% endwith %}
+
+<section class="str-faq">
+  <h2>Frequently Asked Questions</h2>
+  {% for q, a in questions %}
+  <div class="str-faq-item">
+    <p class="str-faq-q">{{ q }}</p>
+    <p class="str-faq-a">{{ a }}</p>
+  </div>
+  {% endfor %}
+</section>
+
+<section id="str-sources" class="str-sources">
+  <h2>Data sources and licences</h2>
+  <p>This helper is not affiliated with or endorsed by The New York Times. Its guesses come from the public sources below, never from the game's puzzles or answers. Words marked Checked show a day's real answer, entered by hand.</p>
+  <p><strong>Words.</strong> The public-domain ENABLE word list. Phrases and names (for a spangram of more than one word) from <a href="https://en.wiktionary.org" target="_blank" rel="noopener noreferrer">Wiktionary</a>, by Wiktionary contributors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>; from <a href="https://wordnet.princeton.edu" target="_blank" rel="noopener noreferrer">WordNet 3.0</a>: WordNet 3.0 Copyright 2006 by Princeton University, used under the <a href="https://wordnet.princeton.edu/license-and-commercial-use" target="_blank" rel="noopener noreferrer">WordNet licence</a>; and from <a href="https://www.wikidata.org" target="_blank" rel="noopener noreferrer">Wikidata</a> (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer">CC0</a>).</p>
+  <p><strong>Word vectors.</strong> This data contains semantic vectors from <a href="https://github.com/commonsense/conceptnet-numberbatch" target="_blank" rel="noopener noreferrer">ConceptNet Numberbatch</a> 19.08, by Luminoso Technologies, Inc. (Robyn Speer, Joshua Chin, Catherine Havasi and Joanna Lowry-Duda), used under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Numberbatch is built from <a href="https://conceptnet.io" target="_blank" rel="noopener noreferrer">ConceptNet</a>, which contains data from Wiktionary, WordNet and contributors to Open Mind Common Sense projects; GloVe, by Jeffrey Pennington, Richard Socher and Christopher D. Manning; word2vec, by Tomas Mikolov and Google Research; and parallel text from OpenSubtitles 2016, by Pierre Lison and J&ouml;rg Tiedemann, analyzed with fastText, by Piotr Bojanowski, Edouard Grave, Armand Joulin and Tomas Mikolov.</p>
+  <p><strong>Word frequencies.</strong> From Peter Norvig's English word counts, with gaps filled from <a href="https://github.com/rspeer/wordfreq" target="_blank" rel="noopener noreferrer">wordfreq</a> by Robyn Speer (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>); the phrases' from wordfreq.</p>
+  <p><strong>Filtering.</strong> Offensive words are kept out of the word data with the <a href="https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words" target="_blank" rel="noopener noreferrer">List of Dirty, Naughty, Obscene, and Otherwise Bad Words</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</p>
+  <p>The word data built from these sources is shared under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</p>
+</section>
+{% endif %}
+<br>
+<br>
+</center>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+
+    const W = 6, H = 8, CELLS = 48, MIN_WORD = 4;
+    const MAX_MARKS = {{ max_marks }}, MARK_TILES = {{ mark_tiles }}, THEME_MAX = {{ theme_max }};
+    const COUNTS = {{ counts | tojson }};
+    // Where this copy posts, and whether it offers today's boards.
+    const POST_URL = {{ post_url | tojson }};
+    const BOARDS_ON = {{ 'true' if boards_on else 'false' }};
+    const APPROVE = {{ 'true' if approve else 'false' }};
+    {# James's board entry keeps a board of its own, so it never touches his
+       game on the public page, and it never logs a board or a mark. Jinja
+       comments here keep that page's address out of the public page. #}
+    const STORAGE_KEY = {{ ('strandsApproveState_v1' if approve else 'strandsState_v1') | tojson }};
+    const LOG_BOARDS = !APPROVE;
+    const MODE_KEY = 'strandsMode_v1';
+    // A board the player has looked at this long, untouched, counts as used
+    // and is logged (once per version).
+    const LOG_AFTER_MS = 4000;
+    // A pause in typing the theme this long solves the board again.
+    const SOLVE_AFTER_MS = 600;
+    // A saved board from an earlier day goes, unless it's this new (a game
+    // that straddles midnight), as on /connections.
+    const STALE_FLOOR_HOURS = 6;
+    const LABELS = {checked: 'Checked', players: 'Confirmed by players', found: 'You found it',
+                    sure: 'Sure', likely: 'Likely', guess: 'Guess'};
+    const SAID = {f: 'Theme word', s: 'Spangram', x: 'Not a theme word'};
+    // Hints, one step at a time: 1 the first square, 2 all its squares,
+    // 3 the path, 4 the word.
+    const STEPS = 4;
+
+    /* ---------- state ---------- */
+    let letters = Array(CELLS).fill('');  // A-Z, or '' not typed yet
+    let theme = '', count = null;         // the clue and the game's "of N", as typed
+    let editing = true, cursor = 0;
+    let marks = [];                       // the player's: {p: [tiles], k: 'f'|'s'|'x'}, in the order made
+    let reveal = {};                      // a word's path key -> hint step (Hints)
+    let hintsShown = {};                  // hint words tapped: word -> true
+    let hintOn = '';                      // the hint word whose path shows
+    let tracing = null;                   // tiles tapped in order, or null
+    let boardSource = 'typed';            // 'typed' | 'shared' (a board on offer, untouched) | 'edited'
+    let boardDay = '';                    // the player's date when this board was started
+    let loggedSig = '', marksSig = '';    // the board, and the marks, as last sent
+    let mode = 'help';
+    let last = null, lastSig = '';        // the solver's reply, and what it answers
+    let solveTimer = null, solveSeq = 0, logTimer = null, marksTimer = null;
+    let solveFailed = false;
+    // Marks this page load's first solve, so the server logs one use of it
+    // however many solves follow (extensions.log_solve).
+    let firstSolve = true;
+    let sharedBoards = [], sharedDay = '', sharedFetchedOn = '';
+
+    const boardEl = document.getElementById('str-board');
+    const linesEl = document.getElementById('str-lines');
+    const keysEl = document.getElementById('str-keys');
+    const pasteEl = document.getElementById('str-paste');
+    const editBtn = document.getElementById('str-edit');
+    const doneBtn = document.getElementById('str-done');
+    const headText = document.getElementById('str-head-text');
+    const traceEl = document.getElementById('str-trace');
+    const traceWord = document.getElementById('str-trace-word');
+    const traceTheme = document.getElementById('str-trace-theme');
+    const traceSp = document.getElementById('str-trace-sp');
+    const traceNot = document.getElementById('str-trace-not');
+    const hintEl = document.getElementById('str-hint');
+    const themeEl = document.getElementById('str-theme');
+    const countsEl = document.getElementById('str-counts');
+    const marksEl = document.getElementById('str-marks');
+    const resultsEl = document.getElementById('str-results');
+    const modesEl = document.getElementById('str-modes');
+    const sharedEl = document.getElementById('str-shared');
+    const sharedPicks = document.getElementById('str-shared-picks');
+
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+    const rowOf = i => Math.floor(i / W), colOf = i => i % W;
+    const touching = (a, b) => a !== b && Math.abs(rowOf(a) - rowOf(b)) <= 1 && Math.abs(colOf(a) - colOf(b)) <= 1;
+    const pathKey = p => p.join('-');
+    const wordOn = p => p.map(i => letters[i]).join('');
+    // Which two sides a path touches: 'tb' (top and bottom), 'lr', or ''.
+    function spanOf(p) {
+        const rows = p.map(rowOf), cols = p.map(colOf);
+        if (rows.includes(0) && rows.includes(H - 1)) return 'tb';
+        if (cols.includes(0) && cols.includes(W - 1)) return 'lr';
+        return '';
+    }
+    // A path the server would take: in range, each square once, each
+    // touching the one before.
+    function isPath(p, min) {
+        return Array.isArray(p) && p.length >= min && p.length <= MARK_TILES
+            && p.every(i => Number.isInteger(i) && i >= 0 && i < CELLS) && new Set(p).size === p.length
+            && p.every((i, k) => k === 0 || touching(p[k - 1], i));
+    }
+
+    /* ---------- the player's date ---------- */
+    // The game's day turns at the player's own midnight, from the device's
+    // clock, as the game itself works it out.
+    function localDay() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    /* ---------- the board ---------- */
+    const ready = () => letters.every(ch => /^[A-Z]$/.test(ch));
+    const lettersText = () => letters.join('');
+    const cleanTheme = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, THEME_MAX);
+    const sigOf = () => JSON.stringify([lettersText(), cleanTheme(theme).toLowerCase(), count, marks]);
+    const marksBody = () => marks.map(m => ({p: pathKey(m.p), k: m.k}));
+
+    // The player's own words still in play: the solver's reply says which
+    // marks it left out (they clash with others).
+    function keptMarks() {
+        const dropped = new Set(last && lastSig === sigOf() && Array.isArray(last.dropped) ? last.dropped : []);
+        return marks.map((m, n) => ({m, n, dropped: dropped.has(n)}));
+    }
+    // Tiles of words found: {tile: 'f' | 's'}.
+    function foundTiles() {
+        const out = {};
+        keptMarks().forEach(({m, dropped}) => {
+            if (dropped || m.k === 'x') return;
+            m.p.forEach(i => { out[i] = m.k; });
+        });
+        return out;
+    }
+
+    function renderBoard() {
+        const found = foundTiles();
+        const inTrace = new Set(tracing || []);
+        boardEl.querySelectorAll('.str-tile').forEach(b => {
+            const i = Number(b.dataset.i), ch = letters[i];
+            b.textContent = ch;
+            b.className = 'str-tile' + (ch ? '' : ' blank') + (editing && i === cursor ? ' cursor' : '')
+                + (found[i] === 'f' ? ' found' : '') + (found[i] === 's' ? ' found-sp' : '') + (inTrace.has(i) ? ' trace' : '');
+            b.setAttribute('aria-label', 'Row ' + (rowOf(i) + 1) + ', column ' + (colOf(i) + 1) + (ch ? ', ' + ch : ', empty')
+                + (found[i] ? ', in a word you found' : '') + (inTrace.has(i) ? ', traced' : ''));
+        });
+        // The lines joining each found word's letters, and the one being traced.
+        let svg = '';
+        keptMarks().forEach(({m, dropped}) => {
+            if (!dropped && m.k !== 'x') svg += polyline(m.p, m.k === 's' ? '#e0a800' : '#02484d', 0.45, 7);
+        });
+        if (tracing && tracing.length > 1) svg += polyline(tracing, '#02484d', 0.9, 7);
+        linesEl.innerHTML = svg;
+        keysEl.hidden = !editing;
+        editBtn.hidden = editing || !letters.some(ch => ch);
+        doneBtn.hidden = !editing || !ready();
+        headText.textContent = editing
+            ? (APPROVE ? 'Type the 48 letters, or paste the board above.' : 'Type the 48 letters row by row, from the top left.')
+            : (APPROVE ? 'Tap the letters of a word in order to mark it, if you like.' : 'Found a word in Strands? Tap its letters here in order.');
+        renderTrace();
+    }
+
+    // A line through squares' centres, in board units (6 by 8).
+    function polyline(p, color, opacity, width) {
+        if (p.length < 2) return '';
+        return '<polyline points="' + p.map(i => (colOf(i) + 0.5) + ',' + (rowOf(i) + 0.5)).join(' ')
+            + '" fill="none" stroke="' + color + '" stroke-width="' + width + '" stroke-linecap="round" stroke-linejoin="round" opacity="'
+            + opacity + '" vector-effect="non-scaling-stroke"/>';
+    }
+
+    /* ---------- typing the board ---------- */
+    function type(k) {
+        if (!editing) return;
+        const at = cursor;
+        if (k === 'back') {
+            if (!letters[cursor] && cursor > 0) cursor--;
+            letters[cursor] = '';
+        } else {
+            letters[cursor] = k;
+            if (cursor < CELLS - 1) cursor++;
+        }
+        lettersChanged();
+        // The last square typed, and the board is full: done.
+        if (k !== 'back' && at === CELLS - 1 && ready()) finishEditing();
+    }
+
+    // The letters changed: marks and results are for another board now.
+    function lettersChanged() {
+        if (boardSource === 'shared') boardSource = 'edited';
+        if (!letters.some(ch => ch)) { boardSource = 'typed'; boardDay = ''; }
+        else if (!boardDay) boardDay = localDay();
+        marks = []; reveal = {}; hintsShown = {}; hintOn = ''; tracing = null;
+        last = null; lastSig = '';
+        renderBoard();
+        renderMarks();
+        renderHint();
+        renderShared();
+        maybeMatch();
+        renderResults();
+        renderApprove();
+        persist();
+    }
+
+    function finishEditing() {
+        if (!ready()) { renderHint(); return; }
+        editing = false;
+        renderBoard();
+        renderHint('');
+        persist();
+        scheduleSolve(0);
+    }
+
+    keysEl.addEventListener('click', e => {
+        const k = e.target.closest('[data-key]');
+        if (k) type(k.dataset.key);
+    });
+    document.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (!editing) {
+            if (tracing && e.key === 'Escape') { tracing = null; renderBoard(); }
+            return;
+        }
+        // Enter and Space on a button or link away from the board and its
+        // keys press it, as anywhere else (Load this board, Clear board).
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.closest
+            && e.target.closest('a, button, summary, [role="button"]') && !e.target.closest('#str-board, #str-keys')) return;
+        if (/^[a-z]$/i.test(e.key)) { type(e.key.toUpperCase()); e.preventDefault(); }
+        else if (e.key === 'Backspace') { type('back'); e.preventDefault(); }
+        else if (e.key === 'ArrowRight') { cursor = Math.min(CELLS - 1, cursor + 1); renderBoard(); e.preventDefault(); }
+        else if (e.key === 'ArrowLeft') { cursor = Math.max(0, cursor - 1); renderBoard(); e.preventDefault(); }
+        else if (e.key === 'ArrowDown') { cursor = Math.min(CELLS - 1, cursor + W); renderBoard(); e.preventDefault(); }
+        else if (e.key === 'ArrowUp') { cursor = Math.max(0, cursor - W); renderBoard(); e.preventDefault(); }
+        else if (e.key === 'Enter') { finishEditing(); e.preventDefault(); }
+    });
+    // Pasted letters fill the squares from the cursor, or from the top when
+    // there are 48 of them.
+    pasteEl.addEventListener('input', () => {
+        const chars = (pasteEl.value || '').toUpperCase().replace(/[^A-Z]/g, '');
+        if (!chars) return;
+        const from = chars.length >= CELLS ? 0 : cursor;
+        [...chars].slice(0, CELLS - from).forEach((ch, k) => { letters[from + k] = ch; });
+        cursor = Math.min(CELLS - 1, from + chars.length);
+        pasteEl.value = '';
+        pasteEl.blur();
+        lettersChanged();
+        if (ready()) finishEditing();
+    });
+    doneBtn.addEventListener('click', finishEditing);
+    editBtn.addEventListener('click', () => {
+        if (marks.length && !confirm('Changing the letters takes back the words you marked here. Go ahead?')) return;
+        editing = true;
+        tracing = null;
+        cursor = Math.max(0, letters.findIndex(ch => !ch));
+        renderBoard();
+        renderHint();
+        persist();
+    });
+
+    /* ---------- tracing a word ---------- */
+    boardEl.addEventListener('click', e => {
+        const el = e.target.closest('.str-tile');
+        if (!el) return;
+        const i = Number(el.dataset.i);
+        if (editing) {
+            cursor = i;
+            renderBoard();
+            return;
+        }
+        if (foundTiles()[i]) {
+            renderHint('That letter is in a word you found. Undo the word below to use it again.');
+            return;
+        }
+        if (!tracing) tracing = [i];
+        else if (tracing[tracing.length - 1] === i) tracing.pop();
+        else if (tracing.includes(i)) tracing = tracing.slice(0, tracing.indexOf(i) + 1);
+        else if (touching(tracing[tracing.length - 1], i) && tracing.length < MARK_TILES) tracing.push(i);
+        else tracing = [i];
+        if (!tracing.length) tracing = null;
+        renderHint('');
+        renderBoard();
+    });
+
+    function renderTrace() {
+        traceEl.hidden = !tracing;
+        if (!tracing) return;
+        traceWord.textContent = wordOn(tracing) + (tracing.length < MIN_WORD ? ' ...' : '');
+        const long = tracing.length >= MIN_WORD;
+        traceTheme.disabled = !long;
+        traceSp.disabled = !long || !spanOf(tracing);
+        if (traceNot) traceNot.disabled = !long;
+    }
+    traceTheme.addEventListener('click', () => { if (tracing) addMark(tracing.slice(), 'f'); });
+    traceSp.addEventListener('click', () => { if (tracing) addMark(tracing.slice(), 's'); });
+    if (traceNot) traceNot.addEventListener('click', () => { if (tracing) addMark(tracing.slice(), 'x'); });
+    document.getElementById('str-trace-cancel').addEventListener('click', () => { tracing = null; renderBoard(); });
+
+    /* ---------- marks ---------- */
+    function addMark(p, k) {
+        if (!isPath(p, MIN_WORD) || !SAID[k] || (k === 's' && !spanOf(p))) return;
+        const key = pathKey([...p].sort((a, b) => a - b));
+        // Saying something new about the same squares replaces what was said;
+        // a word found on squares of another found word takes its place.
+        marks = marks.filter(m => pathKey([...m.p].sort((a, b) => a - b)) !== key
+            && (k === 'x' || m.k === 'x' || !m.p.some(i => p.includes(i))));
+        // One spangram.
+        if (k === 's') marks = marks.filter(m => m.k !== 's');
+        marks.push({p, k});
+        if (marks.length > MAX_MARKS) marks = marks.slice(-MAX_MARKS);
+        tracing = null;
+        if (k !== 'x') reveal[pathKey(p)] = STEPS;
+        toast(wordOn(p) + ': ' + SAID[k].toLowerCase() + ', noted. The solver works out the rest again.');
+        afterMarks();
+    }
+
+    function afterMarks() {
+        renderBoard();
+        renderMarks();
+        renderResults();
+        persist();
+        scheduleSolve(0);
+        queueMarks();
+    }
+
+    function renderMarks() {
+        marksEl.hidden = !marks.length || !ready();
+        if (marksEl.hidden) { marksEl.innerHTML = ''; return; }
+        const kept = keptMarks();
+        let html = '<p class="str-marks-title">Your words</p>';
+        kept.forEach(({m, n, dropped}) => {
+            const cls = dropped ? 'dropped' : m.k === 'x' ? 'miss' : m.k === 's' ? 'spangram' : 'theme';
+            html += '<div class="str-mark-row"><span class="str-mark-word">' + esc(wordOn(m.p)) + '</span>' +
+                '<span class="str-mark-said ' + cls + '">' + esc(SAID[m.k]) + (dropped ? ', left out' : '') + '</span>' +
+                '<button type="button" class="str-mark-undo" data-undo="' + n + '" aria-label="Undo ' + esc(wordOn(m.p)) + '">Undo</button></div>';
+        });
+        if (kept.some(k => k.dropped)) {
+            html += '<p class="str-hint warn" style="margin: 0;">A word marked "left out" doesn\'t fit with the answer\'s checked words or your other words, so the solver ignores it. Check it against your game.</p>';
+        }
+        marksEl.innerHTML = html;
+    }
+    marksEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-undo]');
+        if (!btn) return;
+        marks.splice(Number(btn.dataset.undo), 1);
+        afterMarks();
+    });
+
+    /* ---------- the clue and the count ---------- */
+    themeEl.addEventListener('input', () => {
+        theme = themeEl.value.slice(0, THEME_MAX);
+        persist();
+        renderApprove();
+        scheduleSolve(SOLVE_AFTER_MS);
+    });
+    themeEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); themeEl.blur(); } });
+    countsEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-count]');
+        if (!btn) return;
+        const n = Number(btn.dataset.count);
+        count = count === n ? null : n;
+        renderClue();
+        persist();
+        renderApprove();
+        scheduleSolve(0);
+    });
+    function renderClue() {
+        if (themeEl.value !== theme) themeEl.value = theme;
+        countsEl.querySelectorAll('[data-count]').forEach(btn => {
+            const on = Number(btn.dataset.count) === count;
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+    }
+
+    /* ---------- solving ---------- */
+    function scheduleSolve(delay) {
+        clearTimeout(solveTimer);
+        if (!ready() || editing) {
+            if (!ready()) { last = null; lastSig = ''; }
+            renderResults();
+            return;
+        }
+        solveTimer = setTimeout(solve, delay);
+    }
+
+    // What asks the solver again after a failed solve: the approve page has
+    // no Hints or Answers buttons.
+    const RETRY_WITH = APPROVE ? "Use the solver's answer" : 'Hints or Answers';
+    async function solve() {
+        if (!ready()) return;
+        const seq = ++solveSeq;
+        const sig = sigOf();
+        const body = {letters: lettersText(), theme: cleanTheme(theme), count: count, marks: marksBody(), first_solve: firstSolve};
+        firstSolve = false;
+        try {
+            const resp = await fetch(POST_URL, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body)
+            });
+            const data = await resp.json();
+            // Only a reply for the board as it is now: a change since then
+            // has a solve of its own on the way.
+            if (seq !== solveSeq || sig !== sigOf()) return;
+            if (!resp.ok) {
+                renderHint((data.error || 'Something went wrong.') + ' Tap ' + RETRY_WITH + ' to try again.', true);
+                solveFailed = true;
+                return;
+            }
+            if (solveFailed) {
+                solveFailed = false;
+                renderHint();
+            }
+            last = data;
+            lastSig = sig;
+            renderBoard();
+            renderMarks();
+            renderResults();
+            renderApprove();
+            gaOnce(mode === 'help' ? 'strands_help' : 'strands_solve');
+            clearTimeout(logTimer);
+            logTimer = setTimeout(maybeLog, LOG_AFTER_MS);
+        } catch (_) {
+            if (seq === solveSeq) toast('Could not reach the solver. Check your connection, then tap ' + RETRY_WITH + '.', true);
+        }
+    }
+
+    /* ---------- results ---------- */
+    const chip = label => '<span class="str-label ' + esc(label) + '">' + esc(LABELS[label] || label) + '</span>';
+    const isKnown = label => ['checked', 'players', 'found'].includes(label);
+    const isSp = s => s.kind === 'spangram';
+    const text = s => s.word || '';
+
+    // A small copy of the board, its letters dimmed: `lit` squares coloured,
+    // `first` ringed, and the path drawn when `line`.
+    function miniBoard(lit, opts) {
+        const o = opts || {};
+        const on = new Set(lit);
+        let html = '<div class="str-mini' + (o.sp ? ' sp' : '') + '" aria-hidden="true">' +
+            '<svg class="str-lines" viewBox="0 0 6 8" preserveAspectRatio="none">' +
+            (o.line ? polyline(lit, o.sp ? '#e0a800' : '#02484d', 0.55, 3) : '') + '</svg><div class="str-mini-grid">';
+        for (let i = 0; i < CELLS; i++) {
+            html += '<span class="' + (on.has(i) ? 'on' : '') + (o.first === i ? ' first' : '') + '">' + esc(letters[i]) + '</span>';
+        }
+        return html + '</div></div>';
+    }
+
+    function overview(r) {
+        const sp = r.answer.find(isSp);
+        let line = plural(r.count, 'theme word', 'theme words') + ', the spangram included.';
+        if (sp) {
+            const way = spanOf(sp.path) === 'tb' ? 'runs from top to bottom' : 'runs from side to side';
+            line += ' The spangram ' + way + ' and has ' + plural(sp.path.length, 'letter', 'letters') + '.';
+        }
+        return line;
+    }
+
+    function summaryText(r) {
+        if (r.checked) return "This board's answer was checked: these are the real theme words.";
+        if (!r.complete) return "The solver couldn't fit the whole board in time. Mark a word you found and it tries again.";
+        if (r.answer.every(s => isKnown(s.label))) return "That's the whole answer.";
+        return "The solver's best answer, with how sure it is of each word.";
+    }
+
+    function renderResults() {
+        modesEl.hidden = APPROVE || !ready() || editing;
+        if (!last || !ready() || editing) {
+            resultsEl.hidden = true;
+            resultsEl.innerHTML = '';
+            return;
+        }
+        const r = last;
+        resultsEl.hidden = false;
+        resultsEl.classList.toggle('stale', lastSig !== sigOf());
+        let html = '<p class="str-summary">' + esc(summaryText(r)) + '</p>';
+        if (r.complete) html += '<p class="str-note">' + esc(overview(r)) + '</p>';
+        if (Array.isArray(r.dropped) && r.dropped.length) {
+            html += '<p class="str-note">' + plural(r.dropped.length, 'word you marked doesn\'t', 'words you marked don\'t') +
+                ' fit with the rest, so the solver leaves ' + (r.dropped.length === 1 ? 'it' : 'them') + ' out.</p>';
+        }
+        html += mode === 'help' && !APPROVE ? helpHtml(r) : solveHtml(r);
+        if (!APPROVE) html += hintWordsHtml(r);
+        resultsEl.innerHTML = html;
+    }
+
+    function title(s, n) {
+        if (s.kind === 'left') return 'One more theme word';
+        if (isSp(s)) return 'The spangram';
+        return 'Theme word ' + n;
+    }
+
+    function helpHtml(r) {
+        let html = '', n = 0;
+        r.answer.forEach(s => {
+            if (!isSp(s) && s.kind !== 'left') n++;
+            const key = pathKey(s.path);
+            const sp = isSp(s);
+            html += '<div class="str-card' + (sp ? ' sp' : '') + '"><p class="str-card-title">' + esc(title(s, n)) + ' ' +
+                (s.word ? chip(s.label) : '') + '</p>';
+            if (!s.word) {
+                // Tiles no listed word fits: their order isn't known.
+                html += '<p class="str-line">' + (sp ? "The spangram isn't in our word lists. " : "This word isn't in our lists. ") +
+                    'It\'s the ' + plural(s.path.length, 'letter', 'letters') + ' left over:</p>';
+                html += (reveal[key] || 0) >= 2 ? miniBoard(s.path, {sp: sp})
+                    : '<div class="str-actions"><button type="button" class="str-btn primary" data-act="step" data-key="' + esc(key) + '" data-to="2">Show its letters</button></div>';
+                html += '</div>';
+                return;
+            }
+            const level = s.label === 'found' ? STEPS : (reveal[key] || 0);
+            if (level >= STEPS) {
+                html += '<p class="str-big">' + esc(text(s)) + '</p>' + miniBoard(s.path, {sp: sp, line: true, first: s.path[0]}) + markButtons(s);
+            } else {
+                if (level === 0) html += '<p class="str-line">' + plural(s.path.length, 'letter', 'letters') + '.</p>';
+                if (level === 1) html += '<p class="str-line">It starts here, on <strong>' + esc(letters[s.path[0]]) + '</strong>:</p>' +
+                    miniBoard([s.path[0]], {sp: sp, first: s.path[0]});
+                if (level === 2) html += '<p class="str-line">Its letters, in no order:</p>' + miniBoard(s.path, {sp: sp, first: -1});
+                if (level === 3) html += '<p class="str-line">Its path, from the ringed letter:</p>' +
+                    miniBoard(s.path, {sp: sp, line: true, first: s.path[0]});
+                const next = ['Show where it starts', 'Show all its letters', 'Show the path'][level];
+                html += '<div class="str-actions">' +
+                    (next ? '<button type="button" class="str-btn" data-act="step" data-key="' + esc(key) + '" data-to="' + (level + 1) + '">' + next + '</button>' : '') +
+                    '<button type="button" class="str-btn primary" data-act="step" data-key="' + esc(key) + '" data-to="' + STEPS + '">Show the word</button></div>';
+            }
+            html += '</div>';
+        });
+        return html;
+    }
+
+    // What the player can say about a word after trying it, unless it's
+    // already settled.
+    function markButtons(s) {
+        if (APPROVE || !s.word || isKnown(s.label)) return '';
+        const p = esc(JSON.stringify(s.path));
+        return '<div class="str-actions">' +
+            '<button type="button" class="str-btn ' + (isSp(s) ? 'gold' : 'primary') + '" data-act="' + (isSp(s) ? 's' : 'f') + '" data-path="' + p + '">&#10003; The game took it</button>' +
+            '<button type="button" class="str-btn miss" data-act="x" data-path="' + p + '">&#10007; Not a theme word</button></div>';
+    }
+
+    function solveHtml(r) {
+        let html = '<p class="str-section">The theme words</p>', n = 0;
+        r.answer.forEach(s => {
+            const sp = isSp(s);
+            if (!sp) n++;
+            html += '<div class="str-row' + (sp ? ' sp' : '') + '"><div class="str-row-head">' +
+                '<span class="str-step' + (sp ? ' sp' : '') + '">' + (sp ? '&#9733;' : n) + '</span>' +
+                '<span class="str-row-word">' + (s.word ? esc(text(s)) : (sp ? 'A spangram' : 'A word') + ' not in our lists') + '</span>' +
+                (s.word ? chip(s.label) : '') + (sp ? '<span class="str-label sure">Spangram</span>' : '') + '</div>' +
+                miniBoard(s.path, {sp: sp, line: !!s.word, first: s.word ? s.path[0] : -1}) + markButtons(s) + '</div>';
+        });
+        return html;
+    }
+
+    // Common words on the board that aren't theme words: every three the
+    // game takes earn one of its hints. Each hidden until tapped.
+    function hintWordsHtml(r) {
+        const list = Array.isArray(r.hint_words) ? r.hint_words : [];
+        if (!list.length) return '';
+        let html = '<div class="str-card"><p class="str-card-title">Words that earn hints</p>' +
+            '<p class="str-line">Every 3 words you find that aren\'t theme words earn a hint in Strands. These common words on your board aren\'t theme words. Tap one to see it.</p>' +
+            '<div class="str-hint-words">';
+        list.forEach((h, k) => {
+            const shown = !!hintsShown[h.word];
+            html += '<button type="button" class="str-hint-word' + (shown ? ' shown' : '') + (hintOn === h.word ? ' on' : '') +
+                '" data-act="hint" data-k="' + k + '">' + (shown ? esc(h.word) : plural(h.word.length, 'letter', 'letters')) + '</button>';
+        });
+        html += '</div>';
+        const on = list.find(h => h.word === hintOn && hintsShown[h.word]);
+        if (on) html += miniBoard(on.path, {line: true, first: on.path[0]});
+        return html + '</div>';
+    }
+
+    resultsEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        // Results for an older board stay in view, faded, until the new
+        // ones come; their buttons wait for those.
+        if (lastSig !== sigOf()) return;
+        const act = btn.dataset.act;
+        if (act === 'step') {
+            reveal[btn.dataset.key] = Math.max(reveal[btn.dataset.key] || 0, Number(btn.dataset.to) || 0);
+            persist();
+            renderResults();
+            return;
+        }
+        if (act === 'hint') {
+            const h = (last.hint_words || [])[Number(btn.dataset.k)];
+            if (!h) return;
+            hintsShown[h.word] = true;
+            hintOn = hintOn === h.word ? '' : h.word;
+            gaOnce('strands_hint_words');
+            persist();
+            renderResults();
+            return;
+        }
+        let p = [];
+        try { p = JSON.parse(btn.dataset.path || '[]'); } catch (_) {}
+        if (SAID[act]) addMark(p, act);
+    });
+
+    function renderHint(msg, warn) {
+        if (msg !== undefined) {
+            hintEl.textContent = msg;
+            hintEl.classList.toggle('warn', !!warn);
+            return;
+        }
+        const n = letters.filter(ch => ch).length;
+        hintEl.textContent = editing && n && n < CELLS ? plural(CELLS - n, 'letter', 'letters') + ' to go.' : '';
+        hintEl.classList.remove('warn');
+    }
+
+    /* ---------- modes ---------- */
+    function setMode(m) {
+        mode = m;
+        modesEl.querySelectorAll('.str-mode').forEach(btn => {
+            const on = btn.dataset.mode === m;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        if (!APPROVE) { try { localStorage.setItem(MODE_KEY, m); } catch (_) {} }
+        renderResults();
+        if (last && lastSig === sigOf()) gaOnce(m === 'help' ? 'strands_help' : 'strands_solve');
+    }
+    modesEl.addEventListener('click', e => {
+        const btn = e.target.closest('.str-mode');
+        if (!btn) return;
+        setMode(btn.dataset.mode);
+        if (!last || lastSig !== sigOf()) scheduleSolve(0);
+    });
+
+    /* ---------- today's boards ---------- */
+    function postJSON(payload) {
+        return fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        }).then(r => {
+            if (!r.ok) throw new Error('request failed: ' + r.status);
+            return r.json();
+        });
+    }
+
+    const isBoard = b => b && typeof b.letters === 'string' && /^[A-Z]{48}$/.test(b.letters);
+
+    // The boards the page arrived with for the player's date (drawn already
+    // by strShowOffer, when the board is empty), until the request below
+    // brings the newest.
+    const FIRST_BOARDS = {{ first_boards | default(none) | tojson }};
+    if (FIRST_BOARDS && Array.isArray(FIRST_BOARDS[localDay()])) {
+        sharedBoards = FIRST_BOARDS[localDay()].filter(isBoard);
+        sharedDay = sharedFetchedOn = localDay();
+    }
+
+    // Only the newest request's reply counts, and only while it's still the
+    // date it asked about where the player is: one that comes back after
+    // their midnight asks again, for the new day.
+    let sharedSeq = 0;
+    function fetchShared() {
+        if (!BOARDS_ON) return;
+        const seq = ++sharedSeq, day = localDay();
+        postJSON({action: 'todays_boards', played_on: day})
+            .then(data => {
+                if (seq !== sharedSeq) return;
+                if (day !== localDay()) { fetchShared(); return; }
+                sharedFetchedOn = day;
+                sharedBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+                sharedDay = data && typeof data.day === 'string' ? data.day : day;
+                renderShared();
+            })
+            .catch(() => {});
+    }
+
+    // Drawn by strShowOffer, next to the offer's markup, which also draws it
+    // as the page arrives. Drawing the same boards again moves nothing.
+    function renderShared() {
+        if (!sharedEl) return;
+        if (sharedBoards.length > 0 && !letters.some(ch => ch)) strShowOffer(sharedBoards, APPROVE ? '' : sharedDay);
+        else sharedEl.hidden = true;
+    }
+
+    if (sharedPicks) sharedPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const b = el && sharedBoards[Number(el.dataset.pick)];
+        if (!b) return;
+        // The player's date has changed since this list came: ask for the
+        // new day's first.
+        if (sharedFetchedOn && sharedFetchedOn !== localDay()) {
+            sharedBoards = [];
+            renderShared();
+            fetchShared();
+            renderHint("It's a new day where you are, so there's a new Strands. The list now shows today's boards.");
+            return;
+        }
+        loadBoard(b, 'shared', sharedDay);
+        gaOnce('strands_board_loaded');
+        renderHint("Loaded today's board. Check it matches your game.");
+    });
+
+    function loadBoard(b, source, day) {
+        letters = [...b.letters];
+        theme = typeof b.theme === 'string' ? b.theme.slice(0, THEME_MAX) : '';
+        count = COUNTS.includes(b.count) ? b.count : null;
+        marks = []; reveal = {}; hintsShown = {}; hintOn = ''; tracing = null;
+        last = null; lastSig = '';
+        boardSource = source;
+        boardDay = day || localDay();
+        sharedBoards = [];
+        matchBoards = []; matchSig = '';
+        renderMatch();
+        editing = false;
+        renderBoard();
+        renderClue();
+        renderMarks();
+        renderShared();
+        renderResults();
+        renderApprove();
+        persist();
+        scheduleSolve(0);
+    }
+
+    /* ---------- boards like the one being typed ---------- */
+    // routes/strands.py match_reply: once two rows of a board the player is
+    // typing are in, a board James answered (any day: players replay the
+    // game's older puzzles) or players entered for their date that agrees
+    // with nearly all of it, offered under the board: one tap and it loads,
+    // typo or not. Asked a moment after the typing stops, once per state of
+    // the letters; never for a loaded board.
+    const MATCH_MIN = 12;
+    const matchEl = document.getElementById('str-match');
+    const matchPicks = document.getElementById('str-match-picks');
+    let matchBoards = [], matchSig = '', matchTimer = null, matchSeq = 0;
+    function maybeMatch() {
+        if (!matchEl) return;
+        const typed = letters.filter(ch => ch).length;
+        const cells = letters.map(ch => ch || '.').join('');
+        const sig = boardSource !== 'typed' || typed < MATCH_MIN ? '' : localDay() + '|' + cells;
+        if (sig === matchSig) return;
+        matchSig = sig;
+        clearTimeout(matchTimer);
+        matchBoards = [];
+        renderMatch();
+        if (!sig) return;
+        matchTimer = setTimeout(() => {
+            const seq = ++matchSeq;
+            postJSON({action: 'match_board', cells: cells, played_on: localDay()})
+                .then(data => {
+                    if (seq !== matchSeq || sig !== matchSig) return;
+                    matchBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+                    renderMatch();
+                })
+                .catch(() => {});
+        }, 700);
+    }
+    function renderMatch() {
+        if (!matchEl) return;
+        if (!matchBoards.length) { matchEl.hidden = true; return; }
+        const today = localDay();
+        matchBoards.forEach(b => {
+            b.when = typeof b.day === 'string' && b.day !== today ? strLabel(b.day) : '';
+        });
+        matchPicks.replaceChildren(...strOfferPicks(matchBoards));
+        matchEl.hidden = false;
+    }
+    if (matchPicks) matchPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const b = el && matchBoards[Number(el.dataset.pick)];
+        if (!b) return;
+        loadBoard(b, 'shared', localDay());
+        gaOnce('strands_board_matched');
+        renderHint('Loaded the board that looks like yours. Check it matches your game.');
+    });
+
+    /* ---------- logging ---------- */
+    // A board the player uses (a solve, then a few seconds of looking) is
+    // logged once per version, with its theme and count. A board loaded from
+    // today's boards and left as it is is never sent (routes/strands.py), so
+    // it can't confirm itself. Marks go on their own, whatever the board's
+    // source: they're what the game said. Nothing in here may stop the page.
+    let logPending = '';
+    function maybeLog() {
+        try {
+            if (!LOG_BOARDS || !ready() || !last || lastSig !== sigOf()) return;
+            if (boardSource === 'shared') return;
+            const t = cleanTheme(theme);
+            const sig = (boardDay || localDay()) + '|' + lettersText() + '|' + t + '|' + count + '|' + boardSource;
+            if (sig === loggedSig || sig === logPending) return;
+            logPending = sig;
+            fetch(POST_URL, {
+                method: 'POST',
+                keepalive: true,
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'log_board', letters: lettersText(), theme: t, count: count,
+                                      source: boardSource, played_on: boardDay || localDay()})
+            }).then(r => {
+                if (r.ok) {
+                    loggedSig = sig;
+                    persist();
+                }
+            }).catch(() => {}).finally(() => { if (logPending === sig) logPending = ''; });
+        } catch (_) {}
+    }
+
+    // Marks go as they were when made: each change queues a copy of one
+    // board's marks (keyed by its letters and date), so clearing or replacing
+    // the board can't lose a change on its way, an undo of the last mark
+    // included. A change to the same board as the last one queued takes its
+    // place. One request at a time: each replaces the player's marks on that
+    // board, so they must get there in the order made (as on /connections).
+    let marksQueue = [], marksBusy = false;
+    const marksKept = {};
+    function queueMarks(now) {
+        try {
+            if (LOG_BOARDS && ready()) {
+                const day = boardDay || localDay();
+                const key = day + '|' + lettersText();
+                const body = marksBody();
+                const copy = {key: key, sig: key + '|' + JSON.stringify(body),
+                              body: {action: 'marks', letters: lettersText(), marks: body, played_on: day}};
+                const lastQueued = marksQueue[marksQueue.length - 1];
+                if (lastQueued && lastQueued.key === key) marksQueue[marksQueue.length - 1] = copy;
+                else marksQueue.push(copy);
+            }
+            clearTimeout(marksTimer);
+            // On the way out, at once: a page going into the background may
+            // not run a timer again.
+            if (now) sendMarks();
+            else marksTimer = setTimeout(sendMarks, 1500);
+        } catch (_) {}
+    }
+    function sendMarks() {
+        try {
+            if (marksBusy) return;
+            const copy = marksQueue.shift();
+            if (!copy) return;
+            const kept = marksKept[copy.key] || (marksSig.startsWith(copy.key + '|') ? marksSig : '');
+            // Kept already, or no marks and none kept: nothing to take back.
+            if (copy.sig === kept || (!copy.body.marks.length && !kept)) { sendMarks(); return; }
+            marksBusy = true;
+            fetch(POST_URL, {
+                method: 'POST',
+                keepalive: true,
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(copy.body)
+            }).then(r => {
+                if (r.ok) {
+                    marksKept[copy.key] = copy.sig;
+                    marksSig = copy.sig;
+                    persist();
+                }
+            }).catch(() => {}).finally(() => {
+                marksBusy = false;
+                sendMarks();
+            });
+        } catch (_) { marksBusy = false; }
+    }
+
+    // Players switch to the game and back: log on the way out, and ask for
+    // today's boards again on the way back (more may be in by then).
+    let sharedAt = 0;
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') { maybeLog(); queueMarks(true); }
+        else if (Date.now() - sharedAt > 60000 && !letters.some(ch => ch)) { sharedAt = Date.now(); fetchShared(); }
+    });
+
+    /* ---------- GA4 ---------- */
+    // strands_help / _solve when results first show in that mode,
+    // strands_board_loaded the first time a board on offer is loaded,
+    // strands_board_matched the first time a board like the player's is,
+    // strands_hint_words the first time a hint word is tapped: each at most
+    // once per page load.
+    const gaSent = new Set();
+    function gaOnce(name) {
+        if (APPROVE || gaSent.has(name) || typeof gtag !== 'function') return;
+        gaSent.add(name);
+        if (document.readyState === 'complete') gtag('event', name);
+        else window.addEventListener('load', () => gtag('event', name));
+    }
+
+    {% if approve %}
+    /* ---------- approve ---------- */
+    const PRELOAD = {{ preload | tojson }};
+    const APPROVE_PENDING = 'strandsApprovePending_v1';
+    const approveForm = document.getElementById('str-approve-form');
+    const approveBtn = document.getElementById('str-approve-btn');
+    const approveStatus = document.getElementById('str-approve-status');
+    const answersEl = document.getElementById('str-approve-answers');
+
+    const answerLines = () => answersEl.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+
+    // What's wrong with the answers as typed, or '' if they could be right
+    // (routes/strands.py places them on the board and says if they don't fit).
+    function answerProblem() {
+        const lines = answerLines();
+        if (!lines.length) return '';
+        for (const line of lines) {
+            if (!/^[A-Za-z ]+\*?$/.test(line.replace(/\s*\*$/, '*'))) return '"' + line.slice(0, 30) + '": letters and spaces only, and a * after the spangram.';
+        }
+        const stars = lines.filter(l => l.endsWith('*')).length;
+        if (stars > 1) return 'Mark only one spangram with *.';
+        const n = lines.reduce((a, l) => a + l.replace(/[^A-Za-z]/g, '').length, 0);
+        if (n !== CELLS) return 'The answers have ' + n + ' letters; the board has ' + CELLS + '.';
+        return '';
+    }
+
+    function renderApprove() {
+        const problem = answerProblem();
+        const ok = ready() && !problem;
+        const n = answerLines().length;
+        approveBtn.disabled = !ok;
+        approveBtn.textContent = n ? 'Approve board and answer' : 'Approve the board alone';
+        approveStatus.textContent = !ready() ? 'Type all 48 letters first.' : problem ||
+            (n ? 'Ready: ' + plural(n, 'word', 'words') + '. The server checks they fill the board.'
+               : 'No answers yet: approving serves the board without an answer' + (count ? ', with ' + count + ' theme words.' : '.'));
+    }
+    answersEl.addEventListener('input', () => { persist(); renderApprove(); });
+
+    document.getElementById('str-solver-answer').addEventListener('click', () => {
+        if (!last || lastSig !== sigOf()) {
+            scheduleSolve(0);
+            approveStatus.textContent = 'Asking the solver. Tap this again once its answer shows.';
+            return;
+        }
+        const named = last.answer.filter(s => s.word);
+        answersEl.value = named.map(s => s.word + (isSp(s) ? '*' : '')).join('\n');
+        if (named.length < last.answer.length) {
+            approveStatus.textContent = 'The solver has letters left over that it can\'t name: type that word in.';
+        }
+        persist();
+        renderApprove();
+    });
+    document.getElementById('str-clear-answer').addEventListener('click', () => {
+        answersEl.value = '';
+        persist();
+        renderApprove();
+    });
+
+    approveForm.addEventListener('submit', e => {
+        const day = document.getElementById('str-approve-date').value;
+        const n = answerLines().length;
+        if (!ready() || answerProblem() || !confirm('Serve this board' + (n ? ' and answer' : '') + ' for ' + day + '?')) {
+            e.preventDefault();
+            return;
+        }
+        document.getElementById('str-approve-letters').value = lettersText();
+        document.getElementById('str-approve-theme').value = cleanTheme(theme);
+        document.getElementById('str-approve-count').value = count ? String(count) : '';
+        persist();
+        // The admin page clears the draft once the approval worked.
+        try { sessionStorage.setItem(APPROVE_PENDING, '1'); } catch (_) {}
+    });
+
+    // A board clicked on the Boards tab (routes/strands.py editor_board): it
+    // replaces the draft, to check, fix and approve.
+    function preloaded() {
+        if (!PRELOAD || !isBoard(PRELOAD)) return false;
+        loadBoard(PRELOAD, 'shared', localDay());
+        answersEl.value = (Array.isArray(PRELOAD.answers) ? PRELOAD.answers : []).join('\n');
+        renderApprove();
+        renderHint('Loaded from the Boards tab: ' + PRELOAD.note + '. Check it against your game, then approve it.');
+        try {
+            const url = new URL(location.href);
+            url.searchParams.delete('letters');
+            history.replaceState(null, '', url.pathname + url.search);
+        } catch (_) {}
+        persist();
+        return true;
+    }
+{{ paste_script() }}
+    // Lines: the date, the theme, the 8 rows of 6 letters (or all 48 on one
+    // line), then the answers if any, one a line, the spangram starred.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], localDay());
+        if (day.error) return day;
+        if (lines.length < 3) return {error: 'Line 2 is the theme, then the letters.'};
+        const pasteTheme = lines[1].replace(/\s+/g, ' ').slice(0, THEME_MAX);
+        let at = 2, board = '';
+        const one = lines[2].toUpperCase().replace(/[^A-Z]/g, '');
+        if (one.length === CELLS) {
+            board = one;
+            at = 3;
+        } else {
+            for (let r = 0; r < H; r++) {
+                const row = (lines[2 + r] || '').toUpperCase().replace(/[^A-Z]/g, '');
+                if (row.length !== W) {
+                    return {error: 'Line ' + (3 + r) + ' should be row ' + (r + 1) + ': 6 letters. It has ' + row.length + '.'};
+                }
+                board += row;
+            }
+            at = 2 + H;
+        }
+        const answers = lines.slice(at);
+        for (const a of answers) {
+            if (!/^[A-Za-z ]+\s*\*?$/.test(a)) return {error: '"' + a.slice(0, 30) + '": an answer is letters and spaces, with a * after the spangram.'};
+        }
+        return {day: day.day, letters: board, theme: pasteTheme, answers};
+    }
+    wirePaste('str', boardFromText, got => {
+        loadBoard({letters: got.letters, theme: got.theme, count: got.answers.length || null}, 'typed', localDay());
+        answersEl.value = got.answers.join('\n');
+        renderApprove();
+        persist();
+        pasteKeepDay(document.getElementById('str-approve-date'), got.day, ['letters']);
+        const problem = answerProblem();
+        if (problem) return {text: 'Filled ' + got.day + ', but: ' + problem, warn: true};
+        return 'Filled ' + got.day + ': the board, the theme' + (got.answers.length ? ' and ' + plural(got.answers.length, 'answer', 'answers') : ', no answers')
+            + '. Check it against your game, then approve it.';
+    });
+    {% else %}
+    function renderApprove() {}
+    function preloaded() { return false; }
+    {% endif %}
+
+    /* ---------- saving ---------- */
+    function persist() {
+        try {
+            const s = {letters: letters.map(ch => ch || '.').join(''), theme, count, editing, cursor,
+                       marks: marks.map(m => ({p: m.p, k: m.k})), reveal, hintsShown,
+                       boardSource, loggedSig, marksSig, boardDay, savedAt: Date.now()};
+            {% if approve %}s.answers = answersEl.value.slice(0, 1000);{% endif %}
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+        } catch (_) {}
+    }
+
+    // A save from an earlier day is a finished puzzle (a new one comes out
+    // at the player's midnight): start fresh, unless it's a few hours old,
+    // as on /connections. James's approval draft never runs out.
+    function isStale(s) {
+        if (APPROVE) return false;
+        if (!s.savedAt) return true;
+        const ageHours = (Date.now() - s.savedAt) / 36e5;
+        return new Date(s.savedAt).toDateString() !== new Date().toDateString() && ageHours > STALE_FLOOR_HOURS;
+    }
+
+    function restore() {
+        let s = null;
+        try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (_) {}
+        if (!s || typeof s.letters !== 'string' || s.letters.length !== CELLS) return false;
+        if (isStale(s)) {
+            try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+            if (/[A-Z]/.test(s.letters)) toast("Cleared yesterday's board - enter today's");
+            return false;
+        }
+        // Anything stored is checked before use: a bad value would stick.
+        letters = [...s.letters].map(ch => (/^[A-Z]$/.test(ch) ? ch : ''));
+        theme = typeof s.theme === 'string' ? s.theme.slice(0, THEME_MAX) : '';
+        count = COUNTS.includes(s.count) ? s.count : null;
+        editing = s.editing !== false || !ready();
+        cursor = Number.isInteger(s.cursor) && s.cursor >= 0 && s.cursor < CELLS ? s.cursor : 0;
+        marks = (Array.isArray(s.marks) ? s.marks : []).filter(m => m && SAID[m.k] && isPath(m.p, MIN_WORD)).slice(-MAX_MARKS);
+        reveal = {};
+        if (s.reveal && typeof s.reveal === 'object') {
+            Object.entries(s.reveal).forEach(([k, v]) => {
+                if (/^\d{1,2}(-\d{1,2}){0,47}$/.test(k) && Number.isInteger(v) && v >= 1 && v <= STEPS) reveal[k] = v;
+            });
+        }
+        hintsShown = {};
+        if (s.hintsShown && typeof s.hintsShown === 'object') {
+            Object.keys(s.hintsShown).forEach(w => { if (/^[A-Z]{4,15}$/.test(w)) hintsShown[w] = true; });
+        }
+        boardSource = ['typed', 'shared', 'edited'].includes(s.boardSource) ? s.boardSource : 'typed';
+        loggedSig = typeof s.loggedSig === 'string' ? s.loggedSig.slice(0, 300) : '';
+        marksSig = typeof s.marksSig === 'string' ? s.marksSig.slice(0, 3000) : '';
+        boardDay = typeof s.boardDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.boardDay) ? s.boardDay : '';
+        {% if approve %}if (typeof s.answers === 'string') answersEl.value = s.answers.slice(0, 1000);{% endif %}
+        return true;
+    }
+
+    function clearBoard(ask) {
+        if (ask && letters.some(ch => ch) && !confirm('Clear the whole board and start over?')) return;
+        letters = Array(CELLS).fill('');
+        theme = ''; count = null;
+        marks = []; reveal = {}; hintsShown = {}; hintOn = ''; tracing = null;
+        boardSource = 'typed'; loggedSig = ''; marksSig = ''; boardDay = '';
+        last = null; lastSig = '';
+        editing = true; cursor = 0;
+        {% if approve %}answersEl.value = '';{% endif %}
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        matchBoards = []; matchSig = '';
+        renderMatch();
+        renderBoard();
+        renderClue();
+        renderMarks();
+        renderResults();
+        renderHint();
+        renderApprove();
+        fetchShared();
+    }
+    document.getElementById('str-clear').addEventListener('click', () => clearBoard(true));
+
+    /* ---------- toast ---------- */
+    let toastEl = null, toastTimer = null;
+    function toast(msg, warn) {
+        if (toastEl) toastEl.remove();
+        clearTimeout(toastTimer);
+        toastEl = document.createElement('div');
+        toastEl.className = 'str-toast' + (warn ? ' warn' : '');
+        toastEl.setAttribute('role', 'status');
+        toastEl.textContent = msg;
+        document.body.appendChild(toastEl);
+        const el = toastEl;
+        toastTimer = setTimeout(() => {
+            el.style.transition = 'opacity 0.5s ease';
+            el.style.opacity = '0';
+            setTimeout(() => { el.remove(); if (toastEl === el) toastEl = null; }, 500);
+        }, 2600);
+    }
+
+    /* ---------- instructions toggle ---------- */
+    const instructionsPanel = document.getElementById('instructions-panel');
+    const instructionsBtn = document.getElementById('instructions-toggle');
+    function setInstructions(collapsed) {
+        instructionsPanel.classList.toggle('collapsed', collapsed);
+        instructionsBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    instructionsBtn.addEventListener('click', () => {
+        const collapsed = !instructionsPanel.classList.contains('collapsed');
+        setInstructions(collapsed);
+        try { localStorage.setItem('strandsInstructionsCollapsed', collapsed); } catch (_) {}
+    });
+    try {
+        if (localStorage.getItem('strandsInstructionsCollapsed') === 'false') setInstructions(false);
+    } catch (_) {}
+
+    /* ---------- boot ---------- */
+    if (APPROVE) {
+        mode = 'solve';
+    } else {
+        try { const m = localStorage.getItem(MODE_KEY); if (m === 'solve' || m === 'help') mode = m; } catch (_) {}
+    }
+    if (!preloaded()) {
+        restore();
+        renderBoard();
+        renderClue();
+        renderMarks();
+        if (!hintEl.textContent) renderHint();
+        renderApprove();
+        scheduleSolve(0);
+    }
+    setMode(mode);
+    if (!letters.some(ch => ch)) { sharedAt = Date.now(); fetchShared(); }
+});
+</script>
+
+{% endblock %}

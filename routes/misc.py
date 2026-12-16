@@ -393,7 +393,7 @@ def sitemap():
     pages = [
         '/', '/wordiply', '/wordle', '/antiwordle', '/quordle',
         '/blossom', '/smush', '/ribbit', '/guess_the_phrase', '/chainle', '/circuits', '/typeshift', '/4x3',
-        '/4x6', '/firsts', '/cube_clear', '/semantle', '/connections',
+        '/4x6', '/firsts', '/cube_clear', '/semantle', '/connections', '/strands',
         '/any_word',
         '/doghorse',
         '/feedback',

@@ -337,6 +337,28 @@ def no_connections_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_strands_db(monkeypatch):
+    """Keep /strands off the database, for every test, as no_connections_db
+    does for /connections: every cursor in routes/strands.py fails here, as
+    in an outage (the page fails safe), and its memos start empty, solves
+    included. tests/test_strands_boards.py puts tables of its own in place
+    of these.
+    """
+    from collections import OrderedDict
+
+    import routes.strands as str_route
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(str_route, "db_cursor", down)
+    monkeypatch.setattr(str_route, "_boards_cache", {})
+    monkeypatch.setattr(str_route, "_answers_cache", {})
+    monkeypatch.setattr(str_route, "_approved", {"value": None, "expires": 0.0})
+    monkeypatch.setattr(str_route, "_solves", OrderedDict())
+
+
+@pytest.fixture(autouse=True)
 def no_four_by_six_db(monkeypatch):
     """Keep /4x6's today's boards off the database, for every test.
 
