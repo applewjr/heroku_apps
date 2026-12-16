@@ -51,13 +51,17 @@ def scrub(value, max_len=MAX_VALUE_LEN):
     """Make an arbitrary value safe to interpolate into a log line.
 
     Values routinely carry user input: exception messages built from form
-    data, feedback headers, referrers. Three things have to be neutralised.
+    data, feedback headers, referrers. Four things have to be neutralised.
 
     Public because run_checks formats its own `ok` and `skip` state lines with
     it. Those carry measured values straight out of the database and need the
     same three guarantees; a second implementation would drift from this one.
     """
     text = str(value)
+
+    # Half an emoji (a lone surrogate, as when a page's script cuts a message
+    # mid-character) can't be printed as UTF-8, and the print would raise.
+    text = text.encode("utf-8", "replace").decode("utf-8")
 
     # One alert is one line. A newline in an exception message would split it
     # in two, and the second half would no longer match Papertrail's search.

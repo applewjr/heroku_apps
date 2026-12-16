@@ -72,6 +72,10 @@ NOT_FOUND_LIMITS = "60 per minute; 600 per hour"
 # submissions.
 FEEDBACK_POST_LIMITS = "3 per minute; 10 per day"
 
+# Error reports from a page's script (POST /js-error, routes/misc.py). A page
+# sends at most 3 a load.
+JS_ERROR_LIMITS = "10 per minute; 60 per hour; 200 per day"
+
 ##### logins #####
 
 auth = HTTPBasicAuth()
@@ -213,7 +217,12 @@ def from_another_site():
     if site:
         return site not in ('same-origin', 'none')
     origin = request.headers.get('Origin')
-    return bool(origin) and urlsplit(origin).netloc.lower() != request.host.lower()
+    if not origin:
+        return False
+    try:
+        return urlsplit(origin).netloc.lower() != request.host.lower()
+    except ValueError:      # no browser sends one urlsplit can't read ('http://[::1')
+        return True
 
 
 def keep_admin_out_of_frames(response):

@@ -364,7 +364,7 @@ def test_any_word_json_null_body_returns_200(client):
     assert resp.status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/any_word", "/wordiply", "/game-play", "/ribbit_admin/board"])
+@pytest.mark.parametrize("path", ["/any_word", "/wordiply", "/game-play", "/js-error", "/ribbit_admin/board"])
 def test_json_nested_too_deep_is_a_400_not_an_alert(client, monkeypatch, path):
     # Too deep for the JSON parser (security review finding 11): the
     # client's fault, so a 400, never a 500 with a critical alert.

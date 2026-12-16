@@ -209,6 +209,69 @@ def form_token_state(token, salt='form', min_seconds=MIN_SUBMIT_SECONDS):
 NOT_A_PERSON = re.compile(r'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|'
                           r'preview|monitor|lighthouse|jj-healthcheck')
 
+# browser_label's pieces. Order matters: Edge, Samsung and Opera also say
+# Chrome, and every browser on iOS says Safari.
+# Digits capped: int() raises on a run of over 4,300 (a made-up user agent).
+_IOS = re.compile(r'(?:iPhone|iPad|iPod).*? OS (\d{1,4})(?:_(\d{1,4}))?')
+_IOS_SAFARI = re.compile(r'Version/(\d+)')
+# From iOS 26, WebKit freezes the OS token at the last iOS 18 release (18_6,
+# then 18_6_2, then 18_7), so an iOS browser that doesn't send Safari's
+# Version/ token can be on 18.6 or anything later.
+_IOS_FROZEN = (18, 6)
+_IN_APP = re.compile(r'FBAN|FBAV|Instagram|GSA/|LinkedInApp|Snapchat|Pinterest|; wv\)')
+_BROWSERS = (
+    ('Edge', re.compile(r'Edg(?:e|A|iOS)?/(\d+)')),
+    ('Samsung', re.compile(r'SamsungBrowser/(\d+)')),
+    ('Opera', re.compile(r'(?:OPR|OPiOS)/(\d+)')),
+    ('Firefox', re.compile(r'(?:Firefox|FxiOS)/(\d+)')),
+    ('Chrome', re.compile(r'(?:Chrome|CriOS)/(\d+)')),
+    ('Safari', re.compile(r'Version/(\d+).*Safari/')),
+)
+
+
+def browser_label(agent):
+    """A user agent cut down to platform, browser and major version, such as
+    'Android Chrome 131' or 'Mac Safari 18', and nothing else of it. On iOS
+    it's the iOS version instead ('iOS 17 Safari', 'iOS 16 Chrome'): every
+    browser there runs the system's WebKit, so that's the version that says
+    what the page's script can use. It's read from Safari's Version/ token
+    where there is one, since the OS token is frozen from iOS 26 on
+    (_IOS_FROZEN); without one, a frozen-looking OS token is 'iOS 18.6+'.
+    An in-app browser (Facebook, Instagram, an Android WebView) is 'app'.
+    For js_error alerts (routes/misc.py)."""
+    agent = agent or ''
+    ios = _IOS.search(agent)
+    if ios or any(device in agent for device in ('iPhone', 'iPad', 'iPod')):
+        safari = _IOS_SAFARI.search(agent)
+        if safari:
+            platform = 'iOS %s' % safari.group(1)
+        elif not ios:
+            platform = 'iOS'
+        elif (int(ios.group(1)), int(ios.group(2) or 0)) >= _IOS_FROZEN:
+            platform = 'iOS %d.%d+' % _IOS_FROZEN
+        else:
+            platform = 'iOS %s' % ios.group(1)
+    elif 'Android' in agent:
+        platform = 'Android'
+    elif 'Macintosh' in agent:      # an iPad asking for desktop sites says this too
+        platform = 'Mac'
+    elif 'Windows' in agent:
+        platform = 'Windows'
+    elif 'CrOS' in agent:
+        platform = 'ChromeOS'
+    elif 'Linux' in agent:
+        platform = 'Linux'
+    else:
+        platform = 'other'
+    if _IN_APP.search(agent):
+        return platform + ' app'
+    for name, pattern in _BROWSERS:
+        found = pattern.search(agent)
+        if found:
+            return '%s %s' % (platform, name) if platform.startswith('iOS') else \
+                '%s %s %s' % (platform, name, found.group(1))
+    return platform
+
 
 def bot_reason(form, honeypot, token_field, salt):
     """Why this feedback post looks automated, or None if it looks like a

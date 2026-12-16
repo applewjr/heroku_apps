@@ -1,12 +1,19 @@
 """Front page, static games, the about and privacy pages, feedback, SEO
 files, redirects, and catch-all."""
 
+import hashlib
+import os
+import threading
+import time
+
 from flask import Blueprint, current_app, redirect, render_template, request, send_from_directory, url_for
+from werkzeug.exceptions import HTTPException
 
 from data import etl_dash_queries
-from extensions import FEEDBACK_POST_LIMITS, INTERACTIVE_LIMITS, NOT_FOUND_LIMITS, auth, db_cursor, limiter, log_page_visit
-from helpers import (FEEDBACK_BODY_MAX, FEEDBACK_HEADER_MAX, FEEDBACK_REFERRER_MAX, bot_reason,
-                     feedback_flooded, fit_text, issue_form_token, log_dropped)
+from extensions import (FEEDBACK_POST_LIMITS, INTERACTIVE_LIMITS, JS_ERROR_LIMITS, NOT_FOUND_LIMITS, auth, db_cursor,
+                        from_another_site, limiter, log_page_visit, visitor_key)
+from helpers import (FEEDBACK_BODY_MAX, FEEDBACK_HEADER_MAX, FEEDBACK_REFERRER_MAX, NOT_A_PERSON, bot_reason,
+                     browser_label, feedback_flooded, fit_text, issue_form_token, log_dropped)
 from monitoring import alerts
 from routes.dashboards import etl_round_name
 
@@ -100,6 +107,187 @@ def game_play():
     if page is None:
         return '', 400
     log_page_visit(f'{page} (play)')
+    return '', 204
+
+
+##### browser errors #####
+
+# Error messages that aren't this site's bugs: dropped with no alert. A plain
+# substring of the message, case and all. When a js_error alert turns out to
+# be noise, add a distinctive piece of its msg= here; it takes effect with the
+# next deploy.
+JS_ERROR_IGNORE = (
+    # The connection dropped under a fetch, in each browser's own words.
+    'Failed to fetch',                                  # Chrome, Edge
+    'Load failed',                                      # Safari
+    'NetworkError when attempting to fetch',            # Firefox
+    'The network connection was lost',                  # Safari
+    'The Internet connection appears to be offline',    # Safari
+    # Scripts a browser or app puts into the page, so their errors carry the
+    # page's own address.
+    '__gCrWeb',                     # Chrome on iOS
+    'instantSearchSDKJSBridge',     # Facebook's and Instagram's in-app browser
+    'webkit.messageHandlers',       # other in-app browsers
+    'ResizeObserver loop',          # a harmless Chrome warning
+)
+JS_ERROR_MESSAGE_MAX = 200
+# Like an error tracker: an alert the first time a page and message is seen,
+# then not again for a day (a dyno restart, about daily, also starts over).
+JS_ERROR_WINDOW = 24 * 60 * 60
+# Caps on the alerts of the last JS_ERROR_WINDOW, so a flood of made-up
+# reports can't fill the inbox or Papertrail's daily log cap: this many
+# site-wide, and of those at most JS_ERROR_PAGE_ALERTS for one page (one bug
+# is worded differently in each browser) and JS_ERROR_VISITOR_ALERTS from one
+# visitor (a bot can't use up the day's alerts alone). The last
+# JS_ERROR_RESERVED of the site-wide ones go only to an error a second
+# visitor has reported too, so a few senders making up reports can't use
+# them all: a real bug hits more than one player. The alert that starts the
+# reserve says so, and the first new error over the site-wide cap still
+# alerts, with a note saying the cap was reached.
+JS_ERROR_MAX_ALERTS = 30
+JS_ERROR_PAGE_ALERTS = 5
+JS_ERROR_VISITOR_ALERTS = 5
+JS_ERROR_RESERVED = 10
+JS_ERROR_RESERVE_NOTE = '%d alerts in a day: a new error now alerts only once a second visitor reports it' \
+    % (JS_ERROR_MAX_ALERTS - JS_ERROR_RESERVED)
+JS_ERROR_CAP_NOTE = 'site-wide cap of %d reached: new errors are dropped until older alerts are a day old' \
+    % JS_ERROR_MAX_ALERTS
+# Errors waiting on a second visitor, kept at most this many (oldest out).
+JS_ERROR_WAITING_MAX = 500
+# Endpoints that never render a page of the site's own: files, JSON and
+# redirects (and every endpoint named *_redirect).
+JS_ERROR_NOT_PAGES = frozenset({
+    'misc.catch_all', 'misc.serve_png_icon', 'static', 'misc.favicon_ico', 'misc.ads_txt', 'misc.robots_txt',
+    'misc.sitemap', 'blossom.blossom_reset', 'doghorse.doghorse_puzzle'})
+
+_js_errors_seen = {}            # (page, message) -> (when it alerted, the visitors who sent it)
+_js_errors_waiting = {}         # (page, message) -> (when first sent, who) while waiting on a second visitor
+_js_errors_cap_noted = None     # when an alert last carried JS_ERROR_CAP_NOTE
+_js_errors_lock = threading.Lock()
+_clock = time.monotonic         # tests move it on
+# Visitors are kept as a keyed hash of their address, in memory only; the
+# key is new each time the dyno starts.
+_VISITOR_KEY = os.urandom(16)
+
+
+def _visitor():
+    return hashlib.blake2b(str(visitor_key()).encode(), key=_VISITOR_KEY, digest_size=8).hexdigest()
+
+
+def _admit(page, message, visitor):
+    """The extra alert fields for a report that alerts ({}, or a note), or
+    None for one that doesn't: once a day for each page and message, within
+    the caps. An alert counts against every visitor who sent it."""
+    global _js_errors_cap_noted
+    now = _clock()
+    key = (page, message)
+
+    def visitor_full(v):
+        return sum(1 for _, who in _js_errors_seen.values() if v in who) >= JS_ERROR_VISITOR_ALERTS
+
+    with _js_errors_lock:
+        for table in (_js_errors_seen, _js_errors_waiting):
+            for old in [k for k, (at, _) in table.items() if now - at >= JS_ERROR_WINDOW]:
+                del table[old]
+        if key in _js_errors_seen:
+            return None
+        if sum(1 for p, _ in _js_errors_seen if p == page) >= JS_ERROR_PAGE_ALERTS or visitor_full(visitor):
+            return None
+        used, senders = len(_js_errors_seen), {visitor}
+        if used >= JS_ERROR_MAX_ALERTS - JS_ERROR_RESERVED:
+            first = _js_errors_waiting.get(key)
+            if first is None:
+                if len(_js_errors_waiting) >= JS_ERROR_WAITING_MAX:
+                    del _js_errors_waiting[min(_js_errors_waiting, key=lambda k: _js_errors_waiting[k][0])]
+                _js_errors_waiting[key] = (now, visitor)
+                return None
+            if first[1] == visitor or visitor_full(first[1]):
+                return None
+            senders.add(first[1])
+        extra = {}
+        if used >= JS_ERROR_MAX_ALERTS:
+            if _js_errors_cap_noted is not None and now - _js_errors_cap_noted < JS_ERROR_WINDOW:
+                return None
+            _js_errors_cap_noted = now
+            extra = {'note': JS_ERROR_CAP_NOTE}
+        elif used == JS_ERROR_MAX_ALERTS - JS_ERROR_RESERVED - 1:
+            extra = {'note': JS_ERROR_RESERVE_NOTE}
+        _js_errors_waiting.pop(key, None)
+        _js_errors_seen[key] = (now, frozenset(senders))
+        return extra
+
+
+def _page_of(path):
+    """The site's own page `path` is on, as its URL rule ('/about',
+    '/etl_dash/<int:round>'), or None. Anything else (a 404, a file, a
+    redirect, a made-up path) can't have sent a report, and would let a bot
+    make up a new alert for every path it tries. Made-up arguments
+    (/etl_dash/1, /etl_dash/2 and on) are the same page, for the same
+    reason."""
+    if not isinstance(path, str) or not path.startswith('/') or len(path) > 200:
+        return None
+    try:
+        rule, _ = current_app.url_map.bind_to_environ(request.environ).match(path, method='GET', return_rule=True)
+    except HTTPException:       # not found, POST only, or a redirect
+        return None
+    if rule.endpoint in JS_ERROR_NOT_PAGES or rule.endpoint.endswith('_redirect'):
+        return None
+    return rule.rule
+
+
+def _position(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10 ** 7 else 0
+
+
+def _js_error_alert(data):
+    """The page (see _page_of) and the alert's fields for a report worth
+    one, or None."""
+    agent = request.user_agent.string or ''
+    if not agent or NOT_A_PERSON.search(agent.lower()) or from_another_site():
+        return None
+    kind, path, message = data.get('kind'), data.get('path'), data.get('message')
+    page = _page_of(path)
+    if kind not in ('error', 'rejection') or not isinstance(message, str) or page is None:
+        return None
+    message = ' '.join(message.split())[:JS_ERROR_MESSAGE_MAX]
+    if not message or any(noise in message for noise in JS_ERROR_IGNORE):
+        return None
+    return page, {'path': path, 'kind': kind,
+                  'at': '%d:%d' % (_position(data.get('line')), _position(data.get('col'))),
+                  'browser': browser_label(agent), 'msg': message}
+
+
+@bp.app_context_processor
+def _js_error_noise():
+    """JS_ERROR_IGNORE for base.html's reporter, which skips those messages
+    itself so they don't use up a page load's three reports."""
+    return {'js_error_ignore': JS_ERROR_IGNORE}
+
+
+@bp.route('/js-error', methods=['POST'])
+@limiter.limit(JS_ERROR_LIMITS)
+def js_error():
+    """A page's own script failed in a visitor's browser (sent by base.html):
+    {"kind": "error" or "rejection", "path", "message", "line", "col"}.
+
+    Emails through a JJ_ALERT check=js_error line, once a day per page and
+    message (JS_ERROR_WINDOW), within the caps (JS_ERROR_MAX_ALERTS). It
+    stores nothing: no database row, no visit, and no log line for a report
+    it drops, so a flood costs nothing. 204
+    whether or not it alerts; 400 for a body that isn't a JSON object.
+    The page sends a plain string, not a JSON content type, hence force."""
+    try:
+        data = request.get_json(force=True, silent=True)
+    except RecursionError:   # nested too deep to parse: one more bad body
+        data = None
+    if not isinstance(data, dict):
+        return '', 400
+    found = _js_error_alert(data)
+    if found:
+        page, fields = found
+        extra = _admit(page, fields['msg'], _visitor())
+        if extra is not None:
+            alerts.alert('js_error', sev='warn', **fields, **extra)
     return '', 204
 
 

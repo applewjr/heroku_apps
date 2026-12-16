@@ -168,9 +168,10 @@ LOG_SETTLE_SECONDS = 10          # for the checks' own last lines to arrive
 LOG_READ_TIMEOUT_SECONDS = 30
 LOG_MAX_REPORTED = 20
 LOG_ALERT_SEVS = ('warn', 'crit')
-# Alerts that bots fire on prod whatever the release: a feedback form at its
-# hourly or daily cap.
-LOG_IGNORE_ALERTS = {'feedback_flood', 'blossom_feedback_flood'}
+# Alerts that fire on prod whatever the release: a feedback form at its
+# hourly or daily cap (bots), and a script error in a player's own browser
+# (js_error, often an extension or in-app browser), which emails anyway.
+LOG_IGNORE_ALERTS = {'feedback_flood', 'blossom_feedback_flood', 'js_error'}
 # Router: app crashed, request timeout, connection closed with no response.
 ROUTER_ERRORS = ('H10', 'H12', 'H13')
 # Dyno: boot timeout, memory over quota, memory far over. Not R12 (exit
