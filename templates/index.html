@@ -202,7 +202,7 @@
             <div class="app-card-desc">A hint for each letter you have left, or the fewest words that use them all</div>
         </a>
         <a href="/4x3" class="app-card">
-            <div class="app-card-title">4x3 Solver{% if is_beta('/4x3') %}<span class="beta-tag">Beta</span>{% endif %}</div>
+            <div class="app-card-title">4x3 Solver{% if is_new('/4x3') %}<span class="new-tag">NEW</span>{% elif is_beta('/4x3') %}<span class="beta-tag">Beta</span>{% endif %}</div>
             <div class="app-card-desc">Hints or answers for the hub and the four groups, with how sure each one is</div>
         </a>
         <a href="/4x6" class="app-card">
@@ -210,11 +210,11 @@
             <div class="app-card-desc">Hints, or the solution in the fewest moves for the most points</div>
         </a>
         <a href="/firsts" class="app-card">
-            <div class="app-card-title">Firsts Solver{% if is_beta('/firsts') %}<span class="beta-tag">Beta</span>{% endif %}</div>
+            <div class="app-card-title">Firsts Solver{% if is_new('/firsts') %}<span class="new-tag">NEW</span>{% elif is_beta('/firsts') %}<span class="beta-tag">Beta</span>{% endif %}</div>
             <div class="app-card-desc">Hints clue by clue, or the answers traced on the hex board</div>
         </a>
         <a href="/cube_clear" class="app-card">
-            <div class="app-card-title">Cube Clear Solver{% if is_beta('/cube_clear') %}<span class="beta-tag">Beta</span>{% endif %}</div>
+            <div class="app-card-title">Cube Clear Solver{% if is_new('/cube_clear') %}<span class="new-tag">NEW</span>{% elif is_beta('/cube_clear') %}<span class="beta-tag">Beta</span>{% endif %}</div>
             <div class="app-card-desc">Hints for the next word, or the fewest words that clear the grid</div>
         </a>
         <a href="/semantle" class="app-card">

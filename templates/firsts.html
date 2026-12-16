@@ -362,7 +362,7 @@
 {% block content %}
 <center>
 <br>
-<h1 class="fst-h1">{% if approve %}Approve your game's board{% else %}Firsts Answers &amp; Hints{% if is_beta('/firsts') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+<h1 class="fst-h1">{% if approve %}Approve your game's board{% else %}Firsts Answers &amp; Hints{% if is_new('/firsts') %} <span class="jj-new-tag">NEW</span>{% elif is_beta('/firsts') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
 <p class="fst-dev-note">Paste the board below and tap Fill the board (or type it on the board). Answers pasted after the clues come in checked. Any No. up to {{ ahead_n - today_n }} days ahead works: a future puzzle is served from its day. Then play it: tap &#10003; on each word Firsts takes, or type it in, and Approve. Your answers are shown as checked; approve again to add more. Each No. keeps its own draft here. Nothing here counts as a player. <a href="/firsts_admin">Back to Firsts admin</a></p>
 {% if load_error %}<p class="fst-dev-note fst-load-error" role="alert">{{ load_error }}.</p>{% endif %}

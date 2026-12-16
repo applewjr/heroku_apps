@@ -320,7 +320,7 @@
 {% block content %}
 <center>
 <br>
-<h1 class="cbc-h1">{% if approve %}Approve your game's board{% else %}Cube Clear Answers &amp; Hints{% if is_beta('/cube_clear') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+<h1 class="cbc-h1">{% if approve %}Approve your game's board{% else %}Cube Clear Answers &amp; Hints{% if is_new('/cube_clear') %} <span class="jj-new-tag">NEW</span>{% elif is_beta('/cube_clear') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
 <p class="cbc-dev-note">Enter your game's board: paste it below and tap Fill the board, or type the 36 letters row by row. Approve serves it to every player on the date you pick, first of the day's boards, and works out its route. Nothing here counts as a player. <a href="/cube_clear_admin">Back to Cube Clear admin</a></p>
 {% if load_error %}<p class="cbc-dev-note cbc-load-error" role="alert">{{ load_error }}.</p>{% endif %}

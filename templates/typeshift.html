@@ -474,7 +474,7 @@
 {% block content %}
 <center>
 <br>
-<h1 class="ts-h1">{% if approve %}Approve your game's board{% else %}Typeshift Answers &amp; Hints{% if is_beta('/typeshift') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+<h1 class="ts-h1">{% if approve %}Approve your game's board{% else %}Typeshift Answers &amp; Hints{% if is_new('/typeshift') %} <span class="jj-new-tag">NEW</span>{% elif is_beta('/typeshift') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
 <p class="ts-dev-note">Enter your game's board: paste it below and tap Fill the board, or type each column top to bottom. Approve for Puzzmo serves it as you typed it to every player on the date you pick, first of the day's boards. Nothing here counts as a player. <a href="/typeshift_admin">Back to Typeshift admin</a></p>
 {% if load_error %}<p class="ts-dev-note ts-load-error" role="alert">{{ load_error }}.</p>{% endif %}

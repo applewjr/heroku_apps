@@ -251,7 +251,7 @@
 {% block content %}
 <center>
 <br>
-<h1 class="sem-h1">Semantle Hints &amp; Answer{% if is_beta('/semantle') %} <span class="jj-beta-tag">Beta</span>{% endif %}</h1>
+<h1 class="sem-h1">Semantle Hints &amp; Answer{% if is_new('/semantle') %} <span class="jj-new-tag">NEW</span>{% elif is_beta('/semantle') %} <span class="jj-beta-tag">Beta</span>{% endif %}</h1>
 {% if data_ok %}
 <p class="sem-sub" id="sem-ok">Help with Semantle and Semantle Junior: type two of your guesses and their scores for hints toward the secret word, or the word itself.</p>
 {% else %}

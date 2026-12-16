@@ -307,7 +307,7 @@ button.fbs-cell:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px;
 {% block content %}
 <center>
 <br>
-<h1 class="fbs-h1">{% if approve %}Approve your game's board{% else %}4x6 Answers &amp; Hints{% if is_beta('/4x6') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+<h1 class="fbs-h1">{% if approve %}Approve your game's board{% else %}4x6 Answers &amp; Hints{% if is_new('/4x6') %} <span class="jj-new-tag">NEW</span>{% elif is_beta('/4x6') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
 <p class="fbs-dev-note">Enter your game's board (paste it below and tap Fill the board, or tap it in), then Approve: it's served to every player whose date you pick, first of that date's boards. Nothing here counts as a player. <a href="/4x6_admin">Back to 4x6 admin</a></p>
 {% if load_error %}<p class="fbs-dev-note fbs-load-error" role="alert">{{ load_error }}.</p>{% endif %}
