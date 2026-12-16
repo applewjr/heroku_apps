@@ -45,6 +45,7 @@ class MemoryBoards:
 
     def __init__(self):
         self.rows = {}
+        self.sites = {}             # (letters, day): an approval's site, as store_approval leaves it
         self.clock = datetime(2026, 10, 17, 6, 0)
 
     def store(self, day, voter, prefix, letters, links, orientation, source):
@@ -53,16 +54,29 @@ class MemoryBoards:
         self.rows[(letters, voter, day)] = (letters, ribbit._links_text(links), orientation,
                                             source, voter, day, self.clock, prefix)
 
-    def approve(self, day, letters, links, orientation):
+    def approve(self, day, letters, links, orientation, site=None):
         import routes.ribbit as ribbit
         self.store(day, ribbit.APPROVAL, None, letters, links, orientation, ribbit.APPROVAL)
+        if site:                    # None leaves the column alone
+            self.sites[(letters, day)] = site
 
     def unapprove(self, letters, day):
         gone = [key for key, row in self.rows.items()
                 if row[0] == letters and row[5] == day and self._approval(row)]
         for key in gone:
             del self.rows[key]
+            self.sites.pop((letters, day), None)
         return len(gone)
+
+    def set_site(self, letters, day, site):
+        if (letters, "admin", day) not in self.rows or self.sites.get((letters, day)) == site:
+            return 0
+        self.sites[(letters, day)] = site
+        return 1
+
+    def read_approvals(self):
+        """routes.ribbit.approvals: each approval with its site after it."""
+        return [row + (self.sites.get((row[0], row[5])),) for row in self.approvals()], True
 
     def approvals(self):
         return [row for row in self.rows.values() if self._approval(row)]
@@ -79,8 +93,6 @@ class MemoryBoards:
         seen = {row[0] for row in self.rows.values() if first <= row[5] <= last}
         return [row for row in self.rows.values() if row[0] in seen]
 
-    def approved_between(self, first, last):
-        return [row for row in self.approvals() if first <= row[5] <= last]
 
 
 @pytest.fixture
@@ -98,7 +110,8 @@ def boards(monkeypatch):
     monkeypatch.setattr(ribbit, "remove_approval", memory.unapprove)
     monkeypatch.setattr(ribbit, "rows_with_letters", memory.with_letters)
     monkeypatch.setattr(ribbit, "rows_logged_between", memory.logged_between)
-    monkeypatch.setattr(ribbit, "approvals_between", memory.approved_between)
+    monkeypatch.setattr(ribbit, "approvals", memory.read_approvals)
+    monkeypatch.setattr(ribbit, "set_site", memory.set_site)
     monkeypatch.setattr(ribbit, "_pacific_today", lambda: DAY)
     monkeypatch.setattr(ribbit, "SHARED_BOARDS_LIVE", True)
     return memory
@@ -498,8 +511,8 @@ def board_db(monkeypatch):
     monkeypatch.setattr(ribbit, "_pacific_today", lambda: DAY)
     monkeypatch.setattr(ribbit, "SHARED_BOARDS_LIVE", True)
 
-    def install(answers=None, rows=None, rowcount=1, fail=None):
-        db = _ScriptedDB(answers, rows, rowcount, fail)
+    def install(answers=None, rows=None, rowcount=1, fail=None, error=None):
+        db = _ScriptedDB(answers, rows, rowcount, fail, error)
         monkeypatch.setattr(ribbit, "db_cursor", db)
         return db
 
@@ -761,10 +774,10 @@ def _text(links):
     return links if isinstance(links, str) else ",".join(f"{a}-{b}" for a, b in links)
 
 
-def _typed(client, monkeypatch, cells=LETTERS, links=LINKS, played_on=DAY.isoformat()):
+def _typed(client, monkeypatch, cells=LETTERS, links=LINKS, played_on=DAY.isoformat(), site=None):
     return client.post("/ribbit_admin/approve_typed_board", headers=_admin_headers(monkeypatch),
                        data={"cells": cells, "links": _text(links), "played_on": played_on,
-                             "tab": "boards"})
+                             "tab": "boards", **({"site": site} if site else {})})
 
 
 def test_a_board_you_type_in_is_served_at_once(client, boards, monkeypatch):
@@ -850,7 +863,9 @@ def test_board_entry_is_the_ribbit_editor_with_an_approve_bar(client, boards, mo
     assert 'name="played_on" id="rb-approve-date" value="2026-10-17"' in form   # Pacific today
     assert 'name="cells"' in form and 'name="links"' in form
     assert 'name="tab" value="boards"' in form
-    assert 'id="rb-approve-btn" disabled>' in form
+    # One Approve per game, so saying which game takes no extra tap.
+    assert re.findall(r'name="site" value="(\w+)"[^>]*disabled>Approve for (\w+)<', form) == [
+        ("puzzmo", "Puzzmo"), ("yahoo", "Yahoo")]
     # Edit only: no Solve, and none of the solver's page around it.
     assert 'id="phase-solve" hidden>' in html and 'id="phase-edit" hidden>' in html
     # A board picked here stays in the editor to check and approve.
@@ -1009,8 +1024,8 @@ def test_the_card_offers_last_months_boards_for_today(client, boards, monkeypatc
     assert html.count("Approve for 10-17") == 2
     # Oldest approval first, each the way it was approved.
     assert html.index("RIBB<br>ITFR<br>OGSL<br>ILYP<br>") < html.index("ABCD<br>EFGH<br>IJKL<br>MNOP<br>")
-    # Yesterday's repeat is labelled where it's listed.
-    assert f"Yahoo repeat of {_ago(1) - timedelta(days=_lag()):%m-%d}" in html
+    # Yesterday's repeat says where it's listed when it was approved before.
+    assert f"Approved {_ago(1) - timedelta(days=_lag()):%m-%d}, {_lag()} days before" in html
     # Nothing is served until James picks one.
     assert _todays(client) == []
 
@@ -1026,17 +1041,21 @@ def test_without_a_recent_repeat_there_is_no_card(client, boards, monkeypatch):
 
 
 def test_approving_a_repeat_serves_it_as_approved_then(client, boards, monkeypatch):
+    import routes.ribbit as ribbit
     _pattern_holds(client, monkeypatch)
     letters, links = _turned(LETTERS, LINKS)                    # James had it turned
     _typed(client, monkeypatch, cells=letters, links=links, played_on=_ago(_lag()).isoformat())
     _typed(client, monkeypatch, cells=OTHER, played_on=_ago(_lag()).isoformat())
     resp = _approve_repeat(client, monkeypatch, LETTERS)
     assert resp.status_code == 302
-    assert f"success=Approved+the+{_ago(_lag()):%m-%d}+board+for+10-17" in resp.headers["Location"]
+    assert f"success=Approved+the+{_ago(_lag()):%m-%d}+board+for+Yahoo+on+10-17" in resp.headers["Location"]
     assert _todays(client) == [_as_board(letters, links)]
     html = _admin_html(client, monkeypatch)
     assert "Likely Yahoo board for 10-17" not in html              # only one comes back a day
-    assert f"Yahoo repeat of {_ago(_lag()):%m-%d}" in html
+    assert f"Approved {_ago(_lag()):%m-%d}, {_lag()} days before" in html
+    # It comes back on Yahoo.
+    assert boards.sites[(ribbit.canonical(LETTERS)[0], DAY)] == "yahoo"
+
 
 
 def test_a_repeat_must_have_been_approved_25_days_before(client, boards, monkeypatch):
@@ -1069,26 +1088,159 @@ def test_undo_takes_back_only_that_days_approval(client, boards, monkeypatch):
     assert "error=Not+a+board" in missing.headers["Location"]
 
 
-def test_the_repeat_card_sql(client, board_db, monkeypatch):
-    import routes.ribbit as ribbit
+def test_the_approvals_sql(client, board_db, monkeypatch):
+    # Every approval, any day (about two a day), with its site.
     db = board_db()
     assert "Likely Yahoo board" not in _admin_html(client, monkeypatch)
     [(sql, params)] = [(s, p) for s, p in db.executed if "WHERE source = %s" in s]
-    assert sql.endswith("FROM ribbit_boards WHERE source = %s AND played_on BETWEEN %s AND %s")
-    assert params == ("admin", _ago(ribbit.REPEAT_RECORD_DAYS + _lag()), DAY + timedelta(days=1))
+    assert sql.endswith(", site FROM ribbit_boards WHERE source = %s") and params == ("admin",)
 
 
 def test_the_tab_still_loads_when_the_approvals_cannot_be_read(client, boards, monkeypatch):
     import routes.ribbit as ribbit
     _log(client, 1)
 
-    def broken(first, last):
+    def broken():
         raise RuntimeError("gone")
 
-    monkeypatch.setattr(ribbit, "approvals_between", broken)
+    monkeypatch.setattr(ribbit, "approvals", broken)
     html = _admin_html(client, monkeypatch)
     assert "RIBB<br>ITFR<br>OGSL<br>ILYP<br>" in html and "Likely Yahoo board" not in html
 
+
+# ---------------------------------------------------------------------------
+# Which game an approved board is from: Puzzmo or Yahoo, said per approval
+# (a board on a day), since one board can be both on different days
+# (James asked, 2026-12-15)
+# ---------------------------------------------------------------------------
+
+def _site_of(boards, letters=LETTERS, day=DAY):
+    import routes.ribbit as ribbit
+    return boards.sites.get((ribbit.canonical(letters)[0], day))
+
+
+def _set_site(client, monkeypatch, site, letters=LETTERS, played_on=DAY.isoformat()):
+    import routes.ribbit as ribbit
+    return client.post("/ribbit_admin/board_site", headers=_admin_headers(monkeypatch),
+                       data={"letters": ribbit.canonical(letters)[0], "played_on": played_on,
+                             "site": site, "tab": "boards"})
+
+
+def test_approve_for_puzzmo_or_yahoo_says_which_game(client, boards, monkeypatch):
+    resp = _typed(client, monkeypatch, site="puzzmo")
+    assert "success=Approved+your+Puzzmo+board+for+10-17" in resp.headers["Location"]
+    _typed(client, monkeypatch, cells=OTHER, site="yahoo")
+    assert (_site_of(boards), _site_of(boards, OTHER)) == ("puzzmo", "yahoo")
+    html = _admin_html(client, monkeypatch)
+    assert html.count('<span class="site-name">Puzzmo</span>') == 1 and "Change to Yahoo" in html
+    assert html.count('<span class="site-name">Yahoo</span>') == 1 and "Change to Puzzmo" in html
+    # Anything else is an approval all the same, with no game said.
+    _typed(client, monkeypatch, cells=THIRD, site="theribbitgame")
+    assert _site_of(boards, THIRD) is None and len(boards.approvals()) == 3
+
+
+def test_add_says_no_game_and_keeps_one_already_said(client, boards, monkeypatch):
+    _log(client, 1)
+    _approve(client, monkeypatch, boards)
+    assert _site_of(boards) is None
+    html = _admin_html(client, monkeypatch)
+    assert re.search(r'Game:</span>\s*<button[^>]*value="puzzmo"[^>]*>Puzzmo</button>'
+                     r'\s*<button[^>]*value="yahoo"[^>]*>Yahoo</button>', html)
+    resp = _set_site(client, monkeypatch, "yahoo")
+    assert "success=That+10-17+board+is+Yahoo" in resp.headers["Location"]
+    _approve(client, monkeypatch, boards)          # Add again: the game stays
+    assert _site_of(boards) == "yahoo"
+
+
+def test_saying_the_game_needs_an_approval_and_a_game(client, boards, monkeypatch):
+    import routes.ribbit as ribbit
+    _typed(client, monkeypatch, site="puzzmo")
+    assert "success=" in _set_site(client, monkeypatch, "yahoo").headers["Location"]
+    assert _site_of(boards) == "yahoo"
+    assert "says+Yahoo+already" in _set_site(client, monkeypatch, "yahoo").headers["Location"]
+    assert "error=That+board+was+not+approved" in _set_site(client, monkeypatch, "puzzmo", OTHER).headers["Location"]
+    for form in ({"site": "theribbitgame"}, {"site": ""}, {"letters": "short"}, {"played_on": "2026-02-30"}):
+        data = {"letters": ribbit.canonical(LETTERS)[0], "played_on": DAY.isoformat(), "site": "puzzmo", **form}
+        resp = client.post("/ribbit_admin/board_site", headers=_admin_headers(monkeypatch), data=data)
+        assert "error=Not+a+board+and+a+site" in resp.headers["Location"], form
+    assert _site_of(boards) == "yahoo"
+
+
+def test_the_repeat_card_offers_the_puzzmo_board_yahoo_brings_back():
+    import routes.ribbit as ribbit
+    earlier = DAY - timedelta(days=ribbit.REPEAT_LAG_DAYS)
+
+    def offered(first_site, second_site):
+        rows = [_row("admin", source="admin", played_on=earlier, letters=LETTERS, minute=0) + (first_site,),
+                _row("admin", source="admin", played_on=earlier, letters=OTHER, minute=1) + (second_site,)]
+        return [b["letters"] for b in ribbit.repeat_candidates(ribbit.approved_by_day(rows), DAY)]
+
+    assert offered("puzzmo", "yahoo") == [LETTERS]
+    assert offered("yahoo", "puzzmo") == [OTHER]
+    assert offered(None, "yahoo") == [LETTERS]          # not Yahoo's own, so maybe Puzzmo's
+    assert offered("puzzmo", None) == [LETTERS]
+    assert offered(None, None) == [LETTERS, OTHER]       # not said: both, as before sites
+    assert offered("yahoo", "yahoo") == [LETTERS, OTHER]
+
+
+def test_the_repeat_card_shows_one_board_when_the_games_are_said(client, boards, monkeypatch):
+    _pattern_holds(client, monkeypatch)
+    _typed(client, monkeypatch, cells=LETTERS, played_on=_ago(_lag()).isoformat(), site="puzzmo")
+    _typed(client, monkeypatch, cells=OTHER, played_on=_ago(_lag()).isoformat(), site="yahoo")
+    card = re.search(r'<div class="repeat-card">.*?</details>', _admin_html(client, monkeypatch), re.S).group(0)
+    assert f"the board you approved on {_ago(_lag()):%m-%d}" in card
+    assert card.count('action="/ribbit_admin/approve_repeat"') == 1
+    assert "RIBB<br>ITFR<br>OGSL<br>ILYP<br>" in card and "ABCD<br>" not in card
+
+
+def test_a_board_approved_before_says_when_whatever_the_gap(client, boards, monkeypatch):
+    _typed(client, monkeypatch, played_on=_ago(40).isoformat(), site="puzzmo")
+    _typed(client, monkeypatch, played_on=_ago(3).isoformat())
+    _typed(client, monkeypatch, site="yahoo")
+    html = _admin_html(client, monkeypatch)
+    assert (f"Approved {_ago(3):%m-%d}, 3 days before</span><br>"
+            f'<span class="repeat-of">Approved {_ago(40):%m-%d} for Puzzmo, 40 days before') in html
+    assert "Likely Yahoo board" not in html              # not the 25-day pattern
+
+
+def test_the_site_sql(client, board_db, monkeypatch):
+    import routes.ribbit as ribbit
+    canon = ribbit.canonical(LETTERS)[0]
+    db = board_db()
+    _typed(client, monkeypatch, site="yahoo")
+    [(sql, params)] = db.statements("INSERT INTO ribbit_boards")
+    assert "updated_at, site) VALUES" in sql and "site = new.site" in sql and params[-1] == "yahoo"
+    db = board_db()
+    _typed(client, monkeypatch)                    # no game said: the column is left alone
+    [(sql, params)] = db.statements("INSERT INTO ribbit_boards")
+    assert "site" not in sql and len(params) == 8
+    db = board_db()
+    _set_site(client, monkeypatch, "puzzmo")
+    assert db.statements("UPDATE ribbit_boards") == [
+        ("UPDATE ribbit_boards SET site = %s WHERE letters = %s AND source = %s AND played_on = %s",
+         ("puzzmo", canon, "admin", DAY))]
+
+
+class _NoSuchColumn(Exception):
+    errno = 1054                                   # MySQL: Unknown column
+
+
+def test_before_the_site_column_everything_still_works(client, board_db, monkeypatch):
+    # The deploy beat mysql_tables/ribbit_boards_site.sql: approvals are
+    # still saved and served, and players never notice.
+    db = board_db(fail="site", error=_NoSuchColumn("Unknown column 'site' in 'field list'"))
+    resp = _typed(client, monkeypatch, site="puzzmo")
+    assert "success=Approved+your+Puzzmo+board" in resp.headers["Location"]
+    assert "without+the+site" in resp.headers["Location"]
+    assert [("site" in sql) for sql, _ in db.statements("INSERT INTO ribbit_boards")] == [True, False]
+    html = _admin_html(client, monkeypatch)
+    assert "Which game each board is from can't be saved yet" in html
+    assert "error=No+site+column+yet" in _set_site(client, monkeypatch, "puzzmo").headers["Location"]
+    before = len(db.executed)
+    _todays(client)
+    _links_for(client, LETTERS)
+    public = [sql for sql, _params in db.executed[before:]]
+    assert public and not any("site" in sql for sql in public)
 
 # ---------------------------------------------------------------------------
 # Served as approved, and a board from the admin tab opened in the editor

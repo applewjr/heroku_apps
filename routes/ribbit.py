@@ -178,6 +178,14 @@ SHARED_BOARDS_LIVE = True
 # BOARD_SOURCES. Its links are served whatever the players' boards say, and
 # it never counts as a player.
 APPROVAL = 'admin'
+# Which game an approval's board is from, in its `site` column
+# (mysql_tables/ribbit_boards_site.sql): NULL when not said, and on every
+# player's row. It belongs to the approval, a board on a day, not to the
+# board: Yahoo has served Puzzmo's boards again (REPEAT_LAG_DAYS), so one
+# board can be Puzzmo's one day and Yahoo's another. Only /ribbit_admin
+# reads it (James asked, 2026-12-15).
+SITE_NAMES = {'puzzmo': 'Puzzmo', 'yahoo': 'Yahoo'}
+PUZZMO, YAHOO = SITE_NAMES
 
 
 def _perm(move):
@@ -262,6 +270,9 @@ def _every_tile_linked(links, letters):
 # mysql_tables/ribbit_boards_prefix.sql added it.
 _COLUMNS = 'letters, links, orientation, source, voter_hash, played_on, updated_at, prefix_hash'
 LETTERS, LINKS, ORIENTATION, SOURCE, VOTER, PLAYED_ON, UPDATED, PREFIX = range(8)
+# An approval as approvals() reads it for /ribbit_admin has its site after
+# those: never in _COLUMNS, so /ribbit works whether or not the column is there.
+SITE = 8
 
 
 def consensus(rows):
@@ -453,20 +464,56 @@ def store_board(day, voter, prefix, letters, links, orientation, source):
         alerts.alert_throttled('ribbit_board_log_failed', exc=type(e).__name__, msg=e)
 
 
-def store_approval(day, letters, links, orientation):
+def store_approval(day, letters, links, orientation, site=None):
     """Approve these links for these letters (see APPROVAL), replacing any
-    approval of them that day. Raises, unlike store_board: the admin page
-    says whether it worked."""
+    approval of them that day. `site` (PUZZMO or YAHOO) says which game's
+    board it is; None leaves the column alone, so Add never wipes a site
+    James set, and never needs the column. Raises, unlike store_board: the
+    admin page says whether it worked."""
     now = pst_now_str()
+    column, value, update = (', site', ', %s', ', site = new.site') if site else ('', '', '')
     with db_cursor() as (conn, cursor):
         cursor.execute(
-            """INSERT INTO ribbit_boards (played_on, voter_hash, letters, links, orientation,
-                   source, created_at, updated_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s) AS new
+            f"""INSERT INTO ribbit_boards (played_on, voter_hash, letters, links, orientation,
+                   source, created_at, updated_at{column})
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s{value}) AS new
                ON DUPLICATE KEY UPDATE links = new.links, orientation = new.orientation,
-                   updated_at = new.updated_at""",
-            (day, APPROVAL, letters, _links_text(links), orientation, APPROVAL, now, now))
+                   updated_at = new.updated_at{update}""",
+            (day, APPROVAL, letters, _links_text(links), orientation, APPROVAL, now, now)
+            + ((site,) if site else ()))
         conn.commit()
+
+
+# MySQL's error for a column that isn't there (mysql_tables/ribbit_boards_site.sql
+# not run yet).
+_NO_SUCH_COLUMN = 1054
+
+
+def _approve_with_site(day, letters, links, orientation, site):
+    """store_approval, and '' or a note for the admin page's message: if the
+    site column isn't there yet, the approval is still saved without it,
+    since it's what players need."""
+    try:
+        store_approval(day, letters, links, orientation, site)
+        return ''
+    except Exception as e:
+        if site is None or getattr(e, 'errno', None) != _NO_SUCH_COLUMN:
+            raise
+        print(f"Error saving a ribbit approval's site: {e}")
+        store_approval(day, letters, links, orientation)
+        return " (without the site: run mysql_tables/ribbit_boards_site.sql)"
+
+
+def set_site(letters, day, site):
+    """Say which game one day's approval of these letters is from. Returns
+    how many rows changed: 0 if there's no such approval, or it says that
+    already."""
+    with db_cursor() as (conn, cursor):
+        cursor.execute("UPDATE ribbit_boards SET site = %s WHERE letters = %s AND source = %s AND played_on = %s",
+                       (site, letters, APPROVAL, day))
+        changed = cursor.rowcount
+        conn.commit()
+    return changed
 
 
 def remove_approval(letters, day):
@@ -484,23 +531,32 @@ def remove_approval(letters, day):
 
 ##### the Yahoo repeat #####
 
-# Yahoo's Ribbit serves old boards again. From 11-18 on, one of each day's two
-# approved boards was exactly one James approved 25 days before (9 of 9 days,
-# checked 2026-11-26); nothing repeated before 11-18. The approvals don't say
-# which site a board came from, so which of the two earlier boards comes back
-# isn't known. The Shared boards tab offers both, one tap each, and nothing
-# is served on its own (James, 2026-11-26: card now, auto later).
+# Yahoo's Ribbit serves old boards again. From 11-18 to 12-12, one of each
+# day's two approved boards was exactly the one Puzzmo had 25 days before
+# (25 of 25 days, checked 2026-12-15); nothing repeated before 11-18, and
+# from 12-13 Yahoo's boards were new again. The Shared boards tab offers the
+# earlier day's Puzzmo board, one tap, or both of that day's boards when
+# their sites aren't known, and nothing is served on its own (James,
+# 2026-11-26: card now, auto later).
 REPEAT_LAG_DAYS = 25
 # The card shows only while the pattern holds: a repeat approved on at least
 # one of the last this-many days, so it goes by itself if Yahoo stops.
 REPEAT_RECORD_DAYS = 7
 
 
-def approvals_between(first, last):
-    """Every approval dated between these days, for the repeat card."""
-    return _fetch(f"SELECT {_COLUMNS} FROM ribbit_boards "
-                  "WHERE source = %s AND played_on BETWEEN %s AND %s",
-                  (APPROVAL, first, last))
+def approvals():
+    """(rows, sites_read): every approval, any day, each in _COLUMNS order
+    plus its site. About two a day, so /ribbit_admin reads them all and knows
+    every day a board was approved before, whatever the gap. Until
+    mysql_tables/ribbit_boards_site.sql adds the column, every site is None
+    and sites_read is False."""
+    sql = "SELECT {}{} FROM ribbit_boards WHERE source = %s"
+    try:
+        return _fetch(sql.format(_COLUMNS, ', site'), (APPROVAL,)), True
+    except Exception as e:
+        if getattr(e, 'errno', None) != _NO_SUCH_COLUMN:
+            raise
+        return [tuple(row) + (None,) for row in _fetch(sql.format(_COLUMNS, ''), (APPROVAL,))], False
 
 
 def approved_by_day(approvals):
@@ -525,16 +581,31 @@ def repeat_record(by_day, today):
 
 
 def repeat_candidates(by_day, day):
-    """The boards approved REPEAT_LAG_DAYS before `day`, oldest approval
-    first, each as {'letters' (canonical), 'grid' (in the view it was
-    approved in)}. Empty once one of them is approved for `day`: only one
-    comes back each day."""
+    """The boards approved REPEAT_LAG_DAYS before `day` that may come back on
+    Yahoo, oldest approval first, each as {'letters' (canonical), 'grid' (in
+    the view it was approved in)}. Yahoo serves Puzzmo's board again, so it's
+    that day's Puzzmo board when one says so; else any not said to be Yahoo's.
+    Empty once one of them is approved for `day`: only one comes back each
+    day."""
     if repeated_on(by_day, day):
         return []
     earlier = by_day.get(day - timedelta(days=REPEAT_LAG_DAYS), {})
     rows = sorted(earlier.values(), key=lambda row: row[UPDATED])
+    rows = ([row for row in rows if row[SITE] == PUZZMO]
+            or [row for row in rows if row[SITE] != YAHOO] or rows)
     return [{'letters': row[LETTERS], 'grid': _grid_rows(row[LETTERS], row[ORIENTATION])}
             for row in rows]
+
+
+def approved_before(by_letters, letters, day):
+    """The earlier approvals of these letters, newest first, each {'day',
+    'site' (by name, or None), 'gap' (days before `day`)}: shown on the
+    Shared boards tab, so a board coming back after any gap is plain to see,
+    not just the REPEAT_LAG_DAYS one."""
+    earlier = sorted((row for row in by_letters.get(letters, ()) if row[PLAYED_ON] < day),
+                     key=lambda row: row[PLAYED_ON], reverse=True)
+    return [{'day': row[PLAYED_ON], 'site': SITE_NAMES.get(row[SITE]), 'gap': (day - row[PLAYED_ON]).days}
+            for row in earlier]
 
 
 def _grid_rows(letters, t):
@@ -910,11 +981,12 @@ def _back(**message):
     return redirect(crowd.admin_return_url(ADMIN, request.form, **message))
 
 
-def _admin_days(by_day):
+def _admin_days(approved):
     """(days, error): each recent day's boards for the Shared boards tab,
     each with its consensus and a 4x4 grid in the view it's served in.
-    by_day is the recent approvals (approved_by_day): a board approved
-    REPEAT_LAG_DAYS before its day gets 'repeat_of', that earlier day."""
+    approved is every approval (approvals()): a board gets 'site', its
+    approval's that day (by name, or None), and 'before', its earlier
+    approvals (approved_before)."""
     today = _pacific_today()
     first, last = today - timedelta(days=ADMIN_DAYS_BACK), today + timedelta(days=1)
     try:
@@ -922,15 +994,19 @@ def _admin_days(by_day):
     except Exception as e:
         print(f"Error loading ribbit admin boards: {e}")
         return [], f'{type(e).__name__}: {e}'
+    by_day, by_letters = approved_by_day(approved), {}
+    for row in approved:
+        by_letters.setdefault(row[LETTERS], []).append(row)
     days = []
     day = last
     while day >= first:
         _boards, groups = todays_boards(rows, day)
-        earlier = day - timedelta(days=REPEAT_LAG_DAYS)
         for g in groups:
             g['grid'] = _grid_rows(g['letters'], g['orientation'])
             g['latest_stamp'] = g['latest_at'].strftime(_STAMP) if g['latest_at'] else ''
-            g['repeat_of'] = earlier if g['letters'] in by_day.get(earlier, {}) else None
+            approval = by_day.get(day, {}).get(g['letters'])
+            g['site'] = SITE_NAMES.get(approval[SITE]) if approval else None
+            g['before'] = approved_before(by_letters, g['letters'], day)
             # A board typed partway through the game (see partway_view)
             # folds away under the table: James asked why the tab filled
             # with them. Not one he approved: that's served (todays_boards),
@@ -944,18 +1020,19 @@ def _admin_days(by_day):
 
 
 def _admin_repeats():
-    """(by_day, record, cards) for the Yahoo repeat card: the recent
-    approvals (approved_by_day), how many of the last REPEAT_RECORD_DAYS
-    days a board came back, and the card for today and tomorrow (each
-    {'day', 'from', 'boards'}), none while nothing came back lately. Quietly
-    empty if the approvals can't be read: the boards half says why."""
+    """(approved, record, cards, sites_read) for the Shared boards tab:
+    every approval (approvals()), how many of the last REPEAT_RECORD_DAYS
+    days a board came back for the Yahoo repeat card, the card for today and
+    tomorrow (each {'day', 'from', 'boards'}), none while nothing came back
+    lately, and whether the sites could be read. Quietly empty if the
+    approvals can't be read: the boards half says why."""
     today = _pacific_today()
-    first = today - timedelta(days=REPEAT_RECORD_DAYS + REPEAT_LAG_DAYS)
     try:
-        by_day = approved_by_day(approvals_between(first, today + timedelta(days=1)))
+        approved, sites_read = approvals()
     except Exception as e:
         print(f"Error loading ribbit approvals for the repeat card: {e}")
-        return {}, 0, []
+        return [], 0, [], True
+    by_day = approved_by_day(approved)
     record = repeat_record(by_day, today)
     cards = []
     if record:
@@ -964,7 +1041,7 @@ def _admin_repeats():
             if boards:
                 cards.append({'day': day, 'from': day - timedelta(days=REPEAT_LAG_DAYS),
                               'boards': boards})
-    return by_day, record, cards
+    return approved, record, cards, sites_read
 
 
 def editor_board(letters):
@@ -1009,15 +1086,16 @@ def ribbit_admin():
         print(f"Error loading ribbit admin word lists: {e}")
         view = RIBBIT_CROWD.empty_view(ADMIN, args['tab'] if args['tab'] in ADMIN_TABS else 'boards')
         crowd_error = f'{type(e).__name__}: {e}'
-    by_day, repeat_record_days, repeat_cards = _admin_repeats()
-    days, load_error = _admin_days(by_day)
+    approved, repeat_record_days, repeat_cards, sites_read = _admin_repeats()
+    days, load_error = _admin_days(approved)
     return render_template('ribbit_admin.html', **view,
                            crowd_error=crowd_error, days=days, load_error=load_error,
                            shared_live=SHARED_BOARDS_LIVE, pacific_today=_pacific_today(),
                            serve_identical=SERVE_IDENTICAL, serve_majority=SERVE_MAJORITY,
                            todays_boards_max=TODAYS_BOARDS_MAX,
                            repeat_cards=repeat_cards, repeat_record=repeat_record_days,
-                           repeat_record_window=REPEAT_RECORD_DAYS, repeat_lag=REPEAT_LAG_DAYS)
+                           repeat_record_window=REPEAT_RECORD_DAYS, repeat_lag=REPEAT_LAG_DAYS,
+                           sites_read=sites_read, site_names=SITE_NAMES)
 
 
 @bp.route(ADMIN + '/board', methods=['GET', 'POST'])
@@ -1059,7 +1137,7 @@ def ribbit_admin_board():
             load_error = 'No board has those letters'
     day = parse_iso_day(request.args.get('day', '')) or _pacific_today()
     return render_template('ribbit.html', schema_data=None, shared_boards=True,
-                           post_url=ADMIN + '/board', approve=True, approve_day=day,
+                           post_url=ADMIN + '/board', approve=True, approve_day=day, sites=SITE_NAMES,
                            preload=preload, load_error=load_error)
 
 
@@ -1130,8 +1208,10 @@ def ribbit_approve_typed_board():
     2026-10-24). `cells` is the 16 letters row by row (FROG for a square the
     game starts as a frog) and `links` the links as _links_text writes them,
     in the view on his screen; any turn or flip of his game's board is the
-    same board."""
+    same board. `site` is the Approve for Puzzmo / Yahoo button pressed;
+    anything else saves no site."""
     cells = request.form.get('cells', '').strip().lower()
+    site = _site(request.form.get('site'))
     day = parse_iso_day(request.form.get('played_on', ''))
     if not (_is_letters(cells) and day is not None):
         return _back(error='Not a board: 16 letters a-z (* for a frog square), and a date')
@@ -1146,11 +1226,12 @@ def ribbit_approve_typed_board():
         return _back(error='Every tile needs a link: draw the rest, then approve again')
     canon_letters, canon_links, t = canonical(letters, links)
     try:
-        store_approval(day, canon_letters, canon_links, t)
+        note = _approve_with_site(day, canon_letters, canon_links, t, site)
     except Exception as e:
         print(f"Error approving typed ribbit board: {e}")
         return _back(error='Database error')
-    return _back(success=f"Approved your board for {day:%m-%d}: its links are served now")
+    for_site = f' {SITE_NAMES[site]}' if site else ''
+    return _back(success=f"Approved your{for_site} board for {day:%m-%d}: its links are served now{note}")
 
 
 @bp.route(ADMIN + '/approve_repeat', methods=['POST'])
@@ -1159,7 +1240,8 @@ def ribbit_approve_repeat():
     """Serve, for `played_on`, a board James approved REPEAT_LAG_DAYS
     before it: one of the Yahoo repeat card's boards, one tap (James asked,
     2026-11-26). Copies that approval's links and view, so it's served
-    exactly as he approved it then."""
+    exactly as he approved it then, and says it's Yahoo's: the card is for
+    the board Yahoo brings back."""
     letters = request.form.get('letters', '')
     day = parse_iso_day(request.form.get('played_on', ''))
     if not _is_letters(letters) or day is None:
@@ -1170,11 +1252,39 @@ def ribbit_approve_repeat():
                 if row[SOURCE] == APPROVAL and row[PLAYED_ON] == earlier]
         if not rows:
             return _back(error=f'That board was not approved on {earlier:%m-%d}')
-        store_approval(day, letters, _parse_links(rows[0][LINKS]), rows[0][ORIENTATION])
+        note = _approve_with_site(day, letters, _parse_links(rows[0][LINKS]), rows[0][ORIENTATION], YAHOO)
     except Exception as e:
         print(f"Error approving a repeated ribbit board: {e}")
         return _back(error='Database error')
-    return _back(success=f"Approved the {earlier:%m-%d} board for {day:%m-%d}: its links are served now")
+    return _back(success=f"Approved the {earlier:%m-%d} board for Yahoo on {day:%m-%d}: its links are served now{note}")
+
+
+def _site(value):
+    """PUZZMO or YAHOO as a form sends it, else None."""
+    return value if value in SITE_NAMES else None
+
+
+@bp.route(ADMIN + '/board_site', methods=['POST'])
+@auth.login_required
+def ribbit_board_site():
+    """Say which game one day's approved board is from, or change it: for a
+    board approved with Add, one approved before sites were saved, or a slip
+    (James asked, 2026-12-15)."""
+    letters = request.form.get('letters', '')
+    day = parse_iso_day(request.form.get('played_on', ''))
+    site = _site(request.form.get('site'))
+    if not _is_letters(letters) or day is None or site is None:
+        return _back(error='Not a board and a site')
+    try:
+        changed = set_site(letters, day, site)
+    except Exception as e:
+        print(f"Error saving a ribbit approval's site: {e}")
+        if getattr(e, 'errno', None) == _NO_SUCH_COLUMN:
+            return _back(error='No site column yet: run mysql_tables/ribbit_boards_site.sql')
+        return _back(error='Database error')
+    if not changed:
+        return _back(error=f'That board was not approved for {day:%m-%d}, or says {SITE_NAMES[site]} already')
+    return _back(success=f"That {day:%m-%d} board is {SITE_NAMES[site]}'s")
 
 
 @bp.route(ADMIN + '/unapprove_board', methods=['POST'])

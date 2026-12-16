@@ -536,6 +536,12 @@ def averages(shots, key):
     return sorted(rows, key=lambda row: -row[2])
 
 
+def bags_of(shots, key):
+    """{key: the ids of the bags its scored shots came from}: the bags behind
+    each row of averages(shots, key)."""
+    return {k: {s['bag_id'] for s in group} for k, group in _groups(scored(shots), key).items()}
+
+
 # What the history page can plot taste against: its name, and how wide a band
 # of it is averaged together.
 PLOTS = {

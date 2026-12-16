@@ -13,6 +13,14 @@
 {% endfor %}
 {% endmacro %}
 
+{# A Best coffee row's classes: past the first few until Show all, and greyed
+   on few shots. #}
+{% macro row_class(i, n) %}{% set names = (['more'] if i > best_shown else []) + (['few'] if n < few_shots else []) %}{% if names %} class="{{ names|join(' ') }}"{% endif %}{% endmacro %}
+
+{% macro show_all(rows) %}{% if rows|length > best_shown %}
+<button type="button" class="esp-chip small esp-more" data-more="Show all {{ rows|length }}" data-less="Show the top {{ best_shown }}" aria-expanded="false">Show all {{ rows|length }}</button>
+{% endif %}{% endmacro %}
+
 {% block content %}
 {{ styles() }}
 <style>
@@ -50,6 +58,12 @@
 .esp-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: #4b5563; margin: 0 0 4px; }
 .esp-key span { display: inline-flex; align-items: center; gap: 5px; }
 .esp-key svg { width: 18px; height: 12px; }
+
+.esp-best .esp-row { margin-bottom: 6px; }
+.esp .esp-best tr.more { display: none; }
+.esp .esp-best .all tr.more { display: table-row; }
+.esp .esp-table tr.few td { color: #6b7280; }
+.esp .esp-more { margin-top: 8px; }
 </style>
 
 <div class="esp">
@@ -121,6 +135,49 @@
     <p class="esp-note">Not enough shots yet: it takes a bag with at least 3.</p>
     {% endif %}
 
+    <section class="esp-best">
+    <h2>Best coffee</h2>
+    <div class="esp-row" role="tablist" aria-label="Best coffee by">
+        {% for key, name in [('roaster', 'Roaster'), ('coffee', 'Coffee'), ('bag', 'Bag')] %}
+        <button type="button" role="tab" id="esp-tab-{{ key }}" class="esp-chip small{% if loop.first %} on{% endif %}" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="esp-by-{{ key }}" data-tab="{{ key }}">{{ name }}</button>
+        {% endfor %}
+    </div>
+    <div role="tabpanel" id="esp-by-roaster" aria-labelledby="esp-tab-roaster">
+        <div class="esp-scroll">
+            <table class="esp-table">
+                <tr><th>Roaster</th><th class="num">Average</th><th class="num">Best</th><th class="num">Bags</th><th class="num">Shots</th><th>Last opened</th></tr>
+                {% for r in by_roaster %}
+                <tr{{ row_class(loop.index, r.n) }}><td>{{ r.newest.roaster }}</td><td class="num">{{ '%.1f'|format(r.average) }}</td><td class="num">{{ r.best|espresso_num }}</td><td class="num">{{ r.bags }}</td><td class="num">{{ r.n }}</td><td>{{ day(r.newest.opened) }}</td></tr>
+                {% endfor %}
+            </table>
+        </div>
+        {{ show_all(by_roaster) }}
+    </div>
+    <div role="tabpanel" id="esp-by-coffee" aria-labelledby="esp-tab-coffee" hidden>
+        <div class="esp-scroll">
+            <table class="esp-table">
+                <tr><th>Coffee</th><th class="num">Average</th><th class="num">Best</th><th class="num">Bags</th><th class="num">Shots</th><th>Roast</th><th>Last opened</th></tr>
+                {% for r in by_coffee %}
+                <tr{{ row_class(loop.index, r.n) }}><td>{{ r.newest.title }}</td><td class="num">{{ '%.1f'|format(r.average) }}</td><td class="num">{{ r.best|espresso_num }}</td><td class="num">{{ r.bags }}</td><td class="num">{{ r.n }}</td><td>{{ r.newest.roast }}</td><td>{{ day(r.newest.opened) }}</td></tr>
+                {% endfor %}
+            </table>
+        </div>
+        {{ show_all(by_coffee) }}
+    </div>
+    <div role="tabpanel" id="esp-by-bag" aria-labelledby="esp-tab-bag" hidden>
+        <div class="esp-scroll">
+            <table class="esp-table">
+                <tr><th>Bag</th><th class="num">Average</th><th class="num">Best</th><th class="num">Shots</th>{% if roasted %}<th class="num">Weight lost</th><th class="num">Development</th>{% endif %}<th>Roast</th><th>Opened</th></tr>
+                {% for b, n, average, best in by_bag %}
+                <tr{{ row_class(loop.index, n) }}><td>{{ b.title }}</td><td class="num">{{ '%.1f'|format(average) }}</td><td class="num">{{ best|espresso_num }}</td><td class="num">{{ n }}</td>{% if roasted %}<td class="num">{{ '%.1f%%'|format(b.lost) if b.lost else '' }}</td><td class="num">{{ '%.0f%%'|format(b.developed) if b.developed else '' }}</td>{% endif %}<td>{{ b.roast }}</td><td>{{ day(b.opened) }}</td></tr>
+                {% endfor %}
+            </table>
+        </div>
+        {{ show_all(by_bag) }}
+    </div>
+    <p class="esp-note">Best average first. Grey rows have under {{ few_shots }} shots, which can be luck: the same settings on the same bag move the taste by about 1.2 points.</p>
+    </section>
+
     <h2>By profile</h2>
     <div class="esp-scroll">
         <table class="esp-table">
@@ -130,19 +187,6 @@
             {% endfor %}
         </table>
     </div>
-
-    <h2>By bag</h2>
-    <details>
-        <summary>{{ by_bag|length }} bags, best first</summary>
-        <div class="esp-scroll">
-            <table class="esp-table">
-                <tr><th>Bag</th><th class="num">Average</th><th class="num">Best</th><th class="num">Shots</th>{% if roasted %}<th class="num">Weight lost</th><th class="num">Development</th>{% endif %}<th>Roast</th><th>Opened</th></tr>
-                {% for b, n, average, best in by_bag %}
-                <tr><td>{{ b.title }}</td><td class="num">{{ '%.1f'|format(average) }}</td><td class="num">{{ best|espresso_num }}</td><td class="num">{{ n }}</td>{% if roasted %}<td class="num">{{ '%.1f%%'|format(b.lost) if b.lost else '' }}</td><td class="num">{{ '%.0f%%'|format(b.developed) if b.developed else '' }}</td>{% endif %}<td>{{ b.roast }}</td><td>{{ day(b.opened) }}</td></tr>
-                {% endfor %}
-            </table>
-        </div>
-    </details>
 
     <h2 id="shots">All shots</h2>
     <details>
@@ -187,6 +231,32 @@ document.querySelectorAll('.esp-chart').forEach(function (box) {
     svg.addEventListener('pointermove', point);
     svg.addEventListener('pointerdown', point);
 });
+
+// The Best coffee tabs switch in place, and the one last open comes back
+// (the Taste against list reloads the page).
+(function () {
+    const tabs = [...document.querySelectorAll('.esp-best [role=tab]')];
+    function open(key) {
+        for (const tab of tabs) {
+            const on = tab.dataset.tab === key;
+            tab.classList.toggle('on', on);
+            tab.setAttribute('aria-selected', on);
+            document.getElementById(tab.getAttribute('aria-controls')).hidden = !on;
+        }
+    }
+    tabs.forEach(tab => tab.addEventListener('click', () => {
+        open(tab.dataset.tab);
+        try { localStorage.setItem('espBestTab', tab.dataset.tab); } catch (_) {}
+    }));
+    let saved = null;
+    try { saved = localStorage.getItem('espBestTab'); } catch (_) {}
+    if (tabs.some(tab => tab.dataset.tab === saved)) open(saved);
+    document.querySelectorAll('.esp-best .esp-more').forEach(button => button.addEventListener('click', () => {
+        const all = button.closest('[role=tabpanel]').classList.toggle('all');
+        button.textContent = all ? button.dataset.less : button.dataset.more;
+        button.setAttribute('aria-expanded', all);
+    }));
+})();
 
 // A link to a part of the page that's folded away opens it.
 if (location.hash === '#shots') {
