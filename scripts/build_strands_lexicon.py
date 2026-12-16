@@ -28,6 +28,7 @@ import csv
 import gzip
 import os
 import sys
+import tempfile
 
 import numpy as np
 
@@ -161,12 +162,26 @@ def main():
           f'({plurals:,} of them made plurals), {by_kind[2]:,} names of several words')
     if args.check:
         return
-    arrays = pack(found)
     path = os.path.join(DATA, OUT)
-    tmp = path + '.part.npz'
-    np.savez_compressed(tmp, **arrays)
-    os.replace(tmp, path)
+    write(pack(found), path)
     print(f'wrote {path} ({os.path.getsize(path) / 1e6:.1f} MB)')
+
+
+def write(arrays, path):
+    """The arrays to `path` at once: written to a temporary file of this
+    build's own beside it, closed, then moved into place; removed if
+    anything fails."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=os.path.basename(path) + '.', suffix='.part')
+    try:
+        with os.fdopen(fd, 'wb') as fh:
+            np.savez_compressed(fh, **arrays)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 if __name__ == '__main__':

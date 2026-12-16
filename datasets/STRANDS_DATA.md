@@ -40,8 +40,11 @@ Rebuild, from files already in the repo:
     python scripts/build_strands_lexicon.py --check   # counts only
     python scripts/build_strands_lexicon.py
 
-A rebuild changes the solver's version code (`routes/strands.py`
-`solver_version`), which the Accuracy tab shows against each first pass.
+The solver's version code (`routes/strands.py` `solver_version`), which the
+Accuracy tab shows against each first pass, comes from the build's label
+(`VERSION` in the script) and its number of keys, not from the file's
+bytes. Change `VERSION` with any change to what the build keeps; a rebuild
+of the same data keeps the same code.
 
 ## Sources and licences
 

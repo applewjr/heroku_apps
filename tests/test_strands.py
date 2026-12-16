@@ -143,6 +143,14 @@ def test_paths_of_lists_every_route():
     assert st.paths_of(LETTERS, 'xyz') == []
 
 
+def test_paths_of_gives_up_on_a_board_of_one_letter():
+    # Millions of partial paths and no whole one: a limit, not "not there".
+    flat = 'B' + 'A' * 46 + 'B'
+    with pytest.raises(st.SearchLimit):
+        st.paths_of(flat, 'A' * 20 + 'BB')
+    assert st.paths_of(flat, 'A' * 20 + 'BBB') == []     # more Bs than the board has
+
+
 def test_extra_keys_show_their_word_breaks():
     keys = np.array([b'woodland'], dtype='S16')
     lex = st.Lexicon((), keys, np.array([st.PHRASE], dtype=np.uint8),
@@ -179,6 +187,17 @@ def test_a_word_the_lists_lack_is_the_leftover():
     assert len(left) == 1 and left[0]['word'] is None
     assert sorted(left[0]['path']) == sorted(tree_path(6))
     assert _words(r) == _truth() - {('ROWAN', tree_path(6))}
+
+
+def test_a_spangram_the_lists_lack_is_found_with_a_count():
+    # WOOD and LAND lie on the spangram's squares, so the search places
+    # every tree before it reserves the column: the count must not be
+    # spent before the column is the unknown spangram.
+    r = st.solve(LETTERS, st.Lexicon.build(TREES + ['wood', 'land']), FakeVectors(), count=9)
+    assert r['complete'] and r['count'] == 9
+    [sp] = [s for s in r['answer'] if s['kind'] == 'spangram']
+    assert sp['word'] is None and sorted(sp['path']) == sorted(SPANGRAM_PATH)
+    assert _words(r) == _truth() - {(SPANGRAM.upper(), SPANGRAM_PATH)}
 
 
 def test_found_marks_pin_their_tiles(lex):
@@ -234,6 +253,18 @@ def test_a_word_found_on_a_known_words_squares_is_the_players_own(lex):
     labels = {s['word']: (s['label'], s['kind']) for s in r['answer']}
     assert r['dropped'] == []
     assert labels['MAPLE'] == ('found', 'theme') and labels['WOODLAND'] == ('found', 'spangram')
+
+
+def test_a_known_word_stays_put_whatever_else_the_player_marked_on_it(lex):
+    known = [(tree_path(0), False, 'checked')]
+    # MAPLE traced backwards (ELPAM) is the same squares but not the word.
+    r = st.solve(LETTERS, lex, FakeVectors(), known=known, marks=[(tree_path(0)[::-1], 'f')])
+    assert r['dropped'] == [0] and {s['word']: s['label'] for s in r['answer']}['MAPLE'] == 'checked'
+    assert r['found_tiles'] == []
+    # "Not a theme word" first, then found: the word stays, and is theirs.
+    r = st.solve(LETTERS, lex, FakeVectors(), known=known, marks=[(tree_path(0), 'x'), (tree_path(0), 'f')])
+    assert r['dropped'] == [0] and {s['word']: s['label'] for s in r['answer']}['MAPLE'] == 'found'
+    assert r['found_tiles'] == list(tree_path(0)) and _words(r) == _truth()
 
 
 def test_out_of_time_returns_what_is_certain(lex):
@@ -292,6 +323,32 @@ def test_tiling_takes_a_starred_spangram():
 def test_tiling_refusals_name_the_problem(answers, says):
     with pytest.raises(st.BoardError, match=says):
         st.tiling(LETTERS, answers)
+
+
+def test_tiling_tries_every_way_the_answers_fill_the_board():
+    # WOODLAND twice: up column 0 (spanning) and as a hook in the top two
+    # rows (not). The hook is tried first for the starred one.
+    grid = [''] * 48
+    for i, t in enumerate([42, 36, 30, 24, 18, 12, 6, 0]):
+        grid[t] = 'WOODLAND'[i]
+    for i, t in enumerate([2, 3, 4, 5, 11, 10, 9, 8]):
+        grid[t] = 'WOODLAND'[i]
+    for r, t in enumerate(range(1, 48, 6)):
+        grid[t] = 'TRUMPETS'[r]
+    for r, w in zip(range(2, 8), ['TIFF', 'JUMP', 'PICK', 'BUSY', 'FIRE', 'QUIT']):
+        for c, ch in enumerate(w):
+            grid[r * 6 + 2 + c] = ch
+    out = st.tiling(''.join(grid), ['WOODLAND*', 'WOODLAND', 'TRUMPETS', 'TIFF', 'JUMP', 'PICK', 'BUSY', 'FIRE',
+                                    'QUIT'])
+    assert [p[0] for w, p, sp in out if sp] == [42]
+
+
+def test_tiling_says_when_a_word_has_too_many_paths_to_check(monkeypatch):
+    def endless(*_args, **_kwargs):
+        raise st.SearchLimit('too many')
+    monkeypatch.setattr(st, 'paths_of', endless)
+    with pytest.raises(st.BoardError, match='MAPLE: too many ways'):
+        st.tiling(LETTERS, ['MAPLE'] + TREES[1:] + ['WOODLAND'])
 
 
 def test_first_pass_is_compact(lex):

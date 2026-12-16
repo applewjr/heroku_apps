@@ -44,7 +44,7 @@ class MemoryBoards:
     """Stands in for strands_boards: the writers write here and the readers
     read back, rows in routes.strands._COLUMNS order (letters, theme,
     word_count, source, voter_hash, played_on, updated_at, prefix_hash,
-    marks, answers, solver_top)."""
+    marks, answers, solver_top, solver_version)."""
 
     def __init__(self):
         self.rows = {}
@@ -68,7 +68,7 @@ class MemoryBoards:
             row[1], row[2], row[3], row[6], row[7] = theme or None, count, source, self.tick(), prefix
         else:
             self.rows[(letters, voter, day)] = [letters, theme or None, count, source, voter, day, self.tick(),
-                                                prefix, None, None, None]
+                                                prefix, None, None, None, None]
 
     def store_marks(self, day, voter, prefix, letters, marks):
         if not self._room(voter, day, letters):
@@ -78,7 +78,7 @@ class MemoryBoards:
             row[6], row[7], row[8] = self.tick(), prefix, marks
         else:
             self.rows[(letters, voter, day)] = [letters, None, None, 'loaded', voter, day, self.tick(), prefix,
-                                                marks, None, None]
+                                                marks, None, None, None]
 
     def approve(self, day, letters, theme, count, answers, top, version):
         replaced = [k for k in self.rows if k[1] == 'admin' and k[2] == day and k[0] != letters]
@@ -86,10 +86,11 @@ class MemoryBoards:
             del self.rows[k]
         row = self.rows.get((letters, 'admin', day))
         if row:
-            row[1], row[2], row[6], row[9], row[10] = theme or None, count, self.tick(), answers, row[10] or top
+            row[1], row[2], row[6], row[9] = theme or None, count, self.tick(), answers
+            row[10], row[11] = row[10] or top, row[11] or version
         else:
             self.rows[(letters, 'admin', day)] = [letters, theme or None, count, 'admin', 'admin', day, self.tick(),
-                                                  None, None, answers, top]
+                                                  None, None, answers, top, version]
         return len(replaced)
 
     def unapprove(self, letters):
@@ -450,6 +451,20 @@ def test_words_players_confirm_must_fit_together(client, boards):
     assert rt.crowd_answers(boards.with_letters(BOARD), BOARD)['players'] == [(tree_path(0), False)]
 
 
+def test_a_network_counts_once_for_a_word_on_two_paths(client, boards):
+    from functions import strands as st
+    # CEDAR in its row and again lower down; two networks mark both, three
+    # refuse it.
+    cedars = [(13, 14, 15, 16, 17), (28, 34, 33, 26, 27)]
+    assert all(st.word_on(BOARD, p) == 'CEDAR' for p in cedars)
+    for n in (1, 2):
+        _mark(client, n, [(p, 'f') for p in cedars])
+    for n in (3, 4, 5):
+        _mark(client, n, [(cedars[0], 'x')])
+    import routes.strands as rt
+    assert 'cedar' in rt.crowd_answers(boards.with_letters(BOARD), BOARD)['refused']
+
+
 def test_bad_marks_are_refused(client, boards):
     import routes.strands as rt
     snake = [r * 6 + (c if r % 2 == 0 else 5 - c) for r in range(4) for c in range(6)]
@@ -553,6 +568,8 @@ def test_the_answers_name_the_spangram_or_it_is_found(client, boards, monkeypatc
     # The answers can come in any order, with spaces; the count is theirs.
     _approve(client, auth, answers=TREES[::-1] + ['WOOD LAND *'], count='5')
     assert boards.admin_row()[2] == 9
+    # Players see his words as he typed them.
+    assert _solve(client)['answer'][0]['word'] == 'WOOD LAND'
 
 
 def test_one_approval_a_date(client, boards, monkeypatch):
@@ -574,6 +591,7 @@ def test_one_approval_a_date(client, boards, monkeypatch):
     {'answers': '\n'.join(['WOOD-LAND*'] + TREES)},
     {'answers': '', 'count': '3'},
     {'answers': '', 'count': 'nine'},
+    {'answers': '', 'count': '\u00b2'},                              # a digit int() can't read
 ])
 def test_a_bad_approval_changes_nothing(client, boards, monkeypatch, change):
     data = {'letters': BOARD, 'played_on': '2026-11-20', 'theme': 'Trees', 'answers': '\n'.join(ANSWERS)}
@@ -693,6 +711,32 @@ def test_a_solve_that_waits_too_long_runs_a_short_search(client, boards, monkeyp
     # Not remembered: the next player gets the full search.
     _solve(client)
     assert seconds == [rt.QUICK_SECONDS, rt.st.DEADLINE_SECONDS]
+
+
+def test_the_admins_quick_first_pass_never_stands_in_for_a_players_solve(client, boards, monkeypatch):
+    import routes.strands as rt
+    rt._first_pass(BOARD, 'Trees', None, rt.ADMIN_SOLVE_SECONDS)
+    calls = []
+    real = rt.st.solve
+    monkeypatch.setattr(rt.st, 'solve', lambda *a, **k: calls.append(k['deadline_s']) or real(*a, **k))
+    _solve(client)
+    assert calls == [rt.st.DEADLINE_SECONDS]
+
+
+def test_no_hint_words_while_the_offensive_word_list_wont_load(client, boards, monkeypatch):
+    import routes.strands as rt
+    monkeypatch.setitem(rt._static, 'blocklist', None)
+    monkeypatch.setitem(rt._static, 'blocklist_failed_at', 0.0)
+    real = rt.ps.load_blocklist
+
+    def missing(_path):
+        raise OSError('no file')
+    monkeypatch.setattr(rt.ps, 'load_blocklist', missing)
+    assert _solve(client)['hint_words'] == []
+    # Not remembered: once the list loads, the same solve has its hint words.
+    monkeypatch.setattr(rt.ps, 'load_blocklist', real)
+    monkeypatch.setattr(rt, 'LOAD_RETRY_SECONDS', 0)
+    assert _solve(client)['hint_words']
 
 
 def test_without_its_data_the_solver_says_so(client, boards, monkeypatch):
@@ -840,6 +884,8 @@ def test_the_accuracy_tab_scores_the_first_pass_before_each_answer(client, board
     _approve(client, auth)
     html = client.get('/strands_admin?tab=accuracy', headers=auth).get_data(as_text=True)
     assert 'Theme words:</strong>' in html and 'Whole boards:</strong>' in html and 'WOODLAND *' in html
+    import routes.strands as rt
+    assert f'solver {rt.solver_version()}' in html
     # A first pass that stands out, to see what the tab scores: one tree on
     # the wrong squares, and the spangram left as letters it can't name.
     standout = {'answer': [[None, '-'.join(map(str, SPANGRAM_PATH)), 's', 'guess'],
@@ -936,12 +982,18 @@ def test_the_page_arrives_with_the_boards_its_last_lookups_found(client, boards,
     assert _todays(client) == [_served()]
     assert _todays(client, day=DAY + timedelta(days=1)) == []
 
-    def no_reads(*_args):
+    # Counted, not just raised: _boards_for would catch the error and serve
+    # its memo, so a read could pass unseen.
+    reads = []
+
+    def no_reads(*args):
+        reads.append(args)
         raise AssertionError('the page read the boards table')
     monkeypatch.setattr(rt, 'rows_logged_between', no_reads)
     assert _first_paint(client.get('/strands').get_data(as_text=True)) == {DAY.isoformat(): [_served()]}
     rt._forget_boards()
     assert _first_paint(client.get('/strands').get_data(as_text=True)) is None
+    assert reads == []
 
 
 def test_todays_board_and_its_number_are_in_the_html_but_never_its_answer(client, boards, monkeypatch):

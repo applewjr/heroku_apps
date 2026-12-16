@@ -38,7 +38,7 @@ import heapq
 import math
 import re
 import time
-from collections import namedtuple
+from collections import Counter, namedtuple
 
 import numpy as np
 
@@ -109,6 +109,10 @@ _LETTERS = re.compile(r'[A-Z]{%d}' % SIZE)
 
 class BoardError(ValueError):
     """A grid, path or answer that can't be used; the message says why."""
+
+
+class SearchLimit(BoardError):
+    """A search that ran out of steps before it could say."""
 
 
 Placement = namedtuple('Placement', 'key mask path kind extra')
@@ -347,14 +351,26 @@ def trace(letters, lex):
     return list(found.values())
 
 
-def paths_of(letters, word, limit=500):
-    """Every path (up to limit) spelling `word` (letters only, any case)."""
+# Steps paths_of may take on one word: a board of repeated letters has
+# millions of partial paths for a long word.
+PATH_STEPS = 200000
+
+
+def paths_of(letters, word, limit=500, steps=PATH_STEPS):
+    """Every path (up to limit) spelling `word` (letters only, any case).
+    SearchLimit if tracing it takes more than `steps` steps."""
     w = word.upper()
     out = []
+    if Counter(w) - Counter(letters):
+        return out      # more of some letter than the board has
+    budget = [steps]
 
     def go(i, k, used, path):
         if len(out) >= limit:
             return
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise SearchLimit(f'{w}: too many ways across this board to check')
         if k == len(w):
             out.append(tuple(path))
             return
@@ -395,7 +411,10 @@ def tiling(letters, answers):
         if len(key) < MIN_WORD:
             raise BoardError(f'{text}: a theme word has {MIN_WORD} or more letters')
         starred += star
-        paths = paths_of(letters, key)
+        try:
+            paths = paths_of(letters, key)
+        except SearchLimit:
+            raise BoardError(f'{text}: too many ways across this board to check it in time') from None
         if not paths:
             raise BoardError(f"{text} isn't on the board")
         items.append([text, key, star, paths])
@@ -407,11 +426,29 @@ def tiling(letters, answers):
         raise BoardError(f'the answers have {sum(len(it[1]) for it in items)} letters; the board has {SIZE}')
     order = sorted(range(len(items)), key=lambda k: len(items[k][3]))
     found = []
+    why = []
+
+    def spangram_problem(chosen):
+        """None when this cover's spangram is as the answers say: the starred
+        one touches two opposite sides, or, none starred, exactly one does."""
+        if starred:
+            k, p = next((k, p) for k, p in chosen if items[k][2])
+            return None if span(mask_of(p)) else f'{items[k][0]} is marked * but touches no two opposite sides'
+        spanning = sum(1 for _k, p in chosen if span(mask_of(p)))
+        if spanning == 1:
+            return None
+        return 'mark the spangram with a * after it' if spanning else 'no answer touches two opposite sides'
 
     def go(n, used, chosen):
         if n == len(order):
-            found.append(list(chosen))
-            return len(found) > 1
+            # A cover whose spangram is wrong doesn't end the search: the
+            # same answers may fill the board another way.
+            problem = spangram_problem(chosen)
+            if problem is None:
+                found.append(list(chosen))
+                return True
+            why.append(problem)
+            return False
         k = order[n]
         for p in items[k][3]:
             m = mask_of(p)
@@ -424,18 +461,12 @@ def tiling(letters, answers):
 
     go(0, 0, [])
     if not found:
-        raise BoardError("these answers don't fill the board exactly")
+        raise BoardError(why[0] if why else "these answers don't fill the board exactly")
     placed = sorted(found[0], key=lambda kp: kp[0])
     if starred:
         sp = next(k for k, _ in placed if items[k][2])
-        if not span(mask_of(dict(placed)[sp])):
-            raise BoardError(f'{items[sp][0]} is marked * but touches no two opposite sides')
     else:
-        spanning = [k for k, p in placed if span(mask_of(p))]
-        if len(spanning) != 1:
-            raise BoardError('mark the spangram with a * after it'
-                             if spanning else 'no answer touches two opposite sides')
-        sp = spanning[0]
+        sp = next(k for k, p in placed if span(mask_of(p)))
     return [(items[k][0], p, k == sp) for k, p in placed]
 
 
@@ -684,10 +715,17 @@ def _cover(board, sp, sp_prior, fixed, wrong, count, deadline, keep, width=None)
         if with_res > 1:
             dead.add(key)
             return False
-        n_free = free.bit_count()
-        if count and (used_n + open_regions > count or used_n + -(-n_free // MAX_KEY) > count):
-            dead.add(key)
-            return False
+        if count:
+            # Fewest strands still to come. Tiles the leftover can still take
+            # cost none: it is counted already (in used_n), or it is the
+            # spangram (sp None), which fixed_n counts; and with sp None and
+            # nothing reserved yet, one open region may be that leftover.
+            spare = LEFT_MAX - res.bit_count() if (res or sp is None) else 0
+            words = -(-max(0, free.bit_count() - spare) // MAX_KEY)
+            regions_left = open_regions - (1 if sp is None and not res and open_regions else 0)
+            if used_n + regions_left > count or used_n + words > count:
+                dead.add(key)
+                return False
         if keep:
             floor = best[0] - MARGIN
             if len(keep) >= TOP_COVERS:
@@ -741,20 +779,26 @@ def solve(letters, lex, vectors=None, theme=None, count=None, marks=(), known=()
     t0 = time.monotonic()
     w = dict(DEFAULT_WEIGHTS, **(weights or {}))
     board = _Board(letters, lex, vectors, theme, popularity, w)
-    # A word the player found on tiles James or the crowd already settled is
-    # the player's own find, not a clash (and still the spangram if it was).
+    # A word the player found that James or the crowd already settled (the
+    # same spelling on the same tiles) is the player's own find. It stays
+    # fixed as settled, labelled 'found', and skips apply_marks, where it
+    # would clash with itself or lose to an earlier mark. Anything else on
+    # those tiles (the word traced backwards, "not a theme word") is a mark
+    # apply_marks drops.
     marks = list(marks)
-    own = {mask_of(p): n for n, (p, k) in enumerate(marks) if k != 'x'}
-    settled = []
-    for path, is_sp, label in known:
-        n = own.get(mask_of(path))
-        if n is None:
-            settled.append((path, is_sp, label))
-        elif is_sp:
-            marks[n] = (marks[n][0], 's')
-    known = settled
+    known = list(known)
+    place = {(word_on(letters, p), mask_of(p)): i for i, (p, _sp, _label) in enumerate(known)}
+    mine = {}           # mark index -> known index
+    for n, (p, k) in enumerate(marks):
+        i = place.get((word_on(letters, p), mask_of(p))) if k != 'x' else None
+        if i is not None and i not in mine.values():
+            mine[n] = i
+    rest = [n for n in range(len(marks)) if n not in mine]
     fixed_in = [(p, sp) for p, sp, _ in known]
-    found, wrong, dropped = apply_marks(letters, marks, fixed_in)
+    found, wrong, dropped = apply_marks(letters, [marks[n] for n in rest], fixed_in)
+    dropped = [rest[d] for d in dropped]
+    own_found = [(known[i][0], known[i][1]) for i in mine.values()]
+    known = [(p, sp, 'found' if i in mine.values() else label) for i, (p, sp, label) in enumerate(known)]
     label_of = {}
     fixed = []
     sp_fixed = None
@@ -809,7 +853,7 @@ def solve(letters, lex, vectors=None, theme=None, count=None, marks=(), known=()
         if not keep and sp_fixed is None and time.monotonic() < deadline:
             # No listed spangram fits: let the leftover be the spangram.
             searched += _cover(board, None, 0.0, fixed, wrong, count, deadline, keep)[0]
-    return _result(board, keep, fixed, sp_fixed, label_of, found, dropped, wrong,
+    return _result(board, keep, fixed, sp_fixed, label_of, found + own_found, dropped, wrong,
                    searched, time.monotonic() - t0)
 
 

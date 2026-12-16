@@ -174,7 +174,7 @@ a.tab-button { color: inherit; text-decoration: none; }
             <h2>Accuracy</h2>
             <details class="admin-help"><summary>What these numbers are</summary>
                 <p class="crowd-note">Every board you answered in the last {{ accuracy_days }} days, against the solver's own first pass on it from the moment just before you first answered it (no marks, nothing confirmed, but with your theme and count). Theme words counts each word of your answer the first pass placed on the same squares; Spangram, whether it had the spangram; Whole boards, every word right. Letters left over count as right when they're exactly one of your words' squares. The totals per label show whether "sure" really means sure.</p>
-                <p class="crowd-note">The weights are fixed: they were set once, outside the site, on made-up boards. The solver doesn't tune itself on your answers.</p>
+                <p class="crowd-note">The weights are fixed: they were set once, outside the site, on made-up boards. The solver doesn't tune itself on your answers. Each first pass shows the code of the solver that made it, which changes with the solver's code, word lists or weights.</p>
             </details>
         </div>
         {% if accuracy_error %}
@@ -202,6 +202,7 @@ a.tab-button { color: inherit; text-decoration: none; }
                     <td>
                         {% if b.top %}
                         <ul class="words">{% for w in b.top %}<li><span class="{{ 'right' if w.right else 'wrong' }}">{{ w.text }}</span>{% if w.spangram %} <span class="label">spangram</span>{% endif %} <span class="label">({{ w.label }})</span></li>{% endfor %}</ul>
+                        {% if b.version %}<span class="label">solver {{ b.version }}</span>{% endif %}
                         {% else %}<span class="status-waiting">not kept</span>{% endif %}
                     </td>
                 </tr>

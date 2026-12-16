@@ -58,7 +58,7 @@ GAME = 'strands'
 ##### the word data #####
 
 # A module memo, not SimpleCache (which pickles a copy on every read).
-_static = {'lex': None, 'failed_at': 0.0, 'blocklist': None}
+_static = {'lex': None, 'failed_at': 0.0, 'blocklist': None, 'blocklist_failed_at': 0.0}
 _load_lock = threading.Lock()
 # After a failed load, wait this long before trying again.
 LOAD_RETRY_SECONDS = 300
@@ -90,18 +90,21 @@ def get_vectors():
 
 def _blocklist():
     """Guess The Phrase's offensive-term hashes, to keep such words out of
-    the hint words. Empty if the file won't load."""
-    if _static['blocklist'] is None:
+    the hint words. None while the file won't load (tried again after
+    LOAD_RETRY_SECONDS): no hint words are shown until it does."""
+    if _static['blocklist'] is None and time.time() - _static['blocklist_failed_at'] > LOAD_RETRY_SECONDS:
         try:
             _static['blocklist'] = ps.load_blocklist(os.path.join(data_folder, 'phrase_blocklist.txt'))
         except Exception as e:
-            print(f'strands: blocklist not loaded ({type(e).__name__}: {e})', flush=True)
-            _static['blocklist'] = frozenset()
+            _static['blocklist_failed_at'] = time.time()
+            alerts.alert_throttled('strands_blocklist_failed', exc=type(e).__name__, msg=e)
     return _static['blocklist']
 
 
 def blocked(word):
-    return ps.blocklist_hash(word.upper()) in _blocklist()
+    """An offensive word; every word is, while the list won't load."""
+    blocklist = _blocklist()
+    return blocklist is None or ps.blocklist_hash(word.upper()) in blocklist
 
 
 def page_context():
@@ -213,30 +216,37 @@ _search_lock = threading.Lock()
 
 def _solve(letters, theme, count, marks, known, refused, lex, vectors, seconds=st.DEADLINE_SECONDS):
     """functions/strands.py solve(), public, with its hint words: from the
-    memo, else searched (one search at a time)."""
-    key = (letters, theme.lower(), count, tuple(marks), tuple(known), tuple(sorted(refused)))
+    memo, else searched (one search at a time). The time it may take is in
+    the key: the admin's shorter first passes never stand in for a
+    player's solve."""
+    key = (letters, theme.lower(), count, tuple(marks), tuple(known), tuple(sorted(refused)), seconds)
     with _solves_lock:
         if key in _solves:
             _solves.move_to_end(key)
             return _solves[key]
 
     def run(deadline):
+        """(reply, whether to keep it): one without the offensive-word list
+        has no hint words and isn't kept, so the list is tried again."""
         result = st.solve(letters, lex, vectors, theme=theme or None, count=count, marks=marks, known=known,
                           refused=refused, popularity=word_pop, deadline_s=deadline)
         out = st.public(result)
-        out['hint_words'] = st.hint_words(result, word_pop, blocked)
-        return out
+        filtered = _blocklist() is not None
+        out['hint_words'] = st.hint_words(result, word_pop, blocked) if filtered else []
+        return out, filtered
 
     if _search_lock.acquire(timeout=SEARCH_WAIT):
         try:
             with _solves_lock:
                 hit = _solves.get(key)
-            result = hit if hit is not None else run(seconds)
+            result, keep = (hit, True) if hit is not None else run(seconds)
         finally:
             _search_lock.release()
             release_memory()
     else:
-        return run(QUICK_SECONDS)
+        return run(QUICK_SECONDS)[0]
+    if not keep:
+        return result
     with _solves_lock:
         _solves[key] = result
         while len(_solves) > SOLVE_MEMO:
@@ -270,6 +280,11 @@ def solve_request(data, live):
             known = [(path, sp, 'players') for path, sp in settled['players']]
         refused = settled['refused']
     out = dict(_solve(letters, theme, count, marks, known, refused, lex, vectors))
+    if checked:
+        # James's words as he typed them (WOOD LAND); the solve went by
+        # their letters and tiles alone.
+        typed = {tuple(path): word for word, path, _sp in settled['checked']}
+        out['answer'] = [dict(s, word=typed.get(tuple(s['path']), s['word'])) for s in out['answer']]
     out['checked'] = checked
     return jsonify(out)
 
@@ -313,8 +328,8 @@ LOCK_SECONDS = 3
 
 # The columns every read of strands_boards returns, in this order.
 _COLUMNS = ('letters, theme, word_count, source, voter_hash, played_on, updated_at, prefix_hash, marks, '
-            'answers, solver_top')
-(LETTERS, THEME, COUNT, SOURCE, VOTER, PLAYED_ON, UPDATED, PREFIX, MARKS, ANSWERS, TOP) = range(11)
+            'answers, solver_top, solver_version')
+(LETTERS, THEME, COUNT, SOURCE, VOTER, PLAYED_ON, UPDATED, PREFIX, MARKS, ANSWERS, TOP, VERSION) = range(12)
 
 
 def _fetch(sql, params):
@@ -817,10 +832,13 @@ def parse_answer(text, letters):
 
 def mark_counts(rows, letters):
     """({path: [networks that found it, networks that said spangram]},
-    {word: networks that said "not a theme word"}) from one board's rows:
-    each network's latest row, approvals left out."""
+    {word: networks that said "not a theme word"}, {word: networks that
+    found it, on any path}) from one board's rows: each network's latest
+    row, approvals left out. A network counts once per word, however many
+    paths it marked the word on."""
     found = defaultdict(lambda: [0, 0])
     refused = Counter()
+    found_words = Counter()
     for row in _networks(rows, BOARD_SOURCES + (LOADED,)).values():
         said_found, said_x = {}, set()
         for path, kind in _parse_marks(row[MARKS]):
@@ -831,9 +849,11 @@ def mark_counts(rows, letters):
         for path, sp in said_found.items():
             found[path][0] += 1
             found[path][1] += sp
+        for word in {st.word_on(letters, path) for path in said_found}:
+            found_words[word] += 1
         for word in said_x:
             refused[word] += 1
-    return found, refused
+    return found, refused, found_words
 
 
 def crowd_answers(rows, letters):
@@ -845,10 +865,7 @@ def crowd_answers(rows, letters):
     checked = None
     if approvals:
         checked = parse_answer(max(approvals, key=lambda row: row[UPDATED])[ANSWERS], letters)
-    found, said_x = mark_counts(rows, letters)
-    found_by_word = Counter()
-    for path, (n, _sp) in found.items():
-        found_by_word[st.word_on(letters, path)] += n
+    found, said_x, found_words = mark_counts(rows, letters)
     confirmed = sorted(((path, n, sp) for path, (n, sp) in found.items()
                         if n >= CONFIRM_NETWORKS and n > said_x[st.word_on(letters, path)]),
                        key=lambda c: (-c[1], c[0]))
@@ -861,7 +878,7 @@ def crowd_answers(rows, letters):
         used |= m
         has_sp |= is_sp
         players.append((path, is_sp))
-    refused = {w.lower() for w, n in said_x.items() if n >= CONFIRM_NETWORKS and n > found_by_word[w]}
+    refused = {w.lower() for w, n in said_x.items() if n >= CONFIRM_NETWORKS and n > found_words[w]}
     return {'checked': checked, 'players': players, 'refused': refused}
 
 
@@ -981,12 +998,12 @@ def _first_pass(letters, theme, count, seconds=st.DEADLINE_SECONDS):
 def _marks_table(rows, letters):
     """The players' marks on one board, for the admin: [(word, found,
     spangram, refused)], most marked first."""
-    found, said_x = mark_counts(rows, letters)
+    found, said_x, found_words = mark_counts(rows, letters)
     by_word = defaultdict(lambda: [0, 0, 0])
-    for path, (n, sp) in found.items():
-        w = st.word_on(letters, path)
-        by_word[w][0] += n
-        by_word[w][1] += sp
+    for w, n in found_words.items():
+        by_word[w][0] = n
+    for path, (_n, sp) in found.items():
+        by_word[st.word_on(letters, path)][1] += sp
     for w, n in said_x.items():
         by_word[w][2] += n
     return [(w, *c) for w, c in sorted(by_word.items(), key=lambda kv: (-sum(kv[1]), kv[0]))]
@@ -1057,11 +1074,13 @@ def _accuracy():
         truth = {(w.replace(' ', ''), st.path_key(p)) for w, p, _sp in answer}
         sp_true = next(st.path_key(p) for _w, p, sp in answer if sp)
         entry = {'day': day, 'theme': latest[THEME] or '', 'answer': [w + (' *' if sp else '') for w, _p, sp in answer],
-                 'top': None}
+                 'top': None, 'version': None}
         firsts = [row for row in key_rows if row[TOP]]
         if firsts:
+            first = min(firsts, key=lambda row: row[UPDATED])
+            entry['version'] = first[VERSION]
             try:
-                top = json.loads(min(firsts, key=lambda row: row[UPDATED])[TOP])
+                top = json.loads(first[TOP])
             except (ValueError, TypeError):
                 top = None
             if isinstance(top, dict) and isinstance(top.get('answer'), list):
@@ -1216,9 +1235,12 @@ def strands_approve_typed_board():
     else:
         raw = request.form.get('count', '').strip()
         if raw:
-            if not raw.isdigit() or int(raw) not in COUNTS:
+            try:
+                count = int(raw)
+            except ValueError:
+                count = None
+            if count not in COUNTS:
                 return _back(error=f'The count is {COUNTS[0]} to {COUNTS[-1]}')
-            count = int(raw)
     top, version = None, None
     if answer is not None and not _answered_before(letters):
         # Only for the Accuracy tab: a first pass that fails is left out,

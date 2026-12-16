@@ -1240,7 +1240,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const btn = e.target.closest('.str-mode');
         if (!btn) return;
         setMode(btn.dataset.mode);
-        if (!last || lastSig !== sigOf()) scheduleSolve(0);
+        if (solveFailed || !last || lastSig !== sigOf()) scheduleSolve(0);
     });
 
     /* ---------- today's boards ---------- */
@@ -1421,7 +1421,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // included. A change to the same board as the last one queued takes its
     // place. One request at a time: each replaces the player's marks on that
     // board, so they must get there in the order made (as on /connections).
+    // A copy that doesn't get there goes first again after a pause, up to
+    // MARKS_TRIES sends, unless a newer copy of its board is queued.
     let marksQueue = [], marksBusy = false;
+    const MARKS_TRIES = 3;
     const marksKept = {};
     function queueMarks(now) {
         try {
@@ -1451,6 +1454,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Kept already, or no marks and none kept: nothing to take back.
             if (copy.sig === kept || (!copy.body.marks.length && !kept)) { sendMarks(); return; }
             marksBusy = true;
+            let again = false;
             fetch(POST_URL, {
                 method: 'POST',
                 keepalive: true,
@@ -1461,10 +1465,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     marksKept[copy.key] = copy.sig;
                     marksSig = copy.sig;
                     persist();
-                }
-            }).catch(() => {}).finally(() => {
+                } else if (r.status !== 400) again = true;   // a 400 never gets better
+            }).catch(() => { again = true; }).finally(() => {
                 marksBusy = false;
-                sendMarks();
+                copy.tries = (copy.tries || 0) + 1;
+                if (again && copy.tries < MARKS_TRIES && !marksQueue.some(c => c.key === copy.key)) {
+                    marksQueue.unshift(copy);
+                    clearTimeout(marksTimer);
+                    marksTimer = setTimeout(sendMarks, 2000 * Math.pow(4, copy.tries - 1));
+                } else sendMarks();
             });
         } catch (_) { marksBusy = false; }
     }
@@ -1530,7 +1539,7 @@ document.addEventListener('DOMContentLoaded', () => {
     answersEl.addEventListener('input', () => { persist(); renderApprove(); });
 
     document.getElementById('str-solver-answer').addEventListener('click', () => {
-        if (!last || lastSig !== sigOf()) {
+        if (solveFailed || !last || lastSig !== sigOf()) {
             scheduleSolve(0);
             approveStatus.textContent = 'Asking the solver. Tap this again once its answer shows.';
             return;
