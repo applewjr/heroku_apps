@@ -551,8 +551,9 @@ li { margin-bottom: 10px; }
 .jj-more-new { background: #ffd700; color: #02484d; }
 /* Beta (helpers.BETA_PAGES): on the solver links, the menu and a page's own
    heading, until James takes it off. Outlined, so it never reads as NEW. */
+.jj-new-tag { background: #ffd700; color: #02484d; }
 .jj-more-beta, .jj-beta-tag { background: #eef4f4; color: #02484d; border: 1px solid #4f9a97; }
-.jj-beta-tag {
+.jj-beta-tag, .jj-new-tag {
     display: inline-block;
     padding: 2px 7px;
     border-radius: 999px;
@@ -562,7 +563,7 @@ li { margin-bottom: 10px; }
     line-height: 1.2;
     vertical-align: 2px;
 }
-.jj-overlay-link .jj-beta-tag { margin-left: 6px; }
+.jj-overlay-link .jj-beta-tag, .jj-overlay-link .jj-new-tag { margin-left: 6px; }
 .jj-more-old { background: #6b7280; color: #fff; }
 .jj-more-also {
     margin: 12px 0 0;
@@ -640,19 +641,20 @@ li { margin-bottom: 10px; }
           <a class="jj-overlay-link" href="/ribbit">Ribbit Solver</a>
           <a class="jj-overlay-link" href="/guess_the_phrase">Guess The Phrase Solver</a>
           <a class="jj-overlay-link" href="/chainle">Chainle Solver</a>
-          <a class="jj-overlay-link" href="/circuits">Circuits Solver{% if is_beta('/circuits') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/typeshift">Typeshift Solver{% if is_beta('/typeshift') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/4x3">4x3 Solver{% if is_beta('/4x3') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/4x6">4x6 Solver{% if is_beta('/4x6') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/firsts">Firsts Solver{% if is_beta('/firsts') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/cube_clear">Cube Clear Solver{% if is_beta('/cube_clear') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/semantle">Semantle Solver{% if is_beta('/semantle') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/circuits">Circuits Solver{% if is_new('/circuits') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/circuits') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/typeshift">Typeshift Solver{% if is_new('/typeshift') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/typeshift') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/4x3">4x3 Solver{% if is_new('/4x3') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/4x3') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/4x6">4x6 Solver{% if is_new('/4x6') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/4x6') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/firsts">Firsts Solver{% if is_new('/firsts') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/firsts') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/cube_clear">Cube Clear Solver{% if is_new('/cube_clear') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/cube_clear') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/semantle">Semantle Solver{% if is_new('/semantle') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/semantle') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/connections">Connections Solver{% if is_new('/connections') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/connections') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
           <a class="jj-overlay-link" href="/wordiply">Wordiply Solver</a>
           <a class="jj-overlay-link" href="/fixer">Last Letter Helper</a>
         </div>
         <div>
           <div class="jj-overlay-section-label">Games</div>
-          <a class="jj-overlay-link" href="/doghorse">DogHorse{% if is_beta('/doghorse') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          <a class="jj-overlay-link" href="/doghorse">DogHorse{% if is_new('/doghorse') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/doghorse') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
           <a class="jj-overlay-link" href="/umbra">Umbra</a>
           <a class="jj-overlay-link" href="/kintsugi">Kintsugi</a>
           <a class="jj-overlay-link" href="/tiltconnect4">Tilt Connect 4</a>

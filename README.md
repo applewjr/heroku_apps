@@ -66,6 +66,7 @@ These are the hobby part of the hobby.
 | [4x6](https://www.jamesapplewhite.com/4x6) | Sorts the board in the fewest possible moves, found exactly with an A* search, with hints first and what each choice does to the score |
 | [Firsts](https://www.jamesapplewhite.com/firsts) | Traces every word that fits each clue's length on the hex board from its green tiles, ranks them by the clue with WordNet definitions and Numberbatch word vectors, and narrows the last clues to the tiles left, with hints first |
 | [Cube Clear](https://www.jamesapplewhite.com/cube_clear) | The fewest words that clear the whole grid, found with a beam search and then an exact search that proves no shorter route exists when it can, with hints for the next word first |
+| [Connections](https://www.jamesapplewhite.com/connections) | Counts all 2.6 million ways to split the sixteen words into four groups exactly, by dynamic programming over subsets, scoring each group from Numberbatch word vectors, WordNet, Wikipedia word pairs and sound-alikes; keeps every guess the player marks right or wrong and works out the rest again |
 | [Semantle](https://www.jamesapplewhite.com/semantle) | Names the secret word from two of your guesses and their scores, by matching every word's word2vec similarity to them, with closer words and letter hints first |
 | [Wordiply](https://www.jamesapplewhite.com/wordiply) | The longest words containing a given starter |
 | [Last Letter Helper](https://www.jamesapplewhite.com/fixer) | Words that contain specific letters |

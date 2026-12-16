@@ -196,6 +196,16 @@ def test_four_by_three(phone):
     solve(phone, '/4x3', act, '#fbt-results [data-act]')
 
 
+def test_connections(phone):
+    words = ['RED', 'BLUE', 'GREEN', 'PINK', 'IRON', 'GOLD', 'TIN', 'ZINC',
+             'MARS', 'VENUS', 'EARTH', 'SATURN', 'ARM', 'LEG', 'KNEE', 'ELBOW']
+
+    def act(page):
+        for i, word in enumerate(words):
+            page.locator('.con-input[data-i="%d"]' % i).fill(word)
+    solve(phone, '/connections', act, '#con-results [data-act]')
+
+
 def _solvable_four_by_six():
     """A made-up 4x6 board the engine can finish: most shuffles can't be, so
     seeded shuffles are tried until one can, the same one every run."""

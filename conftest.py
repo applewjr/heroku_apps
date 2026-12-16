@@ -318,6 +318,25 @@ def no_four_by_three_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_connections_db(monkeypatch):
+    """Keep /connections off the database, for every test, as
+    no_four_by_three_db does for /4x3: every cursor in routes/connections.py
+    fails here, as in an outage (the page fails safe), and its memos start
+    empty. tests/test_connections_boards.py puts tables of its own in place
+    of these.
+    """
+    import routes.connections as con_route
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(con_route, "db_cursor", down)
+    monkeypatch.setattr(con_route, "_boards_cache", {})
+    monkeypatch.setattr(con_route, "_answers_cache", {})
+    monkeypatch.setattr(con_route, "_approved", {"value": None, "expires": 0.0})
+
+
+@pytest.fixture(autouse=True)
 def no_four_by_six_db(monkeypatch):
     """Keep /4x6's today's boards off the database, for every test.
 
