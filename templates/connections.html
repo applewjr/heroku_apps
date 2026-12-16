@@ -1,0 +1,1843 @@
+{% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
+
+{# The questions, once: the page's FAQ and its JSON-LD both loop over these. #}
+{% set faq = [
+    ('What is Connections?',
+     "Connections is The New York Times' daily word game. Sixteen words hide four groups of four that have something in common. Pick four words and submit them: a right group comes off the board, and four mistakes end the game. Each group has a color for how hard it is, from yellow, the easiest, through green and blue to purple."),
+    ('How does this solver help without spoiling the puzzle?',
+     "Load or type the sixteen words, then pick Hints or Answers. Hints keep the groups hidden until you ask: for each group see its theme when the solver knows it, one of its words, or the whole group. Answers show all four groups at once. The page remembers which one you like."),
+    ('How sure is the solver?',
+     "Each group says how sure it is: sure, likely or a guess. Groups about what words mean are its strong side, and it knows a lot of words that go before or after the same word. Wordplay and trivia it often can't know, so treat a guess as a guess. Checked means the day's answer was entered by hand on this site, and confirmed by players means other players marked the group right after the game took it."),
+    ('What do I do after I try a guess in the game?',
+     "Tell the solver what Connections said. Tap the four words on the board here, then Right or Wrong, or use the buttons on a group you tried. The solver keeps what you learned and works out the rest again."),
+    ('How many mistakes can I make?',
+     "Four mistakes end the game. Trying the same four words again doesn't count as another one: the game tells you that you already guessed them. The solver counts your mistakes as you mark them."),
+    ('What do the colors mean?',
+     "They're how hard each group is: yellow is the easiest, then green, blue and purple. A group's color only shows once it's solved. When the day's answer has been checked on this site, Answers names each group's color."),
+] %}
+{% set faq_offer = [
+    ('Do I have to type the words in?',
+     "Often not. Once today's board is in, it's offered above the empty boxes: tap it and the words fill in. Check it matches your game."),
+] if boards_on else [] %}
+{% set faq_more = [
+    ('When does a new Connections puzzle come out?',
+     "At midnight where you are. The game picks the puzzle by your device's date, so players in different time zones get each day's puzzle at their own midnight."),
+    ('Does it work for older puzzles?',
+     "Yes. The solver only needs the sixteen words, so it works for today's puzzle, for older ones from the archive and for puzzles friends share."
+     ~ (" If an older puzzle you're typing has been checked, it's offered under the board after a few words: tap it, and its answers come up checked." if boards_on else "")),
+    ('About this tool',
+     "This is an unofficial helper for Connections, provided for assistance and entertainment purposes only. It is not affiliated with or endorsed by The New York Times. It never connects to the game: its word data comes from public sources, listed under Data sources and licences below."),
+] %}
+{% set questions = faq + faq_offer + faq_more %}
+
+{% block title %}{% if approve %}Approve your Connections board{% else %}Connections Hints & Answers Today - NYT Connections Solver{% endif %}{% endblock %}
+
+{% block meta %}
+<meta name="description" content="Stuck on today's NYT Connections? Load or type the sixteen words for hints group by group, or the answers, with how sure the solver is of each. Mark your guesses as you play and it works out the rest again.">
+<link rel="canonical" href="https://www.jamesapplewhite.com/connections">
+<meta name="keywords" content="connections hints, connections answers, connections today, nyt connections, nyt connections hints, nyt connections answers, connections solver, connections hints today, connections puzzle">
+<meta property="og:title" content="Connections Hints & Answers Today - NYT Connections Solver">
+<meta property="og:description" content="Load today's NYT Connections board and get spoiler-free hints for each group, or the answers. Mark your guesses as you play and it works out the rest again.">
+<meta property="og:url" content="https://www.jamesapplewhite.com/connections">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="JJ Apps">
+
+{% if schema_data %}
+<script type="application/ld+json">{{ schema_data | tojson }}</script>
+{% endif %}
+
+{% if not approve %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {% for q, a in questions %}
+    {"@type": "Question", "name": {{ q | tojson }}, "acceptedAnswer": {"@type": "Answer", "text": {{ a | tojson }}}}{% if not loop.last %},{% endif %}
+
+    {% endfor %}
+  ]
+}
+</script>
+{% endif %}
+{% endblock %}
+
+{% block head %}
+<style>
+/* ---------- intro ---------- */
+.con-sub { font-size: 14px; color: #6b7280; margin: 4px auto 0; max-width: 560px; line-height: 1.5; padding: 0 12px; }
+.con-unofficial { font-size: 12px; color: #6b7280; margin: 6px auto 0; padding: 0 12px; }
+.con-notice {
+    max-width: 560px; margin: 14px auto 0; padding: 10px 14px; border-radius: 8px;
+    background-color: #fbf0f0; border: 1px solid #ecd3d3; color: #a55; font-size: 14px;
+}
+.con-h1 { text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2; }
+.con-h1 .jj-beta-tag { font-size: 0.4em; vertical-align: 0.6em; }
+
+/* ---------- mode pills (as on /4x3) ---------- */
+.con-modes { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; margin: 14px auto 0; padding: 0 12px; }
+.con-modes[hidden] { display: none; }
+.con-modes-label { font-size: 13px; color: #6b7280; margin-right: 2px; }
+.con-mode {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 999px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 7px 16px; min-height: 40px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.con-mode.active { background-color: #02484d; border-color: #02484d; color: #fff; }
+
+/* ---------- today's boards ---------- */
+.con-shared {
+    box-sizing: border-box; width: min(92vw, 440px); margin: 12px auto 0; padding: 12px 14px;
+    background-color: #fffbe6; border: 1px solid #f0d97a; border-radius: 10px; text-align: center;
+}
+.con-shared[hidden] { display: none; }
+.con-shared-day { font-size: 15px; font-weight: 700; color: #02484d; margin: 0 0 4px; line-height: 1.3; }
+.con-shared-day:empty { display: none; }
+.con-shared-text { font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; margin: 0 0 10px; }
+.con-shared-text[hidden] { display: none; }
+.con-shared-picks { display: flex; flex-direction: column; gap: 10px; }
+.con-shared-pick {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px;
+    width: 100%; box-sizing: border-box; padding: 10px 12px; background-color: #fff;
+    border: 2px solid #02484d; border-radius: 10px; font-family: inherit; cursor: pointer;
+}
+.con-shared-pick:hover, .con-shared-pick:focus-visible { border-color: #ffd700; box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.45); outline: none; }
+.con-mini { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; width: min(280px, 70vw); }
+.con-mini span {
+    display: flex; align-items: center; justify-content: center; min-height: 22px; padding: 1px 2px;
+    border-radius: 4px; background-color: #02484d; color: #fff; font-size: 9px; font-weight: 700;
+    line-height: 1.1; overflow-wrap: anywhere; text-align: center;
+}
+.con-shared-btn {
+    background-color: #02484d; border-radius: 8px; color: #fff; font-size: 15px; font-weight: 600;
+    padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: flex; align-items: center;
+}
+.con-shared-when { flex-basis: 100%; font-size: 12px; font-weight: 600; color: #6b7280; }
+/* A board like the one being typed, under the board. */
+.con-shared.con-match { margin-top: 10px; }
+
+/* ---------- the sixteen boxes (the editor) ---------- */
+.con-editor { box-sizing: border-box; width: min(92vw, 520px); margin: 14px auto 0; }
+.con-editor-label { font-size: 13px; color: #374151; margin: 0 0 8px; line-height: 1.4; }
+/* Rows of 44px before the script adds the boxes, so nothing under them jumps
+   at the first paint. Two columns on phones, so a long word shows whole. */
+.con-boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(44px, auto)); gap: 6px; }
+/* Two classes, to beat base.html's input[type=text] padding. */
+.con-editor .con-input {
+    width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px; margin: 0; padding: 6px 4px;
+    border: 2px solid #02484d; border-radius: 8px; background-color: #fff; color: #1f2937;
+    font-family: inherit; font-size: 16px;   /* 16px+ keeps iOS from zooming on focus */
+    font-weight: 700; text-align: center; text-transform: uppercase;
+}
+.con-editor .con-input::placeholder { text-transform: none; font-weight: 400; color: #9ca3af; font-size: 13px; }
+.con-editor .con-input:focus { outline: none; border-color: #02484d; box-shadow: 0 0 0 3px #ffd700; }
+.con-editor .con-input.empty { border-style: dashed; border-color: #9cc3c1; background-color: #f9fbfb; }
+.con-editor .con-input.empty:focus { border-style: solid; border-color: #02484d; background-color: #fff; }
+.con-editor .con-input.twice { border-color: #e55555; }
+
+/* ---------- the board ---------- */
+.con-editor[hidden] { display: none; }
+.con-board-wrap { box-sizing: border-box; width: min(94vw, 520px); margin: 14px auto 0; }
+.con-board-wrap[hidden] { display: none; }
+.con-board-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.con-board-tip { flex: 1 1 auto; font-size: 13px; color: #6b7280; margin: 0; line-height: 1.4; text-align: left; }
+.con-edit { flex: 0 0 auto; min-height: 40px; padding: 6px 12px; font-size: 13px; }
+.con-edit[hidden] { display: none; }
+.con-board {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+    box-sizing: border-box; padding: 8px; background-color: #f4f8f8;
+    border: 2px solid #cfe0e0; border-radius: 14px;
+}
+/* A group the player got (or, on the approve page, one James added): a bar
+   across the board, as solved groups leave the grid in the game. */
+.con-bar {
+    grid-column: 1 / -1; box-sizing: border-box; padding: 8px 10px; border-radius: 8px;
+    background-color: #02484d; color: #fff; text-align: center; line-height: 1.3;
+}
+.con-bar-theme { display: block; font-size: 12px; font-weight: 600; color: #ffd700; }
+.con-bar-words { display: block; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.con-tile {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    min-width: 0; min-height: 56px; box-sizing: border-box; padding: 4px 3px; margin: 0;
+    border: 2px solid #02484d; border-radius: 8px; background-color: #fff; color: #02484d;
+    font-family: inherit; font-weight: 700; line-height: 1.15; text-align: center;
+    cursor: pointer; box-shadow: 0 2px 3px rgba(0, 0, 0, 0.15); -webkit-tap-highlight-color: transparent;
+}
+/* The words, shrunk by fitTiles until the longest fits; they break only at
+   spaces, unless even the smallest size is too wide. */
+.con-tile-text { display: block; width: 100%; font-size: 15px; overflow-wrap: normal; word-break: normal; }
+.con-tile.squeezed .con-tile-text { overflow-wrap: anywhere; }
+.con-tile.picked { background-color: #ffd700; border-color: #e0a800; }
+.con-tile.unknown { border-style: dashed; }
+.con-tile:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px; }
+
+/* What the game said about the tiles picked. */
+.con-markbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px;
+    margin: 10px 0 0; padding: 10px; border: 1px dashed #4f9a97; border-radius: 10px; background-color: #fff;
+}
+.con-markbar[hidden] { display: none; }
+.con-markbar-q { width: 100%; font-size: 13px; font-weight: 600; color: #374151; text-align: center; overflow-wrap: anywhere; }
+.con-hint { font-size: 13px; color: #6b7280; margin: 10px auto 0; max-width: 460px; min-height: 18px; padding: 0 12px; line-height: 1.5; }
+.con-hint.warn { color: #a55; }
+
+/* The player's own guesses. */
+.con-marks { box-sizing: border-box; width: min(92vw, 520px); margin: 10px auto 0; text-align: left; }
+.con-marks[hidden] { display: none; }
+.con-marks-title { font-size: 13px; font-weight: 700; color: #02484d; margin: 0 0 6px; }
+.con-marks-title .con-legend { font-weight: 400; color: #6b7280; }
+.con-mark-row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 6px;
+    padding: 6px 8px; border: 1px solid #e9ecef; border-radius: 8px; background-color: #f8f9fa; font-size: 14px;
+}
+.con-mark-words { font-weight: 700; color: #02484d; overflow-wrap: anywhere; }
+.con-mark-said { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.con-mark-said.right { color: #fff; background-color: #02484d; }
+.con-mark-said.miss { color: #a55; border: 1px solid #ecd3d3; background-color: #fbf0f0; }
+.con-mark-said.dropped { color: #6b7280; border: 1px dashed #cdd8d7; }
+.con-mark-undo {
+    margin-left: auto; min-width: 40px; min-height: 34px; padding: 0 10px; border: 1px solid #cdd8d7;
+    border-radius: 8px; background-color: #fff; color: #02484d; font-family: inherit; font-size: 13px;
+    font-weight: 600; cursor: pointer;
+}
+
+/* ---------- results ---------- */
+.con-results { max-width: 600px; margin: 6px auto 0; text-align: left; }
+.con-results[hidden] { display: none; }
+.con-results.stale { opacity: 0.55; }
+.con-summary { font-size: 15px; font-weight: 600; color: #02484d; margin: 12px 12px 0; line-height: 1.5; text-align: center; }
+.con-note { font-size: 13px; color: #374151; margin: 8px 12px 0; line-height: 1.5; text-align: center; }
+.con-card { margin: 12px 12px; padding: 12px 14px; border: 1px solid #f0d97a; border-radius: 8px; background-color: #fffdf3; }
+.con-card.known { border-color: #9cc3c1; background-color: #f4f8f8; }
+.con-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 15px; font-weight: 700; color: #02484d; margin: 0; overflow-wrap: anywhere; }
+.con-big { font-size: 18px; font-weight: 700; color: #02484d; margin: 8px 0 0; overflow-wrap: anywhere; }
+.con-line { font-size: 14px; color: #374151; margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.con-line strong { color: #02484d; }
+.con-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.con-btn {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 8px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 44px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 0.15s ease;
+}
+.con-btn:hover { background-color: #eef4f4; }
+.con-btn.primary { background-color: #02484d; border-color: #02484d; color: #fff; }
+.con-btn.primary:hover { background-color: #03595f; }
+.con-btn.miss { color: #a55; }
+.con-btn:disabled, .con-btn:disabled:hover { background-color: #e5e7eb; color: #9ca3af; border-color: #e5e7eb; cursor: not-allowed; }
+.con-label { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.con-label.checked, .con-label.players, .con-label.yours { color: #fff; background-color: #02484d; }
+.con-label.left, .con-label.sure { color: #02484d; border: 1px solid #02484d; background-color: #fff; }
+.con-label.likely { color: #02484d; border: 1px dashed #4f9a97; background-color: #fff; }
+.con-label.guess { color: #a55; border: 1px dashed #e0a3a3; background-color: #fff; }
+.con-row {
+    margin: 0 12px 8px; padding: 10px 12px; border: 1px solid #e9ecef; border-radius: 8px; background-color: #f8f9fa;
+}
+.con-row.known { border-color: #9cc3c1; background-color: #f4f8f8; }
+.con-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.con-row-words { font-size: 16px; font-weight: 700; color: #02484d; overflow-wrap: anywhere; }
+.con-row-theme { font-size: 13px; color: #374151; margin: 4px 0 0; }
+.con-alts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 13px; color: #6b7280; }
+.con-alt {
+    min-height: 34px; padding: 4px 10px; border: 1px dashed #4f9a97; border-radius: 999px; background-color: #fff;
+    color: #02484d; font-family: inherit; font-size: 13px; font-weight: 700; cursor: pointer; overflow-wrap: anywhere;
+}
+.con-alt:hover { background-color: #eef4f4; }
+.con-section { font-size: 14px; font-weight: 700; color: #02484d; margin: 16px 12px 6px; }
+.con-step {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+    width: 24px; height: 24px; border-radius: 50%; background-color: #02484d; color: #fff;
+    font-size: 13px; font-weight: 700;
+}
+.con-color { font-size: 12px; font-weight: 700; color: #374151; white-space: nowrap; }
+{% if approve %}
+/* ---------- James's board entry ---------- */
+.con-dev-note {
+    box-sizing: border-box; width: calc(100% - 24px); max-width: 460px; margin: 8px auto 0;
+    padding: 8px 12px; font-size: 13px; line-height: 1.4; color: #02484d;
+    background-color: #eef4f4; border: 1px dashed #4f9a97; border-radius: 8px;
+}
+.con-load-error { color: #a55; background-color: #fbf0f0; border: 1px solid #ecd3d3; }
+.con-approve {
+    box-sizing: border-box; width: min(92vw, 520px); margin: 14px auto 0;
+    padding: 12px; background-color: #eef4f4; border: 1px solid #4f9a97; border-radius: 8px; text-align: left;
+}
+.con-approve-title { font-size: 15px; font-weight: 700; color: #02484d; margin: 0 0 6px; }
+.con-approve label { font-size: 14px; font-weight: 600; color: #02484d; }
+.con-approve-help { font-size: 13px; color: #374151; margin: 6px 0; line-height: 1.4; }
+.con-approve-groups { margin: 8px 0 0; padding: 0; list-style: none; }
+.con-approve-group { margin: 0 0 8px; padding: 8px; border: 1px solid #cdd8d7; border-radius: 8px; background-color: #fff; }
+.con-approve-group-words { font-weight: 700; color: #02484d; overflow-wrap: anywhere; }
+.con-approve .con-name {
+    width: 100%; box-sizing: border-box; margin: 6px 0 0; padding: 6px 8px; min-height: 36px;
+    border: 1px solid #cdd8d7; border-radius: 6px; font-family: inherit; font-size: 16px;
+}
+.con-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
+.con-approve-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.con-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+.con-approve-colors { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.con-btn.con-color-btn { min-height: 36px; padding: 4px 10px; font-size: 13px; }
+.con-btn.con-color-btn.on { background-color: #02484d; border-color: #02484d; color: #fff; }
+{% endif %}
+
+/* ---------- shared bits ---------- */
+.con-play-row { margin: 20px 0; text-align: center; min-height: 51px; }
+.con-clear-btn {
+    background-color: #f8f9fa; color: #495057; border: 1px solid #e9ecef; padding: 12px 20px;
+    border-radius: 8px; display: inline-block; margin: 4px; font-family: inherit; font-size: 14px;
+    white-space: nowrap; cursor: pointer; transition: all 0.2s ease;
+}
+.con-clear-btn:hover { background-color: #e9ecef; }
+/* A side gutter on phones, like the rest of the page. */
+.instructions {
+    background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; max-width: 600px; font-size: 14px;
+    border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
+    width: calc(100% - 24px); box-sizing: border-box;
+}
+.instructions-header {
+    display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin: 0;
+    padding: 10px 15px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none;
+}
+.instructions-header:focus-visible { outline: 3px solid #ffd700; outline-offset: -3px; }
+.instructions-header:hover { background-color: #e9ecef; }
+.instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
+.instructions-body { padding: 0 15px 15px 15px; text-align: left; }
+.instructions.collapsed .instructions-body { display: none; }
+.instructions.collapsed .instructions-toggle-icon { transform: rotate(-90deg); }
+.con-faq { max-width: 700px; margin: 30px auto 10px; padding: 0 20px; text-align: left; }
+.con-faq h2 { font-size: 18px; color: #333; margin-bottom: 16px; text-align: center; }
+.con-faq-item { padding: 14px 0; border-bottom: 1px solid #e9ecef; }
+.con-faq-item:first-of-type { border-top: 1px solid #e9ecef; }
+.con-faq-q { font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px; }
+.con-faq-a { font-size: 14px; color: #555; margin: 0; line-height: 1.6; }
+.con-sources { max-width: 700px; margin: 20px auto 10px; padding: 0 20px; text-align: left; }
+.con-sources h2 { font-size: 16px; color: #333; margin-bottom: 12px; text-align: center; }
+.con-sources p { font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6; }
+.con-sources a, .con-faq a { color: #02484d; text-decoration: underline; }
+.con-toast {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background-color: #333; color: white;
+    padding: 12px 20px; border-radius: 6px; font-weight: bold; box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+    z-index: 2001; font-size: 14px; max-width: 90vw; text-align: center;
+}
+.con-toast.warn { background-color: #ff6b6b; border: 2px solid #e55555; }
+
+@media (max-width: 480px) {
+    .con-boxes { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(44px, auto)); }
+    .con-board { gap: 4px; padding: 6px; }
+    .con-tile { min-height: 52px; padding: 4px 2px; }
+    .con-card { margin: 12px 8px; padding: 12px; }
+    .con-row { margin: 0 8px 8px; }
+    .con-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
+}
+</style>
+{% if approve %}{{ paste_styles() }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<center>
+<br>
+<h1 class="con-h1">{% if approve %}Approve your game's board{% else %}Connections Hints &amp; Answers{% if is_beta('/connections') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+{% if approve %}
+<p class="con-dev-note">Enter your game's board and its answer (paste them below and tap Fill the board, or type them), then Approve: it's served to every player whose date you pick, first of that date's boards, with your groups shown as checked. Nothing here counts as a player. <a href="/connections_admin">Back to Connections admin</a></p>
+{% if load_error %}<p class="con-dev-note con-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('con', 'con-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'Group 1 color: yellow, green, blue or purple (leave out every color, or give all four)',
+    'Its category name', 'Its 4 words, split by |',
+    '... the same 3 lines for groups 2, 3 and 4'], rows=13) }}
+{% endif %}
+{% if data_ok %}
+<p class="con-sub" id="con-data-ok">Help with the NYT's daily Connections: hints or answers for the four groups, with how sure the solver is of each.</p>
+{% else %}
+<div class="con-notice" role="alert">The solver is unavailable right now. Please try again in a few minutes.</div>
+{% endif %}
+<p class="con-unofficial">Unofficial helper. Not affiliated with or endorsed by The New York Times.</p>
+
+{# Hidden, not left out, on the approve page: the script below wires it. #}
+<div class="instructions collapsed" id="instructions-panel"{% if approve %} style="display: none;"{% endif %}>
+    <button type="button" class="instructions-header" id="instructions-toggle" aria-expanded="false" aria-controls="instructions-body">
+        <strong>How to use</strong>
+        <span class="instructions-toggle-icon" aria-hidden="true">&#9660;</span>
+    </button>
+    <div class="instructions-body" id="instructions-body">
+        <strong>1. Load or type the sixteen words.</strong>{% if boards_on %} Once today's board is in, it's offered
+        above the boxes: tap it and the words fill in.{% endif %} Otherwise type one word to a box, in any order:
+        the game shuffles them anyway. Tab or Enter moves to the next box, and a list of words pasted into the
+        first box fills the rest.
+        <br><br>
+        <strong>2. Hints or Answers.</strong> Once the sixteen words are in, pick one above the results.
+        <strong>Hints</strong> keep the groups hidden until you ask: each group can show its theme (when the
+        solver knows it), one of its words, or the whole group. <strong>Answers</strong> show all four groups.
+        Each group says how sure the solver is: sure, likely or a guess.
+        <br><br>
+        <strong>3. Tell it what the game said.</strong> After you try a guess in Connections, tap the same four
+        words on the board here and pick what the game said: Right or Wrong. The solver keeps everything you
+        mark and works out the rest again, and your marks help other players with the same board.
+    </div>
+</div>
+
+{% if boards_on %}
+{# Pacific's today's boards are in the HTML as it comes from the server, with
+   the puzzle's number and date; the script right under it swaps in the
+   player's own date's boards (or hides them) before anything is drawn. #}
+<div class="con-shared" id="con-shared"{% if not todays_boards %} hidden{% endif %}>
+    <h2 class="con-shared-day" id="con-shared-day">{{ todays_label or '' }}</h2>
+    <p class="con-shared-text" id="con-shared-one"{% if todays_boards | length > 1 %} hidden{% endif %}>Today's board is already in. Tap it to load it.</p>
+    <p class="con-shared-text" id="con-shared-many"{% if todays_boards | length <= 1 %} hidden{% endif %}>Players entered more than one board today. Tap the one that matches your game.</p>
+    <div class="con-shared-picks" id="con-shared-picks">{% for b in todays_boards %}<button type="button" class="con-shared-pick" data-pick="{{ loop.index0 }}" aria-label="Load the board with the words {{ b.tiles | join(', ') }}"><span class="con-mini" aria-hidden="true">{% for t in b.tiles %}<span>{{ t }}</span>{% endfor %}</span><span class="con-shared-btn">Load this board</span></button>{% endfor %}</div>
+</div>
+<script>
+/* The offer of today's boards, drawn here while the page is still arriving,
+   from what the server last looked up for the dates around today
+   (routes/connections.py first_paint_boards), so it's in the first paint:
+   drawn later, it would push the boxes down, a layout shift. The page takes
+   the player's own date, as the game does. The main script draws the offer
+   with this same function, and still asks for the newest boards. */
+const CON_PUZZLE_ZERO = {{ puzzle_zero | tojson }};
+/* "Connections #N, Weekday, Month D" for a YYYY-MM-DD date, as
+   functions/connections.py puzzle_label writes it. */
+function conLabel(day) {
+    try {
+        const [y, m, d] = day.split('-').map(Number), [y0, m0, d0] = CON_PUZZLE_ZERO.split('-').map(Number);
+        const at = Date.UTC(y, m - 1, d);
+        const n = Math.round((at - Date.UTC(y0, m0 - 1, d0)) / 864e5);
+        if (!(n > 0)) return '';
+        return 'Connections #' + n + ', ' + new Date(at).toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC'});
+    } catch (_) { return ''; }
+}
+function conShowOffer(boards, day) {
+    const one = document.getElementById('con-shared-one');
+    one.hidden = boards.length > 1;
+    document.getElementById('con-shared-many').hidden = !one.hidden;
+    document.getElementById('con-shared-day').textContent = day ? conLabel(day) : '';
+    document.getElementById('con-shared-picks').replaceChildren(...conOfferPicks(boards));
+    document.getElementById('con-shared').hidden = false;
+}
+/* A button per board: its words, "Load this board", and b.when (a day the
+   caller names), if any. Also the match offer's, under the board. */
+function conOfferPicks(boards) {
+    return boards.map((b, k) => {
+        const pickEl = document.createElement('button');
+        pickEl.type = 'button';
+        pickEl.className = 'con-shared-pick';
+        pickEl.dataset.pick = String(k);
+        pickEl.setAttribute('aria-label', 'Load the board with the words ' + b.tiles.join(', '));
+        const mini = document.createElement('span');
+        mini.className = 'con-mini';
+        mini.setAttribute('aria-hidden', 'true');
+        b.tiles.forEach(t => {
+            const s = document.createElement('span');
+            s.textContent = t;
+            mini.appendChild(s);
+        });
+        const label = document.createElement('span');
+        label.className = 'con-shared-btn';
+        label.textContent = 'Load this board';
+        pickEl.append(mini, label);
+        if (typeof b.when === 'string' && b.when) {
+            const when = document.createElement('span');
+            when.className = 'con-shared-when';
+            when.textContent = b.when;
+            pickEl.appendChild(when);
+        }
+        return pickEl;
+    });
+}
+(function () {
+    const byDay = {{ first_boards | default(none) | tojson }};
+    const d = new Date();
+    const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const boards = byDay && byDay[day];
+    let saved = false;
+    // A saved board of the player's own comes back instead (restore). One
+    // from an earlier day is cleared there, and the offer then comes late.
+    try {
+        const s = JSON.parse(localStorage.getItem('connectionsState_v1'));
+        saved = !!(s && Array.isArray(s.tiles) && s.tiles.some(t => t));
+    } catch (_) {}
+    if (saved || !Array.isArray(boards) || !boards.length) {
+        document.getElementById('con-shared').hidden = true;
+        return;
+    }
+    conShowOffer(boards, day);
+})();
+</script>
+{% endif %}
+
+<div class="con-editor" id="con-editor">
+    <p class="con-editor-label" id="con-editor-label">{% if approve %}Type the sixteen words, or paste the board above.{% else %}Type the sixteen words, in any order. Tab or Enter goes to the next box.{% endif %}</p>
+    <div class="con-boxes" id="con-boxes" role="group" aria-labelledby="con-editor-label"></div>
+</div>
+
+<div class="con-board-wrap" id="con-board-wrap" hidden>
+    <div class="con-board-head">
+        <p class="con-board-tip" id="con-board-tip">{% if approve %}Tap the four words of a group to add it below.{% else %}Tried a guess in Connections? Tap its four words here and say what the game said.{% endif %}</p>
+        <button type="button" class="con-btn con-edit" id="con-edit" hidden>Edit the words</button>
+    </div>
+    <div class="con-board" id="con-board" aria-label="Your board"></div>
+    <div class="con-markbar" id="con-markbar" role="group" aria-live="polite" hidden></div>
+</div>
+<p class="con-hint" id="con-hint" aria-live="polite"></p>
+{% if boards_on and not approve %}
+{# A board James answered (any day) or players entered that looks like the
+   one being typed: under the board, so it never moves while typing. #}
+<div class="con-shared con-match" id="con-match" hidden>
+    <p class="con-shared-text">This looks like a board that's already in. Tap it to load it in place of yours.</p>
+    <div class="con-shared-picks" id="con-match-picks"></div>
+</div>
+{% endif %}
+
+<div class="con-marks" id="con-marks" hidden></div>
+
+{% if approve %}
+{# The answer and the board go in the form when Approve is pressed (see the
+   approve section of the script); routes/connections.py checks it all
+   again. #}
+<div class="con-approve" id="con-approve">
+    <p class="con-approve-title">Your game's answer</p>
+    <p class="con-approve-help">Tap the four words of each group on the board above, then Add group, or paste the board with its groups. Tap each group's color, or leave them all off.</p>
+    <div class="con-actions">
+        <button type="button" class="con-btn" id="con-add-group">Add group</button>
+        <button type="button" class="con-btn" id="con-solver-groups">Use the solver's groups</button>
+        <button type="button" class="con-btn" id="con-clear-groups">Clear groups</button>
+    </div>
+    <ol class="con-approve-groups" id="con-approve-groups"></ol>
+    <form method="POST" action="/connections_admin/approve_typed_board" class="con-approve-form" id="con-approve-form">
+        <label>Date <input type="date" name="played_on" id="con-approve-date" value="{{ approve_day.strftime('%Y-%m-%d') }}" required></label>
+        <input type="hidden" name="tiles" id="con-approve-tiles">
+        <input type="hidden" name="groups" id="con-approve-groups-field">
+        <input type="hidden" name="names" id="con-approve-names">
+        <input type="hidden" name="colors" id="con-approve-colors">
+        <input type="hidden" name="tab" value="boards">
+        <button type="submit" class="con-btn primary" id="con-approve-btn" disabled>Approve</button>
+    </form>
+    <p class="con-approve-status" id="con-approve-status" aria-live="polite"></p>
+</div>
+{% endif %}
+
+{# Hints or Answers, right above what it changes: hidden until the sixteen
+   words are in (renderResults), and never on the approve page. #}
+<div class="con-modes" id="con-modes" role="group" aria-label="Show me" hidden>
+    <span class="con-modes-label">Show me:</span>
+    <button type="button" class="con-mode" data-mode="help">Hints</button>
+    <button type="button" class="con-mode" data-mode="solve">Answers</button>
+</div>
+
+<div class="con-results" id="con-results" aria-live="polite" hidden></div>
+
+<br>
+<div class="con-play-row">
+    {% if not approve %}
+    <a href="https://www.nytimes.com/games/connections" class="action-btn" target="_blank" rel="noopener noreferrer">&#8862; Play Connections</a>
+    <a href="/feedback" class="action-btn">&#128172; Give Feedback</a>
+    {% endif %}
+    <button type="button" class="con-clear-btn" id="con-clear">&#128260; Clear board</button>
+</div>
+
+{% if not approve %}
+{% with current='/connections' %}{% include '_related_solvers.html' %}{% endwith %}
+
+<section class="con-faq">
+  <h2>Frequently Asked Questions</h2>
+  {% for q, a in questions %}
+  <div class="con-faq-item">
+    <p class="con-faq-q">{{ q }}</p>
+    <p class="con-faq-a">{{ a }}</p>
+  </div>
+  {% endfor %}
+</section>
+
+<section id="con-sources" class="con-sources">
+  <h2>Data sources and licences</h2>
+  <p>This helper is not affiliated with or endorsed by The New York Times. Its guesses come from the public sources below, never from the game's puzzles or answers. Groups marked Checked show a day's real answer, entered by hand.</p>
+  <p><strong>Word vectors.</strong> This data contains semantic vectors from <a href="https://github.com/commonsense/conceptnet-numberbatch" target="_blank" rel="noopener noreferrer">ConceptNet Numberbatch</a> 19.08, by Luminoso Technologies, Inc. (Robyn Speer, Joshua Chin, Catherine Havasi and Joanna Lowry-Duda), used under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Numberbatch is built from <a href="https://conceptnet.io" target="_blank" rel="noopener noreferrer">ConceptNet</a>, which contains data from Wiktionary, WordNet and contributors to Open Mind Common Sense projects; GloVe, by Jeffrey Pennington, Richard Socher and Christopher D. Manning; word2vec, by Tomas Mikolov and Google Research; and parallel text from OpenSubtitles 2016, by Pierre Lison and J&ouml;rg Tiedemann, analyzed with fastText, by Piotr Bojanowski, Edouard Grave, Armand Joulin and Tomas Mikolov.</p>
+  <p><strong>Synonyms and word families.</strong> <a href="https://wordnet.princeton.edu" target="_blank" rel="noopener noreferrer">WordNet 3.0</a>: WordNet 3.0 Copyright 2006 by Princeton University, used under the <a href="https://wordnet.princeton.edu/license-and-commercial-use" target="_blank" rel="noopener noreferrer">WordNet licence</a>.</p>
+  <p><strong>Word pairs.</strong> How often words sit side by side in <a href="https://en.wikipedia.org" target="_blank" rel="noopener noreferrer">Wikipedia</a>'s articles, and its article titles, by Wikipedia contributors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Compound words from the public-domain ENABLE word list. Two-word phrases from <a href="https://en.wiktionary.org" target="_blank" rel="noopener noreferrer">Wiktionary</a>, by Wiktionary contributors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>, from WordNet 3.0, and from <a href="https://www.wikidata.org" target="_blank" rel="noopener noreferrer">Wikidata</a> (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer">CC0</a>).</p>
+  <p><strong>Words that sound alike.</strong> From the <a href="https://github.com/cmusphinx/cmudict" target="_blank" rel="noopener noreferrer">CMU Pronouncing Dictionary</a>, Copyright (C) 1993-2015 Carnegie Mellon University, used under its <a href="https://github.com/cmusphinx/cmudict/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">BSD-style licence</a>.</p>
+  <p><strong>Word frequencies.</strong> From <a href="https://github.com/rspeer/wordfreq" target="_blank" rel="noopener noreferrer">wordfreq</a> by Robyn Speer (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>), which draws on <a href="http://books.google.com/ngrams" target="_blank" rel="noopener noreferrer">Google Books Ngrams</a>, Wikipedia, the Leeds Internet Corpus, ParaCrawl, <a href="http://www.opensubtitles.org/" target="_blank" rel="noopener noreferrer">OpenSubtitles</a>, Twitter, and the SUBTLEX word lists by Marc Brysbaert et al. SUBTLEX is freely available <a href="http://crr.ugent.be/programs-data/subtitle-frequencies" target="_blank" rel="noopener noreferrer">from Ghent University</a>.</p>
+  <p><strong>Filtering.</strong> Offensive words are kept out of the word data with the <a href="https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words" target="_blank" rel="noopener noreferrer">List of Dirty, Naughty, Obscene, and Otherwise Bad Words</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</p>
+  <p>The word data built from these sources is shared under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</p>
+</section>
+{% endif %}
+<br>
+<br>
+</center>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+
+    const TILES = 16, SIZE = 4, GROUPS = 4, MAX_MISTAKES = 4;
+    const MAX_TILE = {{ max_tile }}, MAX_MARKS = {{ max_marks }}, NAME_MAX = {{ name_max }};
+    // Where this copy posts, and whether it offers today's boards.
+    const POST_URL = {{ post_url | tojson }};
+    const BOARDS_ON = {{ 'true' if boards_on else 'false' }};
+    const APPROVE = {{ 'true' if approve else 'false' }};
+    {# James's board entry keeps a board of its own, so it never touches his
+       game on the public page, and it never logs a board or a mark. Jinja
+       comments here keep that page's address out of the public page. #}
+    const STORAGE_KEY = {{ ('connectionsApproveState_v1' if approve else 'connectionsState_v1') | tojson }};
+    const LOG_BOARDS = !APPROVE;
+    const MODE_KEY = 'connectionsMode_v1';
+    // A board the player has looked at this long, untouched, counts as used
+    // and is logged (once per version).
+    const LOG_AFTER_MS = 4000;
+    // A pause in typing this long solves the board again.
+    const SOLVE_AFTER_MS = 500;
+    // A saved board from an earlier day goes, unless it's this new (a game
+    // that straddles midnight), as on /smush.
+    const STALE_FLOOR_HOURS = 6;
+    // A tile's words start at FONT_MAX px and shrink, down to FONT_MIN, until
+    // the longest fits (fitTiles).
+    const FONT_MAX = 15, FONT_MIN = 9;
+    const LABELS = {checked: 'Checked', players: 'Confirmed by players', yours: 'You got it',
+                    left: 'Left over', sure: 'Sure', likely: 'Likely', guess: 'Guess'};
+    // A wrong guess says only that the four aren't a group.
+    const SAID = {right: 'Right', wrong: 'Wrong'};
+    const MISSES = ['wrong'];
+    const COLOR_NAMES = {yellow: 'Yellow', green: 'Green', blue: 'Blue', purple: 'Purple'};
+
+    /* ---------- state ---------- */
+    let tiles = Array(TILES).fill('');   // the boxes, upper case
+    let marks = [];                      // the player's: {tiles: [...], verdict}, in the order made
+    let reveal = {};                     // a group's key -> 1 theme, 2 a word, 3 the group (Hints)
+    let picked = [];                     // board tiles tapped (words)
+    // The boxes fold away once the sixteen words are in (Enter in a full
+    // board, or a board loaded), so the page isn't two grids of the same
+    // words; Edit the words opens them again.
+    let editorOpen = true;
+    let boardSource = 'typed';           // 'typed' | 'shared' (a board on offer, untouched) | 'edited'
+    let boardDay = '';                   // the player's date when this board was started
+    let loggedSig = '', marksSig = '';   // the board, and the marks, as last sent
+    let mode = 'help';
+    let last = null, lastSig = '';       // the solver's reply, and what it answers
+    let solveTimer = null, solveSeq = 0, logTimer = null, marksTimer = null;
+    let solveFailed = false;
+    // Marks this page load's first solve, so the server logs one use of it
+    // however many solves follow (extensions.log_solve).
+    let firstSolve = true;
+    let sharedBoards = [], sharedDay = '', sharedFetchedOn = '';
+
+    const editorEl = document.getElementById('con-editor');
+    const editBtn = document.getElementById('con-edit');
+    const boxesEl = document.getElementById('con-boxes');
+    const wrapEl = document.getElementById('con-board-wrap');
+    const boardEl = document.getElementById('con-board');
+    const markbarEl = document.getElementById('con-markbar');
+    const hintEl = document.getElementById('con-hint');
+    const marksEl = document.getElementById('con-marks');
+    const resultsEl = document.getElementById('con-results');
+    const modesEl = document.getElementById('con-modes');
+    const sharedEl = document.getElementById('con-shared');
+    const sharedPicks = document.getElementById('con-shared-picks');
+
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    // What a box may hold, as routes/connections.py takes it.
+    const clean = s => String(s || '').replace(/[‘’ʼ]/g, "'").toUpperCase().replace(/[^A-Z0-9 '&.\-?()]/g, '').replace(/\s+/g, ' ').replace(/^ /, '').slice(0, MAX_TILE);
+    const isTile = s => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_TILE && /^[A-Z0-9 '&.\-?()]+$/.test(s) && /[A-Z0-9]/.test(s);
+    const keyOf = words => words.slice().sort().join('|');
+
+    /* ---------- the player's date ---------- */
+    // The game's day turns at the player's own midnight, from the device's
+    // clock, as the game itself works it out.
+    function localDay() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    /* ---------- the board ---------- */
+    const words = () => tiles.map(t => t.trim());
+    const ready = () => words().every(isTile) && new Set(words()).size === TILES;
+    const repeats = () => {
+        const seen = {}, twice = new Set();
+        words().forEach(w => { if (w) { if (seen[w]) twice.add(w); seen[w] = true; } });
+        return twice;
+    };
+    // Marks that still name words on the board.
+    const liveMarks = () => {
+        const on = new Set(words());
+        return marks.filter(m => m.tiles.every(t => on.has(t)));
+    };
+    const sigOf = () => JSON.stringify([words(), liveMarks()]);
+
+    /* ---------- the boxes ---------- */
+    function buildBoxes() {
+        for (let i = 0; i < TILES; i++) {
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'con-input';
+            input.dataset.i = String(i);
+            // No maxlength: a pasted list of all sixteen words lands in box 1
+            // and is split across the boxes (clean() cuts each word).
+            input.setAttribute('autocomplete', 'off');
+            input.setAttribute('autocorrect', 'off');
+            input.setAttribute('autocapitalize', 'characters');
+            input.setAttribute('spellcheck', 'false');
+            input.setAttribute('enterkeyhint', 'next');
+            input.setAttribute('aria-label', 'Word ' + (i + 1));
+            boxesEl.appendChild(input);
+        }
+    }
+    const box = i => boxesEl.querySelector('.con-input[data-i="' + i + '"]');
+
+    function renderBoxes() {
+        const twice = repeats();
+        for (let i = 0; i < TILES; i++) {
+            const input = box(i);
+            if (clean(input.value) !== tiles[i]) input.value = tiles[i];
+            input.classList.toggle('empty', !tiles[i]);
+            input.classList.toggle('twice', !!tiles[i] && twice.has(tiles[i].trim()));
+            input.placeholder = tiles[i] ? '' : (i === 0 ? 'word' : '');
+        }
+    }
+
+    function focusBox(i) {
+        const input = box(i);
+        if (!input) return;
+        input.focus();
+        const end = input.value.length;
+        try { input.setSelectionRange(end, end); } catch (_) {}
+    }
+
+    // The next box after `i` with nothing in it, else the next box.
+    function nextBox(i) {
+        for (let k = 1; k < TILES; k++) {
+            const j = (i + k) % TILES;
+            if (!tiles[j]) return j;
+        }
+        return Math.min(i + 1, TILES - 1);
+    }
+
+    // A comma, tab, new line, semicolon or bar ends the box, and what comes
+    // after goes in the boxes after it (a pasted list of words).
+    const LIST_BREAK = /[,\t\r\n;|]/;
+    boxesEl.addEventListener('input', e => {
+        const input = e.target.closest('.con-input');
+        if (input) fillFrom(input, input.value);
+    });
+    // A list pasted one word to a line: a box is a single line, so the
+    // browser would take the line breaks out before the input event.
+    boxesEl.addEventListener('paste', e => {
+        const input = e.target.closest('.con-input');
+        const text = (e.clipboardData ? e.clipboardData.getData('text/plain') : '').trim();
+        if (!input || !LIST_BREAK.test(text)) return;
+        e.preventDefault();
+        const v = input.value;
+        const start = typeof input.selectionStart === 'number' ? input.selectionStart : v.length;
+        const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : v.length;
+        fillFrom(input, v.slice(0, start) + text + v.slice(end));
+    });
+    function fillFrom(input, text) {
+        const i = Number(input.dataset.i);
+        const parts = text.split(new RegExp(LIST_BREAK.source + '+'));
+        tiles[i] = clean(parts[0]);
+        let j = i;
+        parts.slice(1).forEach(p => {
+            const w = clean(p).trim();
+            if (w && j + 1 < TILES) { j++; tiles[j] = w; }
+        });
+        // Only when the box shows something other than its word (a character
+        // it can't hold, or a pasted list): lower case shows in capitals
+        // anyway, and resetting the box would move the caret.
+        if (parts.length > 1 || parts[0].toUpperCase() !== tiles[i]) input.value = tiles[i];
+        afterEdit();
+        if (parts.length > 1) focusBox(Math.min(j + 1, TILES - 1));
+    }
+
+    boxesEl.addEventListener('keydown', e => {
+        const input = e.target.closest('.con-input');
+        if (!input) return;
+        const i = Number(input.dataset.i);
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            // Enter on a full board is "done": the boxes fold away and the
+            // keyboard goes down.
+            if (ready()) {
+                editorOpen = false;
+                input.blur();
+                renderEditor();
+                return;
+            }
+            focusBox(nextBox(i));
+        } else if (e.key === 'Backspace' && input.value === '' && i > 0) {
+            e.preventDefault();
+            focusBox(i - 1);
+        }
+    });
+    boxesEl.addEventListener('focusout', e => {
+        const input = e.target.closest('.con-input');
+        if (!input) return;
+        const i = Number(input.dataset.i);
+        const trimmed = tiles[i].trim();
+        if (trimmed !== tiles[i]) { tiles[i] = trimmed; renderBoxes(); persist(); }
+    });
+
+    function renderEditor() {
+        const open = editorOpen || !ready();
+        editorEl.hidden = !open;
+        editBtn.hidden = open;
+    }
+    editBtn.addEventListener('click', () => {
+        editorOpen = true;
+        renderEditor();
+        focusBox(0);
+    });
+
+    function afterEdit() {
+        const any = words().some(w => w);
+        if (!any) {
+            boardDay = '';
+            boardSource = 'typed';
+        } else if (!boardDay) {
+            boardDay = localDay();
+        }
+        if (boardSource === 'shared') boardSource = 'edited';
+        picked = picked.filter(w => words().includes(w));
+        renderBoxes();
+        renderEditor();
+        renderBoard();
+        renderMarks();
+        renderShared();
+        maybeMatch();
+        renderResults();
+        renderHint();
+        renderApprove();
+        persist();
+        scheduleSolve(SOLVE_AFTER_MS);
+    }
+
+    /* ---------- drawing the board ---------- */
+    // The groups that leave the grid, as solved groups do in the game: the
+    // player's own right marks, or on the approve page the groups James has
+    // added. Each {tiles, theme}.
+    function barGroups() {
+        if (APPROVE) return approveBars();
+        const themes = {};
+        if (last && lastSig === sigOf()) last.groups.forEach(g => { if (g.theme) themes[keyOf(g.tiles)] = g.theme; });
+        // A Right mark the solver left out (it doesn't fit the player's other
+        // marks) stays on the board, so its words can be picked again.
+        const dropped = new Set(last && lastSig === sigOf() && Array.isArray(last.dropped) ? last.dropped : []);
+        const out = [], used = new Set();
+        liveMarks().forEach((m, n) => {
+            if (m.verdict !== 'right' || dropped.has(n) || m.tiles.some(t => used.has(t))) return;
+            m.tiles.forEach(t => used.add(t));
+            out.push({tiles: m.tiles, theme: themes[keyOf(m.tiles)] || ''});
+        });
+        return out;
+    }
+
+    function renderBoard() {
+        const show = ready();
+        wrapEl.hidden = !show;
+        if (!show) { markbarEl.hidden = true; return; }
+        const bars = barGroups();
+        const inBars = new Set(bars.flatMap(b => b.tiles));
+        picked = picked.filter(w => !inBars.has(w));
+        const unknown = new Set(last && lastSig === sigOf() && Array.isArray(last.known) ? unplacedWords(last) : []);
+        const had = boardEl.contains(document.activeElement) ? document.activeElement.dataset.word : null;
+        const barEls = bars.map(b => {
+            const bar = document.createElement('div');
+            bar.className = 'con-bar';
+            if (b.theme) {
+                const theme = document.createElement('span');
+                theme.className = 'con-bar-theme';
+                theme.textContent = b.theme;
+                bar.appendChild(theme);
+            }
+            const ws = document.createElement('span');
+            ws.className = 'con-bar-words';
+            ws.textContent = b.tiles.join(', ');
+            bar.appendChild(ws);
+            return bar;
+        });
+        const tileEls = words().filter(w => !inBars.has(w)).map(w => {
+            const tile = document.createElement('button');
+            tile.type = 'button';
+            tile.className = 'con-tile';
+            tile.dataset.word = w;
+            const text = document.createElement('span');
+            text.className = 'con-tile-text';
+            text.textContent = w;
+            tile.appendChild(text);
+            const isPicked = picked.includes(w);
+            tile.classList.toggle('picked', isPicked);
+            tile.classList.toggle('unknown', unknown.has(w));
+            tile.setAttribute('aria-pressed', isPicked ? 'true' : 'false');
+            let label = w + (isPicked ? ', picked' : '');
+            if (unknown.has(w)) {
+                label += ", a word the solver doesn't know";
+                tile.title = "The solver doesn't know this word: it can only place it by what's left";
+            }
+            tile.setAttribute('aria-label', label);
+            return tile;
+        });
+        boardEl.replaceChildren(...barEls, ...tileEls);
+        fitTiles();
+        if (had) {
+            const again = [...boardEl.querySelectorAll('.con-tile')].find(t => t.dataset.word === had);
+            if (again) again.focus({preventScroll: true});
+        }
+        renderMarkbar();
+    }
+
+    // Each tile's words at the largest size, from FONT_MAX down to FONT_MIN,
+    // at which its longest word fits across the tile; past that, the word
+    // breaks where it must ('squeezed').
+    function fitTiles() {
+        boardEl.querySelectorAll('.con-tile').forEach(tile => {
+            const text = tile.firstElementChild;
+            if (!text || !text.clientWidth) return;
+            tile.classList.remove('squeezed');
+            let size = FONT_MAX;
+            text.style.fontSize = size + 'px';
+            if (text.scrollWidth > text.clientWidth) {
+                size = Math.max(FONT_MIN, Math.floor(FONT_MAX * text.clientWidth / text.scrollWidth));
+                text.style.fontSize = size + 'px';
+                while (size > FONT_MIN && text.scrollWidth > text.clientWidth) {
+                    size--;
+                    text.style.fontSize = size + 'px';
+                }
+                tile.classList.toggle('squeezed', text.scrollWidth > text.clientWidth);
+            }
+        });
+    }
+    let fitTimer = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(fitTimer);
+        fitTimer = setTimeout(fitTiles, 100);
+    });
+
+    boardEl.addEventListener('click', e => {
+        const tile = e.target.closest('.con-tile');
+        if (!tile) return;
+        pick(tile.dataset.word);
+    });
+
+    function pick(w) {
+        if (picked.includes(w)) picked = picked.filter(x => x !== w);
+        else if (picked.length < SIZE) picked.push(w);
+        else picked = [w];
+        renderBoard();
+    }
+
+    // The tiles picked, and what to do with them: on the public page, what
+    // the game said; on the approve page, a group to add.
+    function renderMarkbar() {
+        if (APPROVE || !picked.length) {
+            markbarEl.hidden = true;
+            markbarEl.innerHTML = '';
+            return;
+        }
+        markbarEl.hidden = false;
+        let html = '';
+        if (picked.length < SIZE) {
+            const more = SIZE - picked.length;
+            html = '<span class="con-markbar-q">Tap ' + (more === 1 ? 'one more word' : more + ' more words') + '.</span>';
+        } else {
+            html = '<span class="con-markbar-q">What did Connections say about ' + esc(picked.join(', ')) + '?</span>' +
+                '<button type="button" class="con-btn primary" data-said="right">&#10003; Right</button>' +
+                '<button type="button" class="con-btn miss" data-said="wrong">&#10007; Wrong</button>';
+        }
+        html += '<button type="button" class="con-btn" data-said="clear">Clear</button>';
+        markbarEl.innerHTML = html;
+    }
+
+    markbarEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-said]');
+        if (!btn) return;
+        const said = btn.dataset.said;
+        if (said === 'clear') { picked = []; renderBoard(); return; }
+        addMark(picked.slice(), said);
+    });
+
+    /* ---------- marks ---------- */
+    function addMark(group, verdict) {
+        if (group.length !== SIZE || !SAID[verdict]) return;
+        const key = keyOf(group);
+        // Saying something new about the same words replaces what was said.
+        marks = marks.filter(m => keyOf(m.tiles) !== key);
+        marks.push({tiles: group, verdict: verdict});
+        if (marks.length > MAX_MARKS) marks = marks.slice(-MAX_MARKS);
+        picked = [];
+        if (verdict === 'right') reveal[key] = 3;
+        toast(SAID[verdict] + ': noted. The solver works out the rest again.');
+        afterMarks();
+    }
+
+    function undoMark(n) {
+        marks.splice(n, 1);
+        afterMarks();
+    }
+
+    function afterMarks() {
+        renderBoard();
+        renderMarks();
+        renderResults();
+        persist();
+        scheduleSolve(0);
+        queueMarks();
+    }
+
+    function renderMarks() {
+        const live = liveMarks();
+        marksEl.hidden = !live.length || !ready();
+        if (marksEl.hidden) { marksEl.innerHTML = ''; return; }
+        const dropped = new Set(last && lastSig === sigOf() && Array.isArray(last.dropped) ? last.dropped : []);
+        const misses = live.filter(m => MISSES.includes(m.verdict)).length;
+        let html = '<p class="con-marks-title">Your guesses <span class="con-legend">(' +
+            (misses === 1 ? '1 mistake' : misses + ' mistakes') + ' so far; ' + MAX_MISTAKES + ' end the game)</span></p>';
+        live.forEach((m, n) => {
+            const isMiss = MISSES.includes(m.verdict);
+            const cls = dropped.has(n) ? 'dropped' : isMiss ? 'miss' : 'right';
+            html += '<div class="con-mark-row"><span class="con-mark-words">' + esc(m.tiles.join(' + ')) + '</span>' +
+                '<span class="con-mark-said ' + cls + '">' + esc(SAID[m.verdict]) + (dropped.has(n) ? ', left out' : '') + '</span>' +
+                '<button type="button" class="con-mark-undo" data-undo="' + marks.indexOf(m) + '" aria-label="Undo ' + esc(m.tiles.join(', ')) + '">Undo</button></div>';
+        });
+        if (dropped.size) {
+            html += '<p class="con-hint warn" style="margin: 0;">A mark marked "left out" doesn\'t fit your other marks, so the solver ignores it. Check it against your game.</p>';
+        }
+        marksEl.innerHTML = html;
+    }
+
+    marksEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-undo]');
+        if (!btn) return;
+        undoMark(Number(btn.dataset.undo));
+    });
+
+    /* ---------- solving ---------- */
+    function scheduleSolve(delay) {
+        clearTimeout(solveTimer);
+        if (!ready()) {
+            last = null;
+            lastSig = '';
+            renderResults();
+            return;
+        }
+        solveTimer = setTimeout(solve, delay);
+    }
+
+    // What asks the solver again after a failed solve: the approve page has
+    // no Hints or Answers buttons.
+    const RETRY_WITH = APPROVE ? "Use the solver's groups" : 'Hints or Answers';
+    async function solve() {
+        if (!ready()) return;
+        const seq = ++solveSeq;
+        const sig = sigOf();
+        const body = {tiles: words(), marks: liveMarks(), first_solve: firstSolve};
+        firstSolve = false;
+        try {
+            const resp = await fetch(POST_URL, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body)
+            });
+            const data = await resp.json();
+            // Only a reply for the board as it is now: a change since then
+            // has a solve of its own on the way.
+            if (seq !== solveSeq || sig !== sigOf()) return;
+            if (!resp.ok) {
+                renderHint((data.error || 'Something went wrong.') + ' Tap ' + RETRY_WITH + ' to try again.', true);
+                solveFailed = true;
+                return;
+            }
+            if (solveFailed) {
+                solveFailed = false;
+                renderHint();
+            }
+            last = data;
+            lastSig = sig;
+            renderBoard();
+            renderMarks();
+            renderResults();
+            renderApprove();
+            gaOnce(mode === 'help' ? 'connections_help' : 'connections_solve');
+            clearTimeout(logTimer);
+            logTimer = setTimeout(maybeLog, LOG_AFTER_MS);
+        } catch (_) {
+            if (seq === solveSeq) toast('Could not reach the solver. Check your connection, then tap ' + RETRY_WITH + '.', true);
+        }
+    }
+
+    /* ---------- results ---------- */
+    const chip = label => '<span class="con-label ' + esc(label) + '">' + esc(LABELS[label] || label) + '</span>';
+    const isKnown = label => ['checked', 'players', 'yours', 'left'].includes(label);
+    // The words the solver doesn't know that nothing has placed yet: once a
+    // word's group is known (James's answer, players', the player's own, or
+    // the one left), saying it can only be placed by what's left is wrong.
+    function unplacedWords(r) {
+        if (r.checked) return [];
+        const placed = new Set();
+        (r.groups || []).forEach(g => { if (isKnown(g.label)) g.tiles.forEach(t => placed.add(t)); });
+        return r.tiles.filter((t, i) => !r.known[i] && !placed.has(t));
+    }
+
+    function summaryText(r) {
+        if (r.checked) return "This board's answer was checked: the groups below are the real ones.";
+        if (r.groups.every(g => isKnown(g.label))) return "That's the whole answer.";
+        return "The solver's best answer, with how sure it is of each group.";
+    }
+
+    function renderResults() {
+        // Hints or Answers shows once the sixteen words are in, never on the
+        // approve page.
+        modesEl.hidden = APPROVE || !ready();
+        if (!last || APPROVE && !ready()) {
+            resultsEl.hidden = true;
+            resultsEl.innerHTML = '';
+            return;
+        }
+        const r = last;
+        resultsEl.hidden = false;
+        resultsEl.classList.toggle('stale', lastSig !== sigOf());
+        let html = '<p class="con-summary">' + esc(summaryText(r)) + '</p>';
+        const unknown = unplacedWords(r);
+        if (unknown.length) {
+            html += '<p class="con-note">The solver doesn\'t know ' + esc(unknown.join(', ')) +
+                ', so it can only place ' + (unknown.length === 1 ? 'it' : 'them') + ' by what\'s left.</p>';
+        }
+        html += mode === 'help' && !APPROVE ? helpHtml(r) : solveHtml(r);
+        resultsEl.innerHTML = html;
+    }
+
+    function helpHtml(r) {
+        let html = '';
+        r.groups.forEach((g, n) => {
+            const key = keyOf(g.tiles);
+            const level = g.label === 'yours' ? 3 : (reveal[key] || 0);
+            html += '<div class="con-card' + (isKnown(g.label) ? ' known' : '') + '">' +
+                '<p class="con-card-title">Group ' + (n + 1) + ' ' + chip(g.label) + '</p>';
+            if (level >= 3) {
+                html += '<p class="con-big">' + esc(g.tiles.join(' + ')) + '</p>';
+                if (g.theme) html += '<p class="con-line">Theme: <strong>' + esc(g.theme) + '</strong></p>';
+                html += markButtons(g);
+            } else {
+                if (level >= 1 && g.theme) html += '<p class="con-line">Theme: <strong>' + esc(g.theme) + '</strong></p>';
+                if (level >= 2) html += '<p class="con-line">One word: <strong>' + esc(g.tiles[0]) + '</strong></p>';
+                html += '<div class="con-actions">' +
+                    (level < 1 && g.theme ? '<button type="button" class="con-btn" data-act="theme" data-key="' + esc(key) + '">Show the theme</button>' : '') +
+                    (level < 2 ? '<button type="button" class="con-btn" data-act="word" data-key="' + esc(key) + '">Show a word</button>' : '') +
+                    '<button type="button" class="con-btn primary" data-act="group" data-key="' + esc(key) + '">Show the group</button></div>';
+            }
+            html += '</div>';
+        });
+        return html;
+    }
+
+    // What the player can say about a group after trying it, unless it's
+    // already settled.
+    function markButtons(g) {
+        if (APPROVE || isKnown(g.label) && g.label !== 'left') return '';
+        const tiles = esc(JSON.stringify(g.tiles));
+        return '<div class="con-actions">' +
+            '<button type="button" class="con-btn primary" data-act="right" data-tiles="' + tiles + '">&#10003; Connections took it</button>' +
+            '<button type="button" class="con-btn miss" data-act="wrong" data-tiles="' + tiles + '">&#10007; It didn\'t</button></div>';
+    }
+
+    function solveHtml(r) {
+        let html = '<p class="con-section">The groups</p>';
+        r.groups.forEach((g, n) => {
+            html += '<div class="con-row' + (isKnown(g.label) ? ' known' : '') + '"><div class="con-row-head">' +
+                '<span class="con-step">' + (n + 1) + '</span>' +
+                '<span class="con-row-words">' + esc(g.tiles.join(' + ')) + '</span>' + chip(g.label) +
+                (g.color ? '<span class="con-color">' + esc(COLOR_NAMES[g.color] || g.color) + '</span>' : '') + '</div>';
+            if (g.theme) html += '<p class="con-row-theme">Theme: <strong>' + esc(g.theme) + '</strong></p>';
+            if (g.alternatives && g.alternatives.length) {
+                html += '<div class="con-alts">Or:' + g.alternatives.map(a =>
+                    '<button type="button" class="con-alt" data-act="pick" data-tiles="' + esc(JSON.stringify(a.tiles)) + '">' +
+                    esc(a.tiles.join(' + ')) + '</button>').join('') + '</div>';
+            }
+            html += markButtons(g) + '</div>';
+        });
+        return html;
+    }
+
+    resultsEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        // Results for an older board stay in view, faded, until the new
+        // ones come; their buttons wait for those.
+        if (lastSig !== sigOf()) return;
+        const act = btn.dataset.act;
+        if (act === 'theme' || act === 'word' || act === 'group') {
+            reveal[btn.dataset.key] = act === 'theme' ? 1 : act === 'word' ? 2 : 3;
+            persist();
+            renderResults();
+            return;
+        }
+        let group = [];
+        try { group = JSON.parse(btn.dataset.tiles || '[]'); } catch (_) {}
+        if (!Array.isArray(group) || group.length !== SIZE) return;
+        if (act === 'right' || act === 'wrong') addMark(group, act);
+        else if (act === 'pick') {
+            // Picked on the board, to mark once tried.
+            picked = group.filter(w => words().includes(w));
+            renderBoard();
+            wrapEl.scrollIntoView({behavior: 'smooth', block: 'center'});
+        }
+    });
+
+    function renderHint(msg, warn) {
+        if (msg !== undefined) {
+            hintEl.textContent = msg;
+            hintEl.classList.toggle('warn', !!warn);
+            return;
+        }
+        let text = '', isWarn = false;
+        const filled = words().filter(w => w).length;
+        if (repeats().size) {
+            text = 'A word is in two boxes (marked red). Each of the sixteen words is different.';
+            isWarn = true;
+        } else if (filled && filled < TILES) {
+            text = (TILES - filled) + ' more word' + (TILES - filled === 1 ? '' : 's') + ' to go.';
+        }
+        hintEl.textContent = text;
+        hintEl.classList.toggle('warn', isWarn);
+    }
+
+    /* ---------- modes ---------- */
+    function setMode(m) {
+        mode = m;
+        modesEl.querySelectorAll('.con-mode').forEach(btn => {
+            const on = btn.dataset.mode === m;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        if (!APPROVE) { try { localStorage.setItem(MODE_KEY, m); } catch (_) {} }
+        renderResults();
+        if (last && lastSig === sigOf()) gaOnce(m === 'help' ? 'connections_help' : 'connections_solve');
+    }
+    modesEl.addEventListener('click', e => {
+        const btn = e.target.closest('.con-mode');
+        if (!btn) return;
+        setMode(btn.dataset.mode);
+        if (!last || lastSig !== sigOf()) scheduleSolve(0);
+    });
+
+    /* ---------- today's boards ---------- */
+    function postJSON(payload) {
+        return fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        }).then(r => {
+            if (!r.ok) throw new Error('request failed: ' + r.status);
+            return r.json();
+        });
+    }
+
+    const isBoard = b => b && Array.isArray(b.tiles) && b.tiles.length === TILES && b.tiles.every(isTile);
+
+    // The boards the page arrived with for the player's date (drawn already
+    // by conShowOffer, when the board is empty), until the request below
+    // brings the newest.
+    const FIRST_BOARDS = {{ first_boards | default(none) | tojson }};
+    if (FIRST_BOARDS && Array.isArray(FIRST_BOARDS[localDay()])) {
+        sharedBoards = FIRST_BOARDS[localDay()].filter(isBoard);
+        sharedDay = sharedFetchedOn = localDay();
+    }
+
+    // Only the newest request's reply counts, and only while it's still the
+    // date it asked about where the player is: one that comes back after
+    // their midnight asks again, for the new day.
+    let sharedSeq = 0;
+    function fetchShared() {
+        if (!BOARDS_ON) return;
+        const seq = ++sharedSeq, day = localDay();
+        postJSON({action: 'todays_boards', played_on: day})
+            .then(data => {
+                if (seq !== sharedSeq) return;
+                if (day !== localDay()) { fetchShared(); return; }
+                sharedFetchedOn = day;
+                sharedBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+                sharedDay = data && typeof data.day === 'string' ? data.day : day;
+                renderShared();
+            })
+            .catch(() => {});
+    }
+
+    // Drawn by conShowOffer, next to the offer's markup, which also draws it
+    // as the page arrives. Drawing the same boards again moves nothing.
+    function renderShared() {
+        if (!sharedEl) return;
+        if (sharedBoards.length > 0 && !words().some(w => w)) conShowOffer(sharedBoards, APPROVE ? '' : sharedDay);
+        else sharedEl.hidden = true;
+    }
+
+    if (sharedPicks) sharedPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const b = el && sharedBoards[Number(el.dataset.pick)];
+        if (!b) return;
+        // The player's date has changed since this list came: ask for the
+        // new day's first.
+        if (sharedFetchedOn && sharedFetchedOn !== localDay()) {
+            sharedBoards = [];
+            renderShared();
+            fetchShared();
+            renderHint("It's a new day where you are, so there's a new Connections. The list now shows today's boards.");
+            return;
+        }
+        loadBoard(b.tiles, 'shared', sharedDay);
+        gaOnce('connections_board_loaded');
+        renderHint("Loaded today's board. Check it matches your game.");
+    });
+
+    function loadBoard(list, source, day) {
+        tiles = list.map(t => clean(t)).concat(Array(TILES).fill('')).slice(0, TILES);
+        marks = []; reveal = {}; picked = [];
+        last = null; lastSig = '';
+        boardSource = source;
+        boardDay = day || localDay();
+        sharedBoards = [];
+        matchBoards = []; matchSig = '';
+        renderMatch();
+        editorOpen = false;
+        renderBoxes();
+        renderEditor();
+        renderBoard();
+        renderMarks();
+        renderShared();
+        renderResults();
+        renderApprove();
+        persist();
+        scheduleSolve(0);
+    }
+
+    /* ---------- boards like the one being typed ---------- */
+    // routes/connections.py match_reply: once six words of a board the player
+    // is typing are in, a board James answered (any day: players replay the
+    // game's older puzzles) or players entered for their date that shares
+    // most of them, offered under the board: one tap and its answers come
+    // back checked, typo or not. Asked a moment after the typing stops, once
+    // per set of words; never for a loaded board.
+    const MATCH_MIN = 6;
+    const matchEl = document.getElementById('con-match');
+    const matchPicks = document.getElementById('con-match-picks');
+    let matchBoards = [], matchSig = '', matchTimer = null, matchSeq = 0;
+    function maybeMatch() {
+        if (!matchEl) return;
+        const typed = words().filter(Boolean);
+        const sig = boardSource !== 'typed' || typed.length < MATCH_MIN ? '' : JSON.stringify([localDay(), [...typed].sort()]);
+        if (sig === matchSig) return;
+        matchSig = sig;
+        clearTimeout(matchTimer);
+        matchBoards = [];
+        renderMatch();
+        if (!sig) return;
+        matchTimer = setTimeout(() => {
+            const seq = ++matchSeq;
+            postJSON({action: 'match_board', tiles: typed, played_on: localDay()})
+                .then(data => {
+                    if (seq !== matchSeq || sig !== matchSig) return;
+                    matchBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+                    renderMatch();
+                })
+                .catch(() => {});
+        }, 700);
+    }
+    function renderMatch() {
+        if (!matchEl) return;
+        if (!matchBoards.length) { matchEl.hidden = true; return; }
+        const today = localDay();
+        matchBoards.forEach(b => {
+            b.when = typeof b.day === 'string' && b.day !== today ? conLabel(b.day) : '';
+        });
+        matchPicks.replaceChildren(...conOfferPicks(matchBoards));
+        matchEl.hidden = false;
+    }
+    if (matchPicks) matchPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const b = el && matchBoards[Number(el.dataset.pick)];
+        if (!b) return;
+        loadBoard(b.tiles, 'shared', localDay());
+        gaOnce('connections_board_matched');
+        renderHint('Loaded the board that looks like yours. Check it matches your game.');
+    });
+
+    /* ---------- logging ---------- */
+    // A board the player uses (a solve, then a few seconds of looking) is
+    // logged once per version. A board loaded from today's boards and left
+    // as it is is never sent (routes/connections.py), so it can't confirm
+    // itself. Marks go on their own, whatever the board's source: they're
+    // what the game said. Nothing in here may stop the page.
+    let logPending = '';
+    function maybeLog() {
+        try {
+            if (!LOG_BOARDS || !ready() || !last || lastSig !== sigOf()) return;
+            if (boardSource === 'shared') return;
+            const sig = (boardDay || localDay()) + '|' + words().join('|') + '|' + boardSource;
+            if (sig === loggedSig || sig === logPending) return;
+            logPending = sig;
+            fetch(POST_URL, {
+                method: 'POST',
+                keepalive: true,
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'log_board', tiles: words(), source: boardSource, played_on: boardDay || localDay()})
+            }).then(r => {
+                if (r.ok) {
+                    loggedSig = sig;
+                    persist();
+                }
+            }).catch(() => {}).finally(() => { if (logPending === sig) logPending = ''; });
+        } catch (_) {}
+    }
+
+    // Marks go as they were when made: each change queues a copy of one
+    // board's marks (keyed by its words and date), so clearing or replacing
+    // the board can't lose a change on its way, an undo of the last mark
+    // included. A change to the same board as the last one queued takes its
+    // place. One request at a time: each replaces the player's marks on that
+    // board, so they must get there in the order made. marksSig is what the
+    // server last kept (saved with the page); marksKept, what it kept for
+    // each board since the page loaded.
+    let marksQueue = [], marksBusy = false;
+    const marksKept = {};
+    function queueMarks(now) {
+        try {
+            if (LOG_BOARDS && ready()) {
+                const day = boardDay || localDay();
+                const key = day + '|' + JSON.stringify(words().slice().sort());
+                const live = liveMarks().map(m => ({tiles: m.tiles.slice(), verdict: m.verdict}));
+                const copy = {key: key, sig: key + '|' + JSON.stringify(live),
+                              body: {action: 'marks', tiles: words().slice(), marks: live, played_on: day}};
+                const lastQueued = marksQueue[marksQueue.length - 1];
+                if (lastQueued && lastQueued.key === key) marksQueue[marksQueue.length - 1] = copy;
+                else marksQueue.push(copy);
+            }
+            clearTimeout(marksTimer);
+            // On the way out, at once: a page going into the background may
+            // not run a timer again.
+            if (now) sendMarks();
+            else marksTimer = setTimeout(sendMarks, 1500);
+        } catch (_) {}
+    }
+    function sendMarks() {
+        try {
+            if (marksBusy) return;
+            const copy = marksQueue.shift();
+            if (!copy) return;
+            const kept = marksKept[copy.key] || (marksSig.startsWith(copy.key + '|') ? marksSig : '');
+            // Kept already, or no marks and none kept: nothing to take back.
+            if (copy.sig === kept || (!copy.body.marks.length && !kept)) { sendMarks(); return; }
+            marksBusy = true;
+            fetch(POST_URL, {
+                method: 'POST',
+                keepalive: true,
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(copy.body)
+            }).then(r => {
+                if (r.ok) {
+                    marksKept[copy.key] = copy.sig;
+                    marksSig = copy.sig;
+                    persist();
+                }
+            }).catch(() => {}).finally(() => {
+                marksBusy = false;
+                sendMarks();
+            });
+        } catch (_) { marksBusy = false; }
+    }
+
+    // Players switch to the game and back: log on the way out, and ask for
+    // today's boards again on the way back (more may be in by then).
+    let sharedAt = 0;
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') { maybeLog(); queueMarks(true); }
+        else if (Date.now() - sharedAt > 60000 && !words().some(w => w)) { sharedAt = Date.now(); fetchShared(); }
+    });
+
+    /* ---------- GA4 ---------- */
+    // connections_help / _solve when results first show in that mode, and
+    // connections_board_loaded the first time a board on offer is loaded,
+    // connections_board_matched the first time a board like the player's
+    // is: each at most once per page load.
+    const gaSent = new Set();
+    function gaOnce(name) {
+        if (APPROVE || gaSent.has(name) || typeof gtag !== 'function') return;
+        gaSent.add(name);
+        if (document.readyState === 'complete') gtag('event', name);
+        else window.addEventListener('load', () => gtag('event', name));
+    }
+
+    {% if approve %}
+    /* ---------- approve ---------- */
+    // The answer: four groups of four that use every word once, each with an
+    // optional name, and colors for all four or none.
+    const PRELOAD = {{ preload | tojson }};
+    const APPROVE_PENDING = 'connectionsApprovePending_v1';
+    const COLOR_CHOICES = ['yellow', 'green', 'blue', 'purple'];
+    const approveForm = document.getElementById('con-approve-form');
+    const approveBtn = document.getElementById('con-approve-btn');
+    const approveStatus = document.getElementById('con-approve-status');
+    const groupsEl = document.getElementById('con-approve-groups');
+    let groups = [];      // {tiles: [4 words], name, color ('' for none)}
+
+    // James's groups, as bars on the board.
+    function approveBars() {
+        const on = new Set(words());
+        return groups.filter(g => g.tiles.every(t => on.has(t))).map(g => ({tiles: g.tiles, theme: g.name || ''}));
+    }
+
+    // What's wrong with the answer as it stands, or '' if it's ready.
+    function answerProblem() {
+        if (!groups.length) return '';
+        if (groups.length < GROUPS) return 'Add all four groups, or clear them to approve the board alone.';
+        const all = groups.flatMap(g => g.tiles);
+        if (new Set(all).size !== TILES || !words().every(w => all.includes(w))) return 'The four groups must use every word once.';
+        const colored = groups.filter(g => g.color).length;
+        if (colored && colored < GROUPS) return 'Give every group its color, or clear them.';
+        return '';
+    }
+
+    // A color tapped for a group: tapped again, it comes off; taken from
+    // another group, that one gets none; and with three set, the fourth
+    // group gets the color left (so taking a color swaps two).
+    function setColor(k, color) {
+        if (groups[k].color === color) {
+            groups[k].color = '';
+            return;
+        }
+        groups.forEach(g => { if (g.color === color) g.color = ''; });
+        groups[k].color = color;
+        const unset = groups.filter(g => !g.color);
+        if (groups.length === GROUPS && unset.length === 1) {
+            const used = new Set(groups.map(g => g.color));
+            unset[0].color = COLOR_CHOICES.find(c => !used.has(c));
+        }
+    }
+
+    function renderApprove() {
+        const problem = answerProblem();
+        const ok = ready() && !problem;
+        approveBtn.disabled = !ok;
+        approveBtn.textContent = groups.length ? 'Approve board and answer' : 'Approve the board alone';
+        approveStatus.textContent = !ready() ? 'Type all sixteen words first.' : problem ||
+            (groups.length ? (groups.every(g => g.color) ? 'Ready, with the colors.' : 'Ready. No colors.')
+                : 'No groups yet: approving serves the board without an answer.');
+        groupsEl.replaceChildren(...groups.map((g, k) => {
+            const li = document.createElement('li');
+            li.className = 'con-approve-group';
+            const ws = document.createElement('span');
+            ws.className = 'con-approve-group-words';
+            ws.textContent = (k + 1) + '. ' + g.tiles.join(' + ');
+            const name = document.createElement('input');
+            name.type = 'text';
+            name.className = 'con-name';
+            name.maxLength = NAME_MAX;
+            name.placeholder = 'Category name (optional)';
+            name.value = g.name || '';
+            name.dataset.k = String(k);
+            name.setAttribute('aria-label', 'Name of group ' + (k + 1));
+            const cs = document.createElement('div');
+            cs.className = 'con-approve-colors';
+            cs.setAttribute('role', 'group');
+            cs.setAttribute('aria-label', 'Color of group ' + (k + 1));
+            COLOR_CHOICES.forEach(c => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'con-btn con-color-btn' + (g.color === c ? ' on' : '');
+                b.dataset.k = String(k);
+                b.dataset.color = c;
+                b.textContent = COLOR_NAMES[c];
+                b.setAttribute('aria-pressed', g.color === c ? 'true' : 'false');
+                cs.appendChild(b);
+            });
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'con-btn';
+            rm.dataset.remove = String(k);
+            rm.textContent = 'Remove';
+            rm.style.marginTop = '6px';
+            li.append(ws, name, cs, rm);
+            return li;
+        }));
+    }
+
+    groupsEl.addEventListener('input', e => {
+        const input = e.target.closest('.con-name');
+        if (!input) return;
+        groups[Number(input.dataset.k)].name = input.value.slice(0, NAME_MAX);
+        persist();
+    });
+    groupsEl.addEventListener('change', () => renderBoard());
+    groupsEl.addEventListener('click', e => {
+        const colorBtn = e.target.closest('[data-color]');
+        if (colorBtn) {
+            const k = Number(colorBtn.dataset.k);
+            if (!groups[k] || !COLOR_CHOICES.includes(colorBtn.dataset.color)) return;
+            setColor(k, colorBtn.dataset.color);
+            persist();
+            renderApprove();
+            return;
+        }
+        const btn = e.target.closest('[data-remove]');
+        if (!btn) return;
+        groups.splice(Number(btn.dataset.remove), 1);
+        persist();
+        renderBoard();
+        renderApprove();
+    });
+    document.getElementById('con-add-group').addEventListener('click', () => {
+        if (picked.length !== SIZE) { approveStatus.textContent = 'Tap the four words of a group on the board first.'; return; }
+        if (groups.length >= GROUPS) { approveStatus.textContent = 'There are four groups already: remove one first.'; return; }
+        groups.push({tiles: picked.slice(), name: '', color: ''});
+        picked = [];
+        persist();
+        renderBoard();
+        renderApprove();
+    });
+    document.getElementById('con-solver-groups').addEventListener('click', () => {
+        if (!last || lastSig !== sigOf()) {
+            // Asks again (after a failed solve, the only way to); your groups
+            // change only on a tap once it has answered.
+            scheduleSolve(0);
+            approveStatus.textContent = 'Asking the solver. Tap this again once its groups show.';
+            return;
+        }
+        groups = last.groups.map(g => ({tiles: g.tiles.slice(), name: '', color: ''}));
+        picked = [];
+        persist();
+        renderBoard();
+        renderApprove();
+    });
+    document.getElementById('con-clear-groups').addEventListener('click', () => {
+        groups = [];
+        persist();
+        renderBoard();
+        renderApprove();
+    });
+
+    approveForm.addEventListener('submit', e => {
+        const day = document.getElementById('con-approve-date').value;
+        if (!ready() || answerProblem() || !confirm('Serve this board' + (groups.length ? ' and answer' : '') + ' for ' + day + '?')) {
+            e.preventDefault();
+            return;
+        }
+        document.getElementById('con-approve-tiles').value = JSON.stringify(words());
+        document.getElementById('con-approve-groups-field').value = JSON.stringify(groups.map(g => g.tiles));
+        document.getElementById('con-approve-names').value = JSON.stringify(groups.map(g => (g.name || '').trim()));
+        document.getElementById('con-approve-colors').value = JSON.stringify(groups.map(g => g.color || ''));
+        persist();
+        // The admin page clears the draft once the approval worked.
+        try { sessionStorage.setItem(APPROVE_PENDING, '1'); } catch (_) {}
+    });
+
+    // A board clicked on the Boards tab (routes/connections.py
+    // editor_board): it replaces the draft, to check, fix and approve.
+    function preloaded() {
+        if (!PRELOAD || !Array.isArray(PRELOAD.tiles) || !isBoard(PRELOAD)) return false;
+        loadBoard(PRELOAD.tiles, 'shared', localDay());
+        groups = (Array.isArray(PRELOAD.groups) ? PRELOAD.groups : []).slice(0, GROUPS).map((g, k) => ({
+            tiles: g, name: (PRELOAD.names || [])[k] || '',
+            color: COLOR_CHOICES.includes((PRELOAD.colors || [])[k]) ? PRELOAD.colors[k] : ''}));
+        renderBoard();
+        renderApprove();
+        renderHint('Loaded from the Boards tab: ' + PRELOAD.note + '. Check it against your game, then approve it.');
+        try {
+            const url = new URL(location.href);
+            url.searchParams.delete('key');
+            history.replaceState(null, '', url.pathname + url.search);
+        } catch (_) {}
+        persist();
+        return true;
+    }
+{{ paste_script() }}
+    // Lines: the date, then for each group its color (yellow, green, blue or
+    // purple; all four or none), its category name, and its 4 words split
+    // by |.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], localDay());
+        if (day.error) return day;
+        if (lines.length !== 9 && lines.length !== 13) {
+            return {error: 'A board is 9 lines without colors (the date, then 4 groups of a category name and its 4 words), '
+                    + 'or 13 with a color before each group. Found ' + lines.length + '.'};
+        }
+        const colored = lines.length === 13, per = colored ? 3 : 2;
+        const gs = [], seen = new Set();
+        for (let g = 0; g < GROUPS; g++) {
+            const at = 1 + per * g;     // the group's first line, 0-based
+            let color = '';
+            if (colored) {
+                color = lines[at].trim().toLowerCase();
+                if (!COLOR_CHOICES.includes(color)) {
+                    return {error: 'Line ' + (at + 1) + ': "' + lines[at].trim().slice(0, 30) + '" should be a color: yellow, green, blue or purple.'};
+                }
+                if (gs.some(o => o.color === color)) return {error: 'Line ' + (at + 1) + ': ' + color + ' is a color twice. Each group has its own.'};
+            }
+            const nameAt = at + (colored ? 1 : 0), wordsAt = nameAt + 1;
+            const name = lines[nameAt].replace(/\s+/g, ' ');
+            if (name.length > NAME_MAX) {
+                return {error: 'Line ' + (nameAt + 1) + ': a category name is up to ' + NAME_MAX + ' characters. This one has ' + name.length + '.'};
+            }
+            const ws = lines[wordsAt].split('|').map(w => w.replace(/[‘’ʼ]/g, "'").toUpperCase().replace(/\s+/g, ' ').trim());
+            if (ws.length !== SIZE) {
+                return {error: 'Line ' + (wordsAt + 1) + ' needs 4 words split by |. It has ' + ws.length + '.'};
+            }
+            for (const w of ws) {
+                if (!isTile(w) || clean(w) !== w) {
+                    return {error: 'Line ' + (wordsAt + 1) + ': "' + w.slice(0, 40) + '" can\'t be a word on the board (up to ' + MAX_TILE
+                            + " letters, digits, spaces and ' & . - ? ( ) only)."};
+                }
+                if (seen.has(w)) return {error: 'Line ' + (wordsAt + 1) + ': ' + w + ' is on the board twice. Each word is in one group.'};
+                seen.add(w);
+            }
+            gs.push({tiles: ws, name, color});
+        }
+        return {day: day.day, tiles: gs.flatMap(g => g.tiles), groups: gs};
+    }
+    wirePaste('con', boardFromText, got => {
+        loadBoard(got.tiles, 'typed', localDay());
+        groups = got.groups;
+        renderBoard();
+        renderApprove();
+        persist();
+        pasteKeepDay(document.getElementById('con-approve-date'), got.day, ['key']);
+        const named = got.groups.filter(g => g.name).length;
+        const colors = got.groups.every(g => g.color) ? 'colors in' : 'no colors (tap them in if you want them)';
+        return 'Filled ' + got.day + ': 4 groups, ' + named + ' named, ' + colors + '. Check it against your game, then approve it.';
+    });
+    {% else %}
+    function renderApprove() {}
+    function preloaded() { return false; }
+    function approveBars() { return []; }
+    {% endif %}
+
+    /* ---------- saving ---------- */
+    function persist() {
+        try {
+            const s = {tiles, marks, reveal, boardSource, loggedSig, marksSig, boardDay, savedAt: Date.now()};
+            {% if approve %}s.groups = groups;{% endif %}
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+        } catch (_) {}
+    }
+
+    // A save from an earlier day is a finished puzzle (a new one comes out
+    // at the player's midnight): start fresh, unless it's a few hours old,
+    // as on /smush. James's approval draft never runs out.
+    function isStale(s) {
+        if (APPROVE) return false;
+        if (!s.savedAt) return true;
+        const ageHours = (Date.now() - s.savedAt) / 36e5;
+        return new Date(s.savedAt).toDateString() !== new Date().toDateString() && ageHours > STALE_FLOOR_HOURS;
+    }
+
+    // Reveal levels kept by a group's key, checked before use.
+    function levels(raw, top) {
+        const out = {};
+        if (raw && typeof raw === 'object') {
+            Object.entries(raw).forEach(([k, v]) => {
+                if (k.length <= SIZE * (MAX_TILE + 1) && Number.isInteger(v) && v >= 1 && v <= top) out[k] = v;
+            });
+        }
+        return out;
+    }
+
+    function restore() {
+        let s = null;
+        try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (_) {}
+        if (!s || !Array.isArray(s.tiles)) return false;
+        if (isStale(s)) {
+            try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+            if (s.tiles.some(t => t)) toast("Cleared yesterday's board - enter today's");
+            return false;
+        }
+        // Anything stored is checked before use: a bad value would stick.
+        tiles = s.tiles.slice(0, TILES).map(t => (typeof t === 'string' ? clean(t) : ''));
+        while (tiles.length < TILES) tiles.push('');
+        marks = (Array.isArray(s.marks) ? s.marks : []).filter(m => m && Array.isArray(m.tiles) && SAID[m.verdict]
+            && m.tiles.length === SIZE && m.tiles.every(isTile)).slice(-MAX_MARKS);
+        reveal = levels(s.reveal, 3);
+        boardSource = ['typed', 'shared', 'edited'].includes(s.boardSource) ? s.boardSource : 'typed';
+        loggedSig = typeof s.loggedSig === 'string' ? s.loggedSig.slice(0, 1000) : '';
+        marksSig = typeof s.marksSig === 'string' ? s.marksSig.slice(0, 6000) : '';
+        boardDay = typeof s.boardDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.boardDay) ? s.boardDay : '';
+        {% if approve %}
+        groups = (Array.isArray(s.groups) ? s.groups : []).filter(g => g && Array.isArray(g.tiles) && g.tiles.length === SIZE
+            && g.tiles.every(isTile)).slice(0, GROUPS).map(g => ({tiles: g.tiles, name: typeof g.name === 'string' ? g.name.slice(0, NAME_MAX) : '',
+                                                                 color: COLOR_CHOICES.includes(g.color) ? g.color : ''}));
+        {% endif %}
+        return true;
+    }
+
+    function clearBoard(ask) {
+        if (ask && words().some(w => w) && !confirm('Clear the whole board and start over?')) return;
+        tiles = Array(TILES).fill('');
+        marks = []; reveal = {}; picked = [];
+        boardSource = 'typed'; loggedSig = ''; marksSig = ''; boardDay = '';
+        last = null; lastSig = '';
+        editorOpen = true;
+        {% if approve %}groups = [];{% endif %}
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        renderBoxes();
+        renderEditor();
+        renderBoard();
+        renderMarks();
+        renderResults();
+        renderHint();
+        renderApprove();
+        focusBox(0);
+        fetchShared();
+    }
+    document.getElementById('con-clear').addEventListener('click', () => clearBoard(true));
+
+    /* ---------- toast ---------- */
+    let toastEl = null, toastTimer = null;
+    function toast(msg, warn) {
+        if (toastEl) toastEl.remove();
+        clearTimeout(toastTimer);
+        toastEl = document.createElement('div');
+        toastEl.className = 'con-toast' + (warn ? ' warn' : '');
+        toastEl.setAttribute('role', 'status');
+        toastEl.textContent = msg;
+        document.body.appendChild(toastEl);
+        const el = toastEl;
+        toastTimer = setTimeout(() => {
+            el.style.transition = 'opacity 0.5s ease';
+            el.style.opacity = '0';
+            setTimeout(() => { el.remove(); if (toastEl === el) toastEl = null; }, 500);
+        }, 2600);
+    }
+
+    /* ---------- instructions toggle ---------- */
+    const instructionsPanel = document.getElementById('instructions-panel');
+    const instructionsBtn = document.getElementById('instructions-toggle');
+    function setInstructions(collapsed) {
+        instructionsPanel.classList.toggle('collapsed', collapsed);
+        instructionsBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    instructionsBtn.addEventListener('click', () => {
+        const collapsed = !instructionsPanel.classList.contains('collapsed');
+        setInstructions(collapsed);
+        try { localStorage.setItem('connectionsInstructionsCollapsed', collapsed); } catch (_) {}
+    });
+    try {
+        if (localStorage.getItem('connectionsInstructionsCollapsed') === 'false') setInstructions(false);
+    } catch (_) {}
+
+    /* ---------- boot ---------- */
+    buildBoxes();
+    if (APPROVE) {
+        mode = 'solve';
+    } else {
+        try { const m = localStorage.getItem(MODE_KEY); if (m === 'solve' || m === 'help') mode = m; } catch (_) {}
+    }
+    if (!preloaded()) {
+        restore();
+        // A saved full board comes back folded, like a loaded one.
+        editorOpen = !ready();
+        renderBoxes();
+        renderEditor();
+        renderBoard();
+        renderMarks();
+        if (!hintEl.textContent) renderHint();
+        renderApprove();
+        scheduleSolve(0);
+        // An empty board starts in box 1, with the keyboard up where there's
+        // a mouse.
+        if (!words().some(w => w) && window.matchMedia && window.matchMedia('(pointer: fine)').matches) focusBox(0);
+    }
+    setMode(mode);
+    if (!words().some(w => w)) { sharedAt = Date.now(); fetchShared(); }
+});
+</script>
+
+{% endblock %}

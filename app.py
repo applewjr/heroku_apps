@@ -38,8 +38,8 @@ pin_malloc_thresholds()
 
 from extensions import (NOT_FOUND_LIMITS, cache, keep_admin_out_of_frames, limiter, log_page_visit,
                         show_ads)
-from routes import (blossom, chainle, circuits, cube_clear, dashboards, doghorse, espresso, firsts,
-                    four_by_six, four_by_three, guess_the_phrase, misc, ribbit, semantle, smush, typeshift,
+from routes import (blossom, chainle, circuits, connections, cube_clear, dashboards, doghorse, espresso,
+                    firsts, four_by_six, four_by_three, guess_the_phrase, misc, ribbit, semantle, smush, typeshift,
                     wordgames, wordiply)
 
 app = Flask(__name__)
@@ -101,6 +101,7 @@ app.register_blueprint(four_by_six.bp)
 app.register_blueprint(firsts.bp)
 app.register_blueprint(cube_clear.bp)
 app.register_blueprint(semantle.bp)
+app.register_blueprint(connections.bp)
 app.register_blueprint(wordiply.bp)
 app.register_blueprint(doghorse.bp)
 app.register_blueprint(espresso.bp)

@@ -120,6 +120,14 @@ semantle:
     expect: 'id="sem-ok"'
     sev: warn
 
+# Connections' page. The marker shows only when the word data (shared with
+# /chainle and /4x3) loaded.
+connections:
+    path: "/connections"
+    max_ms: 4000
+    expect: 'id="con-data-ok"'
+    sev: warn
+
 wordle:
     path: "/wordle"
     max_ms: 3000

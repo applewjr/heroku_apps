@@ -159,6 +159,11 @@ ENGINE_PROBES = [
      'answer': 'clues.0.items'},
     {'path': '/cube_clear', 'json': {'board': ['......'] * 5 + ['cat...']}, 'answer': 'plan.route'},
     {'path': '/semantle', 'json': {'rows': [{'word': 'house', 'score': '5.00'}]}, 'answer': 'left'},
+    # A made-up board: four groups of four.
+    {'path': '/connections', 'json': {'tiles': ['APPLE', 'PEAR', 'PLUM', 'GRAPE', 'DOG', 'CAT', 'HORSE', 'COW',
+                                                'OAK', 'PINE', 'ELM', 'BIRCH', 'PIANO', 'GUITAR', 'VIOLIN',
+                                                'DRUM']},
+     'answer': 'groups'},
 ]
 ENGINE_TIMEOUT_SECONDS = 30
 

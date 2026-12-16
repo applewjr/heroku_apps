@@ -468,10 +468,13 @@ def make_schema_data(name, description, url, operating_system='Web'):
 # Solvers tagged NEW in the site's solver links, and the last day (Pacific)
 # each keeps the tag. It drops off by itself: no deploy, nothing to remember.
 # /guess_the_phrase's and /chainle's came off early (James, 2026-11-22 and
-# 2026-11-28). /typeshift and /4x6 moved here from Beta (2026-11-28).
+# 2026-11-28). /typeshift and /4x6 moved here from Beta (2026-11-28) and
+# lost the tag on 2026-12-16. /4x3, /cube_clear and /firsts moved here from Beta
+# on 2026-12-16.
 NEW_UNTIL = {
-    '/typeshift': date(2026, 12, 31),
-    '/4x6': date(2026, 12, 31),
+    '/4x3': date(2027, 1, 15),
+    '/cube_clear': date(2027, 1, 15),
+    '/firsts': date(2027, 1, 15),
 }
 
 
@@ -487,9 +490,10 @@ def is_new(path):
 # wears NEW too). No date: the tag stays until James says to take it off
 # (2026-11-19; /4x3 too, 2026-11-20; /firsts, 2026-11-27; /cube_clear,
 # 2026-11-28; /semantle, 2026-11-28; /doghorse, listed on the menu and home
-# page but kept out of search, 2026-12-05), then the entry goes and the next
-# deploy drops it everywhere.
-BETA_PAGES = frozenset({'/circuits', '/4x3', '/firsts', '/cube_clear', '/semantle', '/doghorse'})
+# page but kept out of search, 2026-12-05; /connections, 2026-12-16; /4x3, /firsts, /cube_clear and
+# /semantle left Beta 2026-12-16), then the
+# entry goes and the next deploy drops it everywhere.
+BETA_PAGES = frozenset({'/circuits', '/doghorse', '/connections'})
 
 
 def is_beta(path):
