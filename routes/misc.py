@@ -127,6 +127,7 @@ JS_ERROR_IGNORE = (
     # page's own address.
     '__gCrWeb',                     # Chrome on iOS
     '__firefox__',                  # Firefox on iOS
+    'Non-number found after exponent indicator',    # Firefox on iOS, at=1:0 (the page has no script there)
     'instantSearchSDKJSBridge',     # Facebook's and Instagram's in-app browser
     'webkit.messageHandlers',       # other in-app browsers
     'ResizeObserver loop',          # a harmless Chrome warning
@@ -393,7 +394,7 @@ def sitemap():
     pages = [
         '/', '/wordiply', '/wordle', '/antiwordle', '/quordle',
         '/blossom', '/smush', '/ribbit', '/guess_the_phrase', '/chainle', '/circuits', '/typeshift', '/4x3',
-        '/4x6', '/firsts', '/cube_clear', '/semantle', '/connections',
+        '/4x6', '/firsts', '/cube_clear', '/semantle', '/connections', '/strands',
         '/any_word',
         '/doghorse',
         '/feedback',

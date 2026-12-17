@@ -164,6 +164,9 @@ ENGINE_PROBES = [
                                                 'OAK', 'PINE', 'ELM', 'BIRCH', 'PIANO', 'GUITAR', 'VIOLIN',
                                                 'DRUM']},
      'answer': 'groups'},
+    # A made-up board: WOODLAND down the left side, a tree on each row.
+    {'path': '/strands', 'json': {'letters': 'WMAPLEOBIRCHOCEDARDASPENLLARCHAALDERNROWANDHAZEL', 'theme': 'Trees'},
+     'answer': 'answer'},
 ]
 ENGINE_TIMEOUT_SECONDS = 30
 

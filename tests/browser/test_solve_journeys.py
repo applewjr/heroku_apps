@@ -206,6 +206,13 @@ def test_connections(phone):
     solve(phone, '/connections', act, '#con-results [data-act]')
 
 
+def test_strands(phone):
+    # 48 tiles on the page's keyboard, a made-up board of trees; the last one
+    # finishes the board and starts the solve, which opens on Hints.
+    solve(phone, '/strands', lambda page: tap_keys(page, '#str-keys', 'WMAPLEOBIRCHOCEDARDASPENLLARCHAALDERNROWANDHAZEL'),
+          '#str-results [data-act]')
+
+
 def _solvable_four_by_six():
     """A made-up 4x6 board the engine can finish: most shuffles can't be, so
     seeded shuffles are tried until one can, the same one every run."""
