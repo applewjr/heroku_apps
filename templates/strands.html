@@ -155,6 +155,10 @@
     border: 1px solid #9cc3c1; border-radius: 8px; background-color: #eef4f4; text-align: left;
 }
 .str-trace[hidden] { display: none; }
+/* Board entry: how far the traced and typed answers have got. */
+.str-progress { margin: 8px auto 0; font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; }
+.str-progress[hidden] { display: none; }
+.str-progress.done { color: #1a6b3a; }
 .str-trace-word {
     flex: 1 1 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 17px; font-weight: 700; letter-spacing: 2px; color: #02484d; overflow-wrap: anywhere;
@@ -213,18 +217,20 @@
 }
 
 /* ---------- results ---------- */
-.str-results { max-width: 600px; margin: 6px auto 0; text-align: left; }
+/* Centred, like the board above it (James, 2026-12-17: left-aligned looked
+   off under a centred board and summary). */
+.str-results { max-width: 600px; margin: 6px auto 0; text-align: center; }
 .str-results[hidden] { display: none; }
 .str-results.stale { opacity: 0.55; }
 .str-summary { font-size: 15px; font-weight: 600; color: #02484d; margin: 12px 12px 0; line-height: 1.5; text-align: center; }
 .str-note { font-size: 13px; color: #374151; margin: 8px 12px 0; line-height: 1.5; text-align: center; }
 .str-card { margin: 12px 12px; padding: 12px 14px; border: 1px solid #9cc3c1; border-radius: 8px; background-color: #f4f8f8; }
 .str-card.sp { border-color: #f0d97a; background-color: #fffdf3; }
-.str-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 15px; font-weight: 700; color: #02484d; margin: 0; overflow-wrap: anywhere; }
+.str-card-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; font-size: 15px; font-weight: 700; color: #02484d; margin: 0; overflow-wrap: anywhere; }
 .str-big { font-size: 20px; font-weight: 700; color: #02484d; margin: 8px 0 0; letter-spacing: 1px; overflow-wrap: anywhere; }
 .str-line { font-size: 14px; color: #374151; margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
 .str-line strong { color: #02484d; }
-.str-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.str-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
 .str-btn {
     background-color: #fff; border: 1px solid #cdd8d7; border-radius: 8px; color: #02484d;
     font-family: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 44px;
@@ -243,10 +249,10 @@
 .str-label.guess { color: #a55; border: 1px dashed #e0a3a3; background-color: #fff; }
 .str-row { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid #9cc3c1; border-radius: 8px; background-color: #f4f8f8; }
 .str-row.sp { border-color: #f0d97a; background-color: #fffdf3; }
-.str-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.str-row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; }
 .str-row-word { font-size: 17px; font-weight: 700; color: #02484d; letter-spacing: 1px; overflow-wrap: anywhere; }
 .str-row-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 8px; }
-.str-section { font-size: 14px; font-weight: 700; color: #02484d; margin: 16px 12px 6px; }
+.str-section { font-size: 14px; font-weight: 700; color: #02484d; margin: 16px 12px 6px; text-align: center; }
 .str-step {
     display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
     width: 24px; height: 24px; border-radius: 50%; background-color: #02484d; color: #fff;
@@ -255,7 +261,7 @@
 .str-step.sp { background-color: #ffd700; color: #02484d; }
 /* A small copy of the board with one word lit, inside a card: on a phone
    the board itself is off screen by then. */
-.str-mini { position: relative; flex: 0 0 auto; width: 150px; padding: 4px; box-sizing: border-box; background-color: #fff; border: 1px solid #cfe0e0; border-radius: 8px; margin-top: 8px; }
+.str-mini { position: relative; flex: 0 0 auto; width: 150px; padding: 4px; box-sizing: border-box; background-color: #fff; border: 1px solid #cfe0e0; border-radius: 8px; margin: 8px auto 0; }
 .str-mini-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
 .str-mini-grid span {
     position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1;
@@ -507,6 +513,7 @@ function strOfferPicks(boards) {
         {% if not approve %}<button type="button" class="str-btn miss" id="str-trace-not" disabled>&#10007; Not a theme word</button>{% endif %}
         <button type="button" class="str-btn" id="str-trace-cancel">Cancel</button>
     </div>
+    {% if approve %}<p class="str-progress" id="str-progress" aria-live="polite" hidden></p>{% endif %}
     <div class="str-keys" id="str-keys" role="group" aria-label="Keyboard">
         {% for row in ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM<'] %}<div class="str-key-row">{% for k in row %}{% if k == '<' %}<button type="button" class="str-key wide" data-key="back" aria-label="Delete">&#9003;</button>{% else %}<button type="button" class="str-key" data-key="{{ k }}">{{ k }}</button>{% endif %}{% endfor %}</div>{% endfor %}
         <div class="str-paste">
@@ -771,7 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
         doneBtn.hidden = !editing || !ready();
         headText.textContent = editing
             ? (APPROVE ? 'Type the 48 letters, or paste the board above.' : 'Type the 48 letters row by row, from the top left.')
-            : (APPROVE ? 'Tap the letters of a word in order to mark it, if you like.' : 'Found a word in Strands? Tap its letters here in order.');
+            : (APPROVE ? 'Found a word in your game? Tap its letters here in order, then Theme word or Spangram: it goes into your answers.' : 'Found a word in Strands? Tap its letters here in order.');
         renderTrace();
     }
 
@@ -925,7 +932,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (marks.length > MAX_MARKS) marks = marks.slice(-MAX_MARKS);
         tracing = null;
         if (k !== 'x') reveal[pathKey(p)] = STEPS;
-        toast(wordOn(p) + ': ' + SAID[k].toLowerCase() + ', noted. The solver works out the rest again.');
+        toast(wordOn(p) + ': ' + SAID[k].toLowerCase() + (APPROVE ? ', added to your answers.' : ', noted. The solver works out the rest again.'));
         afterMarks();
     }
 
@@ -933,6 +940,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderBoard();
         renderMarks();
         renderResults();
+        renderApprove();
         persist();
         scheduleSolve(0);
         queueMarks();
@@ -1526,8 +1534,48 @@ document.addEventListener('DOMContentLoaded', () => {
         return '';
     }
 
+    // Board entry, played like the game: each word traced on the board
+    // ("Theme word" or "Spangram") goes straight into the answer box. The box
+    // keeps whatever else was typed, pasted or taken from the solver, and a
+    // traced word that's undone, or taken back by new letters, leaves it.
+    // A board loaded or pasted clears the marks before its answers go in, so
+    // the sync there runs on the old box and the loaded answers stay.
+    let tracedText = null;              // the lines traced words last put in the box
+    const lineKey = line => line.replace(/[^A-Za-z]/g, '').toUpperCase();
+    function tracedLines() {
+        return marks.filter(m => m.k === 's').concat(marks.filter(m => m.k === 'f'))
+            .map(m => wordOn(m.p) + (m.k === 's' ? '*' : ''));
+    }
+    function syncAnswers() {
+        const traced = tracedLines();
+        if (tracedText === null || traced.join('\n') === tracedText.join('\n')) { tracedText = traced; return; }
+        const drop = new Set(tracedText.concat(traced).map(lineKey));
+        const starred = traced.some(l => l.endsWith('*'));
+        const typed = answerLines().filter(l => !drop.has(lineKey(l))).map(l => (starred ? l.replace(/\s*\*$/, '') : l));
+        answersEl.value = traced.concat(typed).join('\n');
+        tracedText = traced;
+        persist();
+    }
+
+    // Under the board, so the count shows while tracing.
+    const progressEl = document.getElementById('str-progress');
+    function renderProgress(problem) {
+        const lines = answerLines();
+        progressEl.hidden = !ready() || !lines.length;
+        progressEl.classList.remove('done');
+        if (progressEl.hidden) return;
+        const n = lines.reduce((a, l) => a + l.replace(/[^A-Za-z]/g, '').length, 0);
+        const sp = lines.some(l => /\*$/.test(l));
+        const done = !problem && n === CELLS;
+        progressEl.textContent = plural(lines.length, 'word', 'words') + ', ' + n + ' of ' + CELLS + ' letters, '
+            + (sp ? 'spangram found' : 'no spangram yet') + (done ? '. Ready to approve.' : '.');
+        progressEl.classList.toggle('done', done);
+    }
+
     function renderApprove() {
+        syncAnswers();
         const problem = answerProblem();
+        renderProgress(problem);
         const ok = ready() && !problem;
         const n = answerLines().length;
         approveBtn.disabled = !ok;
@@ -1553,7 +1601,15 @@ document.addEventListener('DOMContentLoaded', () => {
         renderApprove();
     });
     document.getElementById('str-clear-answer').addEventListener('click', () => {
+        const traced = marks.some(m => m.k !== 'x');
+        if (traced && !confirm('Clear the answers, and the words traced on the board?')) return;
         answersEl.value = '';
+        tracedText = [];
+        if (traced) {
+            marks = marks.filter(m => m.k === 'x');
+            afterMarks();
+            return;
+        }
         persist();
         renderApprove();
     });

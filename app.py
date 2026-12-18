@@ -17,22 +17,30 @@ import logging
 import sys
 from datetime import timedelta
 
-from flask import Flask, jsonify, redirect, render_template, request
+from flask import Flask, g, jsonify, redirect, render_template, request
 from flask_sslify import SSLify
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
+import site_pages
 from monitoring import alerts
 
 if config.IS_HEROKU:
     log_handler = logging.StreamHandler(sys.stdout)
     log_handler.setFormatter(alerts.LogFormatter('%(asctime)s %(levelname)s: %(message)s'))
     logging.basicConfig(level=logging.INFO, handlers=[log_handler])
+    # flask-limiter logs every refused request at INFO ("ratelimit ...
+    # exceeded"), which the router line's status=429 already records. A
+    # flood of them (638 in one hour on 2026-12-16) eats Papertrail's 10 MB
+    # a day. Its warnings still come through. The admin login cap calls the
+    # limiter directly and prints its own line, so it's unaffected.
+    logging.getLogger('flask-limiter').setLevel(logging.WARNING)
 
 # First, before data.py and pandas load: stops glibc holding freed memory,
 # the cause of the dyno's +9-13 MB/hour staircase (helpers.py has the detail).
-from helpers import ValidationError, is_beta, is_new, pin_malloc_thresholds
+from helpers import (MemJumpLog, ValidationError, cgroup_cache_source, is_beta, is_new, pin_malloc_thresholds,
+                     proc_status_mb, static_max_age, static_versioned)
 
 pin_malloc_thresholds()
 
@@ -42,7 +50,13 @@ from routes import (blossom, chainle, circuits, connections, cube_clear, dashboa
                     firsts, four_by_six, four_by_three, guess_the_phrase, misc, ribbit, semantle, smush, strands,
                     typeshift, wordgames, wordiply)
 
-app = Flask(__name__)
+class JJFlask(Flask):
+    def get_send_file_max_age(self, filename):
+        # Flask asks this for every /static file: see helpers.static_max_age.
+        return static_max_age(filename)
+
+
+app = JJFlask(__name__)
 
 app.secret_key = config.SESSION_KEY
 app.permanent_session_lifetime = timedelta(hours=4)  # Sessions last 4 hours
@@ -85,6 +99,43 @@ def no_type_sniffing(response):
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     return response
 
+
+@app.after_request
+def versioned_static_is_immutable(response):
+    # A font's URL changes with its content (helpers.static_versioned), so a
+    # browser needn't revalidate it even on a reload.
+    if request.endpoint == 'static' and static_versioned((request.view_args or {}).get('filename')):
+        response.cache_control.immutable = True
+    return response
+
+
+##### memory logging #####
+
+# A `mem_jump: ...` line when a request's memory rose by 20 MB or more
+# (helpers.MemJumpLog), with the container's disk cache when a cgroup
+# memory.stat is readable. Nothing happens without /proc (Windows).
+_mem_cache = cgroup_cache_source()
+mem_jumps = MemJumpLog(cache_source=_mem_cache)
+if proc_status_mb() is not None:
+    _found = 'cgroup %s %s' % _mem_cache[:2] if _mem_cache else 'no cgroup memory.stat readable'
+    print(f'mem_probe: {_found}', flush=True)
+
+
+@app.before_request
+def mem_jump_start():
+    g.mem_jump = mem_jumps.start()
+
+
+@app.after_request
+def mem_jump_check(response):
+    mem_jumps.check(g.get('mem_jump'), request.method, request.path, response.status_code)
+    return response
+
+
+@app.teardown_request
+def mem_jump_end(_exc):
+    mem_jumps.end(g.pop('mem_jump', None))
+
 ##### blueprints #####
 
 app.register_blueprint(misc.bp)
@@ -114,6 +165,8 @@ app.register_blueprint(dashboards.bp)
 # and the Beta tag pages wear until James takes it off (helpers.BETA_PAGES).
 app.add_template_global(is_new)
 app.add_template_global(is_beta)
+# The home page's cards and the menu (site_pages.py: one list for both).
+app.add_template_global(site_pages.sections, 'site_sections')
 # Whether a page loads AdSense (base.html).
 app.add_template_global(show_ads)
 

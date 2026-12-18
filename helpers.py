@@ -6,6 +6,8 @@ import hmac
 import ipaddress
 import math
 import re
+import threading
+import time
 from datetime import date, datetime, timezone
 
 import pytz
@@ -68,16 +70,179 @@ def rss_mb(path='/proc/self/status'):
     the whole dyno at 322-375, so ICE COLD's 360 MB build gate never let a
     second board build once the app warmed up. VmRSS only where a kernel has
     no RssAnon line."""
+    status = proc_status_mb(path)
+    return None if status is None else status['rss']
+
+
+def proc_status_mb(path='/proc/self/status'):
+    """{'rss': MB as rss_mb counts it, 'swap': VmSwap MB (0 if the kernel
+    doesn't say)}, or None where there's no /proc (Windows, macOS) or the
+    file can't be read."""
     fields = {}
     try:
         with open(path) as f:
             for line in f:
                 name, _, rest = line.partition(':')
-                if name in ('RssAnon', 'VmRSS'):
+                if name in ('RssAnon', 'VmRSS', 'VmSwap'):
                     fields[name] = int(rest.split()[0]) / 1024
     except (OSError, ValueError, IndexError):
         return None
-    return fields.get('RssAnon', fields.get('VmRSS'))
+    rss = fields.get('RssAnon', fields.get('VmRSS'))
+    if rss is None:
+        return None
+    return {'rss': rss, 'swap': fields.get('VmSwap', 0.0)}
+
+
+# The container's disk cache, which Heroku's memory chart doesn't show:
+# the first readable cgroup memory.stat (v2, then v1) and the line that holds
+# it. The mapped word data (functions/mapped.py) lands there, not in RssAnon,
+# and RSS plus cache filling the container is the leading guess for the swap
+# seen on 2026-12-16 with RSS well under the quota.
+CGROUP_MEMORY_STATS = (
+    ('v2', '/sys/fs/cgroup/memory.stat', 'file'),
+    ('v1', '/sys/fs/cgroup/memory/memory.stat', 'cache'),
+)
+
+
+def cgroup_cache_mb(path, field):
+    """The `field` line of a cgroup memory.stat file (bytes), in MB, or None
+    if the file or the line can't be read."""
+    try:
+        with open(path) as f:
+            for line in f:
+                name, _, value = line.partition(' ')
+                if name == field:
+                    return int(value) / 2 ** 20
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def cgroup_cache_source(candidates=CGROUP_MEMORY_STATS):
+    """(version, path, field) of the first readable cgroup memory.stat, or
+    None (Windows, or a container that hides it)."""
+    for version, path, field in candidates:
+        if cgroup_cache_mb(path, field) is not None:
+            return version, path, field
+    return None
+
+
+# mem_jump lines (app.py's request hooks): one when a request's RssAnon or
+# swap rose this much while it ran. Eight threads share the process, so the
+# line says how many requests were in flight: the rise may be a neighbour's.
+MEM_JUMP_MB = 20
+# At most one line per path in this long, and this many a day (Pacific), so a
+# bad hour can't fill Papertrail's 10 MB a day.
+MEM_JUMP_PATH_SECONDS = 10 * 60
+MEM_JUMP_DAY_MAX = 50
+_UNPRINTABLE = re.compile(r'[^\x21-\x7e]')
+
+
+class MemJumpLog:
+    """Logs `mem_jump: ...` when a request's memory rose by MEM_JUMP_MB or
+    more (start() in before_request, check() in after_request, end() in
+    teardown_request). Every method swallows its own errors: memory logging
+    must never cost a request. Nothing happens where /proc is missing."""
+
+    def __init__(self, status=proc_status_mb, cache_source=None, clock=time.monotonic, today=None):
+        self._status = status
+        self._cache_source = cache_source
+        self._clock = clock
+        self._today = today or pacific_today
+        self._lock = threading.Lock()
+        self._in_flight = 0
+        self._last = {}         # path -> clock() of its last line
+        self._day = None
+        self._count = 0
+
+    def start(self):
+        """A token for check(), or None where memory can't be read."""
+        try:
+            before = self._status()
+            if before is None:
+                return None
+            with self._lock:
+                self._in_flight += 1
+            return self._clock(), before
+        except Exception:
+            return None
+
+    def end(self, token):
+        """The request is done (teardown, which runs even after an error)."""
+        if token is None:
+            return
+        with self._lock:
+            self._in_flight = max(0, self._in_flight - 1)
+
+    def check(self, token, method, path, status_code):
+        """Print and return the line if this request's memory jumped and the
+        throttles allow it, else None."""
+        if token is None:
+            return None
+        try:
+            started, before = token
+            after = self._status()
+            if after is None:
+                return None
+            if (after['rss'] - before['rss'] < MEM_JUMP_MB
+                    and after['swap'] - before['swap'] < MEM_JUMP_MB):
+                return None
+            now = self._clock()
+            path = _UNPRINTABLE.sub('?', str(path))[:100]
+            with self._lock:
+                in_flight = self._in_flight
+                day = self._today()
+                if day != self._day:
+                    self._day, self._count = day, 0
+                    self._last.clear()
+                if self._count >= MEM_JUMP_DAY_MAX:
+                    return None
+                last = self._last.get(path)
+                if last is not None and now - last < MEM_JUMP_PATH_SECONDS:
+                    return None
+                self._last[path] = now
+                self._count += 1
+                capped = self._count == MEM_JUMP_DAY_MAX
+            line = (f"mem_jump: {method} {path} {status_code} in {now - started:.1f} s, "
+                    f"rss {before['rss']:.0f}->{after['rss']:.0f} MB, "
+                    f"swap {before['swap']:.0f}->{after['swap']:.0f} MB, {in_flight} in flight")
+            if self._cache_source is not None:
+                cache = cgroup_cache_mb(*self._cache_source[1:])
+                if cache is not None:
+                    line += f', cache {cache:.0f} MB'
+            if capped:
+                line += f' (line {MEM_JUMP_DAY_MAX} today: no more until tomorrow)'
+            print(line, flush=True)
+            return line
+        except Exception:
+            return None
+
+
+# How long browsers may keep /static files (app.py). Flask's default sends
+# "no-cache", so every page view revalidated the fonts and icons: 1,573 304s
+# in one day's router log (2026-12-16), about 10% of Papertrail's volume. A
+# font's name carries its version (inter-v20-...), so a new font is a new URL
+# and can be kept a year without revalidating; the icons keep their names,
+# so a week. Anything else (robots.txt, ads.txt) keeps Flask's default.
+STATIC_YEAR = 365 * 24 * 60 * 60
+STATIC_WEEK = 7 * 24 * 60 * 60
+_VERSIONED_FONT = re.compile(r'fonts/[\w.-]+-v\d+[\w.-]*\.woff2')
+STATIC_WEEK_FILES = frozenset({'favicon.ico', 'apple-touch-icon.png'})
+
+
+def static_versioned(filename):
+    """True for a static file whose URL changes when its content does."""
+    return bool(filename) and _VERSIONED_FONT.fullmatch(filename.replace('\\', '/')) is not None
+
+
+def static_max_age(filename):
+    """Seconds a browser may keep the static file, or None for Flask's
+    default (revalidate every time)."""
+    if static_versioned(filename):
+        return STATIC_YEAR
+    if filename in STATIC_WEEK_FILES:
+        return STATIC_WEEK
+    return None
 
 
 class ValidationError(ValueError):

@@ -190,13 +190,13 @@
         </div>
         {% if load_error %}
         <div class="alert alert-error">
-            Couldn't read the boards ({{ load_error }}). Have mysql_tables/ribbit_boards.sql and ribbit_boards_prefix.sql been run?
+            Couldn't read the boards ({{ load_error }}). Has mysql_tables/ribbit_boards.sql been run?
         </div>
         {% endif %}
 
         {% if not sites_read %}
         <div class="alert alert-error">
-            Which game each board is from can't be saved yet: run mysql_tables/ribbit_boards_site.sql. Approving still works, without it.
+            Which game each board is from can't be saved yet: the table has no site column (see mysql_tables/ribbit_boards.sql). Approving still works, without it.
         </div>
         {% endif %}
 

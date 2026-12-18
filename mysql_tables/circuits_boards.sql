@@ -5,9 +5,6 @@
 -- are offered it; a board with answers shows them as checked.
 --
 -- Run this BEFORE deploying the code that uses it, with circuits_pairs.sql.
--- A table made from an earlier copy of this file, without the shape column,
--- gets it from circuits_boards_shape.sql instead, and its longer columns (for
--- boards up to 8 by 8) from circuits_boards_big.sql.
 -- One new table, nothing existing is touched, so it is safe to run live and
 -- the current code never notices. Prod and staging share the JawsDB; both
 -- are fine.

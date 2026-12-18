@@ -11,8 +11,6 @@
 -- Code deployed without it fails safe: /ribbit works as before (no button, no
 -- filled-in links), boards are lost behind a `ribbit_board_log_failed` alert,
 -- and /ribbit_admin shows the error instead of the boards.
---
--- ribbit_boards_prefix.sql adds a column to this table; run it after this one.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -30,6 +28,8 @@ CREATE TABLE ribbit_boards (
     source       VARCHAR(8)    NOT NULL,   -- 'typed' by the player, or 'edited' (loaded from other players, then changed)
     created_at   DATETIME      NOT NULL,   -- Pacific time, stamped in Python
     updated_at   DATETIME      NOT NULL,   -- when the player last changed this board
+    prefix_hash  CHAR(32)      NULL,       -- the network: an HMAC of the IPv6 /48 or the whole IPv4 address (crowd.prefix_hash), so players on one network count once; NULL on approvals and older boards
+    site         VARCHAR(8)    NULL,       -- 'puzzmo' or 'yahoo' on an approval (routes/ribbit.py SITE_NAMES); NULL not said, and on players' boards
     PRIMARY KEY (id),
     UNIQUE KEY uq_board_player_day (letters, voter_hash, played_on),
     KEY idx_played_on (played_on),

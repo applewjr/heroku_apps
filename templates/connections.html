@@ -123,15 +123,18 @@
 /* Rows of 44px before the script adds the boxes, so nothing under them jumps
    at the first paint. Two columns on phones, so a long word shows whole. */
 .con-boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(44px, auto)); gap: 6px; }
-/* Two classes, to beat base.html's input[type=text] padding. */
+/* Two classes, to beat base.html's input[type=text] padding. A long word
+   shrinks to fit while its box isn't being typed in (fitBoxes); past the
+   smallest size it ends in "...". */
 .con-editor .con-input {
     width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px; margin: 0; padding: 6px 4px;
     border: 2px solid #02484d; border-radius: 8px; background-color: #fff; color: #1f2937;
     font-family: inherit; font-size: 16px;   /* 16px+ keeps iOS from zooming on focus */
-    font-weight: 700; text-align: center; text-transform: uppercase;
+    font-weight: 700; text-align: center; text-transform: uppercase; text-overflow: ellipsis;
 }
 .con-editor .con-input::placeholder { text-transform: none; font-weight: 400; color: #9ca3af; font-size: 13px; }
-.con-editor .con-input:focus { outline: none; border-color: #02484d; box-shadow: 0 0 0 3px #ffd700; }
+/* The box being typed in is 16px whatever fitBoxes set: iOS zooms in on less. */
+.con-editor .con-input:focus { outline: none; border-color: #02484d; box-shadow: 0 0 0 3px #ffd700; font-size: 16px !important; text-overflow: clip; }
 .con-editor .con-input.empty { border-style: dashed; border-color: #9cc3c1; background-color: #f9fbfb; }
 .con-editor .con-input.empty:focus { border-style: solid; border-color: #02484d; background-color: #fff; }
 .con-editor .con-input.twice { border-color: #e55555; }
@@ -157,6 +160,14 @@
 }
 .con-bar-theme { display: block; font-size: 12px; font-weight: 600; color: #ffd700; }
 .con-bar-words { display: block; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+/* On the approve page, a group's own Undo puts its words back on the board. */
+.con-bar-undo {
+    margin: 6px 0 0; min-height: 36px; padding: 2px 14px; border: 1px solid #ffd700; border-radius: 8px;
+    background-color: transparent; color: #fff; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.con-bar-undo:hover, .con-bar-undo:focus-visible { background-color: #03595f; outline: none; }
+.con-bar.undoable { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; }
+.con-bar.undoable .con-bar-undo { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
 .con-tile {
     position: relative; display: flex; align-items: center; justify-content: center;
     min-width: 0; min-height: 56px; box-sizing: border-box; padding: 4px 3px; margin: 0;
@@ -470,7 +481,7 @@ function conOfferPicks(boards) {
 
 <div class="con-board-wrap" id="con-board-wrap" hidden>
     <div class="con-board-head">
-        <p class="con-board-tip" id="con-board-tip">{% if approve %}Tap the four words of a group to add it below.{% else %}Tried a guess in Connections? Tap its four words here and say what the game said.{% endif %}</p>
+        <p class="con-board-tip" id="con-board-tip">{% if approve %}Tap the four words of a group, then its color.{% else %}Tried a guess in Connections? Tap its four words here and say what the game said.{% endif %}</p>
         <button type="button" class="con-btn con-edit" id="con-edit" hidden>Edit the words</button>
     </div>
     <div class="con-board" id="con-board" aria-label="Your board"></div>
@@ -494,9 +505,8 @@ function conOfferPicks(boards) {
    again. #}
 <div class="con-approve" id="con-approve">
     <p class="con-approve-title">Your game's answer</p>
-    <p class="con-approve-help">Tap the four words of each group on the board above, then Add group, or paste the board with its groups. Tap each group's color, or leave them all off.</p>
+    <p class="con-approve-help">Tap the four words of each group on the board above, then its color (or No color): with three groups in, the last four words make the fourth. Or paste the board with its groups. Colors go on all four groups or none.</p>
     <div class="con-actions">
-        <button type="button" class="con-btn" id="con-add-group">Add group</button>
         <button type="button" class="con-btn" id="con-solver-groups">Use the solver's groups</button>
         <button type="button" class="con-btn" id="con-clear-groups">Clear groups</button>
     </div>
@@ -588,6 +598,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // A tile's words start at FONT_MAX px and shrink, down to FONT_MIN, until
     // the longest fits (fitTiles).
     const FONT_MAX = 15, FONT_MIN = 9;
+    // A box's word is 16px, or smaller until it fits, down to BOX_FONT_MIN
+    // (fitBoxes); the box being typed in stays 16px.
+    const BOX_FONT = 16, BOX_FONT_MIN = 9;
     const LABELS = {checked: 'Checked', players: 'Confirmed by players', yours: 'You got it',
                     left: 'Left over', sure: 'Sure', likely: 'Likely', guess: 'Guess'};
     // A wrong guess says only that the four aren't a group.
@@ -687,11 +700,38 @@ document.addEventListener('DOMContentLoaded', () => {
             input.classList.toggle('twice', !!tiles[i] && twice.has(tiles[i].trim()));
             input.placeholder = tiles[i] ? '' : (i === 0 ? 'word' : '');
         }
+        fitBoxes();
     }
+
+    // Each box's word at 16px, or the largest size it fits at, down to
+    // BOX_FONT_MIN; past that it ends in "..." and the full word is its
+    // tooltip. Not the box being typed in: smaller, and iOS zooms in.
+    function fitBoxes() {
+        boxesEl.querySelectorAll('.con-input').forEach(input => {
+            input.style.fontSize = '';
+            input.removeAttribute('title');
+            if (input === document.activeElement || !input.clientWidth || !input.value) return;
+            if (input.scrollWidth <= input.clientWidth) return;
+            let size = Math.max(BOX_FONT_MIN, Math.floor(BOX_FONT * input.clientWidth / input.scrollWidth));
+            input.style.fontSize = size + 'px';
+            while (size > BOX_FONT_MIN && input.scrollWidth > input.clientWidth) {
+                size--;
+                input.style.fontSize = size + 'px';
+            }
+            input.title = input.value;
+        });
+    }
+    // A box tapped is back at 16px before it takes the focus, so iOS
+    // doesn't zoom in on a shrunk word.
+    boxesEl.addEventListener('pointerdown', e => {
+        const input = e.target.closest('.con-input');
+        if (input) input.style.fontSize = '';
+    });
 
     function focusBox(i) {
         const input = box(i);
         if (!input) return;
+        input.style.fontSize = '';
         input.focus();
         const end = input.value.length;
         try { input.setSelectionRange(end, end); } catch (_) {}
@@ -768,12 +808,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const i = Number(input.dataset.i);
         const trimmed = tiles[i].trim();
         if (trimmed !== tiles[i]) { tiles[i] = trimmed; renderBoxes(); persist(); }
+        else fitBoxes();
     });
 
     function renderEditor() {
         const open = editorOpen || !ready();
         editorEl.hidden = !open;
         editBtn.hidden = open;
+        if (open) fitBoxes();
     }
     editBtn.addEventListener('click', () => {
         editorOpen = true;
@@ -846,6 +888,16 @@ document.addEventListener('DOMContentLoaded', () => {
             ws.className = 'con-bar-words';
             ws.textContent = b.tiles.join(', ');
             bar.appendChild(ws);
+            if (Number.isInteger(b.undo)) {
+                bar.classList.add('undoable');
+                const undo = document.createElement('button');
+                undo.type = 'button';
+                undo.className = 'con-bar-undo';
+                undo.dataset.ungroup = String(b.undo);
+                undo.textContent = 'Undo';
+                undo.setAttribute('aria-label', 'Undo the group ' + b.tiles.join(', '));
+                bar.appendChild(undo);
+            }
             return bar;
         });
         const tileEls = words().filter(w => !inBars.has(w)).map(w => {
@@ -902,10 +954,14 @@ document.addEventListener('DOMContentLoaded', () => {
     let fitTimer = null;
     window.addEventListener('resize', () => {
         clearTimeout(fitTimer);
-        fitTimer = setTimeout(fitTiles, 100);
+        fitTimer = setTimeout(() => { fitTiles(); fitBoxes(); }, 100);
     });
+    // Sizes measured before the web font arrives are off: measure again.
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { fitTiles(); fitBoxes(); });
 
     boardEl.addEventListener('click', e => {
+        const undo = e.target.closest('[data-ungroup]');
+        if (undo) { ungroup(Number(undo.dataset.ungroup)); return; }
         const tile = e.target.closest('.con-tile');
         if (!tile) return;
         pick(tile.dataset.word);
@@ -921,7 +977,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // The tiles picked, and what to do with them: on the public page, what
     // the game said; on the approve page, a group to add.
     function renderMarkbar() {
-        if (APPROVE || !picked.length) {
+        if (!picked.length) {
             markbarEl.hidden = true;
             markbarEl.innerHTML = '';
             return;
@@ -931,6 +987,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (picked.length < SIZE) {
             const more = SIZE - picked.length;
             html = '<span class="con-markbar-q">Tap ' + (more === 1 ? 'one more word' : more + ' more words') + '.</span>';
+        } else if (APPROVE) {
+            html = groupChoices();
         } else {
             html = '<span class="con-markbar-q">What did Connections say about ' + esc(picked.join(', ')) + '?</span>' +
                 '<button type="button" class="con-btn primary" data-said="right">&#10003; Right</button>' +
@@ -941,6 +999,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     markbarEl.addEventListener('click', e => {
+        const color = e.target.closest('[data-group-color]');
+        if (color) { addGroup(picked.slice(), color.dataset.groupColor); return; }
         const btn = e.target.closest('[data-said]');
         if (!btn) return;
         const said = btn.dataset.said;
@@ -1470,10 +1530,51 @@ document.addEventListener('DOMContentLoaded', () => {
     const groupsEl = document.getElementById('con-approve-groups');
     let groups = [];      // {tiles: [4 words], name, color ('' for none)}
 
-    // James's groups, as bars on the board.
+    // James's groups, as bars on the board: each with its color and name,
+    // and an Undo.
     function approveBars() {
         const on = new Set(words());
-        return groups.filter(g => g.tiles.every(t => on.has(t))).map(g => ({tiles: g.tiles, theme: g.name || ''}));
+        return groups.map((g, k) => ({tiles: g.tiles, theme: [COLOR_NAMES[g.color], g.name].filter(Boolean).join(': '), undo: k}))
+            .filter(b => b.tiles.every(t => on.has(t)));
+    }
+
+    // Four words picked on the board: a color makes them a group (one
+    // another group has is greyed out), or No color.
+    function groupChoices() {
+        const used = new Set(groups.map(g => g.color).filter(Boolean));
+        let html = '<span class="con-markbar-q">' + esc(picked.join(', ')) + ': which color in your game?</span>';
+        COLOR_CHOICES.forEach(c => {
+            html += '<button type="button" class="con-btn con-color-btn" data-group-color="' + c + '"'
+                + (used.has(c) ? ' disabled' : '') + '>' + COLOR_NAMES[c] + '</button>';
+        });
+        return html + '<button type="button" class="con-btn con-color-btn" data-group-color="">No color</button>';
+    }
+
+    // A group from the board. With three in, the last four words are the
+    // fourth, with the color left over when the other three have colors.
+    function addGroup(tiles, color) {
+        if (tiles.length !== SIZE || groups.length >= GROUPS) return;
+        const c = COLOR_CHOICES.includes(color) && !groups.some(g => g.color === color) ? color : '';
+        groups.push({tiles, name: '', color: c});
+        const used = new Set(groups.flatMap(g => g.tiles));
+        const rest = words().filter(w => !used.has(w));
+        if (groups.length === GROUPS - 1 && rest.length === SIZE) {
+            const taken = new Set(groups.map(g => g.color));
+            const left = groups.every(g => g.color) ? COLOR_CHOICES.find(x => !taken.has(x)) : '';
+            groups.push({tiles: rest, name: '', color: left || ''});
+        }
+        picked = [];
+        persist();
+        renderBoard();
+        renderApprove();
+    }
+
+    function ungroup(k) {
+        if (!groups[k]) return;
+        groups.splice(k, 1);
+        persist();
+        renderBoard();
+        renderApprove();
     }
 
     // What's wrong with the answer as it stands, or '' if it's ready.
@@ -1565,24 +1666,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!groups[k] || !COLOR_CHOICES.includes(colorBtn.dataset.color)) return;
             setColor(k, colorBtn.dataset.color);
             persist();
+            renderBoard();
             renderApprove();
             return;
         }
         const btn = e.target.closest('[data-remove]');
-        if (!btn) return;
-        groups.splice(Number(btn.dataset.remove), 1);
-        persist();
-        renderBoard();
-        renderApprove();
-    });
-    document.getElementById('con-add-group').addEventListener('click', () => {
-        if (picked.length !== SIZE) { approveStatus.textContent = 'Tap the four words of a group on the board first.'; return; }
-        if (groups.length >= GROUPS) { approveStatus.textContent = 'There are four groups already: remove one first.'; return; }
-        groups.push({tiles: picked.slice(), name: '', color: ''});
-        picked = [];
-        persist();
-        renderBoard();
-        renderApprove();
+        if (btn) ungroup(Number(btn.dataset.remove));
     });
     document.getElementById('con-solver-groups').addEventListener('click', () => {
         if (!last || lastSig !== sigOf()) {
@@ -1699,6 +1788,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderApprove() {}
     function preloaded() { return false; }
     function approveBars() { return []; }
+    function groupChoices() { return ''; }
+    function addGroup() {}
+    function ungroup() {}
     {% endif %}
 
     /* ---------- saving ---------- */

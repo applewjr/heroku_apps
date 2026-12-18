@@ -56,17 +56,17 @@ MAX_WORD_LEN = 24
 MAX_BOARD_TEXT = 2000
 # A tile starts and ends with a letter, a digit ("AS 123", 2026-11-30) or a
 # symbol clues print ("& BLUES" after RHYTHM, 2026-12-03; 100%, ST. LOUIS,
-# YAHOO!, A+, C#, $5, 24/7), or an apostrophe before or after one ('TIS BUT
-# A, ROCKIN'), or a hyphen at either end: the box's word joins it with a
+# YAHOO!, A+, C#, $5, 24/7; =MC2 after E, 2026-12-17), or an apostrophe
+# before or after one ('TIS BUT A, ROCKIN'), or a hyphen at either end: the box's word joins it with a
 # hyphen (-THINKING after FORWARD; see plain). It has a letter, a digit or
 # one of & % $ # + somewhere. Never '|', which joins a board's stored
 # cells, or '?', which makes a box; nothing that is markup. clean_cell
 # checks the length. The word data has no digits or & %, so such a tile
 # solves by the word that touches the box (_given_id), or by a pair James
 # adds for the whole tile.
-_TILE_CHAR = r"[A-Z0-9&%.,!$#+/]"
+_TILE_CHAR = r"[A-Z0-9&%.,!$#+/=]"
 TILE_PATTERN = (r"(?=.*[A-Z0-9&%$#+])-?'?" + _TILE_CHAR
-                + r"(?:[A-Z0-9&%.,!$#+/ '\-]*" + _TILE_CHAR + r")?'?-?")
+                + r"(?:[A-Z0-9&%.,!$#+/= '\-]*" + _TILE_CHAR + r")?'?-?")
 _GIVEN = re.compile(TILE_PATTERN)
 # What the word data leaves out of a tile's text when it looks it up: it has
 # no apostrophes ('tis is tis, don't is dont) and no full stops, commas or
@@ -101,6 +101,9 @@ PRIOR_FROM = 3.0
 PRIOR_TO = 5.5
 REPEAT = -2.0
 PART_FACTOR = 0.7
+# A multi-word tile no unit has whole, on the box's side: the longest end of
+# it that one has, the words next to the box, at SHORTER_FACTOR (Units.pairs).
+SHORTER_FACTOR = 0.5
 
 # Search. Each box keeps its DOMAIN best candidates. A box no tile touches
 # takes candidates from its neighbour boxes' TWO_HOP_FROM best. The search
@@ -251,7 +254,7 @@ def unit_key(text):
     """A tile's text as the units file spells it: lower-case letters and
     single spaces, less what the pair data leaves out too (DON'T SAY is dont
     say, WELL-WORN well worn, ST. LOUIS st louis). '' for a tile with a digit
-    or a symbol that means something (& % $ # + /): dropping it would make
+    or a symbol that means something (& % $ # + / =): dropping it would make
     another phrase (OVER & THE is not over the), so no unit matches it."""
     text = plain(text).translate(CURLY_QUOTES).lower().translate(_UNSPELLED).replace('-', ' ')
     return '' if re.search(r'[^a-z\s]', text) else ' '.join(text.split())
@@ -278,20 +281,38 @@ class Units:
         """True if these units were built on data's vocabulary."""
         return np.asarray(self.vocab_sha).item().decode() == vocab_sha(data)
 
-    def pairs(self, tile):
-        """{(tile, word id) or (word id, tile): weight}, the tile's text as
-        given, for added pairs (see _Pairs). None of a one-word tile's (the
-        pair data has those), nor of a tile unit_key refuses."""
-        key = unit_key(tile)
-        if ' ' not in key:
-            return {}
+    def _row(self, key):
+        """[(word id, stored weight, after)] for a unit text, or []."""
         raw = key.encode('ascii')
         i = int(np.searchsorted(self.text, raw))
         if i >= len(self.text) or self.text[i] != raw:
-            return {}
+            return []
         s, e = int(self.ptr[i]), int(self.ptr[i + 1])
-        return {((tile, x) if after else (x, tile)): w / W_SCALE
-                for x, w, after in zip(self.ids[s:e].tolist(), self.w[s:e].tolist(), self.after[s:e].tolist())}
+        return list(zip(self.ids[s:e].tolist(), self.w[s:e].tolist(), self.after[s:e].tolist()))
+
+    def pairs(self, tile):
+        """{(tile, word id) or (word id, tile): weight}, the tile's text as
+        given, for added pairs (see _Pairs). None of a one-word tile's (the
+        pair data has those), nor of a tile unit_key refuses. A side of the
+        tile no unit has whole backs off to the longest end of it that one
+        has, down to two words, at SHORTER_FACTOR: the words next to the box
+        (NOT A GOOD + LOOK as A GOOD + LOOK; TAKE + A LOOK AT IT as TAKE + A
+        LOOK AT)."""
+        key = unit_key(tile)
+        if ' ' not in key:
+            return {}
+        row = self._row(key)
+        out = {((tile, x) if after else (x, tile)): w / W_SCALE for x, w, after in row}
+        ws = key.split(' ')
+        for side in (1, 0):
+            if any(after == side for _x, _w, after in row):
+                continue
+            for n in range(len(ws) - 1, 1, -1):
+                got = [(x, w) for x, w, after in self._row(' '.join(ws[-n:] if side else ws[:n])) if after == side]
+                if got:
+                    out.update({((tile, x) if side else (x, tile)): w / W_SCALE * SHORTER_FACTOR for x, w in got})
+                    break
+        return out
 
 
 def pack_units(entries, data):
@@ -439,7 +460,7 @@ def clean_cell(value):
     if text in ('', BOX):
         return text
     if len(text) > MAX_CELL_LEN or not _GIVEN.fullmatch(text):
-        raise BoardError("a tile holds letters, digits, spaces and ' - & % . , ! $ # + /")
+        raise BoardError("a tile holds letters, digits, spaces and ' - & % . , ! $ # + / =")
     return text
 
 

@@ -154,8 +154,33 @@ def test_the_solver_links_run_biggest_first_with_new_tags(client, monkeypatch):
     spots = [links.index(f'href="{path}"')
              for path in ("/blossom", "/chainle", "/ribbit", "/wordiply", "/wordle", "/guess_the_phrase")]
     assert spots == sorted(spots)
-    assert html.count(">NEW</span>") == 2
-    assert client.get("/").get_data(as_text=True).count(">NEW</span>") == 2
+    assert links.count(">NEW</span>") == 2
+    home = client.get("/").get_data(as_text=True)
+    assert home.count('class="new-tag">NEW</span>') == 2           # the home page's cards
+    for page in (html, home):
+        assert page.count('class="jj-new-tag">NEW</span>') == 2    # the menu, on every page
+
+
+def test_every_solver_and_game_is_on_the_home_page_and_menu(client, flask_app):
+    # site_pages.py is the one list behind the home page's cards and the
+    # menu. dash_pages.sql has a row for every solver and game (a test in
+    # test_etl_dash.py guards that), so a page missing here was left off.
+    import site_pages
+    from pathlib import Path
+    seed = (Path(__file__).resolve().parents[1] / "mysql_tables" / "dash_pages.sql").read_text(encoding="utf-8")
+    segments = re.findall(r"\('[^']+',\s*'[^']+',\s*'([^']+)',\s*'(?:solver|game)'\)", seed)
+    paths = [page.path for page in site_pages.all_pages()]
+    assert len(segments) >= 21
+    assert not {f"/{s}" for s in segments} - set(paths), "add these to site_pages.PAGES"
+    assert len(paths) == len(set(paths))
+    home = client.get("/").get_data(as_text=True)
+    menu, cards = home.split('class="index-body"')
+    urls = flask_app.url_map.bind("www.jamesapplewhite.com")
+    for path in paths:
+        assert f'class="jj-overlay-link" href="{path}"' in menu, path
+        assert f'href="{path}" class="app-card"' in cards, path
+        endpoint, _ = urls.match(path, method="GET")
+        assert endpoint != "misc.catch_all", path
 
 
 def test_the_new_tag_drops_off_by_itself(client, monkeypatch):

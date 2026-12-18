@@ -293,6 +293,24 @@ def no_typeshift_db(monkeypatch, typeshift_index):
 
 
 @pytest.fixture(autouse=True)
+def no_misc_db(monkeypatch):
+    """Keep routes/misc.py off the database, for every test.
+
+    /jj_admin reads James's layout of it from admin_settings, and the
+    feedback form writes there too: ``secret_pass.py`` points at the
+    production JawsDB. Every cursor in routes/misc.py fails here, as in an
+    outage (the hub shows its built-in layout). tests/test_admin_layout.py
+    puts a fake table of its own in place.
+    """
+    import routes.misc as misc
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(misc, "db_cursor", down)
+
+
+@pytest.fixture(autouse=True)
 def no_four_by_three_db(monkeypatch):
     """Keep /4x3 off the database, for every test.
 

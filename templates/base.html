@@ -625,45 +625,26 @@ li { margin-bottom: 10px; }
       </button>
     </nav>
     <div class="jj-overlay" id="jjMenuOverlay" aria-hidden="true" inert>
+      {# The same pages and headings as the home page (site_pages.py); Other
+         Tools sits under Games in the third column. #}
+      {% macro menu_links(heading, pages) %}
+          <div class="jj-overlay-section-label">{{ heading }}</div>
+          {% for page in pages %}
+          <a class="jj-overlay-link" href="{{ page.path }}">{{ page.title }}{% if is_new(page.path) %}<span class="jj-new-tag">NEW</span>{% elif is_beta(page.path) %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
+          {% endfor %}
+      {% endmacro %}
+      {% set menu = site_sections() %}
       <div class="jj-overlay-inner">
         <div>
-          <div class="jj-overlay-section-label">Data Engineering &amp; Analytics</div>
-          <a class="jj-overlay-link" href="/mtg">Magic: The Gathering Prices</a>
-          <a class="jj-overlay-link" href="/youtube_trending">YouTube Trending</a>
+          {{ menu_links(*menu[0]) }}
         </div>
         <div>
-          <div class="jj-overlay-section-label">Game Solvers</div>
-          <a class="jj-overlay-link" href="/wordle">Wordle Solver</a>
-          <a class="jj-overlay-link" href="/antiwordle">Antiwordle Solver</a>
-          <a class="jj-overlay-link" href="/quordle">Quordle &amp; Sequence Solver</a>
-          <a class="jj-overlay-link" href="/blossom">Blossom Solver</a>
-          <a class="jj-overlay-link" href="/smush">Smush Solver</a>
-          <a class="jj-overlay-link" href="/ribbit">Ribbit Solver</a>
-          <a class="jj-overlay-link" href="/guess_the_phrase">Guess The Phrase Solver</a>
-          <a class="jj-overlay-link" href="/chainle">Chainle Solver</a>
-          <a class="jj-overlay-link" href="/circuits">Circuits Solver{% if is_new('/circuits') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/circuits') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/typeshift">Typeshift Solver{% if is_new('/typeshift') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/typeshift') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/4x3">4x3 Solver{% if is_new('/4x3') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/4x3') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/4x6">4x6 Solver{% if is_new('/4x6') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/4x6') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/firsts">Firsts Solver{% if is_new('/firsts') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/firsts') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/cube_clear">Cube Clear Solver{% if is_new('/cube_clear') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/cube_clear') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/semantle">Semantle Solver{% if is_new('/semantle') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/semantle') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/connections">Connections Solver{% if is_new('/connections') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/connections') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/strands">Strands Solver{% if is_new('/strands') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/strands') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/wordiply">Wordiply Solver</a>
-          <a class="jj-overlay-link" href="/fixer">Last Letter Helper</a>
+          {{ menu_links(*menu[1]) }}
         </div>
         <div>
-          <div class="jj-overlay-section-label">Games</div>
-          <a class="jj-overlay-link" href="/doghorse">DogHorse{% if is_new('/doghorse') %}<span class="jj-new-tag">NEW</span>{% elif is_beta('/doghorse') %}<span class="jj-beta-tag">Beta</span>{% endif %}</a>
-          <a class="jj-overlay-link" href="/umbra">Umbra</a>
-          <a class="jj-overlay-link" href="/kintsugi">Kintsugi</a>
-          <a class="jj-overlay-link" href="/tiltconnect4">Tilt Connect 4</a>
-          <a class="jj-overlay-link" href="/thread">Thread</a>
+          {{ menu_links(*menu[2]) }}
           <div style="margin-top:1.75rem;">
-            <div class="jj-overlay-section-label">Other Tools</div>
-            <a class="jj-overlay-link" href="/any_word">Any Word Finder</a>
-            <a class="jj-overlay-link" href="/dogs">Dog Counter</a>
+            {{ menu_links(*menu[3]) }}
           </div>
         </div>
       </div>

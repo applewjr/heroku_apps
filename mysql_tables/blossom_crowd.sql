@@ -2,19 +2,13 @@
 -- "Blossom accepted a word that isn't listed?" box (routes/blossom.py,
 -- "crowd corrections" section).
 --
--- Run this BEFORE deploying the code that uses it. The current code keeps
--- working afterwards: every existing INSERT and SELECT on these tables names
--- its columns, so the new `source` column simply takes its 'admin' default.
--- Prod and staging share the JawsDB; the change is additive, so both are fine.
+-- These are the tables as they stand on prod. The word lists came first
+-- (/blossom_admin's own edits); the votes table and the word lists' `source`
+-- came with the crowd corrections. All three are on prod: this file is for a
+-- new database.
 --
--- Safe to run live. JawsDB is MySQL 8.4.8, where ADD COLUMN ... ALGORITHM=INSTANT
--- only rewrites table metadata: no copy, no rebuild, milliseconds. Naming the
--- algorithm makes MySQL refuse rather than silently fall back to a rebuild.
--- An INSTANT ALTER still needs a brief metadata lock; the timeout below makes
--- it give up after 5 seconds instead of queueing other queries behind a long
--- one (the server default is a year). If a statement times out, nothing
--- changed: rerun just that statement in the same Workbench tab. Rerunning the
--- whole file would stop at CREATE TABLE, which already succeeded.
+-- Run this BEFORE deploying the code that uses it. New tables, nothing
+-- existing is touched, so it is safe to run live.
 
 SET SESSION lock_wait_timeout = 5;
 
@@ -33,22 +27,34 @@ CREATE TABLE blossom_word_votes (
     KEY idx_voter_created (voter_hash, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Who decided: 'admin' (/blossom_admin) or 'crowd'. Existing rows become
--- 'admin', which is right - every one of them was added by hand - and admin
--- rows are never reversed by the crowd.
-ALTER TABLE blossom_invalid_words
-    ADD COLUMN source VARCHAR(16) NOT NULL DEFAULT 'admin',
-    ALGORITHM=INSTANT;
+-- Words taken out of Blossom's list. `source` says who decided: 'admin'
+-- (/blossom_admin; every row from before the crowd) or 'crowd'. Admin rows
+-- are never reversed by the crowd.
+CREATE TABLE blossom_invalid_words (
+    id          INT          NOT NULL AUTO_INCREMENT,
+    word        VARCHAR(50)  NOT NULL,
+    added_date  DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    source      VARCHAR(16)  NOT NULL DEFAULT 'admin',
+    PRIMARY KEY (id),
+    UNIQUE KEY word (word),
+    KEY idx_word (word)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-ALTER TABLE blossom_added_words
-    ADD COLUMN source VARCHAR(16) NOT NULL DEFAULT 'admin',
-    ALGORITHM=INSTANT;
+-- Words put into Blossom's list. Same shape and sources.
+CREATE TABLE blossom_added_words (
+    id          INT          NOT NULL AUTO_INCREMENT,
+    word        VARCHAR(50)  NOT NULL,
+    added_date  DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    source      VARCHAR(16)  NOT NULL DEFAULT 'admin',
+    PRIMARY KEY (id),
+    UNIQUE KEY word (word),
+    KEY idx_word (word)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 
 -- ---------------------------------------------------------------------------
 -- Rollback (deploy the previous code first; it never reads these):
 --
--- SET SESSION lock_wait_timeout = 5;
--- ALTER TABLE blossom_added_words   DROP COLUMN source, ALGORITHM=INSTANT;
--- ALTER TABLE blossom_invalid_words DROP COLUMN source, ALGORITHM=INSTANT;
 -- DROP TABLE blossom_word_votes;
+--
+-- Never the word lists: they hold every word change made since the start.

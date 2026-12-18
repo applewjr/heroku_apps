@@ -592,7 +592,7 @@ def test_admin_says_when_the_table_is_missing(client, board_db, monkeypatch):
     board_db(fail="ribbit_boards")
     resp = client.get("/ribbit_admin", headers=_admin_headers(monkeypatch))
     assert resp.status_code == 200
-    assert ("Have mysql_tables/ribbit_boards.sql and ribbit_boards_prefix.sql been run?"
+    assert ("Has mysql_tables/ribbit_boards.sql been run?"
             in resp.get_data(as_text=True))
 
 
@@ -1226,8 +1226,8 @@ class _NoSuchColumn(Exception):
 
 
 def test_before_the_site_column_everything_still_works(client, board_db, monkeypatch):
-    # The deploy beat mysql_tables/ribbit_boards_site.sql: approvals are
-    # still saved and served, and players never notice.
+    # A table without the site column (older than mysql_tables/ribbit_boards.sql):
+    # approvals are still saved and served, and players never notice.
     db = board_db(fail="site", error=_NoSuchColumn("Unknown column 'site' in 'field list'"))
     resp = _typed(client, monkeypatch, site="puzzmo")
     assert "success=Approved+your+Puzzmo+board" in resp.headers["Location"]

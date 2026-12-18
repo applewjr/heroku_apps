@@ -427,9 +427,9 @@ _log_queue = queue.Queue(maxsize=_LOG_QUEUE_MAX)
 _drain_thread = None
 _drain_lock = threading.Lock()
 
-# visitor_hash needs mysql_tables/app_visits_visitor_hash.sql first: without
-# the column every app_visits row fails to write (log_drain_failed), though no
-# page notices. Rows from before the column are NULL there.
+# The table is mysql_tables/app_visits.sql: without it, or its visitor_hash
+# column, every app_visits row fails to write (log_drain_failed), though no
+# page notices. Rows from before 2026-10-31 are NULL in visitor_hash.
 APP_VISITS_SQL = """
 INSERT INTO app_visits (submit_time, page_name, referrer, user_agent, visitor_hash)
 VALUES (%s, %s, %s, %s, %s);
