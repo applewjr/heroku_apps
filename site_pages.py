@@ -65,11 +65,13 @@ PAGES = (
     Page('/dogs', 'Dog Counter', 'Live fast, count dogs', 'tool'),
 )
 
-# The headings, in order, and the kind of page under each.
+# The headings, in the home page's order (most of the site is solvers, so
+# they come first), and the kind of page under each. The menu has its own
+# column order (base.html).
 SECTIONS = (
-    ('Data Engineering & Analytics', 'data'),
     ('Game Solvers', 'solver'),
     ('Games', 'game'),
+    ('Data Engineering & Analytics', 'data'),
     ('Other Tools', 'tool'),
 )
 
@@ -77,6 +79,12 @@ SECTIONS = (
 def all_pages():
     """Every page, in order."""
     return list(PAGES)
+
+
+def chip_titles():
+    """{path: short title} for the home page's row of recent or popular
+    pages: Smush, not Smush Solver."""
+    return {p.path: p.title.removesuffix(' Solver') for p in PAGES}
 
 
 def sections():

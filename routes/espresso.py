@@ -653,6 +653,8 @@ def espresso_bag():
                 cursor.execute('UPDATE espresso_bags SET finished = %s WHERE id = %s AND id <> %s AND finished IS NULL',
                                (bag['opened'], parse_int(done, 'finish', default=0), bag_id))
     if not bag['opened']:
+        if bag['thawed']:
+            return redirect(url_for('espresso.espresso_setup', saved='Out of the freezer.', _anchor='thawing'))
         return redirect(url_for('espresso.espresso_setup', saved='In the freezer.', _anchor='freezer'))
     if new or opening:
         return redirect(url_for('espresso.espresso_log', bag=bag_id, saved='Bag opened.'))
@@ -662,8 +664,8 @@ def espresso_bag():
 @bp.route('/espresso/bag_thaw', methods=['POST'])
 @auth.login_required
 def espresso_bag_thaw():
-    """A bag came out of the freezer today. It's opened from the freezer list
-    when it's used."""
+    """A bag came out of the freezer today. It waits under Out of the freezer
+    until it's opened from there."""
     today = pacific_today()
     with _writing() as cursor:
         bag = _known(_rows(cursor, BAGS_SQL), _id(), 'That bag')
@@ -672,7 +674,7 @@ def espresso_bag_thaw():
             if bag['frozen'] > today:
                 raise ValidationError("Its frozen date is after today: fix it with Edit first")
             cursor.execute('UPDATE espresso_bags SET thawed = %s WHERE id = %s', (today, bag['id']))
-    return redirect(url_for('espresso.espresso_setup', saved='Out of the freezer.', _anchor='freezer'))
+    return redirect(url_for('espresso.espresso_setup', saved='Out of the freezer.', _anchor='thawing'))
 
 
 @bp.route('/espresso/rezero', methods=['POST'])

@@ -833,9 +833,14 @@ def test_a_bag_can_wait_in_the_freezer_then_be_opened(admin, log):
     # It isn't a bag to pull from until it's opened.
     assert 'bag=2' not in _page(admin, '/espresso') and 'bag=2' not in _page(admin, '/espresso?bag=2')
     assert admin.post('/espresso/log', data={**FORM, 'bag_id': '2'}).status_code == 400
-    # Taken out, then opened from the freezer list: it takes over.
-    admin.post('/espresso/bag_thaw', data={'id': '2'})
+    setup = _page(admin, '/espresso/setup')
+    assert 'id="thawing"' not in setup and setup.index('?open=2') > setup.index('id="freezer"')
+    # Taken out, it moves to Out of the freezer; then opened from there, it takes over.
+    resp = admin.post('/espresso/bag_thaw', data={'id': '2'})
+    assert resp.headers['Location'].endswith('#thawing')
     assert _bags(log)[2]['thawed'] == route.pacific_today()
+    setup = _page(admin, '/espresso/setup')
+    assert 'id="freezer"' not in setup and setup.index('?open=2') > setup.index('id="thawing"')
     opening = {**NEW_BAG, 'id': '2', 'opening': '1', 'roast_date': '2026-11-18', 'frozen': '2026-11-20',
                'thawed': '2026-12-08', 'opened': '2026-12-09', 'finish': '1'}
     resp = admin.post('/espresso/bag', data=opening)

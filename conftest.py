@@ -300,7 +300,9 @@ def no_misc_db(monkeypatch):
     feedback form writes there too: ``secret_pass.py`` points at the
     production JawsDB. Every cursor in routes/misc.py fails here, as in an
     outage (the hub shows its built-in layout). tests/test_admin_layout.py
-    puts a fake table of its own in place.
+    puts a fake table of its own in place. The home page's popular solvers
+    start with an empty memo, and no read thread is ever started (tests/
+    test_home_popular.py runs the read itself).
     """
     import routes.misc as misc
 
@@ -308,6 +310,8 @@ def no_misc_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(misc, "db_cursor", down)
+    monkeypatch.setattr(misc, "_spawn", lambda target: None)
+    monkeypatch.setattr(misc, "_popular", {"paths": [], "expires": 0.0, "reading": False})
 
 
 @pytest.fixture(autouse=True)

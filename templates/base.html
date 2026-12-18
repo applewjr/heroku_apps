@@ -625,8 +625,10 @@ li { margin-bottom: 10px; }
       </button>
     </nav>
     <div class="jj-overlay" id="jjMenuOverlay" aria-hidden="true" inert>
-      {# The same pages and headings as the home page (site_pages.py); Other
-         Tools sits under Games in the third column. #}
+      {# The same pages and headings as the home page (site_pages.py), in
+         columns of their own: Data, then Solvers, then Games with Other
+         Tools under it. menu is in SECTIONS order: Solvers, Games, Data,
+         Tools. #}
       {% macro menu_links(heading, pages) %}
           <div class="jj-overlay-section-label">{{ heading }}</div>
           {% for page in pages %}
@@ -636,13 +638,13 @@ li { margin-bottom: 10px; }
       {% set menu = site_sections() %}
       <div class="jj-overlay-inner">
         <div>
+          {{ menu_links(*menu[2]) }}
+        </div>
+        <div>
           {{ menu_links(*menu[0]) }}
         </div>
         <div>
           {{ menu_links(*menu[1]) }}
-        </div>
-        <div>
-          {{ menu_links(*menu[2]) }}
           <div style="margin-top:1.75rem;">
             {{ menu_links(*menu[3]) }}
           </div>
@@ -723,6 +725,15 @@ li { margin-bottom: 10px; }
       }
     }
   });
+  // The pages this browser opened last, newest first, kept on the device:
+  // the home page's Back to row shows the ones that have a card there.
+  try {
+    if (location.pathname !== '/') {
+      const seen = JSON.parse(localStorage.getItem('jjRecent') || '[]');
+      const recent = [location.pathname].concat(Array.isArray(seen) ? seen.filter(p => p !== location.pathname) : []);
+      localStorage.setItem('jjRecent', JSON.stringify(recent.slice(0, 12)));
+    }
+  } catch (e) { /* storage off or full: no row */ }
 </script>
 
 </body>
