@@ -1332,7 +1332,7 @@ and was left alone.
 
 ## Visitor ids and uses in app_visits
 
-Since 2026-10-31 (`mysql_tables/app_visits_visitor_hash.sql`, then the code)
+Since 2026-10-31 (the visitor_hash column, now in `mysql_tables/app_visits.sql`)
 `app_visits` carries a visitor id, and each solver logs its uses, so
 `vw_prod_traffic_today` and `vw_prod_solver_use_7d` show visits, people, uses,
 users and a use rate for each solver: many people arriving and few using a

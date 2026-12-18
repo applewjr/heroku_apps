@@ -181,6 +181,18 @@ def test_a_tile_may_hold_the_symbols_clues_print(data):
     assert words(cz.solve(data, b, extra={(data.id('ball'), '& room'): 3.0})) == ['BALL']
 
 
+def test_a_tile_may_hold_an_equals_sign(data):
+    # A player couldn't type the tile after a one-letter box (=MC2,
+    # 2026-12-17). It's a symbol tile: no unit matches it, and a pair James
+    # adds may name it.
+    b = cz.parse_board(['=mc2', B, 'e=mc2'] + [''] * 12, [[0, 1], [1, 2]])
+    assert b.cells[:3] == ['=MC2', B, 'E=MC2']
+    assert cz.unit_key('=MC2') == ''
+    assert cz._GIVEN.fullmatch('=MC2')
+    with pytest.raises(cz.BoardError):
+        cz.parse_board(['=', B, 'snow'] + [''] * 12, [[0, 1], [1, 2]])
+
+
 # --- solving --------------------------------------------------------------------
 
 def test_a_box_between_two_tiles(data):
@@ -477,6 +489,32 @@ def test_a_multi_word_tile_solves_through_its_units():
     pairs = cz.lookup(d, None, b.cells)
     tile, factor = pairs.given_id('OVER THE', True)
     assert factor == 1.0 and pairs.weight(tile, d.id('moon')) == pytest.approx(2.0)
+
+
+def test_a_tile_no_unit_has_whole_backs_off_to_the_words_by_the_box():
+    d = _with_units({('a good', 1, 'moon'): 2.0, ('the fire', 0, 'light'): 1.6})
+    moon, light, half = d.id('moon'), d.id('light'), cz.SHORTER_FACTOR
+    # NOT A GOOD + box reads A GOOD + box; box + THE FIRE IS reads box + THE FIRE.
+    assert d.units.pairs('NOT A GOOD') == {('NOT A GOOD', moon): pytest.approx(2.0 * half, abs=1 / 32)}
+    assert d.units.pairs('THE FIRE IS') == {(light, 'THE FIRE IS'): pytest.approx(1.6 * half, abs=1 / 32)}
+    # Never the end away from the box, and never down to one word.
+    assert d.units.pairs('A GOOD DAY') == {} and d.units.pairs('NOT GOOD') == {}
+    # A unit for the whole tile on that side wins outright.
+    d = _with_units({('a good', 1, 'moon'): 2.0, ('not a good', 1, 'light'): 1.0})
+    assert d.units.pairs('NOT A GOOD') == {('NOT A GOOD', d.id('light')): pytest.approx(1.0, abs=1 / 32)}
+
+
+def test_units_also_say_a_phrase_with_you():
+    # The bank's dictionary form says "one"; a tile says "you".
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, 'scripts'))
+    import build_circuits_units as bu
+    assert bu.you_form('look before one leaps'.split()) == ['look', 'before', 'you', 'leap']
+    assert bu.you_form('act ones age'.split()) == ['act', 'your', 'age']
+    assert bu.you_form('beside oneself'.split()) == ['beside', 'yourself']
+    # The number and the plural stay as they are.
+    assert bu.you_form('back to square one'.split()) is None
+    assert bu.you_form('the little ones'.split()) is None
 
 
 def test_an_added_pair_outweighs_a_unit():

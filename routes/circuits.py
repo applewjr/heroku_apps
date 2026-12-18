@@ -1478,9 +1478,9 @@ def _pair_from_form():
         return ' '.join(cz.plain(text).split())
 
     first, second = clean('first'), clean('second')
-    # Up to a tile's length: circuits_pairs holds that many since
-    # circuits_pairs_longer.sql (JawsDB isn't strict: a longer one would be
-    # stored cut short, with no error).
+    # Up to a tile's length: circuits_pairs holds that many
+    # (mysql_tables/circuits_pairs.sql; JawsDB isn't strict: a longer one
+    # would be stored cut short, with no error).
     if all(len(side) <= cz.MAX_CELL_LEN and _PAIR_SIDE.fullmatch(side) for side in (first, second)):
         return first, second
     return None

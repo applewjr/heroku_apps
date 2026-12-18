@@ -179,7 +179,7 @@ SHARED_BOARDS_LIVE = True
 # it never counts as a player.
 APPROVAL = 'admin'
 # Which game an approval's board is from, in its `site` column
-# (mysql_tables/ribbit_boards_site.sql): NULL when not said, and on every
+# (mysql_tables/ribbit_boards.sql): NULL when not said, and on every
 # player's row. It belongs to the approval, a board on a day, not to the
 # board: Yahoo has served Puzzmo's boards again (REPEAT_LAG_DAYS), so one
 # board can be Puzzmo's one day and Yahoo's another. Only /ribbit_admin
@@ -266,8 +266,8 @@ def _every_tile_linked(links, letters):
 
 
 # The columns every read of ribbit_boards returns, in this order. prefix_hash
-# (crowd.prefix_hash) is NULL on approvals, and on boards logged before
-# mysql_tables/ribbit_boards_prefix.sql added it.
+# (crowd.prefix_hash) is NULL on approvals, and on boards logged before the
+# column existed.
 _COLUMNS = 'letters, links, orientation, source, voter_hash, played_on, updated_at, prefix_hash'
 LETTERS, LINKS, ORIENTATION, SOURCE, VOTER, PLAYED_ON, UPDATED, PREFIX = range(8)
 # An approval as approvals() reads it for /ribbit_admin has its site after
@@ -484,8 +484,8 @@ def store_approval(day, letters, links, orientation, site=None):
         conn.commit()
 
 
-# MySQL's error for a column that isn't there (mysql_tables/ribbit_boards_site.sql
-# not run yet).
+# MySQL's error for a column that isn't there (a ribbit_boards made before
+# the site column: mysql_tables/ribbit_boards.sql has it).
 _NO_SUCH_COLUMN = 1054
 
 
@@ -501,7 +501,7 @@ def _approve_with_site(day, letters, links, orientation, site):
             raise
         print(f"Error saving a ribbit approval's site: {e}")
         store_approval(day, letters, links, orientation)
-        return " (without the site: run mysql_tables/ribbit_boards_site.sql)"
+        return " (without the site: the table has no site column, see mysql_tables/ribbit_boards.sql)"
 
 
 def set_site(letters, day, site):
@@ -547,9 +547,9 @@ REPEAT_RECORD_DAYS = 7
 def approvals():
     """(rows, sites_read): every approval, any day, each in _COLUMNS order
     plus its site. About two a day, so /ribbit_admin reads them all and knows
-    every day a board was approved before, whatever the gap. Until
-    mysql_tables/ribbit_boards_site.sql adds the column, every site is None
-    and sites_read is False."""
+    every day a board was approved before, whatever the gap. On a table
+    without the site column (mysql_tables/ribbit_boards.sql has it), every
+    site is None and sites_read is False."""
     sql = "SELECT {}{} FROM ribbit_boards WHERE source = %s"
     try:
         return _fetch(sql.format(_COLUMNS, ', site'), (APPROVAL,)), True
@@ -1280,7 +1280,7 @@ def ribbit_board_site():
     except Exception as e:
         print(f"Error saving a ribbit approval's site: {e}")
         if getattr(e, 'errno', None) == _NO_SUCH_COLUMN:
-            return _back(error='No site column yet: run mysql_tables/ribbit_boards_site.sql')
+            return _back(error='No site column yet: see mysql_tables/ribbit_boards.sql')
         return _back(error='Database error')
     if not changed:
         return _back(error=f'That board was not approved for {day:%m-%d}, or says {SITE_NAMES[site]} already')

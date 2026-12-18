@@ -798,14 +798,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // A finished board the player has looked at this long, untouched, counts
     // as used and is logged (once per version).
     const LOG_AFTER_MS = 4000;
-    // A letter, a digit or a symbol clues print (& BLUES, 100%, ST. LOUIS)
+    // A letter, a digit or a symbol clues print (& BLUES, 100%, ST. LOUIS, =MC2)
     // at each end, or an apostrophe before or after one ('TIS BUT A), or a
     // hyphen at either end (-THINKING: the box's word joins it with one),
     // with a letter, a digit or one of & % $ # + somewhere
     // (functions/circuits.py TILE_PATTERN). Never | or ?.
-    const TILE = new RegExp('^(?=.{1,' + MAX_CELL + "}$)(?=.*[A-Z0-9&%$#+])-?'?[A-Z0-9&%.,!$#+\\/](?:[A-Z0-9&%.,!$#+\\/ '\\-]*[A-Z0-9&%.,!$#+\\/])?'?-?$");
+    const TILE = new RegExp('^(?=.{1,' + MAX_CELL + "}$)(?=.*[A-Z0-9&%$#+])-?'?[A-Z0-9&%.,!$#+\\/=](?:[A-Z0-9&%.,!$#+\\/= '\\-]*[A-Z0-9&%.,!$#+\\/=])?'?-?$");
     // What a tile may hold, one character at a time: what typing keeps.
-    const TILE_CHARS = /[^A-Z0-9 '\-&%.,!$#+\/]/g;
+    const TILE_CHARS = /[^A-Z0-9 '\-&%.,!$#+\/=]/g;
     // Something a tile can be, beyond a lone ? (which makes a box).
     const TILE_TEXT = /[A-Z0-9&%$#+]/;
     // Curly quotes a phone keyboard types for an apostrophe (U+2018, U+2019, U+02BC).
@@ -1385,7 +1385,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 text = 'Box ' + boxNumber(selected) + " takes your answer, letters only. If it's a word tile in your game, tap Make it a tile.";
                 warn = true;
             } else if (bad >= 0) {
-                text = 'Square ' + (bad + 1) + ": a tile needs a letter, a digit or one of & % $ # +, and holds only letters, digits, spaces and ' - & % . , ! $ # + /";
+                text = 'Square ' + (bad + 1) + ": a tile needs a letter, a digit or one of & % $ # +, and holds only letters, digits, spaces and ' - & % . , ! $ # + / =";
                 warn = true;
             } else if (!cells.some(c => c)) {
                 text = EMPTY_HINT;
@@ -1581,6 +1581,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (last.checked) html += '<p class="cc-note">Boxes marked Checked come from the real game.</p>';
         const start = last.start;
         const cards = last.boxes.filter(b => isBox(b.cell));
+        // Every word the solver gives is a guess (a board of tiles its data
+        // knows little about): say so once, above the cards.
+        const open = cards.filter(b => b.word && !kept[b.cell] && b.confidence !== 'locked');
+        if (open.length && open.every(b => b.confidence === 'guess')) {
+            html += '<p class="cc-note warn">None of the solver\'s words here is a confident pick yet. Check each one against the game.</p>';
+        }
         if (mode === 'help' && start && cards.some(b => b.n === start && !kept[b.cell])) {
             html += '<p class="cc-note">Start with box ' + start + ': it\'s the surest.</p>';
         }
@@ -1976,7 +1982,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (c !== BOX && TILE_TEXT.test(c)) c = c.replace(/\?/g, '').trim();
             if (c !== '' && c !== BOX && !TILE.test(c)) {
                 return {error: 'Line 2: "' + r.trim().slice(0, 30) + '" can\'t be a tile. A tile is up to ' + MAX_CELL
-                        + " letters, digits, spaces and ' - & % . , ! $ # + /, with a letter, a digit or one of & % $ # +; ? alone is a box."};
+                        + " letters, digits, spaces and ' - & % . , ! $ # + / =, with a letter, a digit or one of & % $ # +; ? alone is a box."};
             }
             sq.push(c);
         }
@@ -2069,7 +2075,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         // Anything stored is checked before use: a bad value would stick.
         setShape(shape[0], shape[1]);
-        cells = s.cells.map(c => (typeof c === 'string' && c.length <= MAX_CELL && /^[A-Z0-9 '\-&%.,!$#+\/?]*$/.test(c) ? c : ''));
+        cells = s.cells.map(c => (typeof c === 'string' && c.length <= MAX_CELL && /^[A-Z0-9 '\-&%.,!$#+\/=?]*$/.test(c) ? c : ''));
         arrows = cleanArrows(s.arrows).filter(([a, b]) => allowed(a, b));
         cut = new Set((Array.isArray(s.cut) ? s.cut : []).filter(k => typeof k === 'string' && /^\d{1,2}-\d{1,2}$/.test(k)));
         kept = {};

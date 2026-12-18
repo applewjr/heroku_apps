@@ -9,9 +9,10 @@ import time
 from flask import Blueprint, current_app, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.exceptions import HTTPException
 
+import admin_pages
 from data import etl_dash_queries
 from extensions import (FEEDBACK_POST_LIMITS, INTERACTIVE_LIMITS, JS_ERROR_LIMITS, NOT_FOUND_LIMITS, auth, db_cursor,
-                        from_another_site, limiter, log_page_visit, visitor_key)
+                        from_another_site, limiter, log_page_visit, pst_now_str, visitor_key)
 from helpers import (FEEDBACK_BODY_MAX, FEEDBACK_HEADER_MAX, FEEDBACK_REFERRER_MAX, NOT_A_PERSON, bot_reason,
                      browser_label, feedback_flooded, fit_text, issue_form_token, log_dropped)
 from monitoring import alerts
@@ -35,18 +36,77 @@ def run_index():
     return render_template("index.html")
 
 
-@bp.route('/jj_admin')
-@auth.login_required
-def jj_admin():
-    """Every password-protected page, on one page. They share its password,
-    so the browser doesn't ask again on the way through. A test fails if a
-    protected page isn't linked here."""
+HUB_LAYOUT = 'hub_layout'
+ADMIN_SETTING_SQL = "SELECT value FROM admin_settings WHERE name = %s"
+ADMIN_SETTING_UPSERT = """
+INSERT INTO admin_settings (name, value, updated_at) VALUES (%s, %s, %s) AS new
+ON DUPLICATE KEY UPDATE value = new.value, updated_at = new.updated_at
+"""
+
+
+def _etl_rounds():
+    """[(round, its name, its panels)] for the ETL dashboard's sheets."""
     rounds = {}
     for name, details in etl_dash_queries.items():
         if 'round' in details:
             rounds.setdefault(details['round'], []).append(details.get('label') or name)
-    etl_rounds = [(r, etl_round_name(r), panels) for r, panels in sorted(rounds.items())]
-    return render_template('jj_admin.html', etl_rounds=etl_rounds)
+    return [(r, etl_round_name(r), panels) for r, panels in sorted(rounds.items())]
+
+
+def _saved_outline():
+    """James's hub outline ('' if he hasn't saved one), or None if it can't
+    be read (the hub then shows the built-in layout)."""
+    try:
+        with db_cursor() as (_conn, cursor):
+            cursor.execute(ADMIN_SETTING_SQL, (HUB_LAYOUT,))
+            row = cursor.fetchone()
+    except Exception as e:
+        alerts.alert_throttled('admin_layout_read_failed', exc=type(e).__name__, msg=e)
+        return None
+    return (row[0] or '') if row else ''
+
+
+def _hub(typed=None, error=None):
+    etl_rounds = _etl_rounds()
+    known = admin_pages.cards(etl_rounds)
+    saved = _saved_outline()
+    groups = admin_pages.layout(saved or admin_pages.default_outline(etl_rounds), known)
+    outline = typed if typed is not None else admin_pages.outline_text(groups, known)
+    return render_template('jj_admin.html', groups=groups, cards=known, outline=outline,
+                           read_failed=saved is None, layout_error=error,
+                           layout_saved=request.args.get('saved') == '1')
+
+
+@bp.route('/jj_admin')
+@auth.login_required
+def jj_admin():
+    """Every password-protected page, on one page. They share its password,
+    so the browser doesn't ask again on the way through. Laid out by James's
+    outline (admin_pages.py); a test fails if a protected page isn't linked
+    here."""
+    return _hub()
+
+
+@bp.route('/jj_admin/layout', methods=['POST'])
+@auth.login_required
+def jj_admin_layout():
+    """Save James's outline of the hub. An empty box goes back to the
+    built-in layout. A bad line saves nothing and shows the box again, as
+    typed, with what's wrong."""
+    text = request.form.get('outline', '').strip()
+    known = admin_pages.cards(_etl_rounds())
+    try:
+        admin_pages.parse_outline(text, known, strict=True)
+    except admin_pages.OutlineError as e:
+        return _hub(typed=text, error=str(e)), 400
+    try:
+        with db_cursor() as (conn, cursor):
+            cursor.execute(ADMIN_SETTING_UPSERT, (HUB_LAYOUT, text, pst_now_str()))
+            conn.commit()
+    except Exception as e:
+        alerts.alert_throttled('admin_layout_save_failed', exc=type(e).__name__, msg=e)
+        return _hub(typed=text, error="The database didn't answer, so nothing was saved. Try again in a minute."), 503
+    return redirect(url_for('misc.jj_admin', saved=1))
 
 
 @bp.route('/dogs')
@@ -128,6 +188,7 @@ JS_ERROR_IGNORE = (
     '__gCrWeb',                     # Chrome on iOS
     '__firefox__',                  # Firefox on iOS
     'Non-number found after exponent indicator',    # Firefox on iOS, at=1:0 (the page has no script there)
+    'No identifiers allowed directly after numeric literal',    # Firefox on iOS, at=1:0, the same
     'instantSearchSDKJSBridge',     # Facebook's and Instagram's in-app browser
     'webkit.messageHandlers',       # other in-app browsers
     'ResizeObserver loop',          # a harmless Chrome warning
@@ -417,6 +478,11 @@ def ads_txt():
 
 @bp.route('/<path:icon_name>.png')
 def serve_png_icon(icon_name):
+    # iPhones ask for apple-touch-icon-precomposed.png and sized variants
+    # (-240x240) by themselves. The one icon serves them all: on 2026-12-16
+    # about 230 router lines a day were those asks and their 404s.
+    if icon_name.startswith('apple-touch-icon'):
+        icon_name = 'apple-touch-icon'
     return redirect(url_for('static', filename=f'{icon_name}.png'), code=302)
 
 
