@@ -428,12 +428,15 @@
         none.hidden = shown > 0;
         none.textContent = shown ? '' : 'Nothing matches "' + query.trim() + '".';
     }
-    // The cards slide to their new places where the browser can (a view
-    // transition); elsewhere they just move.
+    // On a PC the cards slide to their new places (a view transition);
+    // elsewhere they just move. Not on phones: with the keyboard up, iPhone
+    // browsers (WebKit) drew the page's snapshot shifted right on every key
+    // press (James, 2026-12-18).
+    var pc = window.matchMedia('(hover: hover) and (pointer: fine)');
     var turn = 0;
     function filter() {
         var query = find.value;
-        if (!document.startViewTransition || still.matches) { show(query); return; }
+        if (!document.startViewTransition || still.matches || !pc.matches) { show(query); return; }
         var mine = ++turn;
         cards.forEach(function (c, i) { c.style.viewTransitionName = 'index-card-' + i; });
         sections.forEach(function (s, i) { s.querySelector('.section-label').style.viewTransitionName = 'index-label-' + i; });
