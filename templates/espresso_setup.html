@@ -117,13 +117,21 @@
     {{ top('Espresso Setup', 'Setup', saved) }}
     {% set unfinished = bags|selectattr('finished', 'none')|list %}
     {% set open = unfinished|selectattr('opened')|list %}
-    {% set freezer = unfinished|rejectattr('opened')|list %}
+    {% set sealed = unfinished|rejectattr('opened')|list %}
+    {# Taken out to thaw but not opened yet: the next bags to open. #}
+    {% set thawing = sealed|selectattr('thawed')|list %}
+    {% set freezer = sealed|rejectattr('thawed')|list %}
     {% set done = bags|rejectattr('finished', 'none')|list %}
 
     <h2>Open bags</h2>
     <ul class="esp-list">
         {% for b in open %}{{ bag_row(b) }}{% else %}<li class="esp-note">None. Add one below.</li>{% endfor %}
     </ul>
+
+    {% if thawing %}
+    <h2 id="thawing">Out of the freezer</h2>
+    <ul class="esp-list">{% for b in thawing %}{{ freezer_row(b) }}{% endfor %}</ul>
+    {% endif %}
 
     {% if freezer %}
     <h2 id="freezer">In the freezer</h2>

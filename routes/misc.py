@@ -5,16 +5,18 @@ import hashlib
 import os
 import threading
 import time
+from datetime import timedelta
 
 from flask import Blueprint, current_app, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.exceptions import HTTPException
 
 import admin_pages
+import site_pages
 from data import etl_dash_queries
 from extensions import (FEEDBACK_POST_LIMITS, INTERACTIVE_LIMITS, JS_ERROR_LIMITS, NOT_FOUND_LIMITS, auth, db_cursor,
                         from_another_site, limiter, log_page_visit, pst_now_str, visitor_key)
 from helpers import (FEEDBACK_BODY_MAX, FEEDBACK_HEADER_MAX, FEEDBACK_REFERRER_MAX, NOT_A_PERSON, bot_reason,
-                     browser_label, feedback_flooded, fit_text, issue_form_token, log_dropped)
+                     browser_label, feedback_flooded, fit_text, issue_form_token, log_dropped, pacific_today)
 from monitoring import alerts
 from routes.dashboards import etl_round_name
 
@@ -33,7 +35,85 @@ def run_index():
         # the solver views list their own pages, and site_idle leaves it out
         # (datasets/health_checks.yaml).
         log_page_visit('index.html')
-    return render_template("index.html")
+    by_path = {page.path: page for page in site_pages.all_pages()}
+    return render_template("index.html", popular=[by_path[path] for path in popular_paths() if path in by_path],
+                           chip_titles=site_pages.chip_titles())
+
+
+##### popular solvers #####
+
+# A first-time visitor's home page offers the solvers the most people opened
+# over the last week, in the row a returning visitor's own recent pages fill
+# instead (the page's script swaps them in). The page never waits on MySQL: a
+# stale memo starts one read in the background and the page shows what the
+# memo has, so after a restart the row is empty until that read lands (0.44 s
+# on prod, 2026-12-18). A failed read keeps the last list.
+POPULAR_SHOWN = 4
+POPULAR_DAYS = 7
+POPULAR_CACHE_SECONDS = 3 * 3600
+POPULAR_RETRY_SECONDS = 600
+# People a day per solver page, added up over the days: visitor_hash lasts a
+# day. Same pages (dash_pages) and filters as vw_prod_solver_use_7d.
+POPULAR_SQL = """
+SELECT d.url_segment, COUNT(DISTINCT v.visitor_hash) AS people
+FROM app_visits AS v
+INNER JOIN dash_pages AS d ON d.page_name = v.page_name
+WHERE v.submit_time >= %s
+    AND d.kind = 'solver'
+    AND v.visitor_hash IS NOT NULL
+    AND v.user_agent <> 'jj-healthcheck'
+    AND v.referrer NOT LIKE '%%127.0.0.1:5000%%'
+    AND v.referrer NOT LIKE '%%apple-apps-staging%%'
+    AND NOT (LOWER(v.user_agent) REGEXP
+        'bot|spider|crawl|slurp|headless|python|curl|wget|httpclient|facebookexternalhit|preview|monitor|lighthouse')
+GROUP BY d.url_segment
+ORDER BY people DESC, d.url_segment
+LIMIT 10
+"""
+_popular = {'paths': [], 'expires': 0.0, 'reading': False}
+_popular_lock = threading.Lock()
+
+
+def _spawn(target):
+    """Run target off the request. Tests swap this out."""
+    threading.Thread(target=target, name='home-popular', daemon=True).start()
+
+
+def _read_popular():
+    """Read the most-opened solvers into the memo. Never raises."""
+    solvers = {page.path for page in site_pages.all_pages() if page.kind == 'solver'}
+    try:
+        with db_cursor() as (_, cursor):
+            cursor.execute(POPULAR_SQL, (pacific_today() - timedelta(days=POPULAR_DAYS),))
+            rows = cursor.fetchall()
+        paths = [f'/{segment}' for segment, _people in rows if f'/{segment}' in solvers][:POPULAR_SHOWN]
+    except Exception as e:
+        alerts.alert_throttled('home_popular_read_failed', exc=type(e).__name__, msg=e)
+        paths = None
+    with _popular_lock:
+        if paths is not None:
+            _popular['paths'] = paths
+        _popular['expires'] = time.monotonic() + (POPULAR_RETRY_SECONDS if paths is None else POPULAR_CACHE_SECONDS)
+        _popular['reading'] = False
+
+
+def popular_paths():
+    """The most-opened solvers' paths, most first, from the memo (maybe none
+    yet). Going stale starts one read in the background."""
+    with _popular_lock:
+        start = time.monotonic() >= _popular['expires'] and not _popular['reading']
+        if start:
+            _popular['reading'] = True
+        paths = list(_popular['paths'])
+    if start:
+        try:
+            _spawn(_read_popular)
+        except Exception as e:   # no thread to be had: try again later
+            alerts.alert_throttled('home_popular_read_failed', exc=type(e).__name__, msg=e)
+            with _popular_lock:
+                _popular['expires'] = time.monotonic() + POPULAR_RETRY_SECONDS
+                _popular['reading'] = False
+    return paths
 
 
 HUB_LAYOUT = 'hub_layout'

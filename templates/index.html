@@ -12,10 +12,9 @@
         background-color: #f4f6f7;
     }
     .index-hero {
-        padding: 3.5rem 1rem 3rem;
+        padding: 3.25rem 1rem 2.75rem;
         text-align: center;
         background: linear-gradient(140deg, #02484d 0%, #013438 100%);
-        margin-bottom: 2.5rem;
     }
     .index-hero h1 {
         font-size: 2.8rem;
@@ -29,10 +28,143 @@
         color: rgba(255, 255, 255, 0.7);
         margin: 0;
     }
+
     .index-body {
         max-width: 920px;
         margin: 0 auto;
         padding: 0 1.5rem 3.5rem;
+    }
+    /* Narrows the cards to the ones that match every word typed. */
+    .index-find {
+        position: relative;
+        max-width: 340px;
+        margin: 1.75rem 0 0;
+        text-align: left;
+    }
+    .index-find svg {
+        position: absolute;
+        left: 14px;
+        top: 50%;
+        width: 16px;
+        height: 16px;
+        margin-top: -8px;
+        fill: none;
+        stroke: #6b7280;
+        stroke-width: 2;
+        stroke-linecap: round;
+        pointer-events: none;
+    }
+    .index-find .index-find-box {
+        width: 100%;
+        height: 42px;
+        box-sizing: border-box;
+        padding: 0 40px 0 38px;
+        border: 1px solid #d1d5db;
+        border-radius: 999px;
+        background: #fff;
+        color: #111;
+        font: inherit;
+        font-size: 16px;   /* 16px or more, or iOS zooms in on focus */
+        transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .index-find .index-find-box:focus,
+    .index-find .index-find-box:focus-visible {
+        outline: none;
+        border-color: #02484d;
+        box-shadow: 0 0 0 3px rgba(2, 72, 77, 0.15);
+    }
+    .index-find kbd {
+        display: none;
+        position: absolute;
+        right: 14px;
+        top: 50%;
+        margin-top: -11px;
+        height: 22px;
+        min-width: 22px;
+        box-sizing: border-box;
+        padding: 0 6px;
+        border: 1px solid #d1d5db;
+        border-radius: 5px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 20px;
+        color: #6b7280;
+        text-align: center;
+        pointer-events: none;
+    }
+    /* The "/" shortcut, on a keyboard, while the box is idle. */
+    @media (hover: hover) and (pointer: fine) {
+        .index-find .index-find-box:placeholder-shown:not(:focus) + kbd { display: block; }
+    }
+    /* The visitor's own recent pages, or the week's most-opened solvers for
+       a first visit. It's drawn only when it has something, and its height
+       is set before the first paint either way (the head script marks a
+       visitor with recent pages), so filling it never moves the page. A row
+       too long for a phone scrolls sideways. */
+    .index-quick {
+        display: none;
+        align-items: center;
+        gap: 10px;
+        height: 40px;
+        margin: 1rem 0 0;
+        text-align: left;
+    }
+    .index-quick.on,
+    html.index-recent .index-quick { display: flex; }
+    .index-quick-label {
+        flex: none;
+        line-height: 18px;
+        font-size: 0.8rem;
+        font-weight: 500;
+        color: #6b7280;
+        white-space: nowrap;
+    }
+    .index-chips {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 1;
+        min-width: 0;
+        height: 40px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+    /* More to scroll to: the right edge fades out (the page's script). */
+    .index-chips.more {
+        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+        mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    }
+    .index-chips::-webkit-scrollbar { display: none; }
+    .index-chip {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        height: 34px;
+        padding: 0 14px;
+        border-radius: 999px;
+        border: 1px solid #cfdfde;
+        background: #fff;
+        color: #02484d;
+        font-size: 0.85rem;
+        font-weight: 600;
+        white-space: nowrap;
+        text-decoration: none;
+        transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
+    }
+    .index-chip:hover,
+    .index-chip:focus-visible {
+        background: #eef4f4;
+        border-color: #02484d;
+        color: #02484d;
+        text-decoration: none;
+    }
+    .index-chip:active { transform: scale(0.96); }
+    .index-none {
+        margin: 1.5rem 0 0;
+        font-size: 0.9rem;
+        color: #6b7280;
+        text-align: left;
     }
     .section-label {
         font-size: 0.68rem;
@@ -45,12 +177,14 @@
         border-bottom: 2px solid #02484d;
         text-align: left;
     }
+    .index-section:first-of-type .section-label { margin-top: 1.75rem; }
     .card-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
         gap: 14px;
     }
     .app-card {
+        position: relative;
         background: white;
         border: 1px solid #e5e7eb;
         border-radius: 10px;
@@ -67,6 +201,47 @@
         border-color: #02484d;
         color: inherit;
         text-decoration: none;
+    }
+    .app-card[hidden] { display: none; }
+    .app-card:active {
+        transform: scale(0.98);
+        transition-duration: 0.06s;
+    }
+    /* On a PC, the card under the pointer turns its title teal and slides
+       in an arrow at its top right. */
+    .app-card::after {
+        content: '\2192';
+        position: absolute;
+        top: 1rem;
+        right: 1.1rem;
+        font-size: 1rem;
+        line-height: 1.2;
+        color: #02484d;
+        opacity: 0;
+        transform: translateX(-6px);
+        transition: opacity 0.16s, transform 0.16s;
+        pointer-events: none;
+    }
+    @media (hover: hover) and (pointer: fine) {
+        .app-card-title { padding-right: 1.1rem; transition: color 0.16s; }
+        .app-card:hover .app-card-title { color: #02484d; }
+        .app-card:hover::after { opacity: 1; transform: none; }
+    }
+    /* The cards rise in one after another as the page opens. */
+    @keyframes index-rise {
+        from { opacity: 0; transform: translateY(10px); }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        .app-card {
+            animation: index-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+            animation-delay: calc(var(--i, 0) * 28ms);
+        }
+        ::view-transition-group(*) { animation-duration: 0.22s; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .app-card, .app-card::after, .index-chip { transition: none; }
+        .app-card::after { transform: none; }
+        .app-card:hover, .app-card:active, .index-chip:active { transform: none; }
     }
     .app-card-title {
         font-size: 0.93rem;
@@ -135,7 +310,35 @@
         font-weight: 600;
     }
     .index-about a:hover { text-decoration: underline; }
+
+    @media (max-width: 600px) {
+        .index-hero { padding: 2.5rem 1rem 2.25rem; }
+        .index-hero h1 { font-size: 2.3rem; }
+        .index-body { padding: 0 1rem 3rem; }
+        .index-find { max-width: none; margin-top: 1.25rem; }
+        /* The label over the chips, so four short names fit across. */
+        .index-quick { flex-direction: column; align-items: stretch; gap: 4px; height: 62px; margin-top: 0.9rem; }
+        .index-chips { flex: none; }
+    }
+    @media (max-width: 380px) {
+        .index-chips { gap: 6px; }
+        .index-chip { padding: 0 12px; }
+    }
 </style>
+{# A visitor with pages of their own to go back to: the row's room is kept
+   from the first paint (.index-recent), and the script under the row fills
+   it. base.html keeps the list, newest first. #}
+<script>
+(function () {
+    var titles = {{ chip_titles|tojson }}, recent;
+    try { recent = JSON.parse(localStorage.getItem('jjRecent') || '[]'); } catch (e) { return; }
+    if (!Array.isArray(recent)) return;
+    recent = recent.filter(function (p) { return typeof p === 'string' && Object.prototype.hasOwnProperty.call(titles, p); }).slice(0, 4);
+    if (!recent.length) return;
+    window.jjRecentChips = recent.map(function (p) { return [p, titles[p]]; });
+    document.documentElement.classList.add('index-recent');
+})();
+</script>
 {% endblock %}
 
 {% block content %}
@@ -147,21 +350,139 @@
 
 <div class="index-body">
 
+    <div class="index-find" role="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+        <input type="search" class="index-find-box" id="index-find" placeholder="Find a solver, game or tool" aria-label="Find a page" autocomplete="off" spellcheck="false">
+        <kbd aria-hidden="true">/</kbd>
+    </div>
+
+    {# The week's most-opened solvers (routes/misc.py popular_paths), or the
+       visitor's own recent pages in their place (the head script found
+       them; the script below draws them). #}
+    <div class="index-quick{% if popular %} on{% endif %}" id="index-quick">
+        <span class="index-quick-label">{% if popular %}Popular this week{% endif %}</span>
+        <div class="index-chips">{% for page in popular %}<a class="index-chip" href="{{ page.path }}" data-why="popular">{{ chip_titles[page.path] }}</a>{% endfor %}</div>
+    </div>
+    <script>
+    (function () {
+        if (!window.jjRecentChips) return;
+        var quick = document.getElementById('index-quick'), row = quick.querySelector('.index-chips');
+        quick.querySelector('.index-quick-label').textContent = 'Back to';
+        row.textContent = '';
+        window.jjRecentChips.forEach(function (chip) {
+            var a = document.createElement('a');
+            a.className = 'index-chip';
+            a.href = chip[0];
+            a.dataset.why = 'recent';
+            a.textContent = chip[1];
+            row.appendChild(a);
+        });
+    })();
+    </script>
+    <p class="index-none" id="index-none" role="status" hidden></p>
+
     {# The cards come from site_pages.py, the menu's list too. #}
+    {% set card = namespace(i=0) %}
     {% for heading, pages in site_sections() %}
+    <section class="index-section">
     <div class="section-label">{{ heading }}</div>
     <div class="card-grid">
         {% for page in pages %}
-        <a href="{{ page.path }}" class="app-card">
+        <a href="{{ page.path }}" class="app-card" style="--i: {{ [card.i, 14]|min }}">
             <div class="app-card-title">{{ page.title }}{% if page.tag %}<span class="old-tag">{{ page.tag }}</span>{% elif is_new(page.path) %}<span class="new-tag">NEW</span>{% elif is_beta(page.path) %}<span class="beta-tag">Beta</span>{% endif %}</div>
             <div class="app-card-desc">{{ page.desc }}</div>
         </a>
+        {% set card.i = card.i + 1 %}
         {% endfor %}
     </div>
+    </section>
 
     {% endfor %}
     <p class="index-about">Made by James Applewhite · <a href="/about">About</a></p>
 
 </div>
+
+<script>
+(function () {
+    var find = document.getElementById('index-find'), none = document.getElementById('index-none');
+    var cards = Array.prototype.slice.call(document.querySelectorAll('.app-card'));
+    var sections = Array.prototype.slice.call(document.querySelectorAll('.index-section'));
+    var still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    var text = cards.map(function (c) { return c.textContent.toLowerCase().replace(/\s+/g, ' '); });
+    var sent = {};
+    function track(name) {
+        if (sent[name]) return;
+        sent[name] = true;
+        gtag('event', name);
+    }
+
+    // Every word typed has to be in the card's title, tags or description.
+    function show(query) {
+        var words = query.toLowerCase().split(/\s+/).filter(Boolean), shown = 0;
+        cards.forEach(function (c, i) {
+            var hit = words.every(function (w) { return text[i].indexOf(w) !== -1; });
+            c.hidden = !hit;
+            if (hit) shown++;
+        });
+        sections.forEach(function (s) { s.hidden = !s.querySelector('.app-card:not([hidden])'); });
+        none.hidden = shown > 0;
+        none.textContent = shown ? '' : 'Nothing matches "' + query.trim() + '".';
+    }
+    // On a PC the cards slide to their new places (a view transition);
+    // elsewhere they just move. Not on phones: with the keyboard up, iPhone
+    // browsers (WebKit) drew the page's snapshot shifted right on every key
+    // press (James, 2026-12-18).
+    var pc = window.matchMedia('(hover: hover) and (pointer: fine)');
+    var turn = 0;
+    function filter() {
+        var query = find.value;
+        if (!document.startViewTransition || still.matches || !pc.matches) { show(query); return; }
+        var mine = ++turn;
+        cards.forEach(function (c, i) { c.style.viewTransitionName = 'index-card-' + i; });
+        sections.forEach(function (s, i) { s.querySelector('.section-label').style.viewTransitionName = 'index-label-' + i; });
+        var move = document.startViewTransition(function () { show(query); });
+        // The next key press skips this one, which rejects ready: nothing to do.
+        move.ready.catch(function () {});
+        function settle() {
+            if (mine !== turn) return;   // a newer one took over: it clears them
+            cards.forEach(function (c) { c.style.viewTransitionName = ''; });
+            sections.forEach(function (s) { s.querySelector('.section-label').style.viewTransitionName = ''; });
+        }
+        move.finished.then(settle, settle);
+    }
+    find.addEventListener('input', function () {
+        track('home_filter');
+        filter();
+    });
+    find.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && find.value) {
+            e.preventDefault();
+            find.value = '';
+            filter();
+        }
+    });
+    // "/" jumps to the box, unless something else is being typed in.
+    document.addEventListener('keydown', function (e) {
+        if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+        var t = e.target;
+        if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+        if (document.getElementById('jjMenuBtn').classList.contains('open')) return;
+        e.preventDefault();
+        find.focus();
+    });
+    var chips = document.querySelector('.index-chips');
+    function fade() {
+        chips.classList.toggle('more', chips.scrollLeft + chips.clientWidth < chips.scrollWidth - 1);
+    }
+    fade();
+    chips.addEventListener('scroll', fade, {passive: true});
+    window.addEventListener('resize', fade);
+
+    document.getElementById('index-quick').addEventListener('click', function (e) {
+        var chip = e.target.closest && e.target.closest('.index-chip');
+        if (chip) track('home_' + chip.dataset.why + '_click');
+    });
+})();
+</script>
 
 {% endblock %}
