@@ -30,6 +30,7 @@ GET_OK = [
     "/semantle",
     "/connections",
     "/strands",
+    "/waffle",
     "/any_word",
     "/fixer",
     "/blossom",
@@ -168,7 +169,7 @@ def test_every_solver_and_game_is_on_the_home_page_and_menu(client, flask_app):
     import site_pages
     from pathlib import Path
     seed = (Path(__file__).resolve().parents[1] / "mysql_tables" / "dash_pages.sql").read_text(encoding="utf-8")
-    segments = re.findall(r"\('[^']+',\s*'[^']+',\s*'([^']+)',\s*'(?:solver|game)'\)", seed)
+    segments = re.findall(r"\('[^']+',\s*'[^']+',\s*'([^']+)',\s*'(?:solver|game)',\s*(?:'[^']+'|NULL)\)", seed)
     paths = [page.path for page in site_pages.all_pages()]
     assert len(segments) >= 21
     assert not {f"/{s}" for s in segments} - set(paths), "add these to site_pages.PAGES"
@@ -243,6 +244,7 @@ def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
             "/4x6_admin", "/4x6_admin/board", "/firsts_admin", "/firsts_admin/board",
             "/cube_clear_admin", "/cube_clear_admin/board", "/semantle_admin",
             "/connections_admin", "/connections_admin/board", "/strands_admin", "/strands_admin/board",
+            "/waffle_admin", "/waffle_admin/board",
             "/etl_dash/1", "/espresso", "/espresso/history", "/espresso/setup"} <= pages
     for path in sorted(pages):
         assert f'href="{path}"' in html, f"/jj_admin doesn't link {path}"

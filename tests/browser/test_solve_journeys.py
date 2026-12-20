@@ -213,6 +213,21 @@ def test_strands(phone):
           '#str-results [data-act]')
 
 
+def test_waffle(phone):
+    # test_waffle.py's made-up starting board: its 21 letters on the page's
+    # keyboard, then each tile tapped to its color (once yellow, twice
+    # green), then Solve, which opens on Hints.
+    letters, colors = 'SLDMEREWNAATEMILFGFID', 'gyxygxyxxygxyxyxgxxyg'
+
+    def act(page):
+        tap_keys(page, '#waf-keys', letters)
+        for i, color in enumerate(colors):
+            for _ in range({'x': 0, 'y': 1, 'g': 2}[color]):
+                page.locator('#waf-board .waf-tile[data-i="%d"]' % i).click()
+        page.locator('#waf-solve').click()
+    solve(phone, '/waffle', act, '#waf-results [data-act]')
+
+
 def _solvable_four_by_six():
     """A made-up 4x6 board the engine can finish: most shuffles can't be, so
     seeded shuffles are tried until one can, the same one every run."""

@@ -167,6 +167,10 @@ ENGINE_PROBES = [
     # A made-up board: WOODLAND down the left side, a tree on each row.
     {'path': '/strands', 'json': {'letters': 'WMAPLEOBIRCHOCEDARDASPENLLARCHAALDERNROWANDHAZEL', 'theme': 'Trees'},
      'answer': 'answer'},
+    # A made-up board two swaps from SMILE AWARD FIELD across, STAFF IMAGE
+    # ENDED down.
+    {'path': '/waffle', 'json': {'letters': 'SWILETMNAMARDIGEFFELD', 'colors': 'gxgggggggxgggxgggxggg'},
+     'answer': 'grids'},
 ]
 ENGINE_TIMEOUT_SECONDS = 30
 

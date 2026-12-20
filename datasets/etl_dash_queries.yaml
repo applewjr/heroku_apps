@@ -55,7 +55,7 @@ Search Sources:
 Solver to Solver:
     round: 2
     label: "Solver to Solver"
-    description: "Visits from one solver's page to another, last 7 days against the 7 before: whether the More daily puzzle solvers cards move players between games. The front page and other pages are left out"
+    description: "Visits from one solver's page to another, last 7 days against the 7 before: whether the More daily puzzle solvers cards move players between games. same_group names the group both games belong to (NYT, Hank Green...), the sister games each page lists first. The front page and other pages are left out"
     query: SELECT * FROM vw_prod_internal_flow;
 
 

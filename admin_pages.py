@@ -26,6 +26,7 @@ ADMIN_CARDS = {
     '/4x3_admin': ('4x3 Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
     '/connections_admin': ('Connections Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
     '/strands_admin': ('Strands Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
+    '/waffle_admin': ('Waffle Admin', "Recent boards to approve and answer, players' \"didn't match\" marks, and how the solver did against your answers"),
     '/4x6_admin': ('4x6 Admin', "Recent boards to approve: what players entered, what's served, and each board's par"),
     '/ribbit_admin': ('Ribbit Admin', 'Shared boards, word reports, removed and added words'),
     '/circuits_admin': ('Circuits Admin', "Today's boards to approve per site, their answers, the solver's accuracy and the pairs you added"),
@@ -38,6 +39,7 @@ ADMIN_CARDS = {
     '/4x3_admin/board': ('4x3 Board Entry', "Enter your game's nine words and its answer on 4x3's own editor, then approve them"),
     '/connections_admin/board': ('Connections Board Entry', "Paste or type your game's sixteen words and its groups on Connections' own editor, then approve them"),
     '/strands_admin/board': ('Strands Board Entry', "Paste or type your game's 48 letters, theme and answers on Strands' own editor, then approve them"),
+    '/waffle_admin/board': ('Waffle Board Entry', "Paste or type your game's 21 letters and colors on Waffle's own editor, pick its answer, then approve them"),
     '/4x6_admin/board': ('4x6 Board Entry', "Enter your game's tiles on 4x6's own editor, then approve them"),
     '/ribbit_admin/board': ('Ribbit Board Entry', "Enter your game's board on Ribbit's own board, then approve it"),
     '/circuits_admin/board': ('Circuits Board Entry', "Enter your game's board on Circuits' own editor, with its answers, then approve it"),
@@ -64,6 +66,7 @@ DEFAULT_OUTLINE = """\
 /4x3_admin
 /connections_admin
 /strands_admin
+/waffle_admin
 /4x6_admin
 /ribbit_admin
 /circuits_admin
@@ -80,6 +83,7 @@ DEFAULT_OUTLINE = """\
 /4x3_admin/board
 /connections_admin/board
 /strands_admin/board
+/waffle_admin/board
 /4x6_admin/board
 /ribbit_admin/board
 /circuits_admin/board

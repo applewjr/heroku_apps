@@ -60,6 +60,7 @@ SOLVES = {
                                                     "DRUM"]}),
     # A made-up board: WOODLAND down the left side, a tree on each row.
     "/strands": ("strands.html", {"letters": "WMAPLEOBIRCHOCEDARDASPENLLARCHAALDERNROWANDHAZEL", "theme": "Trees"}),
+    "/waffle": ("waffle.html", {"letters": "SWILETMNAMARDIGEFFELD", "colors": "gxgggggggxgggxgggxggg"}),
     "/guess_the_phrase": ("guess_the_phrase.html", {"board": BOARD, "tried": "", "category": "song"}),
     "/wordiply": ("wordiply.html", {"search_string": "ab"}),
     "/wordle": ("wordle_revamp.html", {"wordle_data": []}),
@@ -104,6 +105,7 @@ def no_db(monkeypatch):
     import routes.smush_ice
     import routes.strands
     import routes.typeshift
+    import routes.waffle
 
     def down():
         raise RuntimeError("no database in tests")
@@ -111,7 +113,8 @@ def no_db(monkeypatch):
     for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.connections,
                    routes.cube_clear, routes.dashboards,
                    routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit,
-                   routes.semantle, routes.smush, routes.smush_ice, routes.strands, routes.typeshift):
+                   routes.semantle, routes.smush, routes.smush_ice, routes.strands, routes.typeshift,
+                   routes.waffle):
         monkeypatch.setattr(module, "db_cursor", down)
 
 
@@ -279,6 +282,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.smush as smush
     import routes.strands as strands
     import routes.typeshift as typeshift
+    import routes.waffle as waffle
 
     def reply(*args, **kwargs):
         return jsonify(status="success")
@@ -291,6 +295,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (four_by_three, ("handle_action",)),
                           (connections, ("handle_action",)),
                           (strands, ("handle_action",)),
+                          (waffle, ("handle_action",)),
                           (four_by_six, ("handle_action",)),
                           (firsts, ("handle_action",)),
                           (cube_clear, ("handle_action",)),
@@ -309,6 +314,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/4x3": ("todays_boards", "log_board", "marks"),
         "/connections": ("todays_boards", "log_board", "marks", "match_board"),
         "/strands": ("todays_boards", "log_board", "marks", "match_board"),
+        "/waffle": ("todays_boards", "log_board", "marks"),
         "/4x6": ("todays_boards", "log_board"),
         "/firsts": ("todays_boards", "log_board", "marks"),
         "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
@@ -329,7 +335,7 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     auth = _admin_headers(monkeypatch)
     for path in ("/ribbit_admin/board", "/circuits_admin/board", "/typeshift_admin/board",
                  "/4x3_admin/board", "/4x6_admin/board", "/firsts_admin/board", "/cube_clear_admin/board",
-                 "/connections_admin/board", "/strands_admin/board"):
+                 "/connections_admin/board", "/strands_admin/board", "/waffle_admin/board"):
         assert client.get(path, headers=auth).status_code == 200, path
     board = {"action": "shared_board", "played_on": "2026-10-27", "first_solve": True}
     assert client.post("/ribbit_admin/board", json=board, headers=auth).status_code == 200
@@ -349,6 +355,8 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     assert client.post("/firsts_admin/board", json=firsts, headers=auth).status_code == 200
     cube_clear = dict(SOLVES["/cube_clear"][1], first_solve=True)
     assert client.post("/cube_clear_admin/board", json=cube_clear, headers=auth).status_code == 200
+    waffle = dict(SOLVES["/waffle"][1], first_solve=True)
+    assert client.post("/waffle_admin/board", json=waffle, headers=auth).status_code == 200
     assert _visits() == []
 
 

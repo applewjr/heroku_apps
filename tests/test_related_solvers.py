@@ -33,6 +33,7 @@ PAGES = {
     "/semantle": "Play Semantle",
     "/connections": "Play Connections",
     "/strands": "Play Strands",
+    "/waffle": "Play Waffle",
     "/wordle": "Play Wordle",
     "/antiwordle": "Play Antiwordle",
     "/quordle": "Play Quordle",
@@ -40,7 +41,7 @@ PAGES = {
 # Cards for the busier daily solvers, a line of plain links for the rest
 # (Wordiply and Guess The Phrase moved there 2026-11-22).
 CARDS = ("/smush", "/blossom", "/chainle", "/ribbit", "/circuits", "/typeshift", "/4x3", "/4x6", "/firsts",
-         "/cube_clear", "/semantle", "/connections", "/strands")
+         "/cube_clear", "/semantle", "/connections", "/strands", "/waffle")
 PLAIN = ("/wordiply", "/wordle", "/antiwordle", "/quordle", "/guess_the_phrase")
 # Sister games, shown first under a heading of their own (James, 2026-11-24).
 FAMILIES = {"Hank Green": ("/smush", "/4x3", "/4x6"),
@@ -94,6 +95,18 @@ def test_sister_games_come_first_under_their_publisher(client, path):
     titles = re.findall(r"<h2[^>]*>([^<]*)</h2>", strip)
     names = [name for name, paths in FAMILIES.items() if path in paths]
     assert titles == [f"{name}'s other games" for name in names] + [MORE]
+
+
+def test_the_dashboards_groups_are_the_strips_families():
+    # /etl_dash's "Solver to Solver" names a move between sister games by
+    # their group (dash_pages' family), so a page moved into or out of a
+    # family here moves there too.
+    from pathlib import Path
+    seed = (Path(__file__).resolve().parents[1] / "mysql_tables" / "dash_pages.sql").read_text(encoding="utf-8")
+    rows = re.findall(r"\('[^']+',\s*'[^']+',\s*'([^']+)',\s*'(?:solver|game)',\s*(?:'([^']+)'|NULL)\)", seed)
+    assert len(rows) >= 21
+    grouped = {f"/{segment}": family for segment, family in rows if family}
+    assert grouped == {path: name for name, paths in FAMILIES.items() for path in paths}
 
 
 @pytest.mark.parametrize("path", sorted(PAGES))
