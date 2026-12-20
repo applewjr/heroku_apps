@@ -136,6 +136,13 @@ strands:
     expect: 'id="str-data-ok"'
     sev: warn
 
+# Waffle's page. The marker shows only when its word lists loaded.
+waffle:
+    path: "/waffle"
+    max_ms: 4000
+    expect: 'id="waf-data-ok"'
+    sev: warn
+
 wordle:
     path: "/wordle"
     max_ms: 3000

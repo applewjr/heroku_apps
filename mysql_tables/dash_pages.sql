@@ -45,6 +45,7 @@ INSERT INTO dash_pages (page_name, page, url_segment, kind) VALUES
 ,('semantle.html',          'semantle',      'semantle',         'solver')
 ,('connections.html',       'connections',   'connections',      'solver')
 ,('strands.html',           'strands',       'strands',          'solver')
+,('waffle.html',            'waffle',        'waffle',           'solver')
 ,('doghorse.html',          'doghorse',      'doghorse',         'game')
 ,('umbra.html',             'umbra',         'umbra',            'game')
 ,('tilt_connect4.html',     'tilt_connect4', 'tiltconnect4',     'game')
