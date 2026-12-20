@@ -591,10 +591,12 @@ def first_paint_reply():
         return None
     today = _pacific_today()
     days = [today + timedelta(days=k) for k in (-1, 0, 1)]
-    seen = [d for d in days if d in _words_cache]
+    # A copy, under the lock: an admin change can clear the memo meanwhile.
+    with _words_lock:
+        seen = [(d, _words_cache[d]) for d in days if d in _words_cache]
     if not seen:
         return None
-    return {'offers': [_offer(d) for d in seen if _words_cache[d][1]], 'looked': [d.isoformat() for d in seen]}
+    return {'offers': [_offer(d) for d, entry in seen if entry[1]], 'looked': [d.isoformat() for d, _entry in seen]}
 
 
 ##### word reports #####

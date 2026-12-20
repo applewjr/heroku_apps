@@ -420,30 +420,39 @@ def hints(data, answer, played=(), best=None, removed=()):
     list puts no closer than `best`. No positions: ours aren't Contexto's.
     Hint words come from the candidates (common base forms), so a hint
     reads the same block of vectors a fit does.
+
+    A hint's place in our list counts the words the player played and the
+    forms of the answer, which hold places in Contexto's list too, so a
+    player whose best is 2 gets no word hint at 3. Removed words don't
+    count: Contexto refuses them.
     """
     word = data.word(answer)
     n = data.n_cand
     ok = (data.flags[:n] & SUGGEST).astype(bool)
     if answer < n:
         ok[answer] = False
-    for i in played:
-        if 0 <= i < n:
-            ok[i] = False
     for w in removed:
         i = data.index(w)
         if 0 <= i < n:
             ok[i] = False
+    shut = {int(i) for i in played}
     cos = _cosines(data, _unit(data, [answer]), 0, n)[:, 0]
     ids = np.flatnonzero(ok)
-    top = ids[np.argsort(-cos[ids], kind='stable')[:300]]
-    near = [int(i) for i in top if not _shares_form(word, data.word(int(i)))]
+    near = []       # (word id, its place in our list), closest first
+    for place, i in enumerate(ids[np.argsort(-cos[ids], kind='stable')], 1):
+        if len(near) >= max(HINT_PICKS):
+            break
+        i = int(i)
+        if i not in shut and not _shares_form(word, data.word(i)):
+            near.append((i, place))
     steps = []
     for k in HINT_PICKS:
         if k > len(near):
             continue
-        if best is not None and k >= best:
+        i, place = near[k - 1]
+        if best is not None and place >= best:
             continue
-        steps.append({'word': data.word(near[k - 1])})
+        steps.append({'word': data.word(i)})
     return {'steps': steps}
 
 

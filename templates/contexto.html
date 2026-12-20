@@ -214,8 +214,13 @@
     background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; width: calc(100% - 24px);
     box-sizing: border-box; max-width: 600px; font-size: 14px; border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
 }
-.instructions-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 15px; cursor: pointer; user-select: none; }
+.instructions-header {
+    display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0; padding: 10px 15px;
+    border: none; background-color: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none;
+}
 .instructions-header:hover { background-color: #e9ecef; }
+/* Inside the box: .instructions clips anything outside it. */
+.instructions-header:focus-visible { outline: 2px solid #02484d; outline-offset: -2px; }
 .instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
 .instructions-body { padding: 0 15px 15px 15px; text-align: left; }
 .instructions.collapsed .instructions-body { display: none; }
@@ -247,11 +252,11 @@
 <p class="cx-unofficial">Unofficial helper. Not affiliated with or endorsed by Contexto.</p>
 
 <div class="instructions collapsed" id="instructions-panel">
-    <div class="instructions-header" id="instructions-toggle">
+    <button type="button" class="instructions-header" id="instructions-toggle" aria-expanded="false" aria-controls="instructions-body">
         <strong>How to use</strong>
-        <span class="instructions-toggle-icon">&#9660;</span>
-    </div>
-    <div class="instructions-body">
+        <span class="instructions-toggle-icon" aria-hidden="true">&#9660;</span>
+    </button>
+    <div class="instructions-body" id="instructions-body">
         <strong>1. Type your guesses.</strong> Type a word you guessed in Contexto and the position it got, then
         another. Any guesses work, even far ones. Haven't guessed yet? The solver suggests a first word.
         {% if offers_on %}Once other players have found today's word, you can skip this: tap it at the top.{% endif %}
@@ -609,8 +614,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }).catch(() => toast('Could not read that. Please try again.', true));
     }
 
+    // The date the guesses are for: the player's date at the first guess, or
+    // the tapped offer's. Let go once neither a guess nor an offer is left,
+    // so the next guess takes the date it's typed on (a page left open past
+    // midnight).
+    function syncDay() {
+        if (!filled().length && !useDay) rowsDay = '';
+        else if (!rowsDay && filled().length) rowsDay = localDay();
+    }
+
     function changed() {
-        if (!rowsDay && filled().length) rowsDay = localDay();
+        syncDay();
         persist();
         renderNotes();
         scheduleSolve(350);
@@ -626,6 +640,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const fresh = () => last && lastSig === sigOf();
 
     function scheduleSolve(delay) {
+        // A word shown for the old guesses goes now, so a solve that fails
+        // can't leave it up.
+        if (!fresh()) renderResults();
         clearTimeout(solveTimer);
         solveTimer = setTimeout(solve, delay);
     }
@@ -963,6 +980,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     notMineBtn.addEventListener('click', () => {
         useDay = '';
+        syncDay();
         hintStep = 0;
         persist();
         scheduleSolve(0);
@@ -1018,6 +1036,7 @@ document.addEventListener('DOMContentLoaded', () => {
         loggedAnswer = typeof s.loggedAnswer === 'string' ? cleanWord(s.loggedAnswer) : '';
         hintFor = typeof s.hintFor === 'string' ? cleanWord(s.hintFor) : '';
         hintStep = Number.isInteger(s.hintStep) && s.hintStep >= 0 && s.hintStep <= 30 ? s.hintStep : 0;
+        syncDay();
         return s.solved === true;
     }
 
@@ -1052,12 +1071,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- instructions toggle ---------- */
     const instructionsPanel = document.getElementById('instructions-panel');
-    document.getElementById('instructions-toggle').addEventListener('click', () => {
-        instructionsPanel.classList.toggle('collapsed');
-        try { localStorage.setItem('contextoInstructionsCollapsed', instructionsPanel.classList.contains('collapsed')); } catch (_) {}
+    const instructionsToggle = document.getElementById('instructions-toggle');
+    function showInstructions(open) {
+        instructionsPanel.classList.toggle('collapsed', !open);
+        instructionsToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    instructionsToggle.addEventListener('click', () => {
+        const open = instructionsPanel.classList.contains('collapsed');
+        showInstructions(open);
+        try { localStorage.setItem('contextoInstructionsCollapsed', String(!open)); } catch (_) {}
     });
     try {
-        if (localStorage.getItem('contextoInstructionsCollapsed') === 'false') instructionsPanel.classList.remove('collapsed');
+        if (localStorage.getItem('contextoInstructionsCollapsed') === 'false') showInstructions(true);
     } catch (_) {}
 
     /* ---------- boot ---------- */

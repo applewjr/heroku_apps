@@ -221,6 +221,17 @@ def test_hints_skip_what_the_player_has_beaten(data):
     assert removed not in [st['word'] for st in cx.hints(data, a, removed=[removed])['steps']]
 
 
+def test_a_hint_counts_the_words_the_player_played(data):
+    a = data.index(SECRET)
+    by_place = np.argsort(_positions(data), kind='stable')     # the secret, then closest first
+    nearest, second = int(by_place[1]), data.word(int(by_place[2]))
+    # The player played the nearest word, so their best is 2. The next word
+    # is 3rd in our list, farther than their best: not a hint.
+    assert cx.hints(data, a, played=[nearest], best=2)['steps'] == []
+    # With a best of 3 it's still closer, so it is.
+    assert cx.hints(data, a, played=[nearest], best=3)['steps'] == [{'word': second}]
+
+
 @pytest.mark.parametrize('answer, word, close', [
     ('painting', 'paint', True), ('painting', 'paintings', True), ('garden', 'gardener', True),
     ('castle', 'castles', True), ('painting', 'party', False), ('kitchen', 'knife', False),

@@ -46,6 +46,14 @@
     padding: 6px 12px;
     font-size: 13px;
 }
+
+/* The tabs are buttons, for the keyboard: the shared tab look, not a
+   button's own font and colour. */
+button.tab-button {
+    font-family: inherit;
+    color: inherit;
+    line-height: inherit;
+}
 </style>
 
 <div class="admin-container">
@@ -107,10 +115,10 @@
     </div>
 
     <div class="tab-container">
-        <div class="tab-button{% if active_tab == 'today' %} active{% endif %}" onclick="showTab(event, 'today')">Today's Word</div>
-        <div class="tab-button{% if active_tab == 'reports' %} active{% endif %}" onclick="showTab(event, 'reports')">Player Reports</div>
-        <div class="tab-button{% if active_tab == 'invalid' %} active{% endif %}" onclick="showTab(event, 'invalid')">Removed Words</div>
-        <div class="tab-button{% if active_tab == 'added' %} active{% endif %}" onclick="showTab(event, 'added')">Allowed Words</div>
+        <button type="button" class="tab-button{% if active_tab == 'today' %} active{% endif %}" onclick="showTab(event, 'today')">Today's Word</button>
+        <button type="button" class="tab-button{% if active_tab == 'reports' %} active{% endif %}" onclick="showTab(event, 'reports')">Player Reports</button>
+        <button type="button" class="tab-button{% if active_tab == 'invalid' %} active{% endif %}" onclick="showTab(event, 'invalid')">Removed Words</button>
+        <button type="button" class="tab-button{% if active_tab == 'added' %} active{% endif %}" onclick="showTab(event, 'added')">Allowed Words</button>
     </div>
 
     <!-- Today's Word Tab -->
