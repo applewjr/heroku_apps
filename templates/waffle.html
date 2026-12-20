@@ -1140,10 +1140,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const approveBtn = document.getElementById('waf-approve-btn');
     const approveStatus = document.getElementById('waf-approve-status');
     const gridsEl = document.getElementById('waf-approve-grids');
-    // The grid picked as the answer ('' for the board alone).
+    // The grid picked as the answer ('' for the board alone), and the board
+    // (sigOf) it was picked for: another board's pick is never sent with
+    // this one's letters.
     let approveGrid = PRELOAD && typeof PRELOAD.grid === 'string' ? PRELOAD.grid : null;
+    let approveSig = PRELOAD && isBoard(PRELOAD) ? PRELOAD.letters + '|' + PRELOAD.colors : '';
 
     function renderApprove() {
+        if (approveSig !== sigOf()) {
+            approveSig = sigOf();
+            approveGrid = null;
+        }
         const all = last && lastSig === sigOf() && Array.isArray(last.grids) ? last.grids : [];
         if (approveGrid === null || (approveGrid && !all.some(g => g.letters === approveGrid) && all.length)) {
             approveGrid = all.length ? all[0].letters : approveGrid;

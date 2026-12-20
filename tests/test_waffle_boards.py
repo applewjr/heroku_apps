@@ -380,6 +380,31 @@ def test_a_board_partway_through_gets_the_offered_boards_answer(client, boards, 
     assert _firsts(_solve(client, partway, colors))[0] == (AMBIG_GRIDS[2], False)
 
 
+def test_a_carried_grid_this_boards_players_turned_down_is_not_put_first(client, boards, monkeypatch):
+    _log(client, 1, AMBIG, AMBIG_COLORS)
+    _log(client, 2, AMBIG, AMBIG_COLORS)
+    partway, colors = _toward(AMBIG, AMBIG_GRIDS[0], 2)
+    assert _firsts(_solve(client, partway, colors))[0] == (AMBIG_GRIDS[0], False)
+    for n in (3, 4, 5):
+        _mark(client, n, [AMBIG_GRIDS[0]], partway, colors)
+    grids = [g for g, _c in _firsts(_solve(client, partway, colors))]
+    assert grids[0] != AMBIG_GRIDS[0] and grids[-1] == AMBIG_GRIDS[0]
+    # James's answer still goes first.
+    _approve(client, _admin_headers(monkeypatch), AMBIG, AMBIG_COLORS, AMBIG_GRIDS[0])
+    assert _firsts(_solve(client, partway, colors))[0] == (AMBIG_GRIDS[0], True)
+
+
+def test_the_solver_version_changes_with_any_word_or_its_popularity(monkeypatch):
+    import routes.waffle as rt
+    versions = []
+    for zipf in (3.0, 3.5):
+        lex = wf.Lexicon([('SMILE', wf.MAIN, 4.0), ('AWARD', wf.MAIN, zipf), ('FIELD', wf.EXTRA, 2.0)])
+        monkeypatch.setattr(rt, '_versions', {})
+        monkeypatch.setattr(rt, 'get_lexicon', lambda lex=lex: lex)
+        versions.append(rt.solver_version())
+    assert versions[0] != versions[1] and all(len(v) == 8 for v in versions)
+
+
 def test_without_the_kill_switch_nothing_settled_is_served(client, boards, monkeypatch):
     import routes.waffle as rt
     _approve(client, _admin_headers(monkeypatch), AMBIG, AMBIG_COLORS, AMBIG_GRIDS[2])

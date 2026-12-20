@@ -107,7 +107,8 @@ _versions = {}
 
 def solver_version():
     """A short code for the solver as it stands (the engine's code and its
-    word list), stored with each first pass. None if the words won't load."""
+    words, each with its list and popularity), stored with each first pass.
+    None if the words won't load."""
     lex = get_lexicon()
     if lex is None:
         return None
@@ -115,7 +116,9 @@ def solver_version():
         h = hashlib.sha1()
         with open(wf.__file__, 'rb') as fh:
             h.update(fh.read())
-        h.update(str(len(lex)).encode())
+        for word in lex.words:
+            tier, zipf = lex.info[word]
+            h.update(f'{word}:{tier}:{zipf:.4f}\n'.encode())
         _versions['v'] = h.hexdigest()[:8]
     return _versions['v']
 
@@ -238,7 +241,9 @@ def solve_request(data, live):
         first, checked, refused = settled['checked'], settled['checked'] is not None, settled['refused']
         if first is None:
             carried = _carried_answer(letters, colors, key)
-            if carried is not None:
+            # James's answer always goes first; another board's solver grid
+            # doesn't, once this board's players turned it down.
+            if carried is not None and (carried[1] or carried[0] not in refused):
                 first, checked = carried
     grids = arrange(lex, letters, colors, result['grids'], first, checked, refused)
     status = 'ok' if grids else result['status']
