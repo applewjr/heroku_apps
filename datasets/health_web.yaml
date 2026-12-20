@@ -120,6 +120,14 @@ semantle:
     expect: 'id="sem-ok"'
     sev: warn
 
+# Contexto's page: the marker renders once its word data loads (local
+# files, memory-mapped).
+contexto:
+    path: "/contexto"
+    max_ms: 3000
+    expect: 'id="cx-ok"'
+    sev: warn
+
 # Connections' page. The marker shows only when the word data (shared with
 # /chainle and /4x3) loaded.
 connections:

@@ -61,6 +61,8 @@ SOLVES = {
     # A made-up board: WOODLAND down the left side, a tree on each row.
     "/strands": ("strands.html", {"letters": "WMAPLEOBIRCHOCEDARDASPENLLARCHAALDERNROWANDHAZEL", "theme": "Trees"}),
     "/waffle": ("waffle.html", {"letters": "SWILETMNAMARDIGEFFELD", "colors": "gxgggggggxgggxgggxggg"}),
+    # A made-up guess and position.
+    "/contexto": ("contexto.html", {"rows": [{"word": "house", "position": "1234"}]}),
     "/guess_the_phrase": ("guess_the_phrase.html", {"board": BOARD, "tried": "", "category": "song"}),
     "/wordiply": ("wordiply.html", {"search_string": "ab"}),
     "/wordle": ("wordle_revamp.html", {"wordle_data": []}),
@@ -93,6 +95,7 @@ def no_db(monkeypatch):
     import routes.chainle
     import routes.circuits
     import routes.connections
+    import routes.contexto
     import routes.cube_clear
     import routes.dashboards
     import routes.firsts
@@ -111,7 +114,7 @@ def no_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.connections,
-                   routes.cube_clear, routes.dashboards,
+                   routes.contexto, routes.cube_clear, routes.dashboards,
                    routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit,
                    routes.semantle, routes.smush, routes.smush_ice, routes.strands, routes.typeshift,
                    routes.waffle):
@@ -272,6 +275,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.chainle as chainle
     import routes.circuits as circuits
     import routes.connections as connections
+    import routes.contexto as contexto
     import routes.cube_clear as cube_clear
     import routes.firsts as firsts
     import routes.four_by_six as four_by_six
@@ -300,6 +304,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (firsts, ("handle_action",)),
                           (cube_clear, ("handle_action",)),
                           (semantle, ("handle_action",)),
+                          (contexto, ("handle_action",)),
                           (gtp, ("handle_vote",)),
                           (blossom, ("_toggle_invalid", "_suggest_missing", "_log_board",
                                      "_todays_board_reply"))):
@@ -319,6 +324,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/firsts": ("todays_boards", "log_board", "marks"),
         "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
         "/semantle": ("todays_word", "parse", "reject", "restore"),
+        "/contexto": ("todays_word", "parse", "reject", "restore"),
         "/guess_the_phrase": ("suggest_missing",),
         "/blossom": ("toggle_invalid", "suggest_missing", "log_board", "todays_board", "toggle_word"),
     }

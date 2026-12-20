@@ -483,9 +483,9 @@ Seven checks come from `datasets/health_checks.yaml`: `youtube_trending_today`,
 `youtube_grouped_today`, `blossom_idle`, `site_idle`,
 `blossom_errors_today`, `db_size_mb`, `db_connections`.
 
-Seventeen are web probes from `datasets/health_web.yaml`, reported as `web:<name>`:
+Eighteen are web probes from `datasets/health_web.yaml`, reported as `web:<name>`:
 `home`, `blossom`, `smush`, `guess_the_phrase`, `chainle`, `circuits`, `typeshift`,
-`four_by_three`, `four_by_six`, `firsts`, `cube_clear`, `semantle`, `connections`, `strands`, `waffle`, `wordle`, `youtube_trending`. Each asserts three
+`four_by_three`, `four_by_six`, `firsts`, `cube_clear`, `semantle`, `contexto`, `connections`, `strands`, `waffle`, `wordle`, `youtube_trending`. Each asserts three
 things - 200, the body contains an expected substring, and the response
 arrived inside `max_ms`:
 

@@ -53,6 +53,9 @@ PAGES = (
     Page('/strands', 'Strands Solver',
          'Step-by-step hints to each theme word and the spangram, or the answers', 'solver'),
     Page('/waffle', 'Waffle Solver', 'Hints word by word, or the 10 swaps that solve the board', 'solver'),
+    Page('/contexto', 'Contexto Solver',
+         'Words to try next from your guesses and their positions, or today\'s word once players find it',
+         'solver'),
     Page('/wordiply', 'Wordiply Solver', 'Find the longest word containing the given starter', 'solver'),
     Page('/fixer', 'Last Letter Helper', 'Find words that contain specific letters', 'solver'),
 

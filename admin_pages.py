@@ -23,6 +23,7 @@ ADMIN_CARDS = {
     '/chainle_admin': ('Chainle Admin', "Today's rounds to approve and their #1 words, word reports, removed and allowed words"),
     '/wordiply_admin': ('Wordiply Admin', "Today's starter word, word reports, removed and added words"),
     '/semantle_admin': ('Semantle Admin', "Today's word to approve, the words players' scores named, word reports, removed and allowed words"),
+    '/contexto_admin': ('Contexto Admin', "Today's word to approve, the #1 words players found, word reports, removed and allowed words"),
     '/4x3_admin': ('4x3 Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
     '/connections_admin': ('Connections Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
     '/strands_admin': ('Strands Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
@@ -62,6 +63,7 @@ DEFAULT_OUTLINE = """\
 /chainle_admin
 /wordiply_admin
 /semantle_admin
+/contexto_admin
 ## Text Entry
 /4x3_admin
 /connections_admin

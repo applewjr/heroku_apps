@@ -488,6 +488,22 @@ def no_semantle_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_contexto_db(monkeypatch):
+    """Keep /contexto off the database, for every test, as no_semantle_db
+    does for /semantle. tests/test_contexto_boards.py puts a table of its own
+    in place of these.
+    """
+    import routes.contexto as contexto_route
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(contexto_route, "db_cursor", down)
+    monkeypatch.setattr(contexto_route, "_words_cache", {})
+    monkeypatch.setattr(contexto_route, "_corrections", {"value": frozenset(), "expires": float("inf")})
+
+
+@pytest.fixture(autouse=True)
 def no_doghorse_db(monkeypatch):
     """Keep /doghorse off the database, for every test, as no_semantle_db
     does for /semantle: every cursor in routes/doghorse.py fails here (the

@@ -26,6 +26,10 @@ from monitoring.browser_check import live_request
     ('/semantle', 'POST', '/semantle', '{"rows": [{"word": "house", "score": "100.00"}]}', False,
      'POST /semantle with scores (can log an answer)'),
     ('/semantle', 'POST', '/semantle', '{"rows": [{"word": "house", "score": ""}]}', True, None),
+    # So can a Contexto row at position 1.
+    ('/contexto', 'POST', '/contexto', '{"rows": [{"word": "house", "position": "1"}]}', False,
+     'POST /contexto with positions (can log an answer)'),
+    ('/contexto', 'POST', '/contexto', '{"rows": [{"word": "house", "position": ""}]}', True, None),
 ])
 def test_a_live_page_may_send_only_reads(page, method, path, body, allowed, detail):
     assert live_request(page, method, path, body) == (allowed, detail)
