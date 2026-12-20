@@ -1,5 +1,9 @@
 User-agent: *
 Disallow: /fixer
+# The DogHorse page's data call, which crawlers find in its script. Only the
+# bare URL ($ = ends here): the page's own call carries ?day= and must stay
+# open, or Google can't render /doghorse.
+Disallow: /doghorse/puzzle$
 
 User-agent: Bytespider
 Disallow: /
