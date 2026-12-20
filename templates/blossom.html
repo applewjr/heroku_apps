@@ -1566,7 +1566,12 @@ function initializeBlossomApp() {
   // Additional function to handle keydown events and prevent non-letter input
   function handleKeyDown(event) {
     const key = event.key;
-    
+    // Some keydowns carry no key at all (a browser's autofill, some Android
+    // keyboards): nothing to check, so let them through.
+    if (typeof key !== 'string') {
+      return true;
+    }
+
     // Allow navigation keys
     if (['Backspace', 'Delete', 'Tab', 'Escape', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) {
       return true;

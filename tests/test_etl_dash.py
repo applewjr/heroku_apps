@@ -155,7 +155,7 @@ def test_every_solver_and_game_has_a_dash_pages_row():
     games = set(GAME_PAGES.values()) | {DOGHORSE}
     seed = (root / 'mysql_tables' / 'dash_pages.sql').read_text(encoding='utf-8')
     rows = {name: kind for name, kind in
-            re.findall(r"\('([^']+)',\s*'[^']+',\s*'[^']+',\s*'(solver|game)'\)", seed)}
+            re.findall(r"\('([^']+)',\s*'[^']+',\s*'[^']+',\s*'(solver|game)',\s*(?:'[^']+'|NULL)\)", seed)}
     assert len(solvers) >= 16 and len(games) >= 5
     missing = {page: 'solver' for page in solvers if rows.get(page) != 'solver'}
     missing.update({page: 'game' for page in games if rows.get(page) != 'game'})

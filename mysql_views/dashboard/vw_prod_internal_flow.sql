@@ -9,6 +9,10 @@ CREATE OR REPLACE VIEW vw_prod_internal_flow AS
 -- every other page of the site: the front page (home, left out since
 -- 2026-12-08), the admin pages and the rest.
 --
+-- same_group names the group of games both pages belong to (dash_pages'
+-- family: 'NYT', 'Hank Green'...), the sister games each solver page lists
+-- first; blank when they don't share one.
+--
 -- It scores the "More daily puzzle solvers" cards at the bottom of every
 -- solver page (templates/_related_solvers.html). A move made from the cards
 -- or the menu looks the same here, so read it against the weeks before the
@@ -20,6 +24,7 @@ CREATE OR REPLACE VIEW vw_prod_internal_flow AS
 WITH visits AS (
     SELECT
      t.page AS to_page
+    ,t.family AS to_family
     ,SUBSTRING_INDEX(SUBSTRING_INDEX(SUBSTRING_INDEX(SUBSTRING_INDEX(v.referrer, '/', 4), '/', -1), '?', 1), '#', 1) AS segment
     ,v.submit_time >= pst_now() - INTERVAL 7 DAY AS recent
     -- A scan of app_visits: the solvers are most of its rows here, and walking
@@ -37,12 +42,13 @@ WITH visits AS (
 SELECT
  f.page AS from_page
 ,visits.to_page
+,CASE WHEN f.family = visits.to_family THEN f.family END AS same_group
 ,SUM(visits.recent) AS moves_7d
 ,SUM(NOT visits.recent) AS prior_7d
 ,SUM(visits.recent) - SUM(NOT visits.recent) AS moves_change
 FROM visits
 INNER JOIN dash_pages AS f ON f.url_segment = visits.segment AND f.kind = 'solver'
 WHERE f.page <> visits.to_page
-GROUP BY f.page, visits.to_page
+GROUP BY f.page, visits.to_page, f.family, visits.to_family
 ORDER BY moves_7d DESC, prior_7d DESC
 ;

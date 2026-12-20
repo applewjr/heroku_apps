@@ -169,7 +169,7 @@ def test_every_solver_and_game_is_on_the_home_page_and_menu(client, flask_app):
     import site_pages
     from pathlib import Path
     seed = (Path(__file__).resolve().parents[1] / "mysql_tables" / "dash_pages.sql").read_text(encoding="utf-8")
-    segments = re.findall(r"\('[^']+',\s*'[^']+',\s*'([^']+)',\s*'(?:solver|game)'\)", seed)
+    segments = re.findall(r"\('[^']+',\s*'[^']+',\s*'([^']+)',\s*'(?:solver|game)',\s*(?:'[^']+'|NULL)\)", seed)
     paths = [page.path for page in site_pages.all_pages()]
     assert len(segments) >= 21
     assert not {f"/{s}" for s in segments} - set(paths), "add these to site_pages.PAGES"

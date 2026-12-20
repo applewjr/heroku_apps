@@ -34,6 +34,18 @@ def test_the_checks_catch_a_broken_page(visit):
         assert expected in report
 
 
+def test_a_keydown_with_no_key_breaks_nothing_on_blossom(visit):
+    # Autofill and some Android keyboards send keydown events with no key;
+    # Blossom's letter boxes once read its length and threw (seen live from
+    # a Samsung phone).
+    v = visit(phone=True)
+    v.open('/blossom')
+    v.page.evaluate("""() => document.querySelectorAll('input[onkeydown]').forEach(el =>
+        el.dispatchEvent(new Event('keydown', {bubbles: true})))""")
+    v.settle()
+    v.assert_clean()
+
+
 @pytest.mark.parametrize('path', PAGES)
 def test_page_loads_clean_on_a_phone(visit, path):
     v = visit(phone=True)

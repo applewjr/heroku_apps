@@ -97,6 +97,18 @@ def test_sister_games_come_first_under_their_publisher(client, path):
     assert titles == [f"{name}'s other games" for name in names] + [MORE]
 
 
+def test_the_dashboards_groups_are_the_strips_families():
+    # /etl_dash's "Solver to Solver" names a move between sister games by
+    # their group (dash_pages' family), so a page moved into or out of a
+    # family here moves there too.
+    from pathlib import Path
+    seed = (Path(__file__).resolve().parents[1] / "mysql_tables" / "dash_pages.sql").read_text(encoding="utf-8")
+    rows = re.findall(r"\('[^']+',\s*'[^']+',\s*'([^']+)',\s*'(?:solver|game)',\s*(?:'([^']+)'|NULL)\)", seed)
+    assert len(rows) >= 21
+    grouped = {f"/{segment}": family for segment, family in rows if family}
+    assert grouped == {path: name for name, paths in FAMILIES.items() for path in paths}
+
+
 @pytest.mark.parametrize("path", sorted(PAGES))
 def test_the_strip_comes_after_the_tool_and_play_links(client, path):
     html = _page(client, path)
