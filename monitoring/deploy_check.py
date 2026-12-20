@@ -159,6 +159,8 @@ ENGINE_PROBES = [
      'answer': 'clues.0.items'},
     {'path': '/cube_clear', 'json': {'board': ['......'] * 5 + ['cat...']}, 'answer': 'plan.route'},
     {'path': '/semantle', 'json': {'rows': [{'word': 'house', 'score': '5.00'}]}, 'answer': 'left'},
+    # A made-up guess far from #1: words to try, nothing logged.
+    {'path': '/contexto', 'json': {'rows': [{'word': 'house', 'position': '1234'}]}, 'answer': 'try'},
     # A made-up board: four groups of four.
     {'path': '/connections', 'json': {'tiles': ['APPLE', 'PEAR', 'PLUM', 'GRAPE', 'DOG', 'CAT', 'HORSE', 'COW',
                                                 'OAK', 'PINE', 'ELM', 'BIRCH', 'PIANO', 'GUITAR', 'VIOLIN',

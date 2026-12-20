@@ -15,8 +15,8 @@ screen. Nothing is clicked or typed.
 
 Staging shares prod's database, so a page may send the site only what reads:
 GETs, a page's plain solve to its own address (with first_solve taken out,
-so it logs no use; not a Semantle solve with scores, which can log today's
-answer), and the read-only actions in READ_ONLY_ACTIONS (today's boards).
+so it logs no use; not a Semantle solve with scores or a Contexto solve
+with positions, which can log today's answer), and the read-only actions in READ_ONLY_ACTIONS (today's boards).
 Anything else is blocked before it leaves Chrome and fails the run,
 so a page that starts writing on load is looked at, not sent. What the loads
 do write is one app_visits row each, which the dashboard views and site_idle
@@ -96,12 +96,14 @@ def live_request(page_path, method, path, body):
         if action in READ_ONLY_ACTIONS:
             return True, None
         return False, '%s action=%s' % (what, str(action)[:40])
-    # Semantle's solve logs today's answer when its scores leave one word. A
-    # fresh page has no scores to send, so one that does is blocked.
+    # Semantle's solve logs today's answer when its scores leave one word,
+    # and Contexto's when a row is at position 1. A fresh page has no scores
+    # or positions to send, so one that does is blocked.
     rows = data.get('rows')
-    if path == '/semantle' and isinstance(rows, list) and any(
-            isinstance(row, dict) and row.get('score') not in (None, '') for row in rows):
-        return False, '%s with scores (can log an answer)' % what
+    field = {'/semantle': 'score', '/contexto': 'position'}.get(path)
+    if field and isinstance(rows, list) and any(
+            isinstance(row, dict) and row.get(field) not in (None, '') for row in rows):
+        return False, '%s with %ss (can log an answer)' % (what, field)
     if 'first_solve' in data:
         data.pop('first_solve')
         return True, json.dumps(data)

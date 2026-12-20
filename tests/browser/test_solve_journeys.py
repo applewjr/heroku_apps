@@ -167,6 +167,25 @@ def test_semantle(phone):
     solve(phone, '/semantle', act, '#sem-results button')
 
 
+def test_contexto(phone):
+    # Positions for two far guesses against a word picked here, from the
+    # app's own data: the page draws words to try.
+    from functions import contexto as cx
+    from routes import contexto as rt
+    data = rt.get_data()
+    cos = cx._cosines(data, cx._unit(data, [data.index('garden')]), 0, data.size)[:, 0]
+    guesses = [(word, str(max(2, int((cos > cos[data.index(word)]).sum())))) for word in ('music', 'machine')]
+
+    def act(page):
+        page.locator('#cx-rows input').first.click()
+        for word, position in guesses:
+            page.keyboard.type(word)
+            page.keyboard.press('Enter')
+            page.keyboard.type(position)
+            page.keyboard.press('Enter')
+    solve(phone, '/contexto', act, '#cx-guide [data-use]')
+
+
 def test_cube_clear(phone):
     # 36 tiles on the page's keyboard; the last one finishes the board.
     solve(phone, '/cube_clear', lambda page: tap_keys(page, '#cbc-keys', 'TRAINSTONELAMPRIDEXCOVERBLINDSHOPEAU'),
