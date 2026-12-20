@@ -17,6 +17,10 @@ far guesses), GloVe's Common Crawl vectors ranked words most like it:
 | fastText crawl-300d-2M | 0.27 to 0.49 |
 | ConceptNet Numberbatch (Chainle's vectors) | 0.29 to 0.49 |
 | word2vec GoogleNews (Semantle's vectors) | 0.27 to 0.46 |
+| GloVe glove.6B (Wikipedia + Gigaword, 50 to 300 dimensions) | 0.10 to 0.48 |
+
+Six more games, played later and kept out of the choice, agreed the same
+way: GloVe 42B 0.50 to 0.85, Numberbatch 0.22 to 0.63, word2vec 0.13 to 0.56.
 
 So a position can't be matched exactly the way a Semantle score can. These
 files hold GloVe 42B vectors for our own list of words, and each candidate's
@@ -44,19 +48,21 @@ rows and from the original float32 vectors was 0.0031 (4,000 random pairs;
 the build stops past 0.02). Canaries: from their own positions for six far
 words, `garden` and `kitchen` each come first.
 
-How far Contexto's positions sit from ours, on those four games: far words
-(past 500) about 0.3 to 0.4 on the log scale (positions about a third off
-either way), words in its top 500 more.
+How far Contexto's positions sit from ours, on all ten games: far words
+(past 500, 92 of them) typically about 0.25 on the log scale (positions a
+quarter to a third off either way), now and then much more (standard
+deviation 0.5); words in its top 500 more.
 
 `scripts/backtest_contexto.py` plays 300 made-up games against our own
 ranked list (no Contexto data), each position given that much noise (0.4):
 every game solved, median 8 guesses, mean 7.8, 90th percentile 10, worst
 17. With `--no-split` (the best fit first all game): median 9, mean 8.7, 90th
 percentile 12. Without noise the best fit alone is near exact (median 3), but
-Contexto isn't our model. On the four real games, replayed outside the repo
-from the opener and always the first word to try (real positions where
-known, else ours with the same noise), the mean was 8.4 guesses, worst 13,
-against 8.9 and 15 for the best fit alone. A solve takes about 20 ms, or
+Contexto isn't our model. On the real games, replayed outside the repo from
+the opener and always the first word to try (real positions where known,
+else ours with the same noise), the mean was 8.4 guesses on the four the
+settings were tuned on (8.9 for the best fit alone) and 9.3 on the six held
+out (9.9). A solve takes about 20 ms, or
 about 60 ms while every guess is far (the split guess).
 
 Memory, measured in WSL with the app's malloc settings: loading the words
