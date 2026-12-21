@@ -1,6 +1,5 @@
 """Blossom solver, today's board, admin word management, and feedback routes."""
 
-import time
 from datetime import timedelta
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
@@ -15,6 +14,7 @@ from helpers import (BLOSSOM_FEEDBACK_MAX, FEEDBACK_REFERRER_MAX, ValidationErro
                      make_schema_data, parse_int, parse_iso_day, parse_letters, parse_played_on)
 # _pacific_today is a name of this module's own so tests can set the day.
 from helpers import pacific_today as _pacific_today
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('blossom', __name__)
@@ -192,9 +192,9 @@ def blossom_solver():
                 today = _pacific_today()
                 board_date = today.isoformat()
                 try:
-                    todays_board = _board_for(today)
+                    todays_board = _board.get(today)
                 except Exception as e:
-                    # _board_for doesn't raise; this guard is the page's own,
+                    # _board.get doesn't raise; this guard is the page's own,
                     # so nothing about today's board can ever take it down.
                     alerts.alert_throttled('blossom_board_read_failed',
                                            exc=type(e).__name__, msg=e)
@@ -389,7 +389,7 @@ def _forget_blossom_words():
     """Make the next get_filtered_blossom_words() re-read the corrections,
     and the next today's board recompute its hints, which come from them."""
     _blossom_words['expires'] = 0.0
-    _board_cache.clear()
+    _board.forget()
 
 
 def get_filtered_blossom_words():
@@ -580,7 +580,7 @@ ARCHIVE_MIN_NETWORKS = 2
 # failed read waits before the next try. Gunicorn runs one worker (Procfile),
 # so this module's memo is the only copy.
 BOARD_CACHE_SECONDS = 60
-BOARD_RETRY_SECONDS = 300
+BOARD_RETRY_SECONDS = 60
 # The days the admin tab shows: Pacific's last three, and tomorrow for
 # players whose date is already ahead.
 ADMIN_DAYS_BACK = 2
@@ -589,11 +589,6 @@ ADMIN_DAYS_BACK = 2
 # prefix_hash (crowd.prefix_hash) is NULL on approvals.
 _COLUMNS = 'letters, board, source, voter_hash, prefix_hash, played_on, updated_at'
 LETTERS, BOARD, SOURCE, VOTER, PREFIX, PLAYED_ON, UPDATED = range(7)
-
-# day -> (expires, board): what _board_for last served for that date, hints
-# included, or None. time.monotonic() clock.
-_board_cache = {}
-
 
 def _played_on(data):
     """The player's own date, or None if it can't be today anywhere on Earth
@@ -865,31 +860,19 @@ def blossom_hints(center, petals, day):
                                    'Blossom')
 
 
-def _board_for(day):
+def _read_board(day):
     """Today's board for players whose date is `day`, with its hints, or
-    None. Served from the memo while fresh (BOARD_CACHE_SECONDS), else read
-    again; never raises. When an entry goes stale, the first request pushes
-    it out 15 seconds before reading, and every other request keeps the
-    stale board meanwhile, so a slow database holds up one request, not all
-    of them. A failed read is remembered too, for BOARD_RETRY_SECONDS."""
-    now = time.monotonic()
-    entry = _board_cache.get(day)
-    if entry is not None and now < entry[0]:
-        return entry[1]
-    if entry is not None:
-        _board_cache[day] = (now + 15, entry[1])
-    try:
-        board, _groups = todays_board(rows_logged_between(day, day), day)
-        if board is not None:
-            board['hints'] = blossom_hints(board['center'], board['petals'], day)
-        _board_cache[day] = (time.monotonic() + BOARD_CACHE_SECONDS, board)
-    except Exception as e:
-        alerts.alert_throttled('blossom_board_read_failed', exc=type(e).__name__, msg=e)
-        board = None
-        _board_cache[day] = (time.monotonic() + BOARD_RETRY_SECONDS, None)
-    for old in [d for d in list(_board_cache) if abs((d - day).days) > 2]:
-        _board_cache.pop(old, None)
+    None. An error in the hints counts as a failed read."""
+    board, _groups = todays_board(rows_logged_between(day, day), day)
+    if board is not None:
+        board['hints'] = blossom_hints(board['center'], board['petals'], day)
     return board
+
+
+# _read_board, read at most once a minute; a failed read keeps the last
+# board, so a database blip never hides it (memo.py).
+_board = DayMemo(_read_board, 'blossom_board_read_failed', BOARD_CACHE_SECONDS, BOARD_RETRY_SECONDS,
+                 empty=lambda day: None, prune=days_around(2))
 
 
 def _log_board(data):
@@ -912,7 +895,7 @@ def _todays_board_reply(data, show_board):
     day = _played_on(data)
     if not show_board or day is None:
         return jsonify(board=None)
-    return jsonify(board=_board_for(day))
+    return jsonify(board=_board.get(day))
 
 
 def _admin_days():
@@ -976,7 +959,7 @@ def blossom_approve_board():
     except Exception as e:
         print(f"Error approving blossom board: {e}")
         return _back(error='Database error')
-    _board_cache.clear()
+    _board.forget()
     return _back(success=f"Approved {board_text(board)} for {day:%m-%d}")
 
 
@@ -994,7 +977,7 @@ def blossom_unapprove_board():
     except Exception as e:
         print(f"Error undoing blossom approval: {e}")
         return _back(error='Database error')
-    _board_cache.clear()
+    _board.forget()
     if not removed:
         return _back(error='That board was not approved')
     return _back(success="Approval undone: the players' boards decide again")
@@ -1014,7 +997,7 @@ def blossom_remove_board():
     except Exception as e:
         print(f"Error removing blossom board: {e}")
         return _back(error='Database error')
-    _board_cache.clear()
+    _board.forget()
     return _back(success=f"Removed {removed} entr{'y' if removed == 1 else 'ies'} "
                          f"of {board_text(board)} on {day:%m-%d}")
 

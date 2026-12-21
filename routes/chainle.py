@@ -32,6 +32,7 @@ from extensions import auth, db_cursor, pst_now_str
 from functions import chainle as ch
 from helpers import ValidationError, parse_iso_day, parse_played_on, release_memory
 from helpers import pacific_today as _today
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('chainle', __name__)
@@ -170,8 +171,7 @@ def get_best():
 
     Reads that overlap anyway (nothing known yet, or one slower than the 15
     seconds) can finish in any order: the one that started last is kept, and
-    a failed one never replaces another's words (as in
-    routes/guess_the_phrase.py _board_for)."""
+    a failed one never replaces another's words (as in memo.py)."""
     with _best_lock:
         now = time.monotonic()
         value, came_from = _best['value'], _best['read']
@@ -436,7 +436,7 @@ CHAINLE_ROUNDS_LIVE = True
 # failed read waits before the next try (one gunicorn worker, so this
 # module's memo is the only copy).
 ROUNDS_CACHE_SECONDS = 60
-ROUNDS_RETRY_SECONDS = 300
+ROUNDS_RETRY_SECONDS = 60
 # The days the admin tab shows: Pacific's last three, and tomorrow for
 # players whose date is already ahead.
 ADMIN_DAYS_BACK = 2
@@ -451,11 +451,6 @@ MAX_UTC_OFFSET = 14 * 60
 _ROUND_COLUMNS = 'played_on, voter_hash, prefix_hash, site, round_no, clues, source, updated_at'
 PLAYED_ON, VOTER, PREFIX, SITE, ROUND_NO, CLUES, SOURCE, UPDATED = range(8)
 _CLUE_TEXT = re.compile(r'[A-Z]{1,%d}( [A-Z]{1,%d}){0,2}' % (MAX_CLUE_LEN, MAX_CLUE_LEN))
-
-# day -> (expires, sets): what _sets_for last offered for that date, as the
-# page gets them. time.monotonic() clock.
-_sets_cache = {}
-
 
 def clue_text(clues):
     """A round as stored and shown: its clue words upper case, one space
@@ -816,29 +811,12 @@ def page_sets(sets):
             for s in sets]
 
 
-def _sets_for(day):
-    """Today's sets for players whose date is `day`, as the page gets them.
-    Served from the memo while fresh (ROUNDS_CACHE_SECONDS), else read again;
-    never raises. When an entry goes stale, the first request pushes it out 15
-    seconds before reading, and every other request keeps the stale sets
-    meanwhile, so a slow database holds up one request, not all of them. A
-    failed read is remembered too, for ROUNDS_RETRY_SECONDS."""
-    now = time.monotonic()
-    entry = _sets_cache.get(day)
-    if entry is not None and now < entry[0]:
-        return entry[1]
-    if entry is not None:
-        _sets_cache[day] = (now + 15, entry[1])
-    try:
-        sets = page_sets(offered_sets(rows_on(day - timedelta(days=1), day), day)[0])
-        _sets_cache[day] = (time.monotonic() + ROUNDS_CACHE_SECONDS, sets)
-    except Exception as e:
-        alerts.alert_throttled('chainle_board_read_failed', exc=type(e).__name__, msg=e)
-        sets = []
-        _sets_cache[day] = (time.monotonic() + ROUNDS_RETRY_SECONDS, sets)
-    for old in [d for d in list(_sets_cache) if abs((d - day).days) > 2]:
-        _sets_cache.pop(old, None)
-    return sets
+# Today's sets for players whose date is `day`, as the page gets them (with
+# yesterday's carried in): read at most once a minute, and a failed read
+# keeps the last sets (memo.py).
+_sets = DayMemo(lambda day: page_sets(offered_sets(rows_on(day - timedelta(days=1), day), day)[0]),
+                'chainle_board_read_failed', ROUNDS_CACHE_SECONDS, ROUNDS_RETRY_SECONDS,
+                prune=days_around(2))
 
 
 def _log_round(data):
@@ -868,7 +846,7 @@ def handle_rounds_action(data):
     day = parse_played_on(data.get('played_on'), _today())
     if not CHAINLE_ROUNDS_LIVE or day is None:
         return jsonify(sets=[])
-    return jsonify(sets=_sets_for(day))
+    return jsonify(sets=_sets.get(day))
 
 
 ##### admin #####
@@ -1134,7 +1112,7 @@ def chainle_approve_rounds():
     except Exception as e:
         print(f"Error approving chainle rounds: {e}")
         return _back(error='Database error')
-    _sets_cache.clear()
+    _sets.forget()
     count = f"{len(rounds)} round{'' if len(rounds) == 1 else 's'}"
     return _back(success=f"Approved {count} of {site} for {day:%m-%d}")
 
@@ -1153,7 +1131,7 @@ def chainle_unapprove_rounds():
     except Exception as e:
         print(f"Error undoing chainle approval: {e}")
         return _back(error='Database error')
-    _sets_cache.clear()
+    _sets.forget()
     if not removed:
         return _back(error=f'Nothing of {site} was approved for {day:%m-%d}')
     return _back(success="Approval undone: the players' sets decide again")
@@ -1178,7 +1156,7 @@ def chainle_remove_set():
     except Exception as e:
         print(f"Error removing a chainle set: {e}")
         return _back(error='Database error')
-    _sets_cache.clear()
+    _sets.forget()
     return _back(success=_removed(removed, day))
 
 
@@ -1201,5 +1179,5 @@ def chainle_remove_typed_set():
     except Exception as e:
         print(f"Error removing a chainle typed set: {e}")
         return _back(error='Database error')
-    _sets_cache.clear()
+    _sets.forget()
     return _back(success=_removed(removed, day))

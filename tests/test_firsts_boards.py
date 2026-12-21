@@ -125,8 +125,9 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt, 'FIRSTS_BOARDS_LIVE', True)
     monkeypatch.setattr(rt, '_game_today', lambda: DAY)
     # Every read is fresh: the memos are the same pattern as /4x6's.
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
-    monkeypatch.setattr(rt, 'ANSWERS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._boards, 'fresh', 0)
+    monkeypatch.setattr(rt._approved, 'fresh', 0)
+    monkeypatch.setattr(rt._answers, 'fresh', 0)
     return memory
 
 

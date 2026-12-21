@@ -45,6 +45,7 @@ from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_v
 from functions import waffle as wf
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, parse_played_on
+from memo import DayMemo, at_most, days_around
 from monitoring import alerts
 
 bp = Blueprint('waffle', __name__)
@@ -213,7 +214,7 @@ def _carried_answer(letters, colors, key):
     for offer in _assignment().values():
         if offer['board'] == key or sorted(offer['letters']) != same:
             continue
-        settled = answers_for(offer['board'])
+        settled = _answers.get(offer['board'])
         grid, checked = settled['checked'], settled['checked'] is not None
         if grid is None:
             result = _solve(offer['letters'], offer['colors'], True)
@@ -237,7 +238,7 @@ def solve_request(data, live):
     first, checked, refused = None, False, set()
     if live:
         key = wf.board_key(letters, colors)
-        settled = answers_for(key)
+        settled = _answers.get(key)
         first, checked, refused = settled['checked'], settled['checked'] is not None, settled['refused']
         if first is None:
             carried = _carried_answer(letters, colors, key)
@@ -279,7 +280,7 @@ BOARDS_CACHE_SECONDS = 60
 ANSWERS_CACHE_SECONDS = 60
 ANSWERS_CACHE_MAX = 500
 # After a failed read, how long before trying again.
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 # How long a write waits for another of the same voter's to finish.
 LOCK_SECONDS = 3
 # The rows the day assignment reads: UTC today and these days around it.
@@ -500,54 +501,30 @@ def assign(rows):
     return offers, counts
 
 
-# today -> (expires, {day: offer}): what _assignment last read, time.monotonic().
-_boards_cache = {}
-# Bumped by every admin change: a read that started before one is used by its
-# own request but not kept.
-_boards_gen = {'n': 0}
-_boards_lock = threading.Lock()
+def _read_assignment(today):
+    """{day: offer} for the days around `today` (assign)."""
+    return assign(rows_logged_between(today - timedelta(days=WINDOW_BACK),
+                                      today + timedelta(days=WINDOW_AHEAD)))[0]
+
+
+# _read_assignment by UTC date, read at most once a minute; a failed read
+# keeps the last offers (memo.py). Only today's is kept.
+_boards = DayMemo(_read_assignment, 'waffle_board_read_failed', BOARDS_CACHE_SECONDS,
+                  READ_RETRY_SECONDS, empty=lambda today: {}, prune=days_around(0))
 
 
 def _forget_boards():
     """After an admin change: the next request reads boards and answers
     again, and solves again."""
-    with _boards_lock:
-        _boards_gen['n'] += 1
-        _boards_cache.clear()
-        _answers_cache.clear()
+    _boards.forget()
+    _answers.forget()
     _forget_solves()
 
 
 def _assignment():
-    """{day: offer} for the days around UTC today, as the page gets them:
-    from the memo while fresh, else read again; never raises (stale boards
-    are kept through a failed read, and read again after
-    READ_RETRY_SECONDS)."""
-    today = _game_today()
-    with _boards_lock:
-        now = time.monotonic()
-        entry = _boards_cache.get(today)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            entry = _boards_cache[today] = (now + 15, entry[1])
-        gen = _boards_gen['n']
-    ok = False
-    try:
-        rows = rows_logged_between(today - timedelta(days=WINDOW_BACK), today + timedelta(days=WINDOW_AHEAD))
-        offers = assign(rows)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-        ok = True
-    except Exception as e:
-        alerts.alert_throttled('waffle_board_read_failed', exc=type(e).__name__, msg=e)
-        offers = entry[1] if entry is not None else {}
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen and (ok or _boards_cache.get(today) is entry):
-            _boards_cache[today] = (expires, offers)
-        for old in [d for d in list(_boards_cache) if d != today]:
-            _boards_cache.pop(old, None)
-    return offers
+    """{day: offer} for the days around UTC today, as the page gets them
+    (_boards); never raises."""
+    return _boards.get(_game_today())
 
 
 def offers_for(days, assignment):
@@ -571,11 +548,10 @@ def first_paint_boards():
     if not WAFFLE_BOARDS_LIVE:
         return None
     today = _game_today()
-    with _boards_lock:
-        entry = _boards_cache.get(today)
-    if entry is None:
+    offers = _boards.peek(today)
+    if offers is None:
         return None
-    days = {day.isoformat(): offer for day, offer in entry[1].items() if abs((day - today).days) <= 1}
+    days = {day.isoformat(): offer for day, offer in offers.items() if abs((day - today).days) <= 1}
     return days or None
 
 
@@ -670,36 +646,11 @@ def crowd_answers(rows, key):
     return {'checked': checked, 'refused': refused}
 
 
-# board -> (expires, answers): what answers_for last read.
-_answers_cache = {}
-
-
-def answers_for(key):
-    """crowd_answers for one board, from the memo while fresh; never raises
-    (routes/connections.py answers_for)."""
-    with _boards_lock:
-        now = time.monotonic()
-        entry = _answers_cache.get(key)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        gen = _boards_gen['n']
-    ok = False
-    try:
-        value = crowd_answers(rows_with_board(key), key)
-        expires = time.monotonic() + ANSWERS_CACHE_SECONDS
-        ok = True
-    except Exception as e:
-        alerts.alert_throttled('waffle_board_read_failed', exc=type(e).__name__, msg=e)
-        value = entry[1] if entry is not None else {'checked': None, 'refused': set()}
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen and (ok or _answers_cache.get(key) is entry):
-            if len(_answers_cache) >= ANSWERS_CACHE_MAX:
-                expired = [k for k, (until, _v) in list(_answers_cache.items()) if until < now]
-                for old in expired or list(_answers_cache):
-                    _answers_cache.pop(old, None)
-            _answers_cache[key] = (expires, value)
-    return value
+# crowd_answers for one board, read at most once a minute; a failed read
+# keeps the last answers (memo.py).
+_answers = DayMemo(lambda key: crowd_answers(rows_with_board(key), key), 'waffle_board_read_failed',
+                   ANSWERS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                   empty=lambda key: {'checked': None, 'refused': set()}, prune=at_most(ANSWERS_CACHE_MAX))
 
 
 ##### the page #####

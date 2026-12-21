@@ -26,6 +26,7 @@ from data import data_folder
 from extensions import auth, db_cursor, pst_now_str
 from functions import phrase_solver as ps
 from helpers import NOT_A_PERSON, ValidationError, parse_iso_day, release_memory
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('guess_the_phrase', __name__)
@@ -349,7 +350,7 @@ GTP_BOARDS_LIVE = True
 # failed read waits before the next try. One gunicorn worker, so this memo is
 # the only copy.
 BOARD_CACHE_SECONDS = 60
-BOARD_RETRY_SECONDS = 300
+BOARD_RETRY_SECONDS = 60
 # The days the admin tab shows: the game's today and the two before.
 ADMIN_DAYS_BACK = 2
 # What a JSON body to /guess_the_phrase asks for here, not a solve.
@@ -612,68 +613,16 @@ def todays_board(rows, day):
     return board, groups
 
 
-# day -> (expires, board, read): what _board_for last served for that day, or
-# None, and which read it came from (reads are numbered as they start).
-# time.monotonic() clock.
-_board_cache = {}
-# n is bumped by every admin change: a read that started before one is used by
-# its own request but not kept, since it may predate the change. reads counts
-# them.
-_board_gen = {'n': 0, 'reads': 0}
-_board_lock = threading.Lock()
+# The board offered for a day, or None: read at most once a minute, and a
+# failed read keeps the last board (memo.py).
+_board = DayMemo(lambda day: todays_board(rows_between(day - timedelta(days=PAST_DAYS), day), day)[0],
+                 'gtp_board_read_failed', BOARD_CACHE_SECONDS, BOARD_RETRY_SECONDS,
+                 empty=lambda day: None, prune=days_around(2))
 
 
 def _forget_boards():
     """After an admin change: the next request reads the boards again."""
-    with _board_lock:
-        _board_gen['n'] += 1
-        _board_cache.clear()
-
-
-def _board_for(day):
-    """The board offered for `day`, or None. From the memo while fresh, else
-    read again; never raises. When an entry goes stale, the first request
-    pushes it out 15 seconds before reading, and the others keep the stale
-    board meanwhile (as on /wordiply); a failed read keeps it too, and waits
-    BOARD_RETRY_SECONDS to try again. The look, the push and the generation
-    it reads are one step under the lock, so an admin change can't land
-    between them and have the entry it cleared put back.
-
-    With nothing known yet, requests that overlap each read rather than wait
-    on a database that may be slow. Whichever order they finish in, the read
-    that started last is kept, and a failed one never replaces another's
-    board."""
-    with _board_lock:
-        now = time.monotonic()
-        entry = _board_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            entry = _board_cache[day] = (now + 15, entry[1], entry[2])
-        gen = _board_gen['n']
-        _board_gen['reads'] += 1
-        read = _board_gen['reads']
-    try:
-        board = todays_board(rows_between(day - timedelta(days=PAST_DAYS), day), day)[0]
-        failed = False
-    except Exception as e:
-        alerts.alert_throttled('gtp_board_read_failed', exc=type(e).__name__, msg=e)
-        board = entry[1] if entry is not None else None
-        failed = True
-    with _board_lock:
-        now = time.monotonic()
-        there = _board_cache.get(day)
-        if _board_gen['n'] == gen:
-            if failed and there is not entry:
-                # Another request got through meanwhile: serve what it found.
-                board = there[1]
-            elif failed:
-                _board_cache[day] = (now + BOARD_RETRY_SECONDS, board, entry[2] if entry is not None else 0)
-            elif there is None or there[2] < read:
-                _board_cache[day] = (now + BOARD_CACHE_SECONDS, board, read)
-        for old in [d for d in list(_board_cache) if abs((d - day).days) > 2]:
-            _board_cache.pop(old, None)
-    return board
+    _board.forget()
 
 
 def first_paint_board(day):
@@ -683,8 +632,7 @@ def first_paint_board(day):
     database: the page still asks for the newest."""
     if not GTP_BOARDS_LIVE:
         return None
-    entry = _board_cache.get(day)
-    return entry[1] if entry is not None else None
+    return _board.peek(day)
 
 
 ### the page's actions ###
@@ -699,7 +647,7 @@ def log_board(data):
         raise ValidationError('source must be typed or edited')
     day = _game_today()
     if source == 'edited':
-        offered = _board_for(day)
+        offered = _board.get(day)
         if offered is not None and shape_text(offered['lengths']) == shape:
             # Changed and then changed back: still the board on offer, which
             # can't vote for itself.
@@ -714,13 +662,13 @@ def handle_board_action(data):
     if data.get('action') == 'log_board':
         return log_board(data)
     day, until = _game_clock()
-    board = _board_for(day) if GTP_BOARDS_LIVE else None
+    board = _board.get(day) if GTP_BOARDS_LIVE else None
     now_day, now_until = _game_clock()
     if now_day != day:
         # The next puzzle went live during the lookup: its board, not the
         # last one's.
         day, until = now_day, now_until
-        board = _board_for(day) if GTP_BOARDS_LIVE else None
+        board = _board.get(day) if GTP_BOARDS_LIVE else None
     return jsonify(board=board, day=day.isoformat(), until=until)
 
 

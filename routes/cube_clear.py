@@ -36,7 +36,6 @@ import itertools
 import json
 import re
 import threading
-import time
 from collections import Counter, OrderedDict, defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -51,6 +50,7 @@ from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_v
 from functions import cube_clear as cc
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('cube_clear', __name__)
@@ -334,7 +334,7 @@ APPROVAL = 'admin'
 # How long a day's boards are reused before they're read again, and how long
 # a failed read waits. One gunicorn worker, so the memo is the only copy.
 BOARDS_CACHE_SECONDS = 60
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 # For this many hours after midnight Central, yesterday's boards are offered
 # too, for players still finishing yesterday's puzzle (as on /typeshift).
 YESTERDAY_HOURS = 3
@@ -558,53 +558,16 @@ def todays_boards(rows, day):
     return boards, groups
 
 
-# day -> (expires, boards): what _boards_for last offered, time.monotonic().
-_boards_cache = {}
-# Bumped by every admin change: a read that started before one is used by
-# its own request but not kept, since it may predate the change.
-_boards_gen = {'n': 0}
-_boards_lock = threading.Lock()
+# The boards offered for a day, as the page gets them: read at most once a
+# minute, and a failed read keeps the last boards (memo.py).
+_boards = DayMemo(lambda day: todays_boards(rows_logged_between(day, day), day)[0],
+                  'cube_clear_board_read_failed', BOARDS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                  prune=days_around(2))
 
 
 def _forget_boards():
     """After an admin change: the next request reads the boards again."""
-    with _boards_lock:
-        _boards_gen['n'] += 1
-        _boards_cache.clear()
-
-
-def _boards_for(day):
-    """The boards offered for `day`, as the page gets them. From the memo
-    while fresh, else read again; never raises. When an entry goes stale,
-    the first request pushes it out 15 seconds before reading and the others
-    keep the stale boards meanwhile; a failed read keeps them too, and waits
-    READ_RETRY_SECONDS to try again (routes/typeshift.py). A failed read
-    is kept only if no other request stored a read meanwhile: two can read
-    at once (the first lookup of a day, or a read slower than 15 seconds),
-    and one's failure must not hide the other's boards."""
-    with _boards_lock:
-        now = time.monotonic()
-        entry = _boards_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            entry = _boards_cache[day] = (now + 15, entry[1])
-        gen = _boards_gen['n']
-    ok = False
-    try:
-        boards = todays_boards(rows_logged_between(day, day), day)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-        ok = True
-    except Exception as e:
-        alerts.alert_throttled('cube_clear_board_read_failed', exc=type(e).__name__, msg=e)
-        boards = entry[1] if entry is not None else []
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen and (ok or _boards_cache.get(day) is entry):
-            _boards_cache[day] = (expires, boards)
-        for old in [d for d in list(_boards_cache) if abs((d - day).days) > 2]:
-            _boards_cache.pop(old, None)
-    return boards
+    _boards.forget()
 
 
 def _reply(today, todays, yesterdays):
@@ -624,8 +587,8 @@ def todays_reply(serve_dark=False):
     today = now.date()
     if not (serve_dark or CUBE_CLEAR_BOARDS_LIVE):
         return jsonify(boards=[], yesterday=[], day=today.isoformat())
-    todays = _boards_for(today)
-    yesterdays = _boards_for(today - timedelta(days=1)) if now.hour < YESTERDAY_HOURS else []
+    todays = _boards.get(today)
+    yesterdays = _boards.get(today - timedelta(days=1)) if now.hour < YESTERDAY_HOURS else []
     return jsonify(**_reply(today, todays, yesterdays))
 
 
@@ -639,16 +602,15 @@ def first_paint_reply():
         return None
     now = _game_now()
     today = now.date()
-    todays = _boards_cache.get(today)
+    todays = _boards.peek(today)
     if todays is None:
         return None
     yesterdays = []
     if now.hour < YESTERDAY_HOURS:
-        entry = _boards_cache.get(today - timedelta(days=1))
-        if entry is None:
+        yesterdays = _boards.peek(today - timedelta(days=1))
+        if yesterdays is None:
             return None
-        yesterdays = entry[1]
-    return _reply(today, todays[1], yesterdays)
+    return _reply(today, todays, yesterdays)
 
 
 def _board_day(value):
@@ -671,7 +633,7 @@ def log_board(data):
         return jsonify(status='success')
     day = _board_day(data.get('day'))
     board = board_text(height, columns)
-    if source == 'edited' and board in {'/'.join(b['rows']) for b in _boards_for(day)}:
+    if source == 'edited' and board in {'/'.join(b['rows']) for b in _boards.get(day)}:
         # Changed and then changed back: still the board on offer, which
         # can't vote for itself.
         return jsonify(status='success')

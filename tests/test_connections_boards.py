@@ -127,8 +127,9 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt, 'CONNECTIONS_BOARDS_LIVE', True)
     monkeypatch.setattr(rt, '_pacific_today', lambda: DAY)
     # Every read is fresh: the memo has a test of its own.
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
-    monkeypatch.setattr(rt, 'ANSWERS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._boards, 'fresh', 0)
+    monkeypatch.setattr(rt._approved, 'fresh', 0)
+    monkeypatch.setattr(rt._answers, 'fresh', 0)
     return memory
 
 
@@ -313,7 +314,7 @@ def test_one_player_alone_cannot_date_a_board(client, boards):
 
 def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     import routes.connections as rt
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rt._boards, 'fresh', 60)
     _todays(client)
     reads = boards.reads
     _todays(client)
@@ -322,22 +323,6 @@ def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     # An admin change is seen at once.
     _approve(client, _admin_headers(monkeypatch))
     assert _todays(client) == [_served(approved=True)]
-
-
-def test_a_failed_read_keeps_the_last_boards_and_waits_to_retry(client, boards, monkeypatch):
-    import routes.connections as rt
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
-    _log(client, 1)
-    _log(client, 2)
-    assert _todays(client) == [_served()]
-
-    def down(*_args):
-        raise RuntimeError('no database')
-    monkeypatch.setattr(rt, 'rows_logged_between', down)
-    # The memo's boards stay on offer through an outage.
-    assert _todays(client) == [_served()]
-    expires = rt._boards_cache[DAY][0]
-    assert expires > rt.time.monotonic() + rt.READ_RETRY_SECONDS - 5
 
 
 # --- players' marks -------------------------------------------------------------------
@@ -925,7 +910,7 @@ def test_the_page_arrives_with_the_boards_its_last_lookups_found(client, boards,
     # shift), so the page carries each nearby date's boards as the memo last
     # had them, and loading it never reads the table.
     import routes.connections as rt
-    monkeypatch.setattr(rt, '_boards_cache', {})
+    rt._boards.forget()
     _log(client, 1)
     _log(client, 2)
     assert _first_paint(client.get('/connections').get_data(as_text=True)) is None

@@ -137,8 +137,8 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt, 'WAFFLE_BOARDS_LIVE', True)
     monkeypatch.setattr(rt, '_utc_now', lambda: memory.now)
     # Every read is fresh: the memo has a test of its own.
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
-    monkeypatch.setattr(rt, 'ANSWERS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._boards, 'fresh', 0)
+    monkeypatch.setattr(rt._answers, 'fresh', 0)
     return memory
 
 
@@ -303,7 +303,7 @@ def test_the_dark_launch_logs_but_offers_nothing(client, boards, monkeypatch):
 
 def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     import routes.waffle as rt
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rt._boards, 'fresh', 60)
     _log(client, 1)
     _log(client, 2)
     _todays(client)
@@ -311,23 +311,6 @@ def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     for n in range(5):
         _todays(client, player=50 + n)
     assert boards.reads == reads
-
-
-def test_a_failed_read_keeps_the_last_boards_and_waits_to_retry(client, boards, monkeypatch, capsys):
-    import routes.waffle as rt
-    from monitoring import alerts
-    alerts.reset_throttle()
-    _log(client, 1)
-    _log(client, 2)
-    assert _todays(client) == [_served()]
-
-    def down(*args):
-        raise RuntimeError('gone')
-    monkeypatch.setattr(rt, 'rows_logged_between', down)
-    assert _todays(client) == [_served()]
-    assert 'check=waffle_board_read_failed' in capsys.readouterr().out
-    entry = rt._boards_cache[DAY]
-    assert entry[0] > __import__('time').monotonic() + rt.READ_RETRY_SECONDS - 5
 
 
 # --- "Didn't match the game?" and James's answers ------------------------------------------
@@ -670,8 +653,8 @@ def test_the_page_arrives_with_the_boards_its_last_lookups_found(client, boards,
         reads.append(args)
         raise AssertionError('the page read the boards table')
     monkeypatch.setattr(rt, 'rows_logged_between', no_reads)
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 60)
-    rt._boards_cache[DAY] = (__import__('time').monotonic() + 60, rt._boards_cache[DAY][1])
+    monkeypatch.setattr(rt._boards, 'fresh', 60)
+    rt._boards.cache[DAY] = (__import__('time').monotonic() + 60, rt._boards.cache[DAY][1])
     assert _first_paint(client.get('/waffle').get_data(as_text=True)) == {'2026-12-20': _served()}
     rt._forget_boards()
     assert _first_paint(client.get('/waffle').get_data(as_text=True)) is None

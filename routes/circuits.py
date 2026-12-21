@@ -47,6 +47,7 @@ from functions import circuits as cz
 from functions.phrase_solver import is_blocked, load_blocklist
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('circuits', __name__)
@@ -177,7 +178,7 @@ def _blocked(text):
 ADDED_WEIGHT = cz.CAP
 EXTRA_REFRESH_SECONDS = 12 * 3600
 # How long a failed read waits before the next try.
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 _extra = {'value': None, 'expires': 0.0, 'gen': 0}
 _extra_lock = threading.Lock()
 
@@ -602,51 +603,18 @@ def todays_boards(rows, day):
     return boards, groups
 
 
-# day -> (expires, boards): what _boards_for last offered, time.monotonic().
-_boards_cache = {}
-# James's approvals as _approvals last read them: (boards, answers). See
-# _approvals.
-_approved = {'value': ([], {}), 'expires': 0.0}
-# Bumped by every admin change: a read that started before one is used by
-# its own request but not kept, since it may predate the change.
-_boards_gen = {'n': 0}
-_boards_lock = threading.Lock()
+# The boards offered for a day, as the page gets them: read at most once a
+# minute, and a failed read keeps the last boards (memo.py).
+_boards = DayMemo(lambda day: todays_boards(rows_logged_between(day, day), day)[0],
+                  'circuits_board_read_failed', BOARDS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                  prune=days_around(2))
 
 
 def _forget_boards():
-    """After an admin change: the next request reads the boards again."""
-    with _boards_lock:
-        _boards_gen['n'] += 1
-        _boards_cache.clear()
-        _approved['expires'] = 0.0
-
-
-def _boards_for(day):
-    """Today's boards for `day`, as the page gets them. From the memo while
-    fresh, else read again; never raises. When an entry goes stale, the
-    first request pushes it out 15 seconds before reading, and the others
-    keep the stale boards meanwhile (routes/chainle.py _sets_for); a failed
-    read keeps them too, and waits READ_RETRY_SECONDS to try again."""
-    now = time.monotonic()
-    entry = _boards_cache.get(day)
-    if entry is not None and now < entry[0]:
-        return entry[1]
-    if entry is not None:
-        _boards_cache[day] = (now + 15, entry[1])
-    gen = _boards_gen['n']
-    try:
-        boards = todays_boards(rows_logged_between(day, day), day)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-    except Exception as e:
-        alerts.alert_throttled('circuits_board_read_failed', exc=type(e).__name__, msg=e)
-        boards = entry[1] if entry is not None else []
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen:
-            _boards_cache[day] = (expires, boards)
-        for old in [d for d in list(_boards_cache) if abs((d - day).days) > 2]:
-            _boards_cache.pop(old, None)
-    return boards
+    """After an admin change: the next request reads the boards and the
+    approvals again."""
+    _boards.forget()
+    _approved.forget()
 
 
 def first_paint_boards():
@@ -654,33 +622,18 @@ def first_paint_boards():
     or not, for the page to draw its offer as it arrives (an offer that came
     later would push the board down, a layout shift); None before any lookup
     of today's. Never reads the database: the page still asks for the newest."""
-    entry = _boards_cache.get(_game_today())
-    return entry[1] if entry is not None else None
+    return _boards.peek(_game_today())
 
 
-def _approvals():
+def _read_approvals(_key=None):
     """(boards, answers) from James's approvals, any date. boards: one per
     approval ({'key', 'cells', 'rows', 'cols', 'arrows', 'site' by name,
     'day', 'saved'}), newest day first, then the newest saved: a board can
     be approved for more than one day, and which of them counts depends on
     the day asked about (match_reply). answers: {board_key: [answer per box,
-    '' where none]} for every board he gave answers, the latest per board.
-    Read at most once a minute (the same 15-second push as _boards_for);
-    never raises."""
-    now = time.monotonic()
-    if now < _approved['expires']:
-        return _approved['value']
-    _approved['expires'] = now + 15
-    gen = _boards_gen['n']
-    try:
-        rows = _fetch("SELECT board_key, cells, arrows, shape, site, played_on, answers, updated_at "
-                      "FROM circuits_boards WHERE source = %s", (APPROVAL,))
-    except Exception as e:
-        alerts.alert_throttled('circuits_board_read_failed', exc=type(e).__name__, msg=e)
-        with _boards_lock:
-            if _boards_gen['n'] == gen:
-                _approved['expires'] = time.monotonic() + READ_RETRY_SECONDS
-        return _approved['value']
+    '' where none]} for every board he gave answers, the latest per board."""
+    rows = _fetch("SELECT board_key, cells, arrows, shape, site, played_on, answers, updated_at "
+                  "FROM circuits_boards WHERE source = %s", (APPROVAL,))
     answers, boards = {}, []
     for key, cells, arrows, shape, site, day, text, when in sorted(rows, key=lambda row: row[7]):
         if text is not None:
@@ -690,18 +643,19 @@ def _approvals():
                        'arrows': [list(pair) for pair in _parse_arrows(arrows)],
                        'site': SITE_NAMES.get(site, site), 'day': day, 'saved': when})
     boards.sort(key=lambda b: (b['day'], b['saved']), reverse=True)
-    value = (boards, answers)
-    with _boards_lock:
-        if _boards_gen['n'] == gen:
-            _approved['value'] = value
-            _approved['expires'] = time.monotonic() + BOARDS_CACHE_SECONDS
-    return value
+    return boards, answers
+
+
+# James's approvals (_read_approvals), read at most once a minute; a failed
+# read keeps the last ones (memo.py).
+_approved = DayMemo(_read_approvals, 'circuits_board_read_failed', BOARDS_CACHE_SECONDS,
+                    READ_RETRY_SECONDS, empty=lambda _key: ([], {}))
 
 
 def _answers_by_key():
     """{board_key: [answer per box]} for every approved board James gave
-    answers (_approvals)."""
-    return _approvals()[1]
+    answers (_read_approvals)."""
+    return _approved.get()[1]
 
 
 ##### the page's requests #####
@@ -786,7 +740,7 @@ def _known_arrows(board):
     day = _game_today()
     mine, top, left = cz.trim(board)
     for d in (day, day - timedelta(days=1)):
-        for b in _boards_for(d):
+        for b in _boards.get(d):
             served = cz.trim(cz.Board(b['cells'], sorted(tuple(p) for p in b['arrows']), b['rows'], b['cols']))[0]
             if served.cells == mine.cells and (served.rows, served.cols) == (mine.rows, mine.cols):
                 if served.arrows == mine.arrows:
@@ -910,13 +864,13 @@ def match_reply(data):
     today = _game_today()
     candidates = {}
     for day in (today, today - timedelta(days=1)):
-        for b in _boards_for(day):
+        for b in _boards.get(day):
             candidates.setdefault(board_key(b['cells'], b['rows'], b['cols']), dict(b, day=day))
     # Each approved board as its newest approval up to today has it (day,
     # squares, arrows), with every site that approved it by then: one
     # approved ahead as well is still out, as it was approved then.
     approved = {}
-    for a in _approvals()[0]:
+    for a in _approved.get()[0]:
         if a['day'] > today:
             continue
         if a['key'] not in approved:
@@ -951,7 +905,7 @@ def handle_action(data, serve_dark=False, log=True):
     if action == 'todays_boards':
         if not (serve_dark or CIRCUITS_BOARDS_LIVE):
             return jsonify(boards=[])
-        return jsonify(boards=_boards_for(_game_today()))
+        return jsonify(boards=_boards.get(_game_today()))
     if action == 'match_board':
         return match_reply(data) if log else jsonify(boards=[])
     raise ValidationError('unknown action')

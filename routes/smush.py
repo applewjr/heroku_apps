@@ -4,7 +4,6 @@ The solver route itself is run_smush in routes/wordgames.py; it hands any
 JSON body carrying an `action` to handle_board_action or handle_vote here.
 """
 
-import time
 from collections import Counter
 from datetime import timedelta
 
@@ -17,6 +16,7 @@ from functions import all_words
 from helpers import ValidationError, parse_iso_day, parse_letters, parse_played_on
 # _pacific_today is a name of this module's own so tests can set the day.
 from helpers import pacific_today as _pacific_today
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('smush', __name__)
@@ -36,7 +36,7 @@ def _forget_smush_words():
     today's board recompute its hints, which come from them, and ICE COLD
     read its boards' words afresh (so a Recalc builds from this list)."""
     _smush_words['expires'] = 0.0
-    _board_cache.clear()
+    _board.forget()
     try:
         from routes import smush_ice      # here: smush_ice imports this module
         smush_ice.forget_board_results()
@@ -338,7 +338,7 @@ ARCHIVE_MIN_NETWORKS = 2
 # failed read waits before the next try. Gunicorn runs one worker (Procfile),
 # so this module's memo is the only copy.
 BOARD_CACHE_SECONDS = 60
-BOARD_RETRY_SECONDS = 300
+BOARD_RETRY_SECONDS = 60
 # The days the admin tab shows: Pacific's last three, and tomorrow for
 # players whose date is already ahead.
 ADMIN_DAYS_BACK = 2
@@ -352,11 +352,6 @@ BOARD_ACTIONS = ('log_board', 'todays_board')
 # prefix_hash (crowd.prefix_hash) is NULL on approvals.
 _COLUMNS = 'letters, spicy, source, voter_hash, prefix_hash, played_on, updated_at'
 LETTERS, SPICY, SOURCE, VOTER, PREFIX, PLAYED_ON, UPDATED = range(7)
-
-# day -> (expires, board): what _board_for last served for that date, hints
-# included, or None. time.monotonic() clock.
-_board_cache = {}
-
 
 def _played_on(data):
     """The player's own date, or None if it can't be today anywhere on Earth
@@ -607,33 +602,25 @@ def smush_hints(letters, day):
     return all_words.pangram_hints(board_words(letters), set(letters), day, 'Smush')
 
 
-def _board_for(day):
+def _read_board(day):
     """Today's board for players whose date is `day`, with its hints, or
-    None. Served from the memo while fresh (BOARD_CACHE_SECONDS), else read
-    again; never raises. When an entry goes stale, the first request pushes
-    it out 15 seconds before reading, and every other request keeps the
-    stale board meanwhile, so a slow database holds up one request, not all
-    of them. A failed read is remembered too, for BOARD_RETRY_SECONDS."""
-    now = time.monotonic()
-    entry = _board_cache.get(day)
-    if entry is not None and now < entry[0]:
-        return entry[1]
-    if entry is not None:
-        _board_cache[day] = (now + 15, entry[1])
-    try:
-        board, _groups = todays_board(rows_logged_between(day, day), day)
-        if board is not None:
-            board['hints'] = smush_hints(board['center'] + board['outer'], day)
-        _board_cache[day] = (time.monotonic() + BOARD_CACHE_SECONDS, board)
-    except Exception as e:
-        alerts.alert_throttled('smush_board_read_failed', exc=type(e).__name__, msg=e)
-        board = None
-        _board_cache[day] = (time.monotonic() + BOARD_RETRY_SECONDS, None)
-    for old in [d for d in list(_board_cache) if abs((d - day).days) > 2]:
-        _board_cache.pop(old, None)
+    None. An error in the hints counts as a failed read."""
+    board, _groups = todays_board(rows_logged_between(day, day), day)
+    if board is not None:
+        board['hints'] = smush_hints(board['center'] + board['outer'], day)
+    return board
+
+
+def _after_read(day, board):
+    """A board just read (not a memo hit): start its ICE COLD table."""
     if board is not None:
         _prewarm_ice(day, board)
-    return board
+
+
+# _read_board, read at most once a minute; a failed read keeps the last
+# board, so a database blip never hides it or its ICE COLD plans (memo.py).
+_board = DayMemo(_read_board, 'smush_board_read_failed', BOARD_CACHE_SECONDS, BOARD_RETRY_SECONDS,
+                 empty=lambda day: None, prune=days_around(2), on_read=_after_read)
 
 
 def _prewarm_ice(day, board):
@@ -671,7 +658,7 @@ def handle_board_action(data):
     day = _played_on(data)
     if not SMUSH_BOARD_LIVE or day is None:
         return jsonify(board=None)
-    return jsonify(board=_board_for(day))
+    return jsonify(board=_board.get(day))
 
 
 def page_board(show_board):
@@ -682,9 +669,9 @@ def page_board(show_board):
         return None, ''
     today = _pacific_today()
     try:
-        return _board_for(today), today.isoformat()
+        return _board.get(today), today.isoformat()
     except Exception as e:
-        # _board_for doesn't raise; this guard is the page's own.
+        # _board.get doesn't raise; this guard is the page's own.
         alerts.alert_throttled('smush_board_read_failed', exc=type(e).__name__, msg=e)
         return None, today.isoformat()
 
@@ -749,7 +736,7 @@ def smush_approve_board():
     except Exception as e:
         print(f"Error approving smush board: {e}")
         return _back(error='Database error')
-    _board_cache.clear()
+    _board.forget()
     _prewarm_ice(day, {'center': letters[0], 'outer': letters[1:]})
     spice = f" with {spicy.upper()} spicy" if spicy else ''
     return _back(success=f"Approved {board_text(letters)}{spice} for {day:%m-%d}")
@@ -796,7 +783,7 @@ def smush_unapprove_board():
     except Exception as e:
         print(f"Error undoing smush approval: {e}")
         return _back(error='Database error')
-    _board_cache.clear()
+    _board.forget()
     if not removed:
         return _back(error='That board was not approved')
     return _back(success="Approval undone: the players' boards decide again")
@@ -816,7 +803,7 @@ def smush_remove_board():
     except Exception as e:
         print(f"Error removing smush board: {e}")
         return _back(error='Database error')
-    _board_cache.clear()
+    _board.forget()
     return _back(success=f"Removed {removed} entr{'y' if removed == 1 else 'ies'} "
                          f"of {board_text(letters)} on {day:%m-%d}")
 

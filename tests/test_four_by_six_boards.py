@@ -100,7 +100,7 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt, 'FOUR_BY_SIX_BOARDS_LIVE', True)
     monkeypatch.setattr(rt, '_pacific_today', lambda: DAY)
     # Every read is fresh: the memo has a test of its own.
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._boards, 'fresh', 0)
     return memory
 
 
@@ -341,7 +341,7 @@ def test_one_player_alone_cannot_date_a_board(client, boards):
 
 def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     import routes.four_by_six as rt
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rt._boards, 'fresh', 60)
     _todays(client)
     reads = boards.reads
     _todays(client)
@@ -583,7 +583,7 @@ def _first_paint(html):
 
 def test_the_page_arrives_with_the_boards_its_last_lookup_found(client, boards, monkeypatch):
     import routes.four_by_six as rt
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rt._boards, 'fresh', 60)
     _log(client, 1)
     _log(client, 2)
     assert _first_paint(client.get('/4x6').get_data(as_text=True)) is None
@@ -610,7 +610,7 @@ def test_hostile_values_never_reach_the_sql_or_crash(client, monkeypatch, field)
     db = _ScriptedDB(answers=dict(FREE))
     monkeypatch.setattr(rt, 'db_cursor', db)
     monkeypatch.setattr(rt, '_pacific_today', lambda: DAY)
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._boards, 'fresh', 0)
     log = {'action': 'log_board', 'board': BOARD, 'source': 'typed', 'played_on': DAY.isoformat()}
     for value in HOSTILE + NOT_TEXT:
         for body in ({'board': BOARD}, log, {'action': 'todays_boards', 'played_on': DAY.isoformat()}):

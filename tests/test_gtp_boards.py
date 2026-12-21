@@ -13,7 +13,6 @@ never a real puzzle's.
 
 import json
 import re
-import threading
 from datetime import date, datetime, timedelta
 from urllib.parse import unquote_plus
 
@@ -82,8 +81,8 @@ def boards(monkeypatch):
                            ('remove_approval', table.unapprove), ('remove_entries', table.remove),
                            ('rows_between', table.between)):
         monkeypatch.setattr(gtp, name, stand_in)
-    monkeypatch.setattr(gtp, '_board_cache', {})
-    monkeypatch.setattr(gtp, 'BOARD_CACHE_SECONDS', 0)
+    gtp._board.forget()
+    monkeypatch.setattr(gtp._board, 'fresh', 0)
     monkeypatch.setattr(gtp, '_game_now', lambda: NOON)
     return table
 
@@ -333,100 +332,16 @@ def test_solving_and_adding_a_phrase_still_work(client, boards):
 # --- the memo ---------------------------------------------------------------------------
 
 def test_the_board_is_read_once_a_minute(client, boards, monkeypatch):
-    monkeypatch.setattr(gtp, 'BOARD_CACHE_SECONDS', 60)
+    monkeypatch.setattr(gtp._board, 'fresh', 60)
     _todays(client)
     _todays(client)
     assert boards.reads == 1
 
 
-def test_a_failed_read_keeps_the_last_board_and_waits(client, boards, monkeypatch):
-    alerts = []
-    monkeypatch.setattr(gtp.alerts, 'alert_throttled', lambda name, **kw: alerts.append(name))
-    for n in range(3):
-        _log(client, n)
-    assert _todays(client) == _served()
-
-    def down(first, last):
-        raise RuntimeError('database down')
-    monkeypatch.setattr(gtp, 'rows_between', down)
-    assert _todays(client) == _served() and alerts == ['gtp_board_read_failed']
-    assert _todays(client) == _served() and len(alerts) == 1
-
-
-def _overlapping_reads(monkeypatch, boards, first_outcome):
-    """Two requests on a cold memo: the first one's read finishes last, as
-    first_outcome does. Returns what each was given."""
-    monkeypatch.setattr(gtp, 'BOARD_CACHE_SECONDS', 60)
-    monkeypatch.setattr(gtp.alerts, 'alert_throttled', lambda *a, **kw: None)
-    started, go, given = threading.Event(), threading.Event(), {}
-    calls = []
-
-    def read(first, last):
-        calls.append(1)
-        if len(calls) == 1:
-            started.set()
-            assert go.wait(10)
-            return first_outcome()
-        return boards.between(first, last)
-    monkeypatch.setattr(gtp, 'rows_between', read)
-    thread = threading.Thread(target=lambda: given.update(slow=gtp._board_for(DAY)))
-    thread.start()
-    assert started.wait(10)
-    given['fast'] = gtp._board_for(DAY)
-    go.set()
-    thread.join(10)
-    return given
-
-
-def test_a_failed_read_never_replaces_another_requests_board(boards, monkeypatch):
-    boards.approve(DAY, '4-2-5-3', 'tv')
-
-    def down():
-        raise RuntimeError('database down')
-    given = _overlapping_reads(monkeypatch, boards, down)
-    assert given == {'fast': _served(category='tv'), 'slow': _served(category='tv')}
-    assert gtp._board_for(DAY) == _served(category='tv')
-
-
-def test_an_older_read_that_lands_late_is_not_kept(boards, monkeypatch):
-    boards.approve(DAY, '4-2-5-3', 'tv')
-    given = _overlapping_reads(monkeypatch, boards, lambda: [])
-    assert given == {'fast': _served(category='tv'), 'slow': None}
-    assert gtp._board_for(DAY) == _served(category='tv')
-
-
-def test_a_read_that_works_is_kept_after_one_that_failed(boards, monkeypatch):
-    boards.approve(DAY, '4-2-5-3', 'tv')
-    monkeypatch.setattr(gtp, 'BOARD_CACHE_SECONDS', 60)
-    monkeypatch.setattr(gtp.alerts, 'alert_throttled', lambda *a, **kw: None)
-    good, calls = gtp.rows_between, []
-
-    def read(first, last):
-        calls.append(1)
-        if len(calls) == 1:
-            # The second request comes and fails while this one is reading.
-            assert gtp._board_for(DAY) is None
-            return good(first, last)
-        raise RuntimeError('database down')
-    monkeypatch.setattr(gtp, 'rows_between', read)
-    assert gtp._board_for(DAY) == _served(category='tv')
-    assert gtp._board_for(DAY) == _served(category='tv') and len(calls) == 2
-
-
-def test_an_admin_change_during_a_read_is_not_overwritten(boards, monkeypatch):
-    monkeypatch.setattr(gtp, 'BOARD_CACHE_SECONDS', 60)
-
-    def slow(first, last):
-        gtp._forget_boards()
-        return []
-    monkeypatch.setattr(gtp, 'rows_between', slow)
-    assert gtp._board_for(DAY) is None and gtp._board_cache == {}
-
-
 def test_the_page_draws_the_offer_without_reading_the_database(client, boards, monkeypatch):
     html = client.get('/guess_the_phrase').get_data(as_text=True)
     assert boards.reads == 0 and 'const board = null;' in html
-    monkeypatch.setattr(gtp, 'BOARD_CACHE_SECONDS', 60)
+    monkeypatch.setattr(gtp._board, 'fresh', 60)
     for n in range(3):
         _log(client, n, category='movie')
     _todays(client)

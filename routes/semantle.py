@@ -46,6 +46,7 @@ from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_v
 from functions import semantle as sm
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
+from memo import MISSING, DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('semantle', __name__)
@@ -250,7 +251,7 @@ def solve(d, rows, use_day=None, exclude=frozenset()):
         # offers are off, and a page saved from before still asks): solve
         # from the scores. There, but the player's scores say otherwise:
         # they are on another puzzle, so their scores win.
-        offered = _word_for(use_day) if SEMANTLE_WORDS_LIVE else None
+        offered = _words.get(use_day) if SEMANTLE_WORDS_LIVE else None
         a = d.index(offered) if offered else -1
         if a < 0:
             reply['offer_gone'] = True
@@ -343,7 +344,7 @@ SEMANTLE_WORDS_LIVE = True
 APPROVAL = 'admin'
 SOURCE_SCORES = 'scores'
 BOARDS_CACHE_SECONDS = 60
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 # For this many hours after the new puzzle, yesterday's word is offered too,
 # for players still finishing yesterday's.
 YESTERDAY_HOURS = 3
@@ -536,45 +537,16 @@ def todays_word(rows, day):
     return (served['word'] if served else None), groups
 
 
-# day -> (expires, word or None), time.monotonic().
-_words_cache = {}
-_words_gen = {'n': 0}
-_words_lock = threading.Lock()
+# The word offered for a day, or None: read at most once a minute, and a
+# failed read keeps the last word (memo.py).
+_words = DayMemo(lambda day: todays_word(rows_logged_between(day, day), day)[0],
+                 'semantle_answer_read_failed', BOARDS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                 empty=lambda day: None, prune=days_around(2))
 
 
 def _forget_boards():
     """After an admin change: the next request reads the day's word again."""
-    with _words_lock:
-        _words_gen['n'] += 1
-        _words_cache.clear()
-
-
-def _word_for(day):
-    """The word offered for `day`, or None. From the memo while fresh, else
-    read again; never raises (routes/cube_clear.py _boards_for)."""
-    with _words_lock:
-        now = time.monotonic()
-        entry = _words_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            entry = _words_cache[day] = (now + 15, entry[1])
-        gen = _words_gen['n']
-    ok = False
-    try:
-        word = todays_word(rows_logged_between(day, day), day)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-        ok = True
-    except Exception as e:
-        alerts.alert_throttled('semantle_answer_read_failed', exc=type(e).__name__, msg=e)
-        word = entry[1] if entry is not None else None
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _words_lock:
-        if _words_gen['n'] == gen and (ok or _words_cache.get(day) is entry):
-            _words_cache[day] = (expires, word)
-        for old in [k for k in list(_words_cache) if abs((k - day).days) > 2]:
-            _words_cache.pop(old, None)
-    return word
+    _words.forget()
 
 
 def _offers(now, todays, yesterdays):
@@ -597,8 +569,8 @@ def todays_reply():
     today = day_of(now)
     if not SEMANTLE_WORDS_LIVE:
         return jsonify(offers=[], day=today.isoformat(), number=number_of(today))
-    todays = _word_for(today)
-    yesterdays = _word_for(today - timedelta(days=1)) if _hours_in(now) < YESTERDAY_HOURS else None
+    todays = _words.get(today)
+    yesterdays = _words.get(today - timedelta(days=1)) if _hours_in(now) < YESTERDAY_HOURS else None
     return jsonify(**_offers(now, todays, yesterdays))
 
 
@@ -610,16 +582,15 @@ def first_paint_reply():
         return None
     now = _game_now()
     today = day_of(now)
-    todays = _words_cache.get(today)
-    if todays is None:
+    todays = _words.peek(today, MISSING)
+    if todays is MISSING:
         return None
     yesterdays = None
     if _hours_in(now) < YESTERDAY_HOURS:
-        entry = _words_cache.get(today - timedelta(days=1))
-        if entry is None:
+        yesterdays = _words.peek(today - timedelta(days=1), MISSING)
+        if yesterdays is MISSING:
             return None
-        yesterdays = entry[1]
-    return _offers(now, todays[1], yesterdays)
+    return _offers(now, todays, yesterdays)
 
 
 ##### word reports #####

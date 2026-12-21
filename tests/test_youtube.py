@@ -201,6 +201,41 @@ def test_make_trending_jsonld_structure():
     assert first["name"] == "Vid A"
 
 
+# --- the charts --------------------------------------------------------------
+
+def test_the_charts_read_through_the_pool(monkeypatch):
+    """The three charts' queries go through extensions.db_cursor (the pool's
+    connect timeout and query ceiling, and always closed), not connections
+    of their own, and draw from what it gives them."""
+    from contextlib import contextmanager
+    from datetime import date, timedelta
+
+    from functions import plot_viz
+
+    day = date(2026, 12, 20)
+    opened = []
+
+    class Cursor:
+        def execute(self, sql, args=()):
+            self.sql = sql
+
+        def fetchall(self):
+            if 'GROUP BY chnl' in self.sql:
+                return [(10 * n, 100 * n, f'channel {n}') for n in range(1, 8)]
+            # A date, then a count for each of the 31 categories.
+            return [(day - timedelta(days=n),) + tuple(range(31)) for n in range(3)]
+
+    @contextmanager
+    def fake_db():
+        opened.append(1)
+        yield None, Cursor()
+
+    monkeypatch.setattr(plot_viz, 'db_cursor', fake_db)
+    charts = [plot_viz.yt_stacked_bar_plot(), plot_viz.yt_video_scatter(day), plot_viz.yt_chnl_scatter(day)]
+    assert all(plot_viz.fig_to_data_uri(fig).startswith('data:image/png;base64,') for fig in charts)
+    assert len(opened) == 3
+
+
 # --- the /youtube_trending render memo ---------------------------------------
 # One module-level render serves while the ETL day is unchanged, and is the
 # fallback when MySQL is down. It replaced SimpleCache, whose pickling copied

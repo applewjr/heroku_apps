@@ -12,7 +12,6 @@ so the hints can be checked word for word.
 
 import json
 import re
-import time
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -91,7 +90,7 @@ def boards(monkeypatch):
     monkeypatch.setattr(smush, "get_smush_words", lambda: set(WORDS))
     monkeypatch.setattr(smush, "_pacific_today", lambda: DAY)
     monkeypatch.setattr(smush, "SMUSH_BOARD_LIVE", True)
-    monkeypatch.setattr(smush, "BOARD_CACHE_SECONDS", 0)
+    monkeypatch.setattr(smush._board, "fresh", 0)
     return memory
 
 
@@ -356,7 +355,7 @@ def test_no_hints_when_no_word_fits(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_the_board_is_read_at_most_once_a_minute(client, boards, monkeypatch):
-    monkeypatch.setattr(smush, "BOARD_CACHE_SECONDS", 60)
+    monkeypatch.setattr(smush._board, "fresh", 60)
     for n in range(1, 6):
         _log(client, n)
     boards.reads = 0
@@ -370,37 +369,32 @@ def test_the_board_is_read_at_most_once_a_minute(client, boards, monkeypatch):
     assert _served(client) == OTHER and boards.reads == 2
 
 
-def test_a_stale_board_is_kept_out_of_the_way_while_it_is_read_again(boards, monkeypatch):
-    stale = {"date": "2026-10-23", "center": "e", "outer": "adilnrst"}
-    smush._board_cache[DAY] = (0.0, stale)
-    seen = []
-
-    def read(first, last):
-        seen.append(smush._board_cache[DAY])
-        return []
-
-    monkeypatch.setattr(smush, "rows_logged_between", read)
-    assert smush._board_for(DAY) is None
-    [(expires, during)] = seen
-    assert during is stale and expires > time.monotonic()
-
-
-def test_a_failed_read_costs_the_board_never_the_page(client, boards, monkeypatch, capsys):
+def test_a_failed_read_keeps_the_board_and_never_costs_the_page(client, boards, monkeypatch, capsys):
+    # One failed read (a "pool exhausted" blip, as on 2026-12-09) keeps the
+    # last good board on offer, and with it the ICE COLD plans, and isn't
+    # tried again for BOARD_RETRY_SECONDS (memo.py).
     from monitoring import alerts
     alerts.reset_throttle()
+    for n in range(1, 6):
+        _log(client, n)
+    assert _served(client) == LETTERS
     calls = []
 
     def broken(first, last):
         calls.append(first)
-        raise RuntimeError("Table 'smush_boards' doesn't exist")
+        raise RuntimeError("Failed getting connection; pool exhausted")
 
     monkeypatch.setattr(smush, "rows_logged_between", broken)
+    assert client.get("/smush").status_code == 200
+    assert _served(client) == LETTERS
+    assert len(calls) == 1
+    assert "check=smush_board_read_failed" in capsys.readouterr().out
+    # With no board known yet (a fresh dyno), no board, and still the page.
+    smush._board.forget()
     resp = client.get("/smush")
     assert resp.status_code == 200
     assert '<div class="sm-today" id="sm-today" hidden>' in resp.get_data(as_text=True)
-    assert _todays(client) is None
-    assert len(calls) == 1                     # not tried again for BOARD_RETRY_SECONDS
-    assert "check=smush_board_read_failed" in capsys.readouterr().out
+    assert _todays(client) is None and len(calls) == 2
 
 
 # ---------------------------------------------------------------------------

@@ -22,8 +22,6 @@ answers to keep: the solver works them out.
 Players are never told how many of them it takes (see crowd.py on why).
 """
 
-import threading
-import time
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import timedelta
@@ -38,6 +36,7 @@ from functions import four_by_six as fbs
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, parse_played_on
 from helpers import pacific_today as _pacific_today
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('four_by_six', __name__)
@@ -124,7 +123,7 @@ APPROVAL = 'admin'
 # How long a date's boards are reused before they're read again, and how long
 # a failed read waits. One gunicorn worker, so the memo is the only copy.
 BOARDS_CACHE_SECONDS = 60
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 
 # The columns every read of four_by_six_boards returns, in this order.
 _COLUMNS = 'board, source, voter_hash, played_on, updated_at, prefix_hash'
@@ -346,48 +345,16 @@ def todays_boards(rows, day):
     return boards, groups
 
 
-# day -> (expires, boards): what _boards_for last offered, time.monotonic().
-_boards_cache = {}
-# Bumped by every admin change: a read that started before one is used by
-# its own request but not kept, since it may predate the change.
-_boards_gen = {'n': 0}
-_boards_lock = threading.Lock()
+# The boards offered for a day, as the page gets them: read at most once a
+# minute, and a failed read keeps the last boards (memo.py).
+_boards = DayMemo(lambda day: todays_boards(rows_logged_between(day, day), day)[0],
+                  'four_by_six_board_read_failed', BOARDS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                  prune=days_around(2))
 
 
 def _forget_boards():
     """After an admin change: the next request reads the boards again."""
-    with _boards_lock:
-        _boards_gen['n'] += 1
-        _boards_cache.clear()
-
-
-def _boards_for(day):
-    """The boards offered for `day`, as the page gets them. From the memo
-    while fresh, else read again; never raises. When an entry goes stale,
-    the first request pushes it out 15 seconds before reading and the others
-    keep the stale boards meanwhile; a failed read keeps them too, and waits
-    READ_RETRY_SECONDS to try again (routes/four_by_three.py)."""
-    with _boards_lock:
-        now = time.monotonic()
-        entry = _boards_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            _boards_cache[day] = (now + 15, entry[1])
-        gen = _boards_gen['n']
-    try:
-        boards = todays_boards(rows_logged_between(day, day), day)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-    except Exception as e:
-        alerts.alert_throttled('four_by_six_board_read_failed', exc=type(e).__name__, msg=e)
-        boards = entry[1] if entry is not None else []
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen:
-            _boards_cache[day] = (expires, boards)
-        for old in [d for d in list(_boards_cache) if abs((d - day).days) > 2]:
-            _boards_cache.pop(old, None)
-    return boards
+    _boards.forget()
 
 
 def first_paint_boards():
@@ -400,9 +367,11 @@ def first_paint_boards():
     if not FOUR_BY_SIX_BOARDS_LIVE:
         return None
     today = _pacific_today()
-    with _boards_lock:
-        entries = list(_boards_cache.items())
-    days = {day.isoformat(): entry[1] for day, entry in entries if abs((day - today).days) <= 1}
+    days = {}
+    for day in (today - timedelta(days=1), today, today + timedelta(days=1)):
+        boards = _boards.peek(day)
+        if boards is not None:
+            days[day.isoformat()] = boards
     return days or None
 
 
@@ -417,7 +386,7 @@ def todays_reply(data, serve_dark=False):
     day = _played_on(data)
     if day is None or not (serve_dark or FOUR_BY_SIX_BOARDS_LIVE):
         return jsonify(boards=[], day=day.isoformat() if day else None)
-    return jsonify(boards=_boards_for(day), day=day.isoformat())
+    return jsonify(boards=_boards.get(day), day=day.isoformat())
 
 
 def log_board(data):
@@ -431,7 +400,7 @@ def log_board(data):
     board = fbs.board_text(position)
     if day is None or not fbs.is_start(position) or _check(board)[1]:
         return jsonify(status='success')
-    if source == 'edited' and board in [b['board'] for b in _boards_for(day)]:
+    if source == 'edited' and board in [b['board'] for b in _boards.get(day)]:
         # Changed and then changed back: still the board on offer, which
         # can't vote for itself.
         return jsonify(status='success')
