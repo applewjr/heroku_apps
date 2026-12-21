@@ -65,6 +65,29 @@ def tap_keys(page, keyboard, word):
         page.locator('%s [data-key="%s"]' % (keyboard, letter)).click()
 
 
+def step_through(page, next_button):
+    """Tap Next until it's greyed out. It must be in the same place on the
+    screen at every step: players tap it without looking, and what slid in
+    under the finger used to be Start over.
+
+    The page must not scroll either (scrollY, the last number). Chrome scrolls
+    by itself to hide a change of height above the button, and iPhones don't,
+    so there the button would move."""
+    def place():
+        return page.locator(next_button).evaluate(
+            "b => { const r = b.getBoundingClientRect();"
+            " return [r.left, r.top, r.width, r.height, scrollY].map(Math.round); }")
+    # Well inside the screen first, so that tapping never has to scroll to it.
+    page.locator(next_button).evaluate("b => b.scrollIntoView({block: 'center', behavior: 'instant'})")
+    places = [place()]
+    while page.locator(next_button).is_enabled():
+        assert len(places) < 60, 'Next never runs out'
+        page.locator(next_button).click()
+        places.append(place())
+    assert len(places) > 2, 'no steps to go through'
+    assert places == places[:1] * len(places), 'Next moved between steps: %s' % places
+
+
 @pytest.fixture
 def phone(visit):
     return visit(phone=True)
@@ -245,6 +268,9 @@ def test_waffle(phone):
                 page.locator('#waf-board .waf-tile[data-i="%d"]' % i).click()
         page.locator('#waf-solve').click()
     solve(phone, '/waffle', act, '#waf-results [data-act]')
+    phone.page.locator('#waf-modes [data-mode="solve"]').click()
+    step_through(phone.page, '#waf-results .waf-actions [data-act="step"].primary')
+    phone.assert_clean()
 
 
 def _solvable_four_by_six():
@@ -272,6 +298,9 @@ def test_four_by_six(phone):
         for color in board:
             page.locator('[data-c="%s"]' % color).first.click()
     solve(phone, '/4x6', act, '#fbs-results > *')
+    phone.page.locator('#fbs-modes [data-mode="solve"]').click()
+    step_through(phone.page, '#fbs-next')
+    phone.assert_clean()
 
 
 def test_firsts(phone):

@@ -362,6 +362,27 @@ def test_admin_refuses_a_far_day(client, answers, monkeypatch):
     assert answers.rows == {}
 
 
+def test_admin_approves_tomorrows_word_early(client, answers, monkeypatch):
+    # James can get tomorrow's word a day ahead of Pacific. Only players
+    # whose date it is may be offered it.
+    import routes.contexto as rt
+    tomorrow = DAY + timedelta(days=1)
+    resp = client.post('/contexto_admin/approve_word', headers=_admin_headers(monkeypatch),
+                       data={'word': SECRET, 'played_on': tomorrow.isoformat()})
+    assert 'success' in resp.headers['Location']
+    assert rt._words.get(tomorrow) == SECRET and rt._words.get(DAY) is None
+
+
+def test_the_approve_form_offers_the_days_the_server_takes(client, answers, monkeypatch):
+    import routes.contexto as rt
+    offered = [date.fromisoformat(d['day']) for d in rt._approve_days(DAY)]
+    near = [DAY + timedelta(days=k) for k in range(-10, 11)]
+    assert offered == [d for d in near if rt._admin_day(d.isoformat())]
+    html = client.get('/contexto_admin', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    picker = re.search(r'<input type="date" name="played_on"[^>]*>', html).group(0)
+    assert f'value="{DAY}"' in picker and f'min="{offered[0]}"' in picker and f'max="{offered[-1]}"' in picker
+
+
 def test_admin_removes_a_days_entries(client, answers, monkeypatch):
     import routes.contexto as rt
     _settle(client)

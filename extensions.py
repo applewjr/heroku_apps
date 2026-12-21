@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import mysql.connector
 import mysql.connector.pooling
-from mysql.connector import Error
+from mysql.connector import Error, PoolError
 from flask import Response, abort, after_this_request, current_app, has_request_context, request
 from flask_caching import Cache
 from flask_httpauth import HTTPBasicAuth
@@ -320,9 +320,58 @@ def _get_pool():
         return _cnxpool
 
 
+# How long a request waits for a connection when all of the pool's are out. The
+# driver itself never waits: it raises the moment the pool is empty. But up to
+# 11 threads share these connections (8 for requests, 3 in the background) and
+# each holds one for milliseconds, so the sixth thread in the same instant only
+# has to wait its turn. Failing it instead cost Smush its board on 2026-12-09,
+# at light traffic.
+_POOL_WAIT_SECONDS = 3.0
+_POOL_POLL_SECONDS = 0.025
+# When any thread last got a connection (time.monotonic()). With the pool empty,
+# this tells a busy pool, where connections keep changing hands, from a stuck
+# one, where every connection has been held for longer than the wait.
+_pool_last_checkout = 0.0
+
+
+def _pooled_connection():
+    """A connection from the pool, waiting up to _POOL_WAIT_SECONDS for one to
+    come back when all are out. Then the driver's own PoolError, as before.
+
+    A request also stops waiting once nobody has got a connection for that
+    long. Every one is then stuck, and more waiting would only park the 8
+    request threads and slow the pages that need no database. So a stuck pool
+    costs its first few requests the wait, and later ones fail almost at once.
+
+    Only an empty pool waits. JawsDB being down adds no wait here: a pool that
+    can't be built raises from _get_pool(), and a connection that can't be
+    reopened raises the driver's InterfaceError.
+    """
+    global _pool_last_checkout
+    pool = _get_pool()
+    start = time.monotonic()
+    looked_again = False
+    while True:
+        try:
+            connection = pool.get_connection()
+        except PoolError:                   # from here, only ever "pool exhausted"
+            now = time.monotonic()
+            # Never on the first look: after a quiet spell the threads that
+            # just emptied the pool may not have noted their checkouts yet.
+            if looked_again and now - min(start, _pool_last_checkout) >= _POOL_WAIT_SECONDS:
+                print(f"db_pool: gave up after {(now - start) * 1000:.0f} ms", flush=True)
+                raise
+            looked_again = True
+            time.sleep(_POOL_POLL_SECONDS)
+            continue
+        _pool_last_checkout = time.monotonic()
+        if looked_again:
+            print(f"db_pool: waited {(_pool_last_checkout - start) * 1000:.0f} ms", flush=True)
+        return connection
+
+
 if config.IS_HEROKU:
-    def get_db_connection():
-        return _get_pool().get_connection()
+    get_db_connection = _pooled_connection
 else:
     def get_db_connection():
         try:
@@ -383,8 +432,11 @@ def _close_quietly(thing, what):
 def db_cursor():
     """Yield (conn, cursor), guaranteeing both are closed afterwards.
 
-    Exceptions (including PoolError on an exhausted pool) propagate to the
-    caller, which decides whether the operation is best-effort or fatal.
+    Exceptions (including PoolError when the pool is still empty after the
+    wait, see _pooled_connection) propagate to the caller, which decides
+    whether the operation is best-effort or fatal. Never open a second one
+    inside the block: a request waiting for a connection while it holds one
+    is how a pool locks up.
     Closing never raises (see _close_quietly).
     """
     conn = get_db_connection()

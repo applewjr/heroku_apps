@@ -14,6 +14,31 @@ IS_HEROKU = 'IS_HEROKU' in os.environ
 # refuses the whole text as a syntax error; a closing semicolon is still fine.
 MYSQL_CLIENT_FLAGS = [-ClientFlag.MULTI_STATEMENTS]
 
+# JawsDB allows 15 connections in all: prod, staging, MySQL Workbench and the
+# scheduled jobs share them. A pool opens all of its own at once and holds them,
+# and Heroku starts a new dyno while the old one is still shutting down, so a
+# restart can hold two pools. 5 is the most that fits: two of prod's, staging's
+# 3 (once its DB_POOL_MAX config var is set; 5 until then) and Workbench's 2
+# come to 15. With all of those up, a scheduled job finds no connection left
+# until the old dyno is gone. So DB_POOL_MAX can only make a pool smaller. A
+# request that finds every connection out waits its turn
+# (extensions._pooled_connection).
+POOL_SIZE = 5
+
+
+def pool_size(value):
+    """The pool's size from the DB_POOL_MAX config var; POOL_SIZE when it's
+    unset. A value that isn't a whole number from 1 to POOL_SIZE is
+    ignored, with a log line: a typo there must not take the site down, or
+    use up JawsDB's connections."""
+    if not value:
+        return POOL_SIZE
+    if value.strip() in {str(n) for n in range(1, POOL_SIZE + 1)}:
+        return int(value)
+    print(f"db_pool: DB_POOL_MAX must be a whole number from 1 to {POOL_SIZE}; using {POOL_SIZE}", flush=True)
+    return POOL_SIZE
+
+
 if IS_HEROKU:
     # Running on Heroku, load values from Heroku Config Vars
     MYSQL_POOL_CONFIG = {
@@ -32,9 +57,7 @@ if IS_HEROKU:
         "connection_timeout": 5,
         "client_flags": MYSQL_CLIENT_FLAGS,
         "pool_name": "mypool",
-        # 5 covers the 8-thread worker's realistic concurrency while keeping
-        # prod + staging + Workbench under the 15-connection JawsDB cap.
-        "pool_size": 5,
+        "pool_size": pool_size(os.environ.get('DB_POOL_MAX')),
         "pool_reset_session": True,
         "autocommit": True
     }
