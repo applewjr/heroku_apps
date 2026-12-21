@@ -41,6 +41,12 @@
     max-width: 180px;
 }
 
+/* Wide enough for the longest day, so the word box stays put as it changes. */
+.approve-entry .approve-game {
+    min-width: 260px;
+    font-size: 14px;
+}
+
 .approve-entry .btn {
     margin: 0;
     padding: 6px 12px;
@@ -128,7 +134,7 @@ button.tab-button {
             <details class="admin-help"><summary>How the word is served</summary>
                 <p class="crowd-note">The day is each player's own: Contexto's game #N is the player's local date, N days after 2022-09-18, so a new game comes at their midnight, and players ahead of Pacific are already on tomorrow's. A word is logged when a player types it with position 1; a word loaded from the offer never counts. It's served for that date once {{ serve_networks }} players reach the same word, and more players reached it than any other word. Players on one network count as one. Each logged word keeps that game's guesses and positions, for tuning the solver.</p>
                 <p class="crowd-note">Not served without your approval: a past game's word (one {{ serve_networks }}+ players reached on an earlier date, such as a previous game), or a tie.</p>
-                <p class="crowd-note">Approve: type your game's word below, or press Approve on a players' word. One word a day: approving another replaces it. Undo takes that day's approval back and leaves the players' answers alone. Remove deletes that day's entries of the word, approvals too. Players never see the word until they ask for it.</p>
+                <p class="crowd-note">Approve: pick your game's date below and type its word, or press Approve on a players' word. The date can be a day ahead of Pacific's, for a word you got early: only players whose date it is are offered it. One word a day: approving another replaces it. Undo takes that day's approval back and leaves the players' answers alone. Remove deletes that day's entries of the word, approvals too. Players never see the word until they ask for it.</p>
             </details>
         </div>
         {% if load_error %}
@@ -138,11 +144,13 @@ button.tab-button {
         {% endif %}
 
         <form method="POST" action="/contexto_admin/approve_word" class="approve-entry" id="approve-entry"
-              onsubmit="return confirm('Serve ' + this.word.value.toUpperCase() + ' as the word for #{{ game_number }}?')">
-            <strong>Approve your game's word for #{{ game_number }}:</strong>
+              onsubmit="showApproveGame(); return confirm('Serve ' + this.word.value.trim().toUpperCase() + ' as the word for ' + approveGame.textContent + '?')">
+            <strong>Approve your game's word:</strong>
+            <input type="date" name="played_on" id="approve-day" value="{{ game_today.isoformat() }}" required
+                   min="{{ approve_days[0].day }}" max="{{ approve_days[-1].day }}" aria-label="The game's date">
+            <span class="approve-game" id="approve-game" aria-live="polite">{{ approve_days|selectattr('day', 'equalto', game_today.isoformat())|map(attribute='label')|first }}</span>
             <input type="text" name="word" class="word-input" required maxlength="20" autocomplete="off"
-                   placeholder="the secret word" aria-label="Today's secret word" style="text-transform: lowercase;">
-            <input type="hidden" name="played_on" value="{{ game_today.strftime('%Y-%m-%d') }}">
+                   placeholder="the secret word" aria-label="That game's secret word" style="text-transform: lowercase;">
             {{ keep_view() }}
             <button type="submit" class="btn btn-success">Approve</button>
         </form>
@@ -317,6 +325,31 @@ button.tab-button {
 </div>
 
 <script>
+// Which game the approve form's date is, beside it and in the confirm box.
+var approveDays = {{ approve_days|tojson }};
+var approveDay = document.getElementById('approve-day');
+var approveGame = document.getElementById('approve-game');
+
+// Whether a day is yesterday, today or tomorrow as of now, not of when the
+// page loaded: a tab left open past midnight would call the old day today.
+function nearPacific(day) {
+    try {
+        var p = {};
+        new Intl.DateTimeFormat('en-US', {timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit'})
+            .formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
+        var ahead = (Date.parse(day) - Date.parse(p.year + '-' + p.month + '-' + p.day)) / 86400000;
+        return {'-1': ', yesterday in Pacific', '0': ', today in Pacific', '1': ', tomorrow in Pacific'}[ahead] || '';
+    } catch (_) { return ''; }
+}
+
+function showApproveGame() {
+    var picked = approveDays.find(function(d) { return d.day === approveDay.value; });
+    approveGame.textContent = picked ? picked.label + nearPacific(picked.day) : 'two days back to one ahead only';
+}
+approveDay.addEventListener('input', showApproveGame);
+approveDay.form.addEventListener('focusin', showApproveGame);   // back in a tab left open
+showApproveGame();      // the browser may bring back the date picked before a reload
+
 var wordInput = document.getElementById('word');
 var wordType = document.getElementById('word-type');
 var wordSubmit = document.getElementById('word-submit');

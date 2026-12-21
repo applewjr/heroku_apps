@@ -145,6 +145,15 @@ existed already on `/blossom`:
   `connection_timeout`s deep, past Heroku's 30s router limit. With it, a
   database page fails in about five seconds instead of queueing, and a blip
   still self-heals on the next window.
+- **`extensions._pooled_connection`** waits when every connection is out. The
+  driver raises "pool exhausted" at once, and up to 11 threads share the
+  pool, so six of them in one instant was enough to fail a request at light
+  traffic. A request now looks again every 25 ms for up to 3 s. It stops
+  sooner when nobody has got a connection for 3 s: the pool is then stuck,
+  not busy, and waiting would hold up the pages that need no database too.
+  Papertrail shows `db_pool: waited N ms` for each wait and `db_pool: gave up
+  after N ms` for each failure. A few short waits are normal. Many over 500 ms
+  mean the pool is too small or JawsDB is slow.
 
 **`extensions.py` also moves visit and click logging off the request path.**
 It used to be an INSERT, an explicit COMMIT, and a session reset - roughly
@@ -304,7 +313,7 @@ SIGINT first so `run_job` can report, SIGKILL as the guarantee the dyno ends.
 
 Every one of these scripts opens a JawsDB connection, and a process killed
 mid-query never runs its `finally`. The plan caps you at **15 concurrent
-connections**, shared with the web dynos' pool of 5, so enough stacked hangs
+connections**, shared with the web dyno's pool of 5, so enough stacked hangs
 and the *website* stops being able to reach the database. Bounding the job
 bounds the blast radius.
 
@@ -1076,9 +1085,10 @@ excluded for the same reason and it is not theoretical: dropping them moved the
 longest observed gap from 73 minutes to 116, so crawlers were genuinely filling
 real gaps.
 
-`db_connections` warns above 13 of the plan's 15. Prod and staging pools of 5
-each plus a Workbench session reaches 12 by design, so 13 warns without firing
-at the designed maximum. Observed steady state is 7.
+`db_connections` warns above 13 of the plan's 15. Prod's pool of 5, staging's
+of 3 (its `DB_POOL_MAX` config var; 5 when unset) and the 2 a MySQL Workbench
+session holds come to 10 by design, or 12 with staging at 5, so 13 warns
+without firing at the designed maximum. Observed steady state is 7.
 
 `db_size_mb` warns above 700 of the plan's 1024. That leaves 324 MB free -
 comfortably more than the largest table (~133 MB) needs for a `DELETE` +
@@ -1118,9 +1128,9 @@ are the only things that can run out.
 
 7 is what was observed, not a figure derived from the code - and the pool is
 now lazy, so prod holds zero connections until something first touches the
-database. What sets the threshold is the designed ceiling: prod and staging
-pools of 5 each plus a Workbench session reaches 12, so `db_connections` warns
-at 13 to sit just above it rather than on it.
+database. What sets the threshold is the designed ceiling: prod's pool of 5,
+staging's of 3 and a MySQL Workbench session reach 10 (12 if staging's
+`DB_POOL_MAX` isn't set), so `db_connections` warns above 13, clear of it.
 
 ### Server settings
 

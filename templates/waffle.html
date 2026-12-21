@@ -186,6 +186,8 @@
 .waf-card-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; font-size: 15px; font-weight: 700; color: #02484d; margin: 0; }
 .waf-line { font-size: 14px; color: #374151; margin: 8px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
 .waf-line strong { color: #02484d; }
+/* Always two lines, so Next stays put when the last step needs only one. */
+.waf-line.step { min-height: 3em; }
 .waf-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
 .waf-btn {
     background-color: #fff; border: 1px solid #cdd8d7; border-radius: 8px; color: #02484d;
@@ -916,15 +918,16 @@ document.addEventListener('DOMContentLoaded', () => {
             '<br>Down: ' + g.words.slice(3).map(w => '<strong>' + esc(w) + '</strong>').join(', ') + '</p></div>';
         html += '<div class="waf-card"><p class="waf-card-title">The swaps, step by step</p>';
         if (stepAt < n) {
-            html += '<p class="waf-line"><strong>Swap ' + (stepAt + 1) + ' of ' + n + '.</strong> ' + swapText(g, stepAt) + '</p>' +
+            html += '<p class="waf-line step"><strong>Swap ' + (stepAt + 1) + ' of ' + n + '.</strong> ' + swapText(g, stepAt) + '</p>' +
                 miniBoard(boardAfter(g, stepAt), g.letters, g.swaps[stepAt]);
         } else {
-            html += '<p class="waf-line"><strong>Done:</strong> every tile is green.</p>' + miniBoard(boardAfter(g, n), g.letters, []);
+            html += '<p class="waf-line step"><strong>Done:</strong> every tile is green.</p>' + miniBoard(boardAfter(g, n), g.letters, []);
         }
+        // Next is tapped over and over, so its row holds the same two buttons
+        // at every step. Start over goes under the list, out of its way.
         html += '<div class="waf-actions">' +
             '<button type="button" class="waf-btn" data-act="step" data-to="' + (stepAt - 1) + '"' + (stepAt ? '' : ' disabled') + '>Back</button>' +
-            '<button type="button" class="waf-btn primary" data-act="step" data-to="' + (stepAt + 1) + '"' + (stepAt < n ? '' : ' disabled') + '>Next</button>' +
-            (stepAt ? '<button type="button" class="waf-btn" data-act="step" data-to="0">Start over</button>' : '') + '</div>';
+            '<button type="button" class="waf-btn primary" data-act="step" data-to="' + (stepAt + 1) + '"' + (stepAt < n ? '' : ' disabled') + '>Next</button></div>';
         html += '<ol class="waf-steps">';
         g.swaps.forEach(([i, j], k) => {
             const b = boardAfter(g, k);
@@ -932,7 +935,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 '" data-act="step" data-to="' + k + '"' + (k === stepAt ? ' aria-current="step"' : '') + '><span class="waf-step-n">' + (k + 1) + '</span>' +
                 '<span>' + esc(b[i]) + ' (' + where(i) + ') and ' + esc(b[j]) + ' (' + where(j) + ')</span></button></li>';
         });
-        return html + '</ol></div>';
+        return html + '</ol><div class="waf-actions"><button type="button" class="waf-btn" data-act="step" data-to="0"' +
+            (stepAt ? '' : ' disabled') + '>Start over</button></div></div>';
     }
 
     resultsEl.addEventListener('click', e => {

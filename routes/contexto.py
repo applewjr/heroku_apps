@@ -649,6 +649,14 @@ def _back(**message):
     return redirect(crowd.admin_return_url(ADMIN, request.form, **message))
 
 
+def _approve_days(today):
+    """The days the approve form offers, oldest first: every one _admin_day
+    takes, each with its game's number and date. The page itself adds which
+    one is today, since it can stay open past midnight."""
+    days = [today + timedelta(days=k) for k in range(-ADMIN_DAYS_BACK, ADMIN_DAYS_AHEAD + 1)]
+    return [{'day': day.isoformat(), 'label': f'#{number_of(day)}, {day:%a %m-%d}'} for day in days]
+
+
 def _admin_days():
     """(days, error): the Today's Word tab, newest day first."""
     today = _pacific_today()
@@ -685,6 +693,7 @@ def contexto_admin():
     return render_template('contexto_admin.html', **view,
                            crowd_error=crowd_error, days=days, load_error=load_error,
                            words_live=CONTEXTO_WORDS_LIVE, game_today=today, game_number=number_of(today),
+                           approve_days=_approve_days(today),
                            serve_networks=SERVE_NETWORKS, data_ok=get_data() is not None)
 
 

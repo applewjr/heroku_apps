@@ -616,6 +616,129 @@ def test_pool_retries_once_the_cooldown_has_passed(monkeypatch):
     assert len(attempts) == 3
 
 
+class _FakePool:
+    """The driver's pool as _pooled_connection sees it: get_connection()
+    raises at once while every connection is out."""
+
+    def __init__(self, free):
+        self.free = list(range(free))
+        self.looks = 0
+
+    def get_connection(self):
+        self.looks += 1
+        if not self.free:
+            raise extensions.PoolError("Failed getting connection; pool exhausted")
+        return self.free.pop()
+
+
+@pytest.fixture
+def pool(monkeypatch):
+    """pool(free=0, last_checkout=0) installs a _FakePool on a clock that only
+    sleeping moves, starting at 1000 s. Returns (pool, clock); clock.at holds
+    {time: what happens then}."""
+    class Clock:
+        def __init__(self):
+            self.now, self.at = 1000.0, {}
+
+        def monotonic(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.now += seconds
+            for when in [w for w in self.at if w <= self.now]:
+                self.at.pop(when)()
+
+    def install(free=0, last_checkout=0.0):
+        fake, clock = _FakePool(free), Clock()
+        monkeypatch.setattr(extensions, "_get_pool", lambda: fake)
+        monkeypatch.setattr(extensions, "_pool_last_checkout", last_checkout)
+        monkeypatch.setattr(extensions, "time", clock)
+        return fake, clock
+    return install
+
+
+def test_a_free_connection_is_handed_over_without_waiting(pool, capsys):
+    fake, clock = pool(free=1)
+    assert extensions._pooled_connection() == 0
+    assert (fake.looks, clock.now) == (1, 1000.0)
+    assert capsys.readouterr().out == ""
+
+
+def test_an_empty_pool_is_waited_for(pool, capsys):
+    # The driver raises the moment all five are out, which failed the sixth
+    # request in the same instant (Smush's board, 2026-12-09).
+    fake, clock = pool(last_checkout=999.99)
+    clock.at[1000.2] = lambda: fake.free.append(7)
+    assert extensions._pooled_connection() == 7
+    assert clock.now < 1000.3
+    assert "db_pool: waited 2" in capsys.readouterr().out
+
+
+def test_the_wait_has_an_end_on_a_busy_pool(pool, capsys):
+    # Others keep getting connections, this request never does.
+    fake, clock = pool(last_checkout=1000.0)
+    for k in range(1, 60):
+        clock.at[1000 + k / 10] = lambda: setattr(extensions, "_pool_last_checkout", clock.now)
+    with pytest.raises(extensions.PoolError, match="pool exhausted"):
+        extensions._pooled_connection()
+    assert clock.now == pytest.approx(1003, abs=0.05)
+    assert "db_pool: gave up after 30" in capsys.readouterr().out
+
+
+def test_a_stuck_pool_is_not_waited_for(pool):
+    # Nobody has got a connection for longer than the wait, so all five are
+    # stuck. Waiting would park the 8 request threads, and the pages that
+    # need no database with them.
+    fake, clock = pool(last_checkout=990.0)
+    with pytest.raises(extensions.PoolError):
+        extensions._pooled_connection()
+    assert clock.now < 1000.1
+
+
+def test_a_burst_after_a_quiet_spell_still_waits(pool):
+    # The threads that just emptied the pool may not have noted it yet, so
+    # the last checkout looks an hour old on the first look.
+    fake, clock = pool(last_checkout=-2600.0)
+    clock.at[1000.01] = lambda: setattr(extensions, "_pool_last_checkout", 1000.0)
+    clock.at[1000.5] = lambda: fake.free.append(3)
+    assert extensions._pooled_connection() == 3
+
+
+def test_an_outage_is_not_waited_for(pool, monkeypatch):
+    # JawsDB down: the pool can't be built, or its connection can't be
+    # reopened. Neither is a pool that is merely busy.
+    from mysql.connector.errors import InterfaceError
+    fake, clock = pool()
+
+    def unreachable():
+        raise InterfaceError("Can't connect to MySQL server")
+
+    monkeypatch.setattr(fake, "get_connection", unreachable)
+    with pytest.raises(InterfaceError):
+        extensions._pooled_connection()
+
+    def no_pool():
+        raise extensions.PoolError("connection pool unavailable; retry pending")
+
+    monkeypatch.setattr(extensions, "_get_pool", no_pool)
+    with pytest.raises(extensions.PoolError, match="unavailable"):
+        extensions._pooled_connection()
+    assert clock.now == 1000.0
+
+
+@pytest.mark.parametrize("value,size", [
+    (None, 5), ("", 5), ("3", 3), (" 3 ", 3), ("5", 5),
+    ("0", 5), ("6", 5), ("8", 5), ("50", 5), ("-1", 5), ("three", 5), ("3.5", 5)])
+def test_pool_size_comes_from_the_config_var(monkeypatch, value, size):
+    # Staging sets 3. A typo must not stop the app from starting, and more than
+    # 5 won't fit: a restart can hold two pools, and JawsDB allows 15 in all.
+    if value is None:
+        monkeypatch.delenv('DB_POOL_MAX', raising=False)
+    else:
+        monkeypatch.setenv('DB_POOL_MAX', value)
+    assert _settings_on_heroku(monkeypatch)['MYSQL_POOL_CONFIG']['pool_size'] == size
+
+
 class _ClosingCursor:
     def __init__(self, fails):
         self.fails = fails
