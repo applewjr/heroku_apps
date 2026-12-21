@@ -105,7 +105,7 @@ def boards(monkeypatch, clock):
     monkeypatch.setattr(rt, 'rows_logged_between', memory.logged_between)
     monkeypatch.setattr(rt, 'TYPESHIFT_BOARDS_LIVE', True)
     # Every read is fresh: the memo has a test of its own.
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._boards, 'fresh', 0)
     # The admin page's word tabs read the crowd tables: an empty scripted DB.
     monkeypatch.setattr(crowd, 'db_cursor', _ScriptedDB())
     return memory
@@ -311,7 +311,7 @@ def test_yesterdays_board_is_not_offered_twice(client, boards, clock, monkeypatc
 
 def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     import routes.typeshift as rt
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rt._boards, 'fresh', 60)
     _todays(client)
     reads = boards.reads
     _todays(client)
@@ -431,27 +431,6 @@ def test_the_editor_opens_the_board_as_it_was_on_the_day_clicked(client, boards,
     assert '"columns": ["SCB", "TRL", "OAI", "NM", "EP"]' in html
 
 
-def test_the_boards_memo_is_read_and_pushed_under_its_lock(boards, monkeypatch):
-    """So an admin change can't land between the look and the push, and
-    have the entry it cleared put back."""
-    import routes.typeshift as rt
-
-    class Watched(dict):
-        def get(self, key, default=None):
-            assert rt._boards_lock.locked(), 'read outside the lock'
-            return super().get(key, default)
-
-        def __setitem__(self, key, value):
-            assert rt._boards_lock.locked(), 'written outside the lock'
-            super().__setitem__(key, value)
-
-    watched = Watched()
-    monkeypatch.setattr(rt, '_boards_cache', watched)
-    rt._boards_for(DAY)                      # a miss, then the store
-    rt._boards_for(DAY)                      # stale at once: pushed out, read again
-    assert DAY in watched
-
-
 def test_undo_and_remove(client, boards, monkeypatch):
     auth = _admin_headers(monkeypatch)
     _log(client, 1)
@@ -556,7 +535,7 @@ def test_the_page_arrives_with_the_boards_its_last_lookup_found(client, boards, 
     # shift), so the page carries the reply as the memo last had it, and
     # loading it never reads the table.
     import routes.typeshift as rt
-    monkeypatch.setattr(rt, '_boards_cache', {})
+    rt._boards.forget()
     _log(client, 1)
     _log(client, 2)
     assert _first_paint(client.get('/typeshift').get_data(as_text=True)) is None
@@ -575,11 +554,11 @@ def test_early_in_the_day_the_page_waits_for_yesterdays_boards_too(client, board
     # In the first hours yesterday's board is on offer as well: the page
     # carries the reply only once both days are looked up.
     import routes.typeshift as rt
-    monkeypatch.setattr(rt, '_boards_cache', {})
+    rt._boards.forget()
     clock['at'] = _chicago(hour=1)
     _log(client, 1, day=DAY - timedelta(days=1))
     _log(client, 2, day=DAY - timedelta(days=1))
-    rt._boards_for(DAY)
+    rt._boards.get(DAY)
     assert _first_paint(client.get('/typeshift').get_data(as_text=True)) is None
     reply = _reply(client)
     assert reply['yesterday'] == [_served()]

@@ -79,7 +79,7 @@ def rounds(monkeypatch):
     table = MemoryRounds()
     table.approve(DAY, 'chainle.io', {n: _text(c) for n, c in enumerate(DAY_ROUNDS, 1)})
     monkeypatch.setattr(rc, 'rows_on', lambda first, last: [r for r in table.rows.values() if first <= r[0] <= last])
-    monkeypatch.setattr(rc, '_sets_cache', {})
+    rc._sets.forget()
     monkeypatch.setattr(rc, '_today', lambda: DAY)
     return table
 

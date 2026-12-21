@@ -234,7 +234,7 @@ def no_board_reads(monkeypatch):
     for module in (blossom, smush):
         monkeypatch.setattr(module, "rows_logged_between", lambda first, last: [])
         monkeypatch.setattr(module, "recent_approvals", lambda days=3: [])
-        monkeypatch.setattr(module, "_board_cache", {})
+        module._board.forget()
 
 
 @pytest.fixture(autouse=True)
@@ -253,8 +253,8 @@ def no_circuits_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(circuits, "db_cursor", down)
-    monkeypatch.setattr(circuits, "_boards_cache", {})
-    monkeypatch.setattr(circuits, "_approved", {"value": ([], {}), "expires": 0.0})
+    circuits._boards.forget()
+    circuits._approved.forget()
     monkeypatch.setattr(circuits, "_extra", {"value": None, "expires": 0.0, "gen": 0})
     monkeypatch.setattr(circuits, "_verdicts", {})
 
@@ -288,7 +288,7 @@ def no_typeshift_db(monkeypatch, typeshift_index):
 
     monkeypatch.setattr(typeshift, "db_cursor", down)
     monkeypatch.setattr(crowd, "db_cursor", down)
-    monkeypatch.setattr(typeshift, "_boards_cache", {})
+    typeshift._boards.forget()
     monkeypatch.setattr(typeshift, "_index", {"value": typeshift_index, "expires": float("inf")})
 
 
@@ -333,9 +333,7 @@ def no_four_by_three_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(fbt_route, "db_cursor", down)
-    monkeypatch.setattr(fbt_route, "_boards_cache", {})
-    monkeypatch.setattr(fbt_route, "_answers_cache", {})
-    monkeypatch.setattr(fbt_route, "_approved", {"value": None, "expires": 0.0})
+    fbt_route._forget_boards()
     monkeypatch.setattr(fbt_route, "_tuning", {"value": (fbt.DEFAULT_WEIGHTS, 0), "expires": float("inf")})
 
 
@@ -353,9 +351,7 @@ def no_connections_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(con_route, "db_cursor", down)
-    monkeypatch.setattr(con_route, "_boards_cache", {})
-    monkeypatch.setattr(con_route, "_answers_cache", {})
-    monkeypatch.setattr(con_route, "_approved", {"value": None, "expires": 0.0})
+    con_route._forget_boards()
 
 
 @pytest.fixture(autouse=True)
@@ -374,9 +370,9 @@ def no_strands_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(str_route, "db_cursor", down)
-    monkeypatch.setattr(str_route, "_boards_cache", {})
-    monkeypatch.setattr(str_route, "_answers_cache", {})
-    monkeypatch.setattr(str_route, "_approved", {"value": None, "expires": 0.0})
+    str_route._boards.forget()
+    str_route._answers.forget()
+    str_route._approved.forget()
     monkeypatch.setattr(str_route, "_solves", OrderedDict())
 
 
@@ -396,8 +392,8 @@ def no_waffle_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(waf_route, "db_cursor", down)
-    monkeypatch.setattr(waf_route, "_boards_cache", {})
-    monkeypatch.setattr(waf_route, "_answers_cache", {})
+    waf_route._boards.forget()
+    waf_route._answers.forget()
     monkeypatch.setattr(waf_route, "_solves", OrderedDict())
 
 
@@ -417,7 +413,7 @@ def no_four_by_six_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(fbs_route, "db_cursor", down)
-    monkeypatch.setattr(fbs_route, "_boards_cache", {})
+    fbs_route._boards.forget()
 
 
 @pytest.fixture(autouse=True)
@@ -433,9 +429,9 @@ def no_firsts_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(firsts_route, "db_cursor", down)
-    monkeypatch.setattr(firsts_route, "_boards_cache", {})
-    monkeypatch.setattr(firsts_route, "_answers_cache", {})
-    monkeypatch.setattr(firsts_route, "_approved_cache", {'value': None, 'expires': 0.0})
+    firsts_route._boards.forget()
+    firsts_route._answers.forget()
+    firsts_route._approved.forget()
     firsts_route._solve_memo.clear()
 
 
@@ -463,7 +459,7 @@ def no_cube_clear_db(monkeypatch, cube_clear_lexicon):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(cube_clear, "db_cursor", down)
-    monkeypatch.setattr(cube_clear, "_boards_cache", {})
+    cube_clear._boards.forget()
     monkeypatch.setattr(cube_clear, "_plans", OrderedDict())
     monkeypatch.setattr(cube_clear, "_lexicon", {"value": cube_clear_lexicon, "expires": float("inf")})
     monkeypatch.setattr(cube_clear, "SOLVE_SECONDS", 0.5)
@@ -483,7 +479,7 @@ def no_semantle_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(semantle_route, "db_cursor", down)
-    monkeypatch.setattr(semantle_route, "_words_cache", {})
+    semantle_route._words.forget()
     monkeypatch.setattr(semantle_route, "_corrections", {"value": frozenset(), "expires": float("inf")})
 
 
@@ -499,7 +495,7 @@ def no_contexto_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(contexto_route, "db_cursor", down)
-    monkeypatch.setattr(contexto_route, "_words_cache", {})
+    contexto_route._words.forget()
     monkeypatch.setattr(contexto_route, "_corrections", {"value": frozenset(), "expires": float("inf")})
 
 
@@ -541,11 +537,12 @@ def no_chainle_best_db(monkeypatch):
     Every solve looks up its round in the memo of chainle_best, and
     ``secret_pass.py`` points at the production JawsDB. The memo starts
     read and empty here. tests/test_chainle_best.py fills it, or lets it
-    read a table of its own.
+    read a table of its own. Today's sets start unread.
     """
     import routes.chainle as chainle
 
     monkeypatch.setattr(chainle, "_best", {"value": {}, "expires": float("inf"), "gen": 0, "reads": 0, "read": 0})
+    chainle._sets.forget()
 
 
 @pytest.fixture(autouse=True)
@@ -565,7 +562,7 @@ def no_gtp_boards_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(gtp, "db_cursor", down)
-    monkeypatch.setattr(gtp, "_board_cache", {})
+    gtp._board.forget()
 
 
 @pytest.fixture(autouse=True)
@@ -586,7 +583,7 @@ def no_wordiply_db(monkeypatch):
         raise RuntimeError("no database in tests")
 
     monkeypatch.setattr(wordiply, "db_cursor", down)
-    monkeypatch.setattr(wordiply, "_starter_cache", {})
+    wordiply._starters.forget()
     monkeypatch.setattr(wordiply, "_corrections", {"value": (frozenset(), frozenset()), "expires": float("inf")})
 
 

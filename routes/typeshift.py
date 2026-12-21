@@ -32,8 +32,6 @@ import itertools
 import json
 import os
 import re
-import threading
-import time
 from collections import Counter
 from datetime import date, datetime, timedelta
 
@@ -48,6 +46,7 @@ from functions import typeshift as ts
 from functions.phrase_solver import is_blocked, load_blocklist
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('typeshift', __name__)
@@ -213,7 +212,7 @@ BOARD_SITES = tuple(SITE_NAMES)
 # gunicorn worker, so this memo is the only copy.
 BOARDS_CACHE_SECONDS = 60
 # How long a failed read waits before the next try.
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 # For this many hours after midnight Central, yesterday's boards are offered
 # too, for players still finishing yesterday's puzzle (James, 2026-11-20).
 YESTERDAY_HOURS = 3
@@ -472,51 +471,16 @@ def todays_boards(rows, day):
     return boards, groups
 
 
-# day -> (expires, boards): what _boards_for last offered, time.monotonic().
-_boards_cache = {}
-# Bumped by every admin change: a read that started before one is used by
-# its own request but not kept, since it may predate the change.
-_boards_gen = {'n': 0}
-_boards_lock = threading.Lock()
+# The boards offered for a day, as the page gets them: read at most once a
+# minute, and a failed read keeps the last boards (memo.py).
+_boards = DayMemo(lambda day: todays_boards(rows_logged_between(day, day), day)[0],
+                  'typeshift_board_read_failed', BOARDS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                  prune=days_around(2))
 
 
 def _forget_boards():
     """After an admin change: the next request reads the boards again."""
-    with _boards_lock:
-        _boards_gen['n'] += 1
-        _boards_cache.clear()
-
-
-def _boards_for(day):
-    """The boards offered for `day`, as the page gets them. From the memo
-    while fresh, else read again; never raises. When an entry goes stale,
-    the first request pushes it out 15 seconds before reading, and the
-    others keep the stale boards meanwhile (routes/circuits.py); a failed
-    read keeps them too, and waits READ_RETRY_SECONDS to try again. The
-    look, the push and the generation it reads are one step under the lock,
-    so an admin change can't land between them and have the entry it
-    cleared put back."""
-    with _boards_lock:
-        now = time.monotonic()
-        entry = _boards_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            _boards_cache[day] = (now + 15, entry[1])
-        gen = _boards_gen['n']
-    try:
-        boards = todays_boards(rows_logged_between(day, day), day)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-    except Exception as e:
-        alerts.alert_throttled('typeshift_board_read_failed', exc=type(e).__name__, msg=e)
-        boards = entry[1] if entry is not None else []
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen:
-            _boards_cache[day] = (expires, boards)
-        for old in [d for d in list(_boards_cache) if abs((d - day).days) > 2]:
-            _boards_cache.pop(old, None)
-    return boards
+    _boards.forget()
 
 
 def _reply(today, todays, yesterdays):
@@ -531,14 +495,14 @@ def _reply(today, todays, yesterdays):
 def todays_reply(serve_dark=False):
     """The `todays_boards` action: the boards for Puzzmo's today and, in the
     first YESTERDAY_HOURS after midnight Central, yesterday's, each list as
-    _boards_for gives it; plus today's date."""
+    _boards.get gives it; plus today's date."""
     now = _game_now()
     today = now.date()
     if not (serve_dark or TYPESHIFT_BOARDS_LIVE):
         return jsonify(boards=[], yesterday=[], day=today.isoformat())
     # Read once: the same list is offered and checked against yesterday's.
-    todays = _boards_for(today)
-    yesterdays = _boards_for(today - timedelta(days=1)) if now.hour < YESTERDAY_HOURS else []
+    todays = _boards.get(today)
+    yesterdays = _boards.get(today - timedelta(days=1)) if now.hour < YESTERDAY_HOURS else []
     return jsonify(**_reply(today, todays, yesterdays))
 
 
@@ -552,16 +516,15 @@ def first_paint_reply():
         return None
     now = _game_now()
     today = now.date()
-    todays = _boards_cache.get(today)
+    todays = _boards.peek(today)
     if todays is None:
         return None
     yesterdays = []
     if now.hour < YESTERDAY_HOURS:
-        entry = _boards_cache.get(today - timedelta(days=1))
-        if entry is None:
+        yesterdays = _boards.peek(today - timedelta(days=1))
+        if yesterdays is None:
             return None
-        yesterdays = entry[1]
-    return _reply(today, todays[1], yesterdays)
+    return _reply(today, todays, yesterdays)
 
 
 def _board_day(value):
@@ -581,7 +544,7 @@ def log_board(data):
     if source not in BOARD_SOURCES:
         raise ValidationError('source must be typed or edited')
     day = _board_day(data.get('day'))
-    if source == 'edited' and canonical(board) in {canonical(b['columns']) for b in _boards_for(day)}:
+    if source == 'edited' and canonical(board) in {canonical(b['columns']) for b in _boards.get(day)}:
         # Changed and then changed back: still the board on offer, which
         # can't vote for itself.
         return jsonify(status='success')

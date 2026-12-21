@@ -49,6 +49,7 @@ from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_v
 from functions import firsts as fz
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
+from memo import DayMemo, at_most, days_around
 from monitoring import alerts
 from routes import chainle as chainle_route
 
@@ -303,7 +304,7 @@ def solve_request(data, live):
     key = data.get('key')
     known, refused, checked = {}, {}, False
     if live and isinstance(key, str) and _KEY.fullmatch(key):
-        found = answers_for(key)
+        found = _answers.get(key)
         for pic, reading in found['readings'].items():
             if pic in board.pictures():
                 board.readings.setdefault(pic, reading)
@@ -366,7 +367,7 @@ APPROVAL = 'admin'
 BOARDS_CACHE_SECONDS = 60
 ANSWERS_CACHE_SECONDS = 60
 ANSWERS_CACHE_MAX = 200
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 # Words a player's marks may name per clue.
 MARK_WORDS_MAX = 6
 # The picker of older puzzles lists, and serves, James's approvals from this
@@ -645,79 +646,40 @@ def todays_boards(rows, day):
     return boards, groups, flagged
 
 
-# day -> (expires, boards): what _boards_for last offered, time.monotonic().
-_boards_cache = {}
-# Bumped by every admin change: a read that started before one is used by
-# its own request but not kept, since it may predate the change.
-_boards_gen = {'n': 0}
-_boards_lock = threading.Lock()
-# (expires, [(day, key, details, title)]): James's approvals, newest first,
-# for the picker and for matching a typed board.
-_approved_cache = {'value': None, 'expires': 0.0}
+# The boards offered for a day: read at most once a minute, and a failed
+# read keeps the last boards (memo.py). The offer and the picker look up many
+# days, so far days are dropped only past 8.
+_boards = DayMemo(lambda day: todays_boards(rows_logged_between(day, day), day)[0],
+                  'firsts_board_read_failed', BOARDS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                  prune=days_around(2, over=8))
 
 
 def _forget_boards():
-    """After an admin change: the next request reads boards and answers
-    again, and the solve memo starts over."""
-    with _boards_lock:
-        _boards_gen['n'] += 1
-        _boards_cache.clear()
-        _answers_cache.clear()
-        _approved_cache.update(value=None, expires=0.0)
+    """After an admin change: the next request reads boards, answers and
+    approvals again, and the solve memo starts over."""
+    _boards.forget()
+    _answers.forget()
+    _approved.forget()
     with _solve_lock:
         _solve_memo.clear()
 
 
-def _boards_for(day):
-    """The boards offered for `day`, from the memo while fresh, else read
-    again; never raises (see routes/four_by_six.py _boards_for)."""
-    with _boards_lock:
-        now = time.monotonic()
-        entry = _boards_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            _boards_cache[day] = (now + 15, entry[1])
-        gen = _boards_gen['n']
-    try:
-        boards = todays_boards(rows_logged_between(day, day), day)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-    except Exception as e:
-        alerts.alert_throttled('firsts_board_read_failed', exc=type(e).__name__, msg=e)
-        boards = entry[1] if entry is not None else []
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen:
-            _boards_cache[day] = (expires, boards)
-        for old in [d for d in list(_boards_cache) if abs((d - day).days) > 2 and len(_boards_cache) > 8]:
-            _boards_cache.pop(old, None)
-    return boards
-
-
-def _approvals():
+def _read_approvals(_key=None):
     """[(day, key, details, title)] of James's approvals, newest first, any
-    date. From a memo; never raises (a failed read keeps the last list, or
-    none, for READ_RETRY_SECONDS)."""
-    with _boards_lock:
-        if _approved_cache['value'] is not None and time.monotonic() < _approved_cache['expires']:
-            return _approved_cache['value']
-        gen = _boards_gen['n']
-    try:
-        value = []
-        for day, key, details in approved_boards(APPROVALS_READ):
-            if number_of(day) < FIRST_NUMBER or (value and value[-1][0] == day):
-                continue
-            d = parse_details(details) or {'title': ''}
-            value.append((day, key, details, d['title']))
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-    except Exception as e:
-        alerts.alert_throttled('firsts_board_read_failed', exc=type(e).__name__, msg=e)
-        value = _approved_cache['value'] or []
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen:
-            _approved_cache.update(value=value, expires=expires)
+    date, for the picker and for matching a typed board."""
+    value = []
+    for day, key, details in approved_boards(APPROVALS_READ):
+        if number_of(day) < FIRST_NUMBER or (value and value[-1][0] == day):
+            continue
+        d = parse_details(details) or {'title': ''}
+        value.append((day, key, details, d['title']))
     return value
+
+
+# _read_approvals, read at most once a minute; a failed read keeps the last
+# list (memo.py).
+_approved = DayMemo(_read_approvals, 'firsts_board_read_failed', BOARDS_CACHE_SECONDS,
+                    READ_RETRY_SECONDS)
 
 
 def _pick_first():
@@ -736,12 +698,12 @@ def past_puzzles():
     the page's picker of older puzzles. Never raises."""
     first, last = _pick_first(), _pick_last()
     return [{'n': number_of(day), 'label': label_of(number_of(day)), 'title': title}
-            for day, _key, _details, title in _approvals() if first <= day <= last]
+            for day, _key, _details, title in _approved.get() if first <= day <= last]
 
 
 def _offered(n, boards):
     """The board puzzle `n`'s offer button loads, of `boards` (that day's,
-    as _boards_for has them), with its number; None if there's none to
+    as _boards has them), with its number; None if there's none to
     offer. The game's today can be the players' board; any other day's only
     James's approval, as for a pick from the list."""
     today = number_of(_game_today())
@@ -791,11 +753,9 @@ def first_paint_boards():
     if not FIRSTS_BOARDS_LIVE:
         return None
     today = number_of(_game_today())
-    with _boards_lock:
-        entries = {number_of(day): entry[1] for day, entry in _boards_cache.items()}
     out = {}
     for n in range(today - OFFER_NUMBERS, today + LOCAL_AHEAD_DAYS + 1):
-        b = _offered(n, entries.get(n) or [])
+        b = _offered(n, _boards.peek(day_of(n)) or [])
         if b is not None:
             out[n] = b
     return out or None
@@ -815,7 +775,7 @@ def todays_reply(data, serve_dark=False):
         newest = newest_number(_local_day(data))
         if not (serve_dark or FIRSTS_BOARDS_LIVE):
             return jsonify(boards=[], n=newest, past=[])
-        offer = [b for b in (_offered(n, _boards_for(day_of(n))) for n in offer_numbers(newest)) if b is not None]
+        offer = [b for b in (_offered(n, _boards.get(day_of(n))) for n in offer_numbers(newest)) if b is not None]
         return jsonify(boards=offer, n=newest, past=past_puzzles())
     n = _number_from(data)
     day, today = day_of(n), _game_today()
@@ -823,7 +783,7 @@ def todays_reply(data, serve_dark=False):
         return jsonify(boards=[], n=n, past=[])
     if not serve_dark and not _pick_first() <= day <= _pick_last():
         return jsonify(boards=[], n=n, past=past_puzzles())
-    boards = _boards_for(day)
+    boards = _boards.get(day)
     if not serve_dark and day != today:
         boards = [b for b in boards if b['approved']]
     return jsonify(boards=boards, n=n, past=past_puzzles())
@@ -854,7 +814,7 @@ def match_reply(data, serve_dark=False):
     if not (serve_dark or FIRSTS_BOARDS_LIVE):
         return jsonify(board=None)
     want, last = _tiles_pattern(tiles), _pick_last()
-    found = [a for a in _approvals() if _tiles_pattern(a[1].split(':')[0]) == want]
+    found = [a for a in _approved.get() if _tiles_pattern(a[1].split(':')[0]) == want]
     for day, key, details, _title in sorted(found, key=lambda a: (a[0] <= last, a[0]), reverse=True):
         d = parse_details(details)
         if d is not None:
@@ -874,7 +834,7 @@ def log_board(data):
     key = board_key(board, clues)
     if key is None or day > _game_today() + timedelta(days=LOCAL_AHEAD_DAYS):
         return jsonify(status='success')
-    if source == 'edited' and key in [b['key'] for b in _boards_for(day)]:
+    if source == 'edited' and key in [b['key'] for b in _boards.get(day)]:
         # Changed and then changed back: still the board on offer, which
         # can't vote for itself.
         return jsonify(status='success')
@@ -979,34 +939,11 @@ def crowd_answers(rows, key):
             'tallies': tallies}
 
 
-# key -> (expires, answers): what answers_for last read, time.monotonic().
-_answers_cache = {}
-
-
-def answers_for(key):
-    """crowd_answers for one board, from the memo while fresh; never raises
-    (a failed read is no answers, retried after READ_RETRY_SECONDS)."""
-    with _boards_lock:
-        now = time.monotonic()
-        entry = _answers_cache.get(key)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        gen = _boards_gen['n']
-    try:
-        value = crowd_answers(rows_with_key(key), key)
-        expires = time.monotonic() + ANSWERS_CACHE_SECONDS
-    except Exception as e:
-        alerts.alert_throttled('firsts_board_read_failed', exc=type(e).__name__, msg=e)
-        value = entry[1] if entry is not None else crowd_answers([], key)
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _boards_lock:
-        if _boards_gen['n'] == gen:
-            if len(_answers_cache) >= ANSWERS_CACHE_MAX:
-                expired = [k for k, (until, _v) in list(_answers_cache.items()) if until < now]
-                for old in expired or list(_answers_cache):
-                    _answers_cache.pop(old, None)
-            _answers_cache[key] = (expires, value)
-    return value
+# crowd_answers for one board, read at most once a minute; a failed read
+# keeps the last answers, or none (memo.py).
+_answers = DayMemo(lambda key: crowd_answers(rows_with_key(key), key), 'firsts_board_read_failed',
+                   ANSWERS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                   empty=lambda key: crowd_answers([], key), prune=at_most(ANSWERS_CACHE_MAX))
 
 
 ##### the page #####

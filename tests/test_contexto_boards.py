@@ -103,7 +103,7 @@ def answers(monkeypatch):
     monkeypatch.setattr(rt, 'remove_answer', memory.remove)
     monkeypatch.setattr(rt, 'rows_logged_between', memory.logged_between)
     monkeypatch.setattr(rt, 'CONTEXTO_WORDS_LIVE', True)
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._words, 'fresh', 0)
     return memory
 
 
@@ -263,7 +263,7 @@ def test_a_tie_serves_nothing(client, answers):
     _word, groups = rt.todays_word(answers.logged_between(DAY, DAY), DAY)
     assert {g['why'] for g in groups} == {'tied with another word'}
     _settle(client, word=OTHER, players=(5,))
-    assert rt._word_for(DAY) == OTHER
+    assert rt._words.get(DAY) == OTHER
 
 
 def test_each_player_is_on_their_own_date(client, answers):
@@ -288,7 +288,7 @@ def test_yesterdays_word_is_a_past_game_today(client, answers):
     import routes.contexto as rt
     yesterday = DAY - timedelta(days=1)
     _settle(client, word=OTHER, day=yesterday)
-    assert rt._word_for(yesterday) == OTHER
+    assert rt._words.get(yesterday) == OTHER
     # Two late players finish yesterday's game from the archive, on today's date.
     _settle(client, word=OTHER, players=(3, 4))
     _word, groups = rt.todays_word(answers.logged_between(DAY, DAY), DAY)
@@ -336,13 +336,13 @@ def test_admin_approves_a_word(client, answers, monkeypatch):
     resp = client.post('/contexto_admin/approve_word', headers=auth,
                        data={'word': ' Garden ', 'played_on': DAY.isoformat()})
     assert resp.status_code == 302 and 'success' in resp.headers['Location']
-    assert rt._word_for(DAY) == SECRET
+    assert rt._words.get(DAY) == SECRET
     # It wins over the players.
     _settle(client, word=OTHER, players=(1, 2, 3))
-    assert rt._word_for(DAY) == SECRET
+    assert rt._words.get(DAY) == SECRET
     resp = client.post('/contexto_admin/unapprove_word', headers=auth,
                        data={'word': SECRET, 'played_on': DAY.isoformat()})
-    assert 'success' in resp.headers['Location'] and rt._word_for(DAY) == OTHER
+    assert 'success' in resp.headers['Location'] and rt._words.get(DAY) == OTHER
 
 
 @pytest.mark.parametrize('word', ['two words', 'qzxqzxq', '', 'garden1', 'x' * 40])
@@ -368,7 +368,7 @@ def test_admin_removes_a_days_entries(client, answers, monkeypatch):
     auth = _admin_headers(monkeypatch)
     resp = client.post('/contexto_admin/remove_answer', headers=auth,
                        data={'word': SECRET, 'played_on': DAY.isoformat()})
-    assert 'success' in resp.headers['Location'] and answers.rows == {} and rt._word_for(DAY) is None
+    assert 'success' in resp.headers['Location'] and answers.rows == {} and rt._words.get(DAY) is None
 
 
 def test_admin_page(client, answers, monkeypatch):

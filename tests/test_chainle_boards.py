@@ -13,7 +13,6 @@ vocabulary (test_chainle_solver), never a real round.
 
 import json
 import re
-import time
 from collections import Counter
 from datetime import date, datetime, timedelta
 from urllib.parse import unquote_plus
@@ -116,8 +115,8 @@ def rounds(monkeypatch, tiny):
     monkeypatch.setattr(rc, 'remove_players', mem.remove_players)
     monkeypatch.setattr(rc, 'rows_on', mem.rows_on)
     monkeypatch.setattr(rc, 'CHAINLE_ROUNDS_LIVE', True)
-    monkeypatch.setattr(rc, 'ROUNDS_CACHE_SECONDS', 0)
-    monkeypatch.setattr(rc, '_sets_cache', {})
+    monkeypatch.setattr(rc._sets, 'fresh', 0)
+    rc._sets.forget()
     monkeypatch.setattr(rc, '_today', lambda: DAY)
     return mem
 
@@ -366,7 +365,7 @@ def test_yesterdays_set_is_not_offered_twice_or_past_the_limit(client, rounds, t
     # Switched off, a day with none of its own offers nothing.
     assert _sets(client, day=DAY + timedelta(days=1)) != []
     monkeypatch.setattr(rc, 'OFFER_YESTERDAY', False)
-    monkeypatch.setattr(rc, '_sets_cache', {})
+    rc._sets.forget()
     assert _sets(client, day=DAY + timedelta(days=1)) == []
 
 
@@ -603,36 +602,31 @@ def test_the_page_carries_the_offer_once_live(client, rounds):
 
 
 def test_the_rounds_are_read_at_most_once_a_minute(client, rounds, monkeypatch):
-    monkeypatch.setattr(rc, 'ROUNDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rc._sets, 'fresh', 60)
     _play(client, IPS[:3], *DAY_ROUNDS)
     assert _sets(client) == _sets(client) == [_day()]
     assert rounds.reads == 1
 
 
-def test_a_stale_memo_is_kept_while_it_is_read_again(rounds, monkeypatch):
-    rc._sets_cache[DAY] = (time.monotonic() - 1, [{'site': '', 'rounds': {'1': ['OLD', 'SET']}}])
-
-    def slow(first, last):
-        # While this read runs, other requests get the stale sets.
-        assert rc._sets_cache[DAY][1] == [{'site': '', 'rounds': {'1': ['OLD', 'SET']}}]
-        assert rc._sets_cache[DAY][0] > time.monotonic()
-        return []
-
-    monkeypatch.setattr(rc, 'rows_on', slow)
-    assert rc._sets_for(DAY) == []
-
-
-def test_a_failed_read_costs_the_rounds_never_the_page(client, rounds, monkeypatch):
-    fired = []
+def test_a_failed_read_keeps_the_rounds_and_never_costs_the_page(client, rounds, monkeypatch):
+    # One failed read keeps the last good sets on offer and isn't tried
+    # again for ROUNDS_RETRY_SECONDS (memo.py).
+    _play(client, IPS[:3], *DAY_ROUNDS)
+    assert _sets(client) == [_day()]
+    fired, calls = [], []
     monkeypatch.setattr(rc.alerts, 'alert_throttled', lambda check, **fields: fired.append(check))
 
     def broken(first, last):
-        raise RuntimeError('no table')
+        calls.append(first)
+        raise RuntimeError('Failed getting connection; pool exhausted')
 
     monkeypatch.setattr(rc, 'rows_on', broken)
-    assert _sets(client) == []
+    assert _sets(client) == _sets(client) == [_day()]
+    assert len(calls) == 1 and fired == ['chainle_board_read_failed']
     assert client.get('/chainle').status_code == 200
-    assert fired == ['chainle_board_read_failed']
+    # With no sets known yet (a fresh dyno), none, and still the page.
+    rc._sets.forget()
+    assert _sets(client) == [] and client.get('/chainle').status_code == 200
 
 
 def test_a_missing_table_costs_the_round_never_the_request(client, tiny, monkeypatch):

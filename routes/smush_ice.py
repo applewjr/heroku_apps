@@ -321,7 +321,7 @@ def todays_tags():
         return set()
     tags = set()
     for day in live_days():
-        board = smush_crowd._board_for(day)
+        board = smush_crowd._board.get(day)
         if board:
             tags.add(board_tag(board['center'], board['outer']))
     return tags
@@ -441,7 +441,7 @@ def ice_plans():
         return []
     rows = {}
     for day in sorted(live_days()):
-        board = smush_crowd._board_for(day)
+        board = smush_crowd._board.get(day)
         if not board:
             continue
         tag = board_tag(board['center'], board['outer'])

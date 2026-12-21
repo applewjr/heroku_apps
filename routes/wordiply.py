@@ -23,8 +23,6 @@ archive, so there is no older-puzzle rule.
 Players are never told how a starter is chosen (see crowd.py on why).
 """
 
-import threading
-import time
 from datetime import datetime, timedelta
 
 import pytz
@@ -35,6 +33,7 @@ from data import words
 from extensions import auth, db_cursor, pst_now_str
 from functions import all_words
 from helpers import ValidationError, parse_iso_day
+from memo import DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('wordiply', __name__)
@@ -76,7 +75,7 @@ WORDIPLY_STARTER_LIVE = True
 # a failed read waits before the next try. One gunicorn worker, so this
 # memo is the only copy.
 CACHE_SECONDS = 60
-RETRY_SECONDS = 300
+RETRY_SECONDS = 60
 # The days /wordiply_admin shows: the game's today and the two before.
 ADMIN_DAYS_BACK = 2
 # What a starter can be: letters a-z, this many.
@@ -286,51 +285,16 @@ def todays_starter(rows, day):
     return (chosen['letters'] if chosen is not None else None), groups
 
 
-# day -> (expires, starter): what _starter_for last served for that date,
-# or None. time.monotonic() clock.
-_starter_cache = {}
-# Bumped by every admin change: a read that started before one is used by
-# its own request but not kept, since it may predate the change.
-_cache_gen = {'n': 0}
-_cache_lock = threading.Lock()
+# The starter offered for a day, or None: read at most once a minute, and a
+# failed read keeps the last starter (memo.py).
+_starters = DayMemo(lambda day: todays_starter(rows_between(day, day), day)[0],
+                    'wordiply_board_read_failed', CACHE_SECONDS, RETRY_SECONDS,
+                    empty=lambda day: None, prune=days_around(2))
 
 
 def _forget_starters():
     """After an admin change: the next request reads the starters again."""
-    with _cache_lock:
-        _cache_gen['n'] += 1
-        _starter_cache.clear()
-
-
-def _starter_for(day):
-    """The starter offered for `day`, or None. From the memo while fresh,
-    else read again; never raises. When an entry goes stale, the first
-    request pushes it out 15 seconds before reading, and the others keep
-    the stale starter meanwhile (as on /typeshift); a failed read keeps it
-    too, and waits RETRY_SECONDS to try again. The look, the push and the
-    generation it reads are one step under the lock, so an admin change
-    can't land between them and have the entry it cleared put back."""
-    with _cache_lock:
-        now = time.monotonic()
-        entry = _starter_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            _starter_cache[day] = (now + 15, entry[1])
-        gen = _cache_gen['n']
-    try:
-        starter = todays_starter(rows_between(day, day), day)[0]
-        expires = time.monotonic() + CACHE_SECONDS
-    except Exception as e:
-        alerts.alert_throttled('wordiply_board_read_failed', exc=type(e).__name__, msg=e)
-        starter = entry[1] if entry is not None else None
-        expires = time.monotonic() + RETRY_SECONDS
-    with _cache_lock:
-        if _cache_gen['n'] == gen:
-            _starter_cache[day] = (expires, starter)
-        for old in [d for d in list(_starter_cache) if abs((d - day).days) > 2]:
-            _starter_cache.pop(old, None)
-    return starter
+    _starters.forget()
 
 
 def first_paint_starter():
@@ -340,8 +304,7 @@ def first_paint_starter():
     database: the page still asks for the newest."""
     if not WORDIPLY_STARTER_LIVE:
         return None
-    entry = _starter_cache.get(_game_today())
-    return entry[1] if entry is not None else None
+    return _starters.peek(_game_today())
 
 
 def page_context():
@@ -423,7 +386,7 @@ def log_starter(data):
     if source not in BOARD_SOURCES:
         raise ValidationError('source must be typed or edited')
     day = _game_today()
-    if source == 'edited' and letters == _starter_for(day):
+    if source == 'edited' and letters == _starters.get(day):
         # Changed and then changed back: still the starter on offer, which
         # can't vote for itself.
         return jsonify(status='success')
@@ -442,7 +405,7 @@ def handle_action(data):
         return log_starter(data)
     if action == 'todays_starter':
         day = _game_today()
-        return jsonify(starter=_starter_for(day) if WORDIPLY_STARTER_LIVE else None,
+        return jsonify(starter=_starters.get(day) if WORDIPLY_STARTER_LIVE else None,
                        day=day.isoformat())
     raise ValidationError('unknown action')
 

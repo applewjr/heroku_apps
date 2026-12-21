@@ -255,6 +255,23 @@ def test_static_cache_lifetimes(client):
     assert robots.cache_control.max_age is None
 
 
+def test_robots_blocks_only_the_bare_doghorse_data_call(client):
+    # Google's rules: a Disallow path is a prefix, and a trailing $ ends it.
+    import re
+    groups = client.get("/robots.txt").get_data(as_text=True).replace("\r", "").split("\n\n")
+    everyone = next(g for g in groups if g.startswith("User-agent: *"))
+    rules = [line.split(":", 1)[1].strip() for line in everyone.splitlines() if line.startswith("Disallow:")]
+
+    def blocked(path):
+        return any(re.match(re.escape(r).replace(r"\$", "$") if r.endswith("$") else re.escape(r), path)
+                   for r in rules if r)
+
+    assert blocked("/doghorse/puzzle")
+    # The page's own call: blocking it would leave Google's render of /doghorse empty.
+    assert not blocked("/doghorse/puzzle?day=2026-12-20")
+    assert not blocked("/doghorse")
+
+
 def test_every_touch_icon_ask_gets_the_one_icon(client):
     for asked in ("/apple-touch-icon-precomposed.png", "/apple-touch-icon-240x240.png", "/apple-touch-icon.png"):
         response = client.get(asked)

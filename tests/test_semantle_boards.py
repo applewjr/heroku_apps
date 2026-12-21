@@ -92,7 +92,7 @@ def answers(monkeypatch):
     monkeypatch.setattr(rt, 'remove_answer', memory.remove)
     monkeypatch.setattr(rt, 'rows_logged_between', memory.logged_between)
     monkeypatch.setattr(rt, 'SEMANTLE_WORDS_LIVE', True)
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._words, 'fresh', 0)
     _at(monkeypatch, 21)
     return memory
 
@@ -280,7 +280,7 @@ def test_a_tie_serves_nothing(client, answers):
     _word, groups = rt.todays_word(answers.logged_between(DAY, DAY), DAY)
     assert {g['why'] for g in groups} == {'tied with another word'}
     _settle(client, word=OTHER, players=(5,))
-    assert rt._word_for(DAY) == OTHER
+    assert rt._words.get(DAY) == OTHER
 
 
 def test_yesterdays_word_is_a_past_puzzle_today(client, answers, monkeypatch):
@@ -288,7 +288,7 @@ def test_yesterdays_word_is_a_past_puzzle_today(client, answers, monkeypatch):
     yesterday = DAY - timedelta(days=1)
     _at(monkeypatch, 21, day=yesterday)
     _settle(client, word=OTHER)
-    assert rt._word_for(yesterday) == OTHER
+    assert rt._words.get(yesterday) == OTHER
     # The next evening, two late players finish yesterday's and log it today.
     _at(monkeypatch, 21)
     _settle(client, word=OTHER, players=(3, 4))
@@ -302,7 +302,7 @@ def test_a_late_finish_logs_for_the_day_it_started(client, answers, monkeypatch)
     _at(monkeypatch, 20, minute=30)
     for p in (1, 2):
         _solve(client, {'rows': _rows(), 'day': yesterday.isoformat()}, player=p)
-    assert rt._word_for(yesterday) == SECRET and rt._word_for(DAY) is None
+    assert rt._words.get(yesterday) == SECRET and rt._words.get(DAY) is None
     # In the first hours, yesterday's word is offered too.
     reply = _offers(client)
     assert reply['offers'] == [{'day': yesterday.isoformat(), 'number': 1764, 'yesterday': True}]
@@ -347,13 +347,13 @@ def test_admin_approves_a_word(client, answers, monkeypatch):
     resp = client.post('/semantle_admin/approve_word', headers=auth,
                        data={'word': ' Garden ', 'played_on': DAY.isoformat()})
     assert resp.status_code == 302 and 'success' in resp.headers['Location']
-    assert rt._word_for(DAY) == SECRET
+    assert rt._words.get(DAY) == SECRET
     # It wins over the players.
     _settle(client, word=OTHER, players=(1, 2, 3))
-    assert rt._word_for(DAY) == SECRET
+    assert rt._words.get(DAY) == SECRET
     resp = client.post('/semantle_admin/unapprove_word', headers=auth,
                        data={'word': SECRET, 'played_on': DAY.isoformat()})
-    assert 'success' in resp.headers['Location'] and rt._word_for(DAY) == OTHER
+    assert 'success' in resp.headers['Location'] and rt._words.get(DAY) == OTHER
 
 
 def test_admin_undoes_an_approval_the_list_no_longer_has(client, answers, monkeypatch):
@@ -391,7 +391,7 @@ def test_admin_removes_a_days_entries(client, answers, monkeypatch):
     auth = _admin_headers(monkeypatch)
     resp = client.post('/semantle_admin/remove_answer', headers=auth,
                        data={'word': SECRET, 'played_on': DAY.isoformat()})
-    assert 'success' in resp.headers['Location'] and answers.rows == {} and rt._word_for(DAY) is None
+    assert 'success' in resp.headers['Location'] and answers.rows == {} and rt._words.get(DAY) is None
 
 
 def test_admin_page(client, answers, monkeypatch):

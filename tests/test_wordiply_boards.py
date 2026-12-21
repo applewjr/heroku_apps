@@ -86,7 +86,7 @@ def starters(monkeypatch):
     monkeypatch.setattr(wordiply, "rows_between", memory.between)
     monkeypatch.setattr(wordiply, "_game_now", lambda: NOON)
     monkeypatch.setattr(wordiply, "WORDIPLY_STARTER_LIVE", True)
-    monkeypatch.setattr(wordiply, "CACHE_SECONDS", 0)
+    monkeypatch.setattr(wordiply._starters, "fresh", 0)
     return memory
 
 
@@ -337,7 +337,7 @@ def test_players_are_never_told_how_a_starter_is_chosen(client, starters):
 # ---------------------------------------------------------------------------
 
 def test_the_starter_is_read_at_most_once_a_minute(client, starters, monkeypatch):
-    monkeypatch.setattr(wordiply, "CACHE_SECONDS", 60)
+    monkeypatch.setattr(wordiply._starters, "fresh", 60)
     for n in range(1, 4):
         _log(client, n)
     _served(client)
@@ -347,19 +347,6 @@ def test_the_starter_is_read_at_most_once_a_minute(client, starters, monkeypatch
     client.post("/wordiply_admin/approve", headers=_admin_headers(monkeypatch),
                 data={"letters": "cap", "played_on": "2026-11-23"})
     assert _served(client) == "cap"
-
-
-def test_a_failed_read_keeps_the_last_starter(client, starters, monkeypatch):
-    for n in range(1, 4):
-        _log(client, n)
-    assert _served(client) == "row"
-
-    def broken(first, last):
-        raise RuntimeError("Table 'wordiply_boards' doesn't exist")
-
-    monkeypatch.setattr(wordiply, "rows_between", broken)
-    assert _served(client) == "row"
-    assert client.get("/wordiply").status_code == 200
 
 
 # ---------------------------------------------------------------------------

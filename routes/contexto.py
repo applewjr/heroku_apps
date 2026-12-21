@@ -51,6 +51,7 @@ from functions import contexto as cx
 from helpers import ISO_DATE as _DATE
 from helpers import (ValidationError, json_object, make_schema_data, pacific_today, parse_iso_day,
                      parse_played_on, release_memory)
+from memo import MISSING, DayMemo, days_around
 from monitoring import alerts
 
 bp = Blueprint('contexto', __name__)
@@ -240,7 +241,7 @@ def solve(d, rows, day, use_day=None, exclude=frozenset()):
         # offers are off, and a page saved from before still asks): solve
         # from the rows. There, but the player's rows say otherwise: they
         # are on another game, so their rows win.
-        offered = _word_for(use_day) if CONTEXTO_WORDS_LIVE else None
+        offered = _words.get(use_day) if CONTEXTO_WORDS_LIVE else None
         if not offered:
             reply['offer_gone'] = True
         elif _offer_fits(offered, rows):
@@ -333,7 +334,7 @@ CONTEXTO_WORDS_LIVE = True
 APPROVAL = 'admin'
 SOURCE_GUESSES = 'guesses'
 BOARDS_CACHE_SECONDS = 60
-READ_RETRY_SECONDS = 300
+READ_RETRY_SECONDS = 60
 
 # The columns every read of contexto_boards returns, in this order.
 _COLUMNS = 'word, source, voter_hash, played_on, updated_at, prefix_hash'
@@ -525,45 +526,16 @@ def todays_word(rows, day):
     return (served['word'] if served else None), groups
 
 
-# day -> (expires, word or None), time.monotonic().
-_words_cache = {}
-_words_gen = {'n': 0}
-_words_lock = threading.Lock()
+# The word offered for a day, or None: read at most once a minute, and a
+# failed read keeps the last word (memo.py).
+_words = DayMemo(lambda day: todays_word(rows_logged_between(day, day), day)[0],
+                 'contexto_answer_read_failed', BOARDS_CACHE_SECONDS, READ_RETRY_SECONDS,
+                 empty=lambda day: None, prune=days_around(3))
 
 
 def _forget_boards():
     """After an admin change: the next request reads the day's word again."""
-    with _words_lock:
-        _words_gen['n'] += 1
-        _words_cache.clear()
-
-
-def _word_for(day):
-    """The word offered for `day`, or None. From the memo while fresh, else
-    read again; never raises (routes/semantle.py)."""
-    with _words_lock:
-        now = time.monotonic()
-        entry = _words_cache.get(day)
-        if entry is not None and now < entry[0]:
-            return entry[1]
-        if entry is not None:
-            entry = _words_cache[day] = (now + 15, entry[1])
-        gen = _words_gen['n']
-    ok = False
-    try:
-        word = todays_word(rows_logged_between(day, day), day)[0]
-        expires = time.monotonic() + BOARDS_CACHE_SECONDS
-        ok = True
-    except Exception as e:
-        alerts.alert_throttled('contexto_answer_read_failed', exc=type(e).__name__, msg=e)
-        word = entry[1] if entry is not None else None
-        expires = time.monotonic() + READ_RETRY_SECONDS
-    with _words_lock:
-        if _words_gen['n'] == gen and (ok or _words_cache.get(day) is entry):
-            _words_cache[day] = (expires, word)
-        for old in [k for k in list(_words_cache) if abs((k - day).days) > 3]:
-            _words_cache.pop(old, None)
-    return word
+    _words.forget()
 
 
 def _offer(day):
@@ -578,7 +550,7 @@ def todays_reply(data):
     day = _player_day(data.get('played_on')) or _pacific_today()
     if not CONTEXTO_WORDS_LIVE:
         return jsonify(offers=[], day=day.isoformat(), number=number_of(day))
-    offers = [_offer(day)] if _word_for(day) else []
+    offers = [_offer(day)] if _words.get(day) else []
     return jsonify(offers=offers, day=day.isoformat(), number=number_of(day))
 
 
@@ -591,12 +563,10 @@ def first_paint_reply():
         return None
     today = _pacific_today()
     days = [today + timedelta(days=k) for k in (-1, 0, 1)]
-    # A copy, under the lock: an admin change can clear the memo meanwhile.
-    with _words_lock:
-        seen = [(d, _words_cache[d]) for d in days if d in _words_cache]
+    seen = [(d, word) for d in days if (word := _words.peek(d, MISSING)) is not MISSING]
     if not seen:
         return None
-    return {'offers': [_offer(d) for d, entry in seen if entry[1]], 'looked': [d.isoformat() for d, _entry in seen]}
+    return {'offers': [_offer(d) for d, word in seen if word], 'looked': [d.isoformat() for d, _word in seen]}
 
 
 ##### word reports #####

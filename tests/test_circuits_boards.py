@@ -137,8 +137,9 @@ def boards(monkeypatch, tiny):
     monkeypatch.setattr(rc, 'delete_pair', memory.drop_pair)
     monkeypatch.setattr(rc, '_game_today', lambda: DAY)
     monkeypatch.setattr(rc, 'CIRCUITS_BOARDS_LIVE', True)
-    # Every read is fresh: the memo has tests of its own.
-    monkeypatch.setattr(rc, 'BOARDS_CACHE_SECONDS', 0)
+    # Every read is fresh: the memo has tests of its own (tests/test_memo.py).
+    monkeypatch.setattr(rc._boards, 'fresh', 0)
+    monkeypatch.setattr(rc._approved, 'fresh', 0)
     return memory
 
 
@@ -323,7 +324,7 @@ def test_a_board_counts_for_the_server_day_whatever_the_players_clock(client, bo
 
 def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     import routes.circuits as rc
-    monkeypatch.setattr(rc, 'BOARDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rc._boards, 'fresh', 60)
     _todays(client)
     reads = boards.reads
     _todays(client)
@@ -595,7 +596,7 @@ def test_an_approval_ahead_doesnt_hide_the_same_boards_earlier_one(client, board
     _approve_typed(client, auth, day=DAY - timedelta(days=2))
     boards.approve(DAY + timedelta(days=1), 'yahoo', _key(), '|'.join(CELLS),
                    [tuple(a) for a in ARROWS + [[2, 5]]])
-    monkeypatch.setattr(rc, '_approved', {'value': ([], {}), 'expires': 0.0})
+    rc._approved.forget()
     [offered] = _match(client, ['SNOW', '', 'ROOM'] + [''] * 12)
     assert offered['day'] == (DAY - timedelta(days=2)).isoformat()
     assert offered['arrows'] == sorted(ARROWS) and offered['sites'] == ['Puzzmo']
@@ -799,19 +800,7 @@ def test_an_add_or_remove_during_a_read_is_never_lost(monkeypatch, tiny):
     assert len(reads) == 2      # the first read predates the change: not kept
     rc.get_extra(tiny)
     assert len(reads) == 2      # the second is
-    # Today's boards and the answers follow the same rule.
-    board_reads = []
-
-    def boards_read(first, last):
-        board_reads.append(1)
-        if len(board_reads) == 1:
-            rc._forget_boards()
-        return []
-
-    monkeypatch.setattr(rc, 'rows_logged_between', boards_read)
-    for _ in range(3):
-        rc._boards_for(DAY)
-    assert len(board_reads) == 2
+    # Today's boards follow the same rule (tests/test_memo.py).
 
 
 def test_the_board_entry_page_solves_but_never_logs(client, boards, monkeypatch):
@@ -926,7 +915,7 @@ def test_the_page_arrives_with_the_boards_its_last_lookup_found(client, boards, 
     # shift), so the page carries today's boards as the memo last had them,
     # and loading it never reads the table.
     import routes.circuits as rc
-    monkeypatch.setattr(rc, '_boards_cache', {})
+    rc._boards.forget()
     _log(client, 1)
     _log(client, 2)
     assert _first_paint(client.get('/circuits').get_data(as_text=True)) is None

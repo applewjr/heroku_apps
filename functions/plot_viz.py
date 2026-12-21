@@ -1,4 +1,3 @@
-import mysql.connector
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -9,19 +8,10 @@ matplotlib.use('Agg') # allows Matplotlib to render plots directly to image file
 import io
 import base64
 
-import config as app_config
+# The chart queries go through the pool like every other query: a connect
+# timeout, the query ceiling, and a close whatever happens.
+from extensions import db_cursor
 from functions.youtube_stats import NOW_FEED
-
-# Reuse the central secret loading (Heroku env vars, or secret_pass.py / env
-# fallback locally and in CI) instead of importing secret_pass directly.
-_mysql = app_config.MYSQL_POOL_CONFIG if app_config.IS_HEROKU else app_config.MYSQL_CONFIG
-config = {
-    'user': _mysql['user'],
-    'password': _mysql['password'],
-    'host': _mysql['host'],
-    'database': _mysql['database'],
-    'raise_on_warnings': True,
-}
 
 # Shared chart styling so all dashboard plots match the site (teal brand,
 # muted gridlines, no top/right spines). Set once at import.
@@ -108,9 +98,6 @@ def yt_stacked_bar_plot():
         ,'Trailers': 'trailers'
         }
 
-    conn = mysql.connector.connect(**config)
-    cursor = conn.cursor()
-
     dynamic_query = []
     dynamic_query.append("""SELECT collected_date""")
     for key, value in cat_dict.items():
@@ -124,12 +111,9 @@ def yt_stacked_bar_plot():
         """)
     sql_query = ' '.join(dynamic_query)
 
-    # Execute the dynamic SQL query
-    cursor.execute(sql_query)
-    top_categories_data = cursor.fetchall()
-
-    cursor.close()
-    conn.close()
+    with db_cursor() as (conn, cursor):
+        cursor.execute(sql_query)
+        top_categories_data = cursor.fetchall()
 
     # Convert the fetched data into a DataFrame
     columns = [desc for desc in cat_dict.values()]
@@ -186,9 +170,6 @@ def yt_stacked_bar_plot():
 def _outlier_scatter(latest_date, x_col, y_col, x_label, y_label, title, note):
     """Each channel's best x_col against its best y_col over the last 7
     days, the 5 farthest from the mean y tagged with their names."""
-    conn = mysql.connector.connect(**config)
-    cursor = conn.cursor()
-
     # Window off the latest available day (not CURDATE()) so the chart matches the
     # rest of the page on an ETL-gap day.
     sql_query = f"""
@@ -198,11 +179,9 @@ def _outlier_scatter(latest_date, x_col, y_col, x_label, y_label, title, note):
         GROUP BY chnl;
         """
 
-    cursor.execute(sql_query, (latest_date,))
-    data = cursor.fetchall()
-
-    cursor.close()
-    conn.close()
+    with db_cursor() as (conn, cursor):
+        cursor.execute(sql_query, (latest_date,))
+        data = cursor.fetchall()
 
     # Separate x, y, and names
     x = [item[0] for item in data]

@@ -12,7 +12,6 @@ hints can be checked word for word.
 
 import json
 import re
-import time
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -89,7 +88,7 @@ def boards(monkeypatch):
     monkeypatch.setattr(blossom, "get_filtered_blossom_words", lambda: set(WORDS))
     monkeypatch.setattr(blossom, "_pacific_today", lambda: DAY)
     monkeypatch.setattr(blossom, "TODAYS_BOARD_LIVE", True)
-    monkeypatch.setattr(blossom, "BOARD_CACHE_SECONDS", 0)
+    monkeypatch.setattr(blossom._board, "fresh", 0)
     return memory
 
 
@@ -476,7 +475,7 @@ def test_no_hints_when_no_word_fits(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_the_board_is_read_at_most_once_a_minute(client, boards, monkeypatch):
-    monkeypatch.setattr(blossom, "BOARD_CACHE_SECONDS", 60)
+    monkeypatch.setattr(blossom._board, "fresh", 60)
     for n in range(1, 6):
         _log(client, n)
     boards.reads = 0
@@ -490,38 +489,31 @@ def test_the_board_is_read_at_most_once_a_minute(client, boards, monkeypatch):
     assert _served(client) == OTHER and boards.reads == 2
 
 
-def test_a_stale_board_is_kept_out_of_the_way_while_it_is_read_again(boards, monkeypatch):
-    stale = {"date": "2026-10-23", "center": "e", "petals": "lction"}
-    blossom._board_cache[DAY] = (0.0, stale)
-    seen = []
-
-    def read(first, last):
-        seen.append(blossom._board_cache[DAY])
-        return []
-
-    monkeypatch.setattr(blossom, "rows_logged_between", read)
-    assert blossom._board_for(DAY) is None
-    [(expires, during)] = seen
-    # Other requests meanwhile get the stale board, not a second read.
-    assert during is stale and expires > time.monotonic()
-
-
-def test_a_failed_read_costs_the_board_never_the_page(client, boards, monkeypatch, capsys):
+def test_a_failed_read_keeps_the_board_and_never_costs_the_page(client, boards, monkeypatch, capsys):
+    # One failed read (a "pool exhausted" blip) keeps the last good board on
+    # offer and isn't tried again for BOARD_RETRY_SECONDS (memo.py).
     from monitoring import alerts
     alerts.reset_throttle()
+    for n in range(1, 6):
+        _log(client, n)
+    assert _served(client) == BOARD
     calls = []
 
     def broken(first, last):
         calls.append(first)
-        raise RuntimeError("Table 'blossom_boards' doesn't exist")
+        raise RuntimeError("Failed getting connection; pool exhausted")
 
     monkeypatch.setattr(blossom, "rows_logged_between", broken)
+    assert client.get("/blossom").status_code == 200
+    assert _served(client) == BOARD
+    assert len(calls) == 1
+    assert "check=blossom_board_read_failed" in capsys.readouterr().out
+    # With no board known yet (a fresh dyno), no board, and still the page.
+    blossom._board.forget()
     resp = client.get("/blossom")
     assert resp.status_code == 200
     assert '<div class="bl-today" id="bl-today" hidden>' in resp.get_data(as_text=True)
-    assert _todays(client) is None
-    assert len(calls) == 1                     # not tried again for BOARD_RETRY_SECONDS
-    assert "check=blossom_board_read_failed" in capsys.readouterr().out
+    assert _todays(client) is None and len(calls) == 2
 
 
 # ---------------------------------------------------------------------------

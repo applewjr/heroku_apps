@@ -91,7 +91,7 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt, 'CUBE_CLEAR_BOARDS_LIVE', True)
     _at(monkeypatch, 12)
     # Every read is fresh: the memo has a test of its own.
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 0)
+    monkeypatch.setattr(rt._boards, 'fresh', 0)
     return memory
 
 
@@ -342,7 +342,7 @@ def test_a_damaged_stored_board_is_never_offered(client, boards, monkeypatch):
 
 def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
     import routes.cube_clear as rt
-    monkeypatch.setattr(rt, 'BOARDS_CACHE_SECONDS', 60)
+    monkeypatch.setattr(rt._boards, 'fresh', 60)
     reads = []
     real = boards.logged_between
     monkeypatch.setattr(rt, 'rows_logged_between', lambda a, b: reads.append(1) or real(a, b))
