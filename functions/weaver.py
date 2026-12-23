@@ -163,29 +163,45 @@ def _distances(lex, end, goal, exclude, extra):
 def _best_ladder(lex, frm, end, dist, exclude, extra):
     """The shortest ladder from `frm` whose rarest middle word is the most
     common, then the highest total score, then the first alphabetically.
-    A walk down the distances, scored from the end back (each word's best
-    way down is worked out once)."""
-    best = {end: (float('inf'), 0.0, (end,))}
+
+    Two walks down the distances, each word worked out once. The first finds
+    the best rarest word any shortest ladder can have (the floor). The second
+    keeps to words at or above the floor and takes the highest total. One
+    walk choosing both at once would be wrong: a word's best way down by its
+    own rarest word can lose on total once a rarer word earlier on sets
+    the ladder's rarest."""
+    def steps(word):
+        d = dist[word]
+        return [n for n in _neighbours(lex, word, exclude, extra) if dist.get(n) == d - 1]
+
+    def score(n):
+        return float('inf') if n == end else lex.score.get(n, 0.0)
+
+    low = {end: float('inf')}
+
+    def best_low(word):
+        """The most common rarest word of any shortest way down from `word`."""
+        if word not in low:
+            low[word] = max(min(score(n), best_low(n)) for n in steps(word))
+        return low[word]
+
+    floor = best_low(frm)
+    best = {end: (0.0, (end,))}
 
     def way_down(word):
-        if word in best:
-            return best[word]
-        d = dist[word]
-        options = []
-        for n in _neighbours(lex, word, exclude, extra):
-            if dist.get(n) == d - 1:
-                low, total, path = way_down(n)
-                if n != end:
-                    s = lex.score.get(n, 0.0)
-                    low, total = min(low, s), total + s
-                options.append((low, total, path))
-        # Highest low, then highest total, then the ladder first in
-        # alphabetical order (so the same board always gets the same one).
-        low, total, path = min(options, key=lambda o: (-o[0], -o[1], o[2]))
-        best[word] = (low, total, (word,) + path)
+        """The highest total way down with no word below the floor, then the
+        first alphabetically (so the same board always gets the same one)."""
+        if word not in best:
+            options = []
+            for n in steps(word):
+                if n == end or (score(n) >= floor and best_low(n) >= floor):
+                    total, path = way_down(n)
+                    options.append((total + (score(n) if n != end else 0.0), path))
+            total, path = min(options, key=lambda o: (-o[0], o[1]))
+            best[word] = (total, (word,) + path)
         return best[word]
 
-    return list(way_down(frm)[2])
+    return list(way_down(frm)[1])
 
 
 def solve(lex, start, end, current=None, exclude=()):

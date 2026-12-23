@@ -107,6 +107,44 @@ def test_with_the_rarest_tied_the_higher_total_wins():
     assert wv.solve(_lex(popularity=pop), 'cold', 'warm')['ladder'] == ['cold', 'cord', 'word', 'ward', 'warm']
 
 
+def test_a_shared_rare_first_word_leaves_the_higher_total_to_decide():
+    # Every ladder goes through baaa, the rarest word on each. After it,
+    # one way has the commoner rarest word (5 against 3), the other the
+    # higher total (12 against 10): with the rarest tied at baaa's 1, the
+    # total decides.
+    words = ('aaaa', 'baaa', 'bbaa', 'bbba', 'baab', 'babb', 'bbbb')
+    pop = {'baaa': 1.0, 'bbaa': 5.0, 'bbba': 5.0, 'baab': 3.0, 'babb': 9.0}
+    assert wv.solve(_lex(words, pop), 'aaaa', 'bbbb')['ladder'] == ['aaaa', 'baaa', 'baab', 'babb', 'bbbb']
+
+
+def test_the_ranking_matches_every_shortest_ladder_listed_out():
+    # Random made-up lists: the ladder is the best of all the shortest ones,
+    # ranked rarest word first, then total, then alphabetically.
+    import random
+    rng = random.Random(7)
+    for _ in range(200):
+        words = {''.join(rng.choice('abc') for _ in range(4)) for _ in range(30)} | {'aaaa', 'cccc'}
+        pop = {w: float(rng.randint(0, 6)) for w in words}
+        lex = _lex(words, pop)
+        result = wv.solve(lex, 'aaaa', 'cccc')
+        if result['status'] != 'ok':
+            continue
+        ladders = []
+
+        def walk(ladder):
+            if len(ladder) == result['moves'] + 1:
+                if ladder[-1] == 'cccc':
+                    scores = [pop[w] for w in ladder[1:-1]] or [float('inf')]
+                    ladders.append((-min(scores), -sum(scores), ladder))
+                return
+            for w in words:
+                if w not in ladder and wv.one_apart(ladder[-1], w):
+                    walk(ladder + (w,))
+
+        walk(('aaaa',))
+        assert result['ladder'] == list(min(ladders)[2])
+
+
 def test_with_everything_tied_the_ladder_is_the_first_alphabetically():
     for _ in range(3):
         assert wv.solve(_lex(), 'cold', 'warm')['ladder'] == ['cold', 'cord', 'card', 'ward', 'warm']

@@ -55,8 +55,10 @@ def read_words(folder):
 
 
 def release_name(folder):
-    """The release's name from its folder (scowl-2020.12.07), for the header."""
-    return os.path.basename(os.path.normpath(folder))
+    """The release's name from its folder (scowl-2020.12.07), for the header.
+    Escaped to plain ASCII on one line, so an odd folder name can neither fail
+    the write (after the old file is already emptied) nor split the header."""
+    return os.path.basename(os.path.normpath(folder)).encode('unicode_escape').decode('ascii')
 
 
 def main(argv=None):

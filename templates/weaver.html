@@ -254,7 +254,11 @@
     background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; width: calc(100% - 24px);
     box-sizing: border-box; max-width: 600px; font-size: 14px; border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
 }
-.instructions-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 15px; cursor: pointer; user-select: none; }
+.instructions-header {
+    display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin: 0;
+    padding: 10px 15px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none;
+}
+.instructions-header:focus-visible { outline: 3px solid #ffd700; outline-offset: -3px; }
 .instructions-header:hover { background-color: #e9ecef; }
 .instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
 .instructions-body { padding: 0 15px 15px 15px; text-align: left; }
@@ -301,10 +305,10 @@
 
 {# Hidden, not left out, on the approve page: the script below wires it. #}
 <div class="instructions collapsed" id="instructions-panel"{% if approve %} style="display: none;"{% endif %}>
-    <div class="instructions-header" id="instructions-toggle">
+    <button type="button" class="instructions-header" id="instructions-toggle" aria-expanded="false" aria-controls="instructions-panel">
         <strong>How to use</strong>
-        <span class="instructions-toggle-icon">&#9660;</span>
-    </div>
+        <span class="instructions-toggle-icon" aria-hidden="true">&#9660;</span>
+    </button>
     <div class="instructions-body">
         <strong>1. Enter the board.</strong> Type your game's start word and end word, 4 or 5 letters each.{% if boards_on %}
         Once other players have entered today's, you can skip this: tap them above the boxes.{% endif %}
@@ -659,6 +663,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 renderResults();
                 return;
             }
+            // What this reply answers, kept with it: while the next one is
+            // on its way (or fails), the old reply stays in view, faded, and
+            // must not be read against the words now in the boxes.
+            data.asked = {from: body.current || '', end: body.end, hid: body.exclude.length > 0};
             last = data;
             lastSig = sig;
             const ladderSig = Array.isArray(data.ladder) ? data.ladder.join(' ') : '';
@@ -682,12 +690,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- results ---------- */
     function summaryText(r) {
-        const without = hidden.length ? ' without the words you hid' : '';
+        const asked = r.asked;
+        const without = asked.hid ? ' without the words you hid' : '';
         if (r.status === 'done') return "You're on the end word already: that's the puzzle solved.";
         if (r.status === 'no_ladder') {
             return 'No ladder in our word list joins these words' + without + '. Check them against your game.';
         }
-        if (fromWord()) return 'From ' + up(fromWord()) + ', the fewest moves to ' + up(end) + without + ': ' + r.moves + '.';
+        if (asked.from) return 'From ' + up(asked.from) + ', the fewest moves to ' + up(asked.end) + without + ': ' + r.moves + '.';
         return 'Fewest moves' + without + ': ' + r.moves + '.';
     }
 
@@ -750,7 +759,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const n = ladder.length - 1;
         const ends = k === 0 || k === n;
         const shown = mode === 'solve' || ends ? 2 : (reveal[k] || 0);
-        const label = k === 0 ? (fromWord() ? 'Now' : 'Start') : k === n ? 'End' : String(k);
+        const label = k === 0 ? (last.asked.from ? 'Now' : 'Start') : k === n ? 'End' : String(k);
         let spoken = label + ': ';
         if (shown === 2) spoken += up(word).split('').join(' ');
         else if (shown === 1) spoken += 'letter ' + (last.changes[k - 1] + 1) + ' changes';
@@ -1189,12 +1198,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- instructions toggle ---------- */
     const instructionsPanel = document.getElementById('instructions-panel');
-    document.getElementById('instructions-toggle').addEventListener('click', () => {
-        instructionsPanel.classList.toggle('collapsed');
-        try { localStorage.setItem('weaverInstructionsCollapsed', instructionsPanel.classList.contains('collapsed')); } catch (_) {}
+    const instructionsBtn = document.getElementById('instructions-toggle');
+    function setInstructions(collapsed) {
+        instructionsPanel.classList.toggle('collapsed', collapsed);
+        instructionsBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    instructionsBtn.addEventListener('click', () => {
+        const collapsed = !instructionsPanel.classList.contains('collapsed');
+        setInstructions(collapsed);
+        try { localStorage.setItem('weaverInstructionsCollapsed', collapsed); } catch (_) {}
     });
     try {
-        if (localStorage.getItem('weaverInstructionsCollapsed') === 'false') instructionsPanel.classList.remove('collapsed');
+        if (localStorage.getItem('weaverInstructionsCollapsed') === 'false') setInstructions(false);
     } catch (_) {}
 
     /* ---------- boot ---------- */
