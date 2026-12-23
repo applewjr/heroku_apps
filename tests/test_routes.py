@@ -10,47 +10,10 @@ from datetime import date
 
 import pytest
 
-# Pages that render straight from code/static data (no DB required).
-GET_OK = [
-    "/",
-    "/wordle",
-    "/antiwordle",
-    "/quordle",
-    "/wordiply",
-    "/smush",
-    "/ribbit",
-    "/guess_the_phrase",
-    "/chainle",
-    "/circuits",
-    "/typeshift",
-    "/4x3",
-    "/4x6",
-    "/firsts",
-    "/cube_clear",
-    "/semantle",
-    "/connections",
-    "/strands",
-    "/waffle",
-    "/contexto",
-    "/weaver",
-    "/any_word",
-    "/fixer",
-    "/blossom",
-    "/umbra",
-    "/tiltconnect4",
-    "/kintsugi",
-    "/thread",
-    "/doghorse",
-    "/dogs",
-    "/about",
-    "/privacy-policy",
-    "/feedback",
-    "/blossom_feedback",
-    "/feedback_received",
-    "/robots.txt",
-    "/sitemap.xml",
-    "/ads.txt",
-]
+from support import GET_OK, NOT_SMOKED, _needs_password
+
+# GET_OK, the pages smoke-loaded below, and NOT_SMOKED, the public pages that
+# aren't, are in tests/support.py: other suites walk them too.
 
 # (path, where it redirects to, status): legacy paths move for good (301);
 # the rest are plain redirects.
@@ -64,13 +27,6 @@ REDIRECTS = [
     ("/favicon.ico", "/static/favicon.ico", 302),
     ("/etl_dash", "/etl_dash/1", 302),
 ]
-
-# Public GET pages that aren't in GET_OK, each with where it is tested instead.
-NOT_SMOKED = {
-    "/youtube_trending": "reads the database on every load; tests/test_youtube.py",
-    "/mtg": "fetches its price file on a cold load; tests/test_mtg.py",
-    "/doghorse/puzzle": "the page's data call, it needs ?day=; tests/test_doghorse.py",
-}
 
 # Public routes with a part of the path as an argument, so no fixed path to
 # load: each says why it's fine.
@@ -201,30 +157,10 @@ def test_protected_dashboard_requires_auth(client):
     assert client.get("/etl_dash/1").status_code == 401
 
 
-def _needs_password(view):
-    """Is this view wrapped by extensions.auth.login_required? Its wrapper
-    closes over the auth object; walk the functools.wraps chain to it."""
-    from extensions import auth
-    fn = view
-    while fn is not None:
-        for cell in getattr(fn, "__closure__", None) or ():
-            try:
-                if cell.cell_contents is auth:
-                    return True
-            except ValueError:      # an empty cell
-                pass
-        fn = getattr(fn, "__wrapped__", None)
-    return False
-
-
-def test_jj_admin_needs_the_password(client):
-    assert client.get("/jj_admin").status_code == 401
-
-
 def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
     # So a new admin page that isn't linked from /jj_admin fails here.
     from data import etl_dash_queries
-    from test_blossom import _admin_headers
+    from support import _admin_headers
     html = client.get("/jj_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
     rounds = sorted({d["round"] for d in etl_dash_queries.values() if "round" in d})
     pages = set()
@@ -401,7 +337,7 @@ def test_json_nested_too_deep_is_a_400_not_an_alert(client, monkeypatch, path):
     # Too deep for the JSON parser (security review finding 11): the
     # client's fault, so a 400, never a 500 with a critical alert.
     from monitoring import alerts
-    from test_blossom import _admin_headers
+    from support import _admin_headers
     headers = _admin_headers(monkeypatch) if "_admin" in path else {}
     sent = []
     monkeypatch.setattr(alerts, "alert_throttled", lambda *a, **kw: sent.append(a))

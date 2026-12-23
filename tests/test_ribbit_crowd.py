@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from data import words
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 
@@ -325,12 +325,6 @@ def test_the_logged_modes_are_the_pages_sort_chips():
 # ---------------------------------------------------------------------------
 # /ribbit_admin's word tabs
 # ---------------------------------------------------------------------------
-
-def test_admin_word_routes_need_the_password(client, ribbit_db):
-    ribbit_db()
-    assert client.post("/ribbit_admin/add_word", data={"word": "zarf"}).status_code == 401
-    assert client.post("/ribbit_admin/remove_word", data={"word": "zarf"}).status_code == 401
-
 
 def test_admin_page_shows_lists_and_reports(client, ribbit_db, monkeypatch):
     when = datetime(2026, 10, 17, 8, 0)

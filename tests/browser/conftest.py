@@ -36,7 +36,7 @@ import time
 import pytest
 from werkzeug.serving import make_server
 
-# tests/, so the page lists in test_routes.py can be imported from here.
+# tests/, so the page lists in support.py can be imported from here.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from monitoring.browser_check import DESKTOP, PHONE, Visit, launch  # noqa: E402

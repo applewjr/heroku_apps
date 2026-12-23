@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 
 DAY = date(2026, 11, 20)
 # Made-up boards, as a player might type them.
@@ -126,10 +126,6 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt._approved, 'fresh', 0)
     monkeypatch.setattr(rt._answers, 'fresh', 0)
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _iso(day):
@@ -388,13 +384,6 @@ def test_marks_off_the_board_are_refused(client, boards):
 
 
 # --- James's answers -------------------------------------------------------------------
-
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/4x3_admin', '/4x3_admin/board'):
-        assert client.get(path).status_code == 401
-    for path in ('/4x3_admin/approve_typed_board', '/4x3_admin/unapprove_board', '/4x3_admin/remove_board'):
-        assert client.post(path).status_code == 401, path
-
 
 def test_an_approved_answer_is_checked_for_every_player_of_the_board(client, boards, monkeypatch):
     resp = _approve(client, _admin_headers(monkeypatch))
@@ -916,12 +905,4 @@ def test_the_page_arrives_with_the_boards_its_last_lookups_found(client, boards,
 
 
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    """James pastes a whole board and taps Fill the board
-    (templates/_paste_board.html); the public page has none of it."""
-    html = client.get('/4x3_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    for hook in ('id="fbt-paste-text"', 'id="fbt-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
-                 'function boardFromText(', "wirePaste('fbt', boardFromText", 'function pasteDay('):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get('/4x3').get_data(as_text=True)
-    for hook in ('fbt-paste-board', 'fbt-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
-        assert hook not in html, f"players got {hook}"
+    assert_paste_box(client, _admin_headers(monkeypatch), '/4x3_admin/board', '/4x3', 'fbt')

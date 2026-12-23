@@ -22,10 +22,7 @@ import sys
 
 import pytest
 
-from test_ads import _password_pages
-from test_blossom import _ScriptedDB, _admin_headers, blossom_client  # noqa: F401 - blossom_client is a fixture
-from test_routes import GET_OK
-
+from support import _ScriptedDB, _admin_headers, blossom_client, _password_pages, GET_OK  # noqa: F401 - blossom_client is a fixture
 SCRIPT = re.compile(r'<script\b([^>]*)>(.*?)</script\s*>', re.S | re.I)
 TYPE = re.compile(r'\btype\s*=\s*["\']([^"\']*)["\']', re.I)
 SRC = re.compile(r'\bsrc\s*=', re.I)

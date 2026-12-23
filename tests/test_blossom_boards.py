@@ -17,8 +17,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import routes.blossom as blossom
-from test_ads import LIVE, LOADER
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, LIVE, LOADER
 
 # The real readers: conftest.py stands in an empty table for every test.
 REAL_ROWS_LOGGED_BETWEEN = blossom.rows_logged_between
@@ -90,12 +89,6 @@ def boards(monkeypatch):
     monkeypatch.setattr(blossom, "TODAYS_BOARD_LIVE", True)
     monkeypatch.setattr(blossom._board, "fresh", 0)
     return memory
-
-
-def _player(n):
-    """A simulated player: a number is an IPv4 address of their own, a
-    string an address as given (IPv6 too)."""
-    return {"X-Forwarded-For": f"198.51.100.{n}" if isinstance(n, int) else n}
 
 
 def _log(client, player, board=BOARD, source="typed", played_on=DAY, path="/blossom", headers=None):
@@ -565,11 +558,6 @@ def test_reset_goes_back_to_blossom(client):
 # ---------------------------------------------------------------------------
 # /blossom_admin's Today's Board tab
 # ---------------------------------------------------------------------------
-
-def test_admin_board_actions_need_the_password(client, boards):
-    for action in ("approve_board", "unapprove_board", "remove_board"):
-        assert client.post(f"/blossom_admin/{action}", data={}).status_code == 401
-
 
 def test_admin_shows_each_board(client, boards, monkeypatch):
     for n in range(1, 5):

@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from functions import semantle as sm
-from test_blossom import _admin_headers
+from support import _admin_headers, _player
 
 DAY = date(2026, 11, 28)
 SECRET, OTHER = 'garden', 'window'
@@ -95,10 +95,6 @@ def answers(monkeypatch):
     monkeypatch.setattr(rt._words, 'fresh', 0)
     _at(monkeypatch, 21)
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _solve(client, body, player=99):

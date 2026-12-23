@@ -78,7 +78,12 @@ app.config['SESSION_COOKIE_SECURE'] = True
 # Only Blossom uses the session, always from its own pages, so another site's
 # form post or embedded request never needs to carry it.
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+# x_proto only: Heroku's router sets X-Forwarded-Proto. The Host header is
+# left as it arrives, since Heroku picks the app by it, so it is always one of
+# the site's own names. Neither Heroku nor Cloudflare sets X-Forwarded-Host,
+# so trusting it would let anyone choose request.host: the www redirect
+# below, the admin forms' same-site check and the ads all read it.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 
 ##### Redirect #####
 

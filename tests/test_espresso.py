@@ -413,7 +413,7 @@ def db(monkeypatch):
 @pytest.fixture
 def admin(client, monkeypatch):
     """The test client, logged in with the admin password."""
-    from test_blossom import _admin_headers
+    from support import _admin_headers
     client.environ_base['HTTP_AUTHORIZATION'] = _admin_headers(monkeypatch)['Authorization']
     return client
 

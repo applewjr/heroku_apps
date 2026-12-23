@@ -9,12 +9,10 @@ import sys
 
 import pytest
 
-from test_blossom import _ScriptedDB, _admin_headers, blossom_client  # noqa: F401
+from support import LIVE, LOADER, _ScriptedDB, _admin_headers, _password_pages
 
-LIVE = "https://www.jamesapplewhite.com"
 LOCAL = "http://localhost"
 STAGING = "https://apple-apps-staging.herokuapp.com"
-LOADER = "pagead/js/adsbygoogle.js?client="
 
 
 def _page(client, path, base_url=LIVE, **kw):
@@ -32,25 +30,6 @@ def test_public_pages_on_the_live_site_load_adsense(client):
 def test_off_the_live_site_adsense_never_even_loads(client):
     for base_url in (LOCAL, STAGING):
         assert LOADER not in _page(client, "/smush", base_url=base_url)
-
-
-def _password_pages(flask_app):
-    """Every GET page behind the admin password, found from the app's own
-    routes the way test_routes' /jj_admin check finds them, so a new admin
-    page is covered without anyone listing it. Each ETL round is filled in."""
-    from data import etl_dash_queries
-    from test_routes import _needs_password
-    rounds = sorted({d["round"] for d in etl_dash_queries.values() if "round" in d})
-    pages = set()
-    for rule in flask_app.url_map.iter_rules():
-        if "GET" not in rule.methods or not _needs_password(flask_app.view_functions[rule.endpoint]):
-            continue
-        if rule.arguments == {"round"}:
-            pages |= {rule.rule.replace("<int:round>", str(r)) for r in rounds}
-        else:
-            assert not rule.arguments, f"no way to fill in {rule.rule}"
-            pages.add(rule.rule)
-    return sorted(pages)
 
 
 def test_password_only_pages_load_no_ads(client, flask_app, monkeypatch):
@@ -86,6 +65,18 @@ def test_only_the_live_site_counts(flask_app, host, live):
     from extensions import real_site
     with flask_app.test_request_context("/", base_url=f"https://{host}"):
         assert real_site() is live
+
+
+def test_a_forwarded_host_header_cannot_change_the_host(client, monkeypatch):
+    # Neither Heroku nor Cloudflare sets X-Forwarded-Host, so anyone sending
+    # one is choosing it (app.py's ProxyFix leaves it alone). The host that
+    # arrived decides the ads, the www redirect and the admin forms' check.
+    claim = {"X-Forwarded-Host": "www.jamesapplewhite.com"}
+    assert LOADER not in _page(client, "/smush", base_url=STAGING, headers=claim)
+    assert _page(client, "/smush", headers={"X-Forwarded-Host": "jamesapplewhite.com"})
+    evil = {"Origin": "https://evil.example", "X-Forwarded-Host": "evil.example"}
+    resp = client.post("/smush_admin/add_word", headers=dict(_admin_headers(monkeypatch), **evil))
+    assert resp.status_code == 403
 
 
 def test_the_privacy_policy_says_how_to_opt_out(client):

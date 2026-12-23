@@ -166,7 +166,7 @@ LINKS = [[0, 1], [1, 2], [2, 3], [4, 5], [5, 6], [6, 7], [8, 9], [9, 10], [10, 1
 def no_db(monkeypatch):
     import crowd
     import routes.ribbit as ribbit
-    from test_blossom import _ScriptedDB
+    from support import _ScriptedDB
     monkeypatch.setattr(ribbit, "_ribbit_words", {"value": None, "expires": 0.0})
     monkeypatch.setattr(ribbit, "db_cursor", _ScriptedDB())
     monkeypatch.setattr(crowd, "db_cursor", _ScriptedDB())
@@ -176,7 +176,7 @@ def no_db(monkeypatch):
 def dev(monkeypatch):
     """The admin password, for /ribbit_dev: Frenzy lives there until it's
     ready for players (James, 2026-12-03)."""
-    from test_blossom import _admin_headers
+    from support import _admin_headers
     return _admin_headers(monkeypatch)
 
 
@@ -232,11 +232,6 @@ def test_the_tap_order_route(client, dev):
 def test_a_bad_grid_is_a_400(client, dev, grid):
     resp = client.post("/ribbit_dev", json={"action": "frog_clear", "grid": grid}, headers=dev)
     assert resp.status_code == 400
-
-
-def test_ribbit_dev_needs_the_password(client):
-    assert client.get("/ribbit_dev").status_code == 401
-    assert client.post("/ribbit_dev", json={"action": "frog_clear", "grid": [0] * 16}).status_code == 401
 
 
 def test_frenzy_shows_on_ribbit_dev_only(client, dev):

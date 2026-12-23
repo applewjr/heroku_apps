@@ -21,13 +21,12 @@ from flask import jsonify
 import extensions
 from helpers import visitor_hash
 from monitoring import alerts
-from test_blossom import _admin_headers, blossom_client  # noqa: F401
+from support import LIVE, _admin_headers, blossom_client  # noqa: F401
 from test_chainle import tiny  # noqa: F401
 from test_guess_the_phrase import BOARD, gtp_db  # noqa: F401
 from test_ribbit_crowd import LINKS, _nodes
 
 ROOT = Path(__file__).resolve().parent.parent
-LIVE = "https://www.jamesapplewhite.com"
 IPV4 = "198.51.100.7"
 IPV6 = "2001:db8:a:1::5"
 UA = "Mozilla/5.0 (test)"

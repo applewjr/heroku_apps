@@ -1287,12 +1287,26 @@ def test_digest_checks_gmails_certificate_before_the_password(monkeypatch):
             calls.append(('sendmail', None))
 
     monkeypatch.setattr(smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(daily_digest.config, 'GMAIL_SENDER_EMAIL', 'sender@example.com')
+    monkeypatch.setattr(daily_digest.config, 'GMAIL_RECEIVER_EMAIL', 'receiver@example.com')
     daily_digest.send('subject', '<p>body</p>')
     assert [step for step, _ in calls] == ['connect', 'starttls', 'login', 'sendmail']
     assert calls[0][1] == 'smtp.gmail.com'
     context = calls[1][1]
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname is True
+
+
+@pytest.mark.parametrize('sender, receiver', [(None, 'receiver@example.com'), ('sender@example.com', '')])
+def test_digest_without_both_addresses_fails_before_connecting(monkeypatch, sender, receiver):
+    # The addresses are config vars now (config.py). A missing one fails the
+    # run, and main() raises its digest_failed alert, rather than sending nowhere.
+    import smtplib
+    monkeypatch.setattr(smtplib, 'SMTP', lambda *a, **k: pytest.fail('connected to Gmail'))
+    monkeypatch.setattr(daily_digest.config, 'GMAIL_SENDER_EMAIL', sender)
+    monkeypatch.setattr(daily_digest.config, 'GMAIL_RECEIVER_EMAIL', receiver)
+    with pytest.raises(RuntimeError, match='GMAIL_SENDER_EMAIL'):
+        daily_digest.send('subject', '<p>body</p>')
 
 
 def test_every_email_sender_checks_gmails_certificate():
@@ -1317,6 +1331,27 @@ def test_every_email_sender_checks_gmails_certificate():
                 for call in calls:
                     assert re.search(r'starttls\(context=ssl\.create_default_context\(\)\)', call), (path, call)
     assert {'monitoring/daily_digest.py', 'scheduled_tasks_mtg/mtg_prices_bsky.py'} <= set(senders)
+
+
+def test_no_email_address_is_written_into_the_code():
+    # The repo is public, and scrapers read it: addresses come from config
+    # vars (config.py), never the code. secret_pass.py is local, never in git.
+    import os
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    skip = {'env', 'venv', '.venv', '.git', '__pycache__', 'node_modules', 'datasets'}
+    address = re.compile(r'[\w.+-]+@(gmail|yahoo|hotmail|outlook|icloud)\.com', re.I)
+    found, read = [], 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        for name in filenames:
+            if name == 'secret_pass.py' or not name.endswith(('.py', '.html', '.md', '.yml', '.yaml', '.js')):
+                continue
+            with open(os.path.join(dirpath, name), encoding='utf-8', errors='replace') as f:
+                read += 1
+                if address.search(f.read()):
+                    found.append(os.path.relpath(os.path.join(dirpath, name), root))
+    assert read > 200 and found == []
 
 
 class _FakeCheckCursor:

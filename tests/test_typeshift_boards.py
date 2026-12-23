@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 
 DAY = date(2026, 11, 20)
 # STONE, CRANE and BLIMP stacked, as typed top to bottom.
@@ -109,10 +109,6 @@ def boards(monkeypatch, clock):
     # The admin page's word tabs read the crowd tables: an empty scripted DB.
     monkeypatch.setattr(crowd, 'db_cursor', _ScriptedDB())
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _log(client, player, columns=COLUMNS, source='typed', day=DAY, path='/typeshift'):
@@ -327,15 +323,6 @@ def test_todays_boards_are_read_once_a_minute(client, boards, monkeypatch):
 def _approve_typed(client, auth, columns=COLUMNS, site='puzzmo', day=DAY):
     data = {'columns': json.dumps(columns), 'played_on': day.isoformat(), 'site': site, 'tab': 'boards'}
     return client.post('/typeshift_admin/approve_typed_board', headers=auth, data=data)
-
-
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/typeshift_admin', '/typeshift_admin/board'):
-        assert client.get(path).status_code == 401
-    for path in ('/typeshift_admin/approve_board', '/typeshift_admin/approve_typed_board',
-                 '/typeshift_admin/unapprove_board', '/typeshift_admin/remove_board',
-                 '/typeshift_admin/add_word', '/typeshift_admin/remove_word'):
-        assert client.post(path).status_code == 401, path
 
 
 def test_an_approval_serves_first_as_typed(client, boards, monkeypatch):
@@ -566,12 +553,4 @@ def test_early_in_the_day_the_page_waits_for_yesterdays_boards_too(client, board
 
 
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    """James pastes a whole board and taps Fill the board
-    (templates/_paste_board.html); the public page has none of it."""
-    html = client.get('/typeshift_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    for hook in ('id="ts-paste-text"', 'id="ts-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
-                 'function boardFromText(', "wirePaste('ts', boardFromText", 'function pasteDay('):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get('/typeshift').get_data(as_text=True)
-    for hook in ('ts-paste-board', 'ts-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
-        assert hook not in html, f"players got {hook}"
+    assert_paste_box(client, _admin_headers(monkeypatch), '/typeshift_admin/board', '/typeshift', 'ts')

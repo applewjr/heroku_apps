@@ -18,7 +18,7 @@ import markupsafe
 import pytest
 
 from functions import cube_clear as cc
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 
 DAY = date(2026, 11, 28)
 LETTERS = 'EEEEEEEEEEEETTTTTTTTTAAAAAAAAOOOOOOOIIIIIIINNNNNNNSSSSSSRRRRRRHHHHHLLLLDDDDCCCUUUMMMFFPPGGWWYYBVK'
@@ -99,10 +99,6 @@ def _at(monkeypatch, hour, day=DAY):
     import routes.cube_clear as rt
     when = rt.GAME_TZ.localize(datetime(day.year, day.month, day.day, hour, 0))
     monkeypatch.setattr(rt, '_game_now', lambda: when)
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _log(client, player, rows=ROWS, source='typed', day=DAY):
@@ -418,11 +414,6 @@ def test_a_word_list_change_makes_the_solver_plan_again(client, monkeypatch):
 
 # --- admin ----------------------------------------------------------------------------------
 
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/cube_clear_admin', '/cube_clear_admin/board'):
-        assert client.get(path).status_code == 401
-
-
 def test_approving_serves_at_once_works_out_the_route_and_one_a_day(client, boards, monkeypatch):
     import routes.cube_clear as rt
     auth = _admin_headers(monkeypatch)
@@ -597,12 +588,4 @@ def test_a_body_that_is_not_a_json_object_is_a_400(client):
 
 
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    """James pastes a whole board and taps Fill the board
-    (templates/_paste_board.html); the public page has none of it."""
-    html = client.get('/cube_clear_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    for hook in ('id="cbc-paste-text"', 'id="cbc-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
-                 'function boardFromText(', "wirePaste('cbc', boardFromText", 'function pasteDay('):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get('/cube_clear').get_data(as_text=True)
-    for hook in ('cbc-paste-board', 'cbc-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
-        assert hook not in html, f"players got {hook}"
+    assert_paste_box(client, _admin_headers(monkeypatch), '/cube_clear_admin/board', '/cube_clear', 'cbc')

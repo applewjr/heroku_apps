@@ -16,7 +16,7 @@ import markupsafe
 import pytest
 
 from functions import weaver as wv
-from test_blossom import _admin_headers
+from support import _admin_headers, _player, assert_paste_box
 
 DAY = date(2026, 12, 23)
 # Made-up boards: none is a Weaver puzzle.
@@ -88,10 +88,6 @@ def _at(monkeypatch, hour, day=DAY):
     import routes.weaver as rt
     when = datetime(day.year, day.month, day.day, hour, 0, tzinfo=rt.GAME_TZ)
     monkeypatch.setattr(rt, '_game_now', lambda: when)
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _log(client, player, words=WORDS, source='typed', day=DAY, current=None):
@@ -395,11 +391,6 @@ def test_a_word_list_change_makes_the_solver_solve_again(client):
 
 # --- admin ----------------------------------------------------------------------------------
 
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/weaver_admin', '/weaver_admin/board'):
-        assert client.get(path).status_code == 401
-
-
 def test_approving_serves_at_once_and_one_a_day(client, boards, monkeypatch):
     auth = _admin_headers(monkeypatch)
     resp = _approve(client, auth)
@@ -442,6 +433,10 @@ def test_the_admin_page_shows_each_day_and_the_fewest_moves(client, boards, monk
     assert 'needs 1 more player' in html and 'Served' in html
     assert '<strong>4 moves</strong>' in html and 'COLD CORD' in html
     assert '/weaver_admin/board?board=cold%3Awarm' in html and 'Game day (05:00 UTC rollover)' in html
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    assert_paste_box(client, _admin_headers(monkeypatch), '/weaver_admin/board', '/weaver', 'wv')
 
 
 def test_the_board_entry_page_opens_a_board_and_never_logs(client, boards, monkeypatch):

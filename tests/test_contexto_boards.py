@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from functions import contexto as cx
-from test_blossom import _admin_headers
+from support import _admin_headers, _player
 
 DAY = date(2026, 12, 20)
 NUMBER = 1554
@@ -105,10 +105,6 @@ def answers(monkeypatch):
     monkeypatch.setattr(rt, 'CONTEXTO_WORDS_LIVE', True)
     monkeypatch.setattr(rt._words, 'fresh', 0)
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _solve(client, body, player=99, day=DAY):

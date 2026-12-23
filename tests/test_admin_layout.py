@@ -8,7 +8,7 @@ import pytest
 
 import admin_pages
 import routes.misc as misc
-from test_blossom import _admin_headers
+from support import _admin_headers
 
 ETL = [(1, 'Good Stuff', ['Traffic Today']), (2, 'Solvers', ['Use'])]
 KNOWN = admin_pages.cards(ETL)
@@ -124,7 +124,3 @@ def test_a_bad_outline_saves_nothing_and_keeps_the_box(client, monkeypatch):
     assert "no admin page /typo_admin" in html
     assert "# Mine\n/typo_admin</textarea>" in html        # what was typed, kept
     assert "<details class=\"layout-edit\" open>" in html
-
-
-def test_saving_needs_the_password(client):
-    assert client.post("/jj_admin/layout", data={"outline": ""}).status_code == 401

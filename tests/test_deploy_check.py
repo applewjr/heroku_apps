@@ -253,8 +253,8 @@ def test_every_page_the_deploy_check_loads_passes_it_on_this_code(client, monkey
     # The deploy check's own rules, against the app as built here: a page that
     # would turn every deploy red (no canonical link, a redirect, the wrong
     # type, a marker gone) fails here first. Pages the test client can't
-    # draw (tests/test_routes.py NOT_SMOKED) are left out.
-    from test_routes import NOT_SMOKED
+    # draw (NOT_SMOKED, tests/support.py) are left out.
+    from support import NOT_SMOKED
 
     def fake_get(url, headers, timeout, allow_redirects=True):
         resp = client.get(url[len('https://x'):], headers=headers, follow_redirects=allow_redirects)

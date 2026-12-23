@@ -1,13 +1,13 @@
 """Every page loads in Chrome with no JavaScript error, no failed request and,
 on a phone, nothing wider than the screen.
 
-The list is test_routes.GET_OK, which the route inventory test keeps complete,
+The list is support.GET_OK, which the route inventory test keeps complete,
 so a new page is checked here as soon as it has a smoke decision there.
 """
 
 import pytest
 
-from test_routes import GET_OK
+from support import GET_OK
 
 PAGES = [path for path in GET_OK if not path.endswith(('.txt', '.xml'))]
 

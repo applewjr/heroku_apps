@@ -14,7 +14,7 @@ import pytest
 import pytz
 
 from functions import phrase_solver as ps
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 
 BOARD = "?OTEL CALIFORNIA"
 
@@ -371,12 +371,6 @@ def test_the_digest_uses_the_same_window():
 
 
 # --- admin --------------------------------------------------------------------
-
-def test_admin_needs_the_password(client, gtp_db):
-    assert client.get('/guess_the_phrase_admin').status_code == 401
-    assert client.post('/guess_the_phrase_admin/add_word', data={'word': 'X'}).status_code == 401
-    assert client.post('/guess_the_phrase_admin/remove_word', data={'word': 'X'}).status_code == 401
-
 
 def test_admin_page_shows_lists_and_reports(client, gtp_db, monkeypatch):
     when = datetime(2026, 10, 11, 8, 0)

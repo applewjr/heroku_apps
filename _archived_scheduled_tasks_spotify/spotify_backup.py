@@ -46,8 +46,8 @@ now = datetime.now(pst)
 today = date.today()
 formatted_date = today.strftime("%Y%m%d")
 
-gmail_sender_email = 'james.r.applewhite@gmail.com'
-gmail_receiver_email = 'james.r.applewhite@gmail.com'
+gmail_sender_email = os.environ.get('GMAIL_SENDER_EMAIL')
+gmail_receiver_email = os.environ.get('GMAIL_RECEIVER_EMAIL')
 gmail_subject = 'spotify_backup.py'
 gmail_list = []
 

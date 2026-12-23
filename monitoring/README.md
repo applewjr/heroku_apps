@@ -402,6 +402,14 @@ when it truncated. Gmail clips a message past ~102 KB behind a "view entire
 message" link, which would otherwise quietly hide the bottom of the email as a
 table grew.
 
+**It needs three config vars**, on prod and staging (in `secret_pass.py` for a
+local run): `GMAIL_PASS`, and since 2026-12-23 `GMAIL_SENDER_EMAIL` and
+`GMAIL_RECEIVER_EMAIL`, the addresses, which are kept out of the code because
+the repo is public. Set the two address vars before deploying the change that
+reads them. With either one missing, `send` raises before it connects and the
+run ends in `digest_failed`. `scheduled_tasks_mtg/mtg_prices_bsky.py` reads the
+same three.
+
 Preview it without sending, or send one on demand:
 
 ```bash
@@ -1516,8 +1524,8 @@ derived and therefore touch all four views. Bigger job, deliberately separate.
 
 ### Considered and rejected
 
-- **IP address.** Needs `CF-Connecting-IP`, since `ProxyFix(x_proto=1,
-  x_host=1)` has no `x_for` and `request.remote_addr` is the Cloudflare edge.
+- **IP address.** Needs `CF-Connecting-IP`, since `ProxyFix(x_proto=1)` has
+  no `x_for` and `request.remote_addr` is the Cloudflare edge.
   PII with retention consequences; `country` gives most of the value at none
   of the cost. (Counting people needed only a same-day HMAC of it, added
   2026-10-31: see [Visitor ids and uses](#visitor-ids-and-uses-in-app_visits).)

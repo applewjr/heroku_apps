@@ -31,8 +31,8 @@ else:
         }
     GMAIL_PASS = secret_pass.GMAIL_PASS
 
-gmail_sender_email = 'james.r.applewhite@gmail.com'
-gmail_receiver_email = ['james.r.applewhite@gmail.com', 'justinevtruong@gmail.com']
+gmail_sender_email = os.environ.get('GMAIL_SENDER_EMAIL')
+gmail_receiver_email = os.environ.get('GMAIL_RECEIVER_EMAIL')
 gmail_subject = 'lol_backup_table.py'
 gmail_list = []
 

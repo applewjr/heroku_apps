@@ -20,7 +20,7 @@ import pytest
 import pytz
 
 import routes.guess_the_phrase as gtp
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 
 VILNIUS = pytz.timezone('Europe/Vilnius')
 DAY = date(2026, 11, 23)
@@ -457,11 +457,6 @@ def test_remove_takes_only_that_days_player_entries(client, boards, monkeypatch)
     assert 'Removed 3 entries of 4 2 5 3 on 11-23' in _post(
         client, headers, 'remove_board', lengths='4 2 5 3', played_on=DAY.isoformat())
     assert sorted(r[2] for r in boards.rows.values()) == ['admin', 'typed']
-
-
-def test_board_changes_need_the_password(client):
-    for path in ('approve_board', 'unapprove_board', 'remove_board'):
-        assert client.post('/guess_the_phrase_admin/' + path, data={}).status_code == 401
 
 
 def test_each_half_survives_the_others_missing_tables(client, boards, monkeypatch):

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from test_blossom import _admin_headers
+from support import _admin_headers
 
 
 class _Cursor:

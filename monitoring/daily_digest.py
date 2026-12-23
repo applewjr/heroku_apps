@@ -416,6 +416,10 @@ def render(now, health, latency, storage, feedback, blossom=((), (), None),
 
 
 def send(subject, html):
+    if not (config.GMAIL_SENDER_EMAIL and config.GMAIL_RECEIVER_EMAIL):
+        # Config vars, kept out of the public repo (config.py). Raised, so a
+        # missing one fails the job instead of sending nowhere.
+        raise RuntimeError('GMAIL_SENDER_EMAIL and GMAIL_RECEIVER_EMAIL must both be set')
     msg = MIMEText(html, 'html', 'utf-8')
     msg['Subject'] = subject
     msg['From'] = config.GMAIL_SENDER_EMAIL

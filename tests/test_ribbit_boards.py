@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 
 DAY = date(2026, 10, 17)
 
@@ -115,12 +115,6 @@ def boards(monkeypatch):
     monkeypatch.setattr(ribbit, "_pacific_today", lambda: DAY)
     monkeypatch.setattr(ribbit, "SHARED_BOARDS_LIVE", True)
     return memory
-
-
-def _player(n):
-    """A simulated player: a number is an IPv4 address of their own, a
-    string an address as given (IPv6 too)."""
-    return {"X-Forwarded-For": f"198.51.100.{n}" if isinstance(n, int) else n}
 
 
 def _nodes(letters):
@@ -569,13 +563,6 @@ def test_the_readers_ask_for_the_right_rows(client, board_db):
 # /ribbit_admin
 # ---------------------------------------------------------------------------
 
-def test_admin_needs_the_password(client, boards):
-    assert client.get("/ribbit_admin").status_code == 401
-    for action in ("remove_board", "approve_board", "approve_typed_board", "unapprove_board",
-                   "approve_repeat"):
-        assert client.post(f"/ribbit_admin/{action}", data={}).status_code == 401
-
-
 def test_admin_shows_each_board_and_why(client, boards, monkeypatch):
     _log(client, 1)
     _log(client, 2)
@@ -843,11 +830,6 @@ def test_admin_links_to_the_board_entry(client, boards, monkeypatch):
 def _entry_page(client, monkeypatch):
     return client.get("/ribbit_admin/board",
                       headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-
-
-def test_board_entry_needs_the_password(client):
-    assert client.get("/ribbit_admin/board").status_code == 401
-    assert client.post("/ribbit_admin/board", json={"action": "shared_board"}).status_code == 401
 
 
 def test_board_entry_is_the_ribbit_editor_with_an_approve_bar(client, boards, monkeypatch):
@@ -1441,15 +1423,7 @@ def test_the_faq_explains_the_shared_board_without_numbers(client, monkeypatch):
 
 
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    """James pastes a whole board and taps Fill the board
-    (templates/_paste_board.html); the public page has none of it."""
-    html = client.get('/ribbit_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    for hook in ('id="rb-paste-text"', 'id="rb-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
-                 'function boardFromText(', "wirePaste('rb', boardFromText", 'function pasteDay('):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get('/ribbit').get_data(as_text=True)
-    for hook in ('rb-paste-board', 'rb-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
-        assert hook not in html, f"players got {hook}"
+    assert_paste_box(client, _admin_headers(monkeypatch), "/ribbit_admin/board", "/ribbit", "rb")
 
 
 # ---------------------------------------------------------------------------

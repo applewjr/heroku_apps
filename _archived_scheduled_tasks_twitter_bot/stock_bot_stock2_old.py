@@ -48,8 +48,8 @@ text_ymd = current_time_pst.strftime('%Y-%m-%d')
 today = pd.to_datetime(current_time_pst.strftime('%Y-%m-%d'))
 text_ymdt = current_time_pst.strftime('%Y-%m-%d %H:%M:%S')
 
-gmail_sender_email = 'james.r.applewhite@gmail.com'
-gmail_receiver_email = 'james.r.applewhite@gmail.com'
+gmail_sender_email = os.environ.get('GMAIL_SENDER_EMAIL')
+gmail_receiver_email = os.environ.get('GMAIL_RECEIVER_EMAIL')
 gmail_subject = 'stock_bot_stock2.py'
 gmail_list = []
 

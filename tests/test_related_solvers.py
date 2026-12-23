@@ -10,8 +10,7 @@ import re
 
 import pytest
 
-from test_ads import LIVE
-from test_blossom import blossom_client  # noqa: F401
+from support import blossom_client, LIVE  # noqa: F401
 
 STRIP = 'class="jj-more"'
 FAQ = "Frequently Asked Questions"

@@ -18,7 +18,7 @@ import pytest
 
 import routes.chainle as rc
 from functions import chainle as ch
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 from test_chainle import tiny  # noqa: F401
 from test_chainle_boards import DAY, DAY_ROUNDS, MemoryRounds, R1, R4, R5, _text
 
@@ -313,10 +313,6 @@ def test_the_public_page_never_names_who_enters_them(client):
 
 
 # --- /chainle_admin -------------------------------------------------------------------
-
-def test_saving_needs_the_password(client):
-    assert client.post('/chainle_admin/save_best', data={}).status_code == 401
-
 
 def test_a_sets_words_are_saved_together(client, tiny, best, rounds, monkeypatch):
     headers = _admin_headers(monkeypatch)

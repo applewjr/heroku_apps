@@ -15,6 +15,8 @@ import pytest
 
 from data import words_blossom
 from functions import all_words
+from support import (_FakeConn, _FakeCursor, _ScriptedDB, _admin_headers,  # noqa: F401
+                     _fake_db_cursor, blossom_client)  # blossom_client is a fixture
 
 # ---------------------------------------------------------------------------
 # Pure solver / scoring, run against the committed dataset.
@@ -99,57 +101,6 @@ def test_filter_words_for_blossom_keeps_only_valid():
 # ---------------------------------------------------------------------------
 # Route / session behaviour (the real user path).
 # ---------------------------------------------------------------------------
-
-class _FakeCursor:
-    description = []
-    lastrowid = 0
-
-    def execute(self, *a, **k):
-        pass
-
-    def fetchall(self):
-        return []
-
-    def fetchone(self):
-        return None
-
-    def close(self):
-        pass
-
-
-class _FakeConn:
-    def cursor(self):
-        return _FakeCursor()
-
-    def commit(self):
-        pass
-
-    def is_connected(self):
-        return True
-
-    def close(self):
-        pass
-
-
-@contextmanager
-def _fake_db_cursor():
-    conn = _FakeConn()
-    yield conn, conn.cursor()
-
-
-@pytest.fixture
-def blossom_client(client, monkeypatch):
-    # Stub the DB so the POST path is hermetic (no real MySQL): invalid/added
-    # word lists (read through crowd.py) come back empty and the solver runs
-    # on the in-memory list. The word-list memo starts empty, so no other
-    # test's list leaks in.
-    import crowd
-    import routes.blossom as blossom
-    monkeypatch.setattr(blossom, "db_cursor", _fake_db_cursor)
-    monkeypatch.setattr(crowd, "db_cursor", _fake_db_cursor)
-    monkeypatch.setattr(blossom, "_blossom_words", {"value": None, "expires": 0.0})
-    return client
-
 
 def test_blossom_post_returns_results(blossom_client):
     resp = blossom_client.post(
@@ -387,66 +338,6 @@ CENTER, PETALS = "t", "raines"
 # Fits that board but is not a word, so it can stand in for a missing one.
 NOT_LISTED = "tseniar"
 PUZZLE_TAG = "t:aeinrs"
-
-# crowd.CrowdList._log's columns, in its INSERT's order.
-VOTE_LOG_FIELDS = ("event", "word", "vote", "voter_hash", "puzzle", "players", "needed",
-                   "popularity", "mode", "detail", "created_at")
-
-
-class _ScriptedDB:
-    """Stands in for extensions.db_cursor.
-
-    fetchone()/fetchall() answer by matching a fragment of the statement just
-    run; every statement is recorded with whitespace collapsed. A statement
-    containing `fail` is recorded and then raises, like a missing table:
-    `error` if given (one with a MySQL errno, say), else a RuntimeError.
-    """
-
-    def __init__(self, answers=None, rows=None, rowcount=1, fail=None, error=None):
-        self.answers = answers or {}
-        self.rows = rows or {}
-        self.rowcount = rowcount
-        self.fail = fail
-        self.error = error
-        self.executed = []
-        self.commits = 0
-
-    def statements(self, fragment):
-        return [(sql, params) for sql, params in self.executed if fragment in sql]
-
-    def log_rows(self, game):
-        """The rows written to <game>_vote_log, as dicts, in order."""
-        return [dict(zip(VOTE_LOG_FIELDS, params))
-                for _sql, params in self.statements(f"INSERT INTO {game}_vote_log")]
-
-    @contextmanager
-    def __call__(self):
-        db = self
-
-        class Cursor:
-            rowcount = 0
-            last = ""
-            description = ()
-
-            def execute(self, sql, params=None):
-                self.last = " ".join(sql.split())
-                self.rowcount = db.rowcount
-                db.executed.append((self.last, params))
-                if db.fail and db.fail in self.last:
-                    raise db.error or RuntimeError(f"scripted failure: {db.fail}")
-
-            def fetchone(self):
-                return next((v for f, v in db.answers.items() if f in self.last), None)
-
-            def fetchall(self):
-                return next((v for f, v in db.rows.items() if f in self.last), [])
-
-        class Conn:
-            def commit(self):
-                db.commits += 1
-
-        yield Conn(), Cursor()
-
 
 def _votes(players, today=0, invalid_today=1):
     """Answers for the counts the vote path makes: this player's votes in the
@@ -863,15 +754,6 @@ def test_malformed_votes_are_a_400_and_touch_nothing(client, crowd_db, payload):
     assert not db.executed
 
 
-def _admin_headers(monkeypatch):
-    import base64
-    import config
-    monkeypatch.setattr(config, "ADMIN_USERNAME", "test-user")
-    monkeypatch.setattr(config, "ADMIN_PASSWORD", "test-pass")
-    token = base64.b64encode(b"test-user:test-pass").decode()
-    return {"Authorization": f"Basic {token}"}
-
-
 def test_your_add_is_final(client, crowd_db, monkeypatch):
     db = crowd_db()
     resp = client.post("/add_word", data={"word": "Nastier", "word_type": "invalid"},
@@ -932,13 +814,6 @@ def test_admin_needed_column_counts_a_pangram_at_five(client, crowd_db, monkeypa
     assert re.search(r"<td>3</td>\s*<td>5</td>", html)     # nastier, a rare pangram
     assert re.search(r"<td>2</td>\s*<td>3</td>", html)     # tisane, just rare
     assert "A pangram (all seven letters) takes 5, however rare." in html
-
-
-def test_admin_needs_the_password(client, crowd_db):
-    crowd_db()
-    assert client.get("/blossom_admin").status_code == 401
-    assert client.post("/add_word", data={"word": "figuline"}).status_code == 401
-    assert client.post("/remove_word", data={"word": "figuline"}).status_code == 401
 
 
 def test_admin_page_shows_player_reports(client, crowd_db, monkeypatch):
@@ -1139,6 +1014,10 @@ CF_EDGE_V6 = "2400:cb00:2048::1"     # inside 2400:cb00::/32
     # caller typed, so the hop Heroku saw is the answer.
     ({"X-Forwarded-For": "1.2.3.4, 203.0.113.9", "CF-Connecting-IP": "198.51.100.7"},
      "10.0.0.1", "203.0.113.9"),
+    # Anyone's Cloudflare Worker connects from an edge too, and can type its
+    # own CF-Connecting-IP: Cloudflare's CF-Worker mark means the hop counts.
+    ({"X-Forwarded-For": CF_EDGE_V6, "CF-Connecting-IP": "198.51.100.7", "CF-Worker": "example.net"},
+     "10.0.0.1", CF_EDGE_V6),
     # Local runs and tests: no proxy headers at all.
     ({}, "127.0.0.1", "127.0.0.1"),
     # A Cloudflare hop with no usable visitor header falls back to the hop.
