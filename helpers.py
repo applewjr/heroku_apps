@@ -657,9 +657,9 @@ def is_new(path):
 # 2026-11-28; /semantle, 2026-11-28; /doghorse, listed on the menu and home
 # page but kept out of search, 2026-12-05; /connections, 2026-12-16; /4x3, /firsts, /cube_clear and
 # /semantle left Beta 2026-12-16; /strands, 2026-12-16; /waffle, 2026-12-20;
-# /contexto, 2026-12-20), then the
+# /contexto, 2026-12-20; /weaver, 2026-12-23), then the
 # entry goes and the next deploy drops it everywhere.
-BETA_PAGES = frozenset({'/circuits', '/doghorse', '/connections', '/strands', '/waffle', '/contexto'})
+BETA_PAGES = frozenset({'/circuits', '/doghorse', '/connections', '/strands', '/waffle', '/contexto', '/weaver'})
 
 
 def is_beta(path):

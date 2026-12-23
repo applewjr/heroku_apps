@@ -10,7 +10,7 @@ Each crowd game has the same three tables: <game>_word_votes,
 """
 
 CROWD_GAMES = ('blossom', 'smush', 'gtp', 'ribbit', 'chainle', 'typeshift', 'wordiply', 'cube_clear',
-               'semantle', 'contexto')  # gtp = Guess The Phrase
+               'semantle', 'contexto', 'weaver')  # gtp = Guess The Phrase
 
 
 def report_sql(game, window_days, recent_days=None):

@@ -273,6 +273,28 @@ def test_waffle(phone):
     phone.assert_clean()
 
 
+def test_weaver(phone):
+    # A made-up board, typed in; the solve opens on Hints. One rung shown
+    # letter then word, then on Answers a word Weaver "refused": the ladder
+    # comes again without it, and the word waits in the hidden pile.
+    def act(page):
+        page.locator('#wv-start').fill('COLD')
+        page.locator('#wv-end').fill('WARM')
+    solve(phone, '/weaver', act, '#wv-results [data-act]')
+    page = phone.page
+    page.locator('#wv-modes [data-mode="help"]').click()
+    page.locator('#wv-results [data-act="letter"][data-k="1"]').click()
+    page.locator('#wv-results [data-act="word"][data-k="1"]').click()
+    page.locator('#wv-modes [data-mode="solve"]').click()
+    page.locator('#wv-results [data-act="reject"]').first.click()
+    with page.expect_response(_is_solve('/weaver')) as reply:
+        page.locator('#wv-results .confirm-refused').click()
+    assert reply.value.status == 200
+    page.locator('#wv-results .wv-hidden-pile [data-act="restore"]').wait_for()
+    phone.settle()
+    phone.assert_clean()
+
+
 def _solvable_four_by_six():
     """A made-up 4x6 board the engine can finish: most shuffles can't be, so
     seeded shuffles are tried until one can, the same one every run."""

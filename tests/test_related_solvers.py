@@ -35,6 +35,7 @@ PAGES = {
     "/connections": "Play Connections",
     "/strands": "Play Strands",
     "/waffle": "Play Waffle",
+    "/weaver": "Play Weaver",
     "/wordle": "Play Wordle",
     "/antiwordle": "Play Antiwordle",
     "/quordle": "Play Quordle",
@@ -42,7 +43,7 @@ PAGES = {
 # Cards for the busier daily solvers, a line of plain links for the rest
 # (Wordiply and Guess The Phrase moved there 2026-11-22).
 CARDS = ("/smush", "/blossom", "/chainle", "/ribbit", "/circuits", "/typeshift", "/4x3", "/4x6", "/firsts",
-         "/cube_clear", "/semantle", "/contexto", "/connections", "/strands", "/waffle")
+         "/cube_clear", "/semantle", "/contexto", "/connections", "/strands", "/waffle", "/weaver")
 PLAIN = ("/wordiply", "/wordle", "/antiwordle", "/quordle", "/guess_the_phrase")
 # Sister games, shown first under a heading of their own (James, 2026-11-24).
 FAMILIES = {"Hank Green": ("/smush", "/4x3", "/4x6"),

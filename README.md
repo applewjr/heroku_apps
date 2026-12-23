@@ -71,6 +71,7 @@ These are the hobby part of the hobby.
 | [Waffle](https://www.jamesapplewhite.com/waffle) | Finds every grid of six words that fits the board's letters and colors with a depth-first search over each slot's candidates, then the fewest swaps to reach it, exact even with repeated letters, by splitting the tiles into the most cycles; hints word by word, and the swaps one at a time |
 | [Semantle](https://www.jamesapplewhite.com/semantle) | Names the secret word from two of your guesses and their scores, by matching every word's word2vec similarity to them, with closer words and letter hints first |
 | [Contexto](https://www.jamesapplewhite.com/contexto) | Suggests the next words to try from your guesses and their positions, by fitting every candidate's GloVe neighbour ranks to them with a robust loss; once players reach #1, today's word with hints first |
+| [Weaver](https://www.jamesapplewhite.com/weaver) | The fewest-moves word ladder from the start word to the end word, found with a breadth-first search over SCOWL's 4- and 5-letter words; among the shortest ladders, the one whose rarest word is the most common, with hints rung by rung first. Players partway up can climb from the word they're on |
 | [Wordiply](https://www.jamesapplewhite.com/wordiply) | The longest words containing a given starter |
 | [Last Letter Helper](https://www.jamesapplewhite.com/fixer) | Words that contain specific letters |
 
@@ -102,7 +103,7 @@ These are the hobby part of the hobby.
 
 ## Licensing
 
-The code is MIT licensed ([LICENSE](LICENSE)). Six sets of data files in `datasets/` are not, and carry their sources' licences instead:
+The code is MIT licensed ([LICENSE](LICENSE)). Seven sets of data files in `datasets/` are not, and carry their sources' licences instead:
 
 - The Guess The Phrase files (`phrase_*`): CC BY-SA 4.0, CC BY 4.0, and the WordNet 3.0 licence, listed in [datasets/PHRASE_BANK.md](datasets/PHRASE_BANK.md).
 - The Chainle solver's `chainle_data.npz`: CC BY-SA 4.0 and the WordNet 3.0 licence, listed in [datasets/CHAINLE_DATA.md](datasets/CHAINLE_DATA.md).
@@ -110,3 +111,4 @@ The code is MIT licensed ([LICENSE](LICENSE)). Six sets of data files in `datase
 - The Firsts solver's `firsts_data.npz`: CC BY-SA 4.0 and the WordNet 3.0 licence, listed in [datasets/FIRSTS_DATA.md](datasets/FIRSTS_DATA.md).
 - The Semantle solver's `semantle_vectors.npy` (Apache License 2.0, from word2vec) and `semantle_words.npz` (CC BY-SA 4.0), listed in [datasets/SEMANTLE_DATA.md](datasets/SEMANTLE_DATA.md).
 - The Contexto solver's `contexto_vectors.npy` (from GloVe, Public Domain Dedication and License) and `contexto_words.npz` (CC BY-SA 4.0), listed in [datasets/CONTEXTO_DATA.md](datasets/CONTEXTO_DATA.md).
+- The Weaver solver's `weaver_words.txt`, from SCOWL (Copyright 2000-2018 by Kevin Atkinson, under its permission notice in [datasets/licenses/SCOWL-Copyright.txt](datasets/licenses/SCOWL-Copyright.txt)), listed in [datasets/WEAVER_DATA.md](datasets/WEAVER_DATA.md).

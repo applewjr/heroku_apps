@@ -466,6 +466,35 @@ def no_cube_clear_db(monkeypatch, cube_clear_lexicon):
     monkeypatch.setattr(cube_clear, "ADMIN_SOLVE_SECONDS", 0.5)
 
 
+@pytest.fixture(scope="session")
+def weaver_lexicon():
+    """/weaver's word list (the plain file, no corrections), built once a
+    session."""
+    import routes.weaver as weaver
+    return weaver._build_lexicon(set(), set())
+
+
+@pytest.fixture(autouse=True)
+def no_weaver_db(monkeypatch, weaver_lexicon):
+    """Keep /weaver off the database, for every test, as no_cube_clear_db
+    does for /cube_clear: every cursor in routes/weaver.py fails here, the
+    word list is the plain file with no corrections to read, and the boards
+    memo and the solve memo start empty. tests/test_weaver_boards.py puts
+    tables of its own in place of these.
+    """
+    from collections import OrderedDict
+
+    import routes.weaver as weaver
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(weaver, "db_cursor", down)
+    weaver._boards.forget()
+    monkeypatch.setattr(weaver, "_solves", OrderedDict())
+    monkeypatch.setattr(weaver, "_lexicon", {"value": weaver_lexicon, "expires": float("inf")})
+
+
 @pytest.fixture(autouse=True)
 def no_semantle_db(monkeypatch):
     """Keep /semantle off the database, for every test, as no_cube_clear_db

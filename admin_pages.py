@@ -32,6 +32,7 @@ ADMIN_CARDS = {
     '/ribbit_admin': ('Ribbit Admin', 'Shared boards, word reports, removed and added words'),
     '/circuits_admin': ('Circuits Admin', "Today's boards to approve per site, their answers, the solver's accuracy and the pairs you added"),
     '/cube_clear_admin': ('Cube Clear Admin', "Today's boards to approve with their routes, word reports, removed and added words"),
+    '/weaver_admin': ('Weaver Admin', "Today's boards to approve with their fewest moves, word reports, removed and added words"),
     '/typeshift_admin': ('Typeshift Admin', "Today's boards to approve, word reports, removed and added words"),
     '/firsts_admin': ('Firsts Admin', "Boards to approve, today's and ahead, your checked answers and players' marks"),
     '/guess_the_phrase_admin': ('Guess The Phrase Admin', "Today's board to approve, added phrases, removed phrases, phrase status"),
@@ -45,6 +46,7 @@ ADMIN_CARDS = {
     '/ribbit_admin/board': ('Ribbit Board Entry', "Enter your game's board on Ribbit's own board, then approve it"),
     '/circuits_admin/board': ('Circuits Board Entry', "Enter your game's board on Circuits' own editor, with its answers, then approve it"),
     '/cube_clear_admin/board': ('Cube Clear Board Entry', "Type or paste your game's 36 letters on Cube Clear's own editor, then approve them"),
+    '/weaver_admin/board': ('Weaver Board Entry', "Type or paste your game's start and end words on Weaver's own editor, then approve them"),
     '/typeshift_admin/board': ('Typeshift Board Entry', "Enter your game's columns on Typeshift's own editor, then approve them"),
     '/firsts_admin/board': ('Firsts Board Entry', "Enter a puzzle's board and clues on Firsts' own editor, check its answers, then approve"),
     '/ribbit_dev': ('Ribbit Dev', "Ribbit with Frog Frenzy: the Frenzy word order and the frog tap-order helper, before players get them"),
@@ -73,6 +75,7 @@ DEFAULT_OUTLINE = """\
 /ribbit_admin
 /circuits_admin
 /cube_clear_admin
+/weaver_admin
 /typeshift_admin
 /firsts_admin
 /guess_the_phrase_admin
@@ -90,6 +93,7 @@ DEFAULT_OUTLINE = """\
 /ribbit_admin/board
 /circuits_admin/board
 /cube_clear_admin/board
+/weaver_admin/board
 /typeshift_admin/board
 /firsts_admin/board
 # Not public yet

@@ -173,6 +173,8 @@ ENGINE_PROBES = [
     # ENDED down.
     {'path': '/waffle', 'json': {'letters': 'SWILETMNAMARDIGEFFELD', 'colors': 'gxgggggggxgggxgggxggg'},
      'answer': 'grids'},
+    # Lewis Carroll's own ladder, not a Weaver puzzle: a solve, nothing logged.
+    {'path': '/weaver', 'json': {'start': 'cold', 'end': 'warm'}, 'answer': 'ladder'},
 ]
 ENGINE_TIMEOUT_SECONDS = 30
 

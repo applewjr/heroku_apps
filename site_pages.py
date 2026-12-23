@@ -56,6 +56,7 @@ PAGES = (
     Page('/contexto', 'Contexto Solver',
          'Words to try next from your guesses and their positions, or today\'s word once players find it',
          'solver'),
+    Page('/weaver', 'Weaver Solver', 'Hints rung by rung, or the word ladder in the fewest moves', 'solver'),
     Page('/wordiply', 'Wordiply Solver', 'Find the longest word containing the given starter', 'solver'),
     Page('/fixer', 'Last Letter Helper', 'Find words that contain specific letters', 'solver'),
 

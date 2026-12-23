@@ -48,7 +48,7 @@ from extensions import (NOT_FOUND_LIMITS, cache, keep_admin_out_of_frames, limit
                         show_ads)
 from routes import (blossom, chainle, circuits, connections, contexto, cube_clear, dashboards, doghorse,
                     espresso, firsts, four_by_six, four_by_three, guess_the_phrase, misc, ribbit, semantle, smush, strands,
-                    typeshift, waffle, wordgames, wordiply)
+                    typeshift, waffle, weaver, wordgames, wordiply)
 
 class JJFlask(Flask):
     def get_send_file_max_age(self, filename):
@@ -156,6 +156,7 @@ app.register_blueprint(connections.bp)
 app.register_blueprint(strands.bp)
 app.register_blueprint(waffle.bp)
 app.register_blueprint(contexto.bp)
+app.register_blueprint(weaver.bp)
 app.register_blueprint(wordiply.bp)
 app.register_blueprint(doghorse.bp)
 app.register_blueprint(espresso.bp)
