@@ -657,9 +657,9 @@ def is_new(path):
 # 2026-11-28; /semantle, 2026-11-28; /doghorse, listed on the menu and home
 # page but kept out of search, 2026-12-05; /connections, 2026-12-16; /4x3, /firsts, /cube_clear and
 # /semantle left Beta 2026-12-16; /strands, 2026-12-16; /waffle, 2026-12-20;
-# /contexto, 2026-12-20), then the
+# /contexto, 2026-12-20; /weaver, 2026-12-23), then the
 # entry goes and the next deploy drops it everywhere.
-BETA_PAGES = frozenset({'/circuits', '/doghorse', '/connections', '/strands', '/waffle', '/contexto'})
+BETA_PAGES = frozenset({'/circuits', '/doghorse', '/connections', '/strands', '/waffle', '/contexto', '/weaver'})
 
 
 def is_beta(path):
@@ -725,6 +725,15 @@ def client_ip():
     what stops one person minting unlimited "different visitors" by setting
     a header.
 
+    A Cloudflare Worker (anyone can run one) also connects from a Cloudflare
+    address. Through Cloudflare its CF-Connecting-IP is one fixed address, but
+    calling the herokuapp.com origin directly it can send any CF-Connecting-IP
+    it likes. Cloudflare marks every request a Worker makes with a CF-Worker
+    header, so with that header the hop is the answer here too: all of one
+    edge's Worker requests count as one visitor. This site runs no Worker of
+    its own. If it ever does, its requests carry CF-Worker as well, and every
+    visitor would count as the edge, so this needs another look first.
+
     With no X-Forwarded-For at all (local runs, tests) remote_addr is used.
     """
     forwarded = request.headers.get('X-Forwarded-For', '')
@@ -732,7 +741,7 @@ def client_ip():
     hop_ip = _parse_ip(hop or '')
     if hop_ip is None:
         return ''
-    if any(hop_ip in net for net in _CLOUDFLARE_NETWORKS):
+    if any(hop_ip in net for net in _CLOUDFLARE_NETWORKS) and 'CF-Worker' not in request.headers:
         visitor = _parse_ip(request.headers.get('CF-Connecting-IP', ''))
         if visitor is not None:
             return str(visitor)

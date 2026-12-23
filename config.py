@@ -67,6 +67,10 @@ if IS_HEROKU:
     MTG_PATH = os.environ.get('MTG_PATH')
     SESSION_KEY = os.environ.get('SESSION_KEY')
     GMAIL_PASS = os.environ.get('GMAIL_PASS')
+    # The alert emails' addresses: config vars, not code, so the address
+    # isn't in the public repo for scrapers to find.
+    GMAIL_SENDER_EMAIL = os.environ.get('GMAIL_SENDER_EMAIL')
+    GMAIL_RECEIVER_EMAIL = os.environ.get('GMAIL_RECEIVER_EMAIL')
 else:
     # Running locally or in CI. Prefer secret_pass.py on a developer machine; if
     # it is absent (e.g. CI), fall back to environment variables so the app can be
@@ -94,9 +98,8 @@ else:
     MTG_PATH = _secret('MTG_PATH')
     SESSION_KEY = _secret('SESSION_KEY')
     GMAIL_PASS = _secret('GMAIL_PASS')
-
-GMAIL_SENDER_EMAIL = 'james.r.applewhite@gmail.com'
-GMAIL_RECEIVER_EMAIL = 'james.r.applewhite@gmail.com'
+    GMAIL_SENDER_EMAIL = _secret('GMAIL_SENDER_EMAIL')
+    GMAIL_RECEIVER_EMAIL = _secret('GMAIL_RECEIVER_EMAIL')
 
 ##### monitoring #####
 

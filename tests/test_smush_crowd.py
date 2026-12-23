@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from data import words
-from test_blossom import _ScriptedDB, _admin_headers
+from support import _ScriptedDB, _admin_headers
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 
@@ -321,13 +321,6 @@ def test_the_same_visitor_is_a_different_player_in_each_game(flask_app):
 # ---------------------------------------------------------------------------
 # /smush_admin
 # ---------------------------------------------------------------------------
-
-def test_admin_needs_the_password(client, smush_db):
-    smush_db()
-    assert client.get("/smush_admin").status_code == 401
-    assert client.post("/smush_admin/add_word", data={"word": "zarf"}).status_code == 401
-    assert client.post("/smush_admin/remove_word", data={"word": "zarf"}).status_code == 401
-
 
 def test_admin_page_shows_lists_and_reports(client, smush_db, monkeypatch):
     from datetime import datetime

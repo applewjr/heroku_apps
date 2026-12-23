@@ -48,7 +48,7 @@ from extensions import (NOT_FOUND_LIMITS, cache, keep_admin_out_of_frames, limit
                         show_ads)
 from routes import (blossom, chainle, circuits, connections, contexto, cube_clear, dashboards, doghorse,
                     espresso, firsts, four_by_six, four_by_three, guess_the_phrase, misc, ribbit, semantle, smush, strands,
-                    typeshift, waffle, wordgames, wordiply)
+                    typeshift, waffle, weaver, wordgames, wordiply)
 
 class JJFlask(Flask):
     def get_send_file_max_age(self, filename):
@@ -78,7 +78,12 @@ app.config['SESSION_COOKIE_SECURE'] = True
 # Only Blossom uses the session, always from its own pages, so another site's
 # form post or embedded request never needs to carry it.
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+# x_proto only: Heroku's router sets X-Forwarded-Proto. The Host header is
+# left as it arrives, since Heroku picks the app by it, so it is always one of
+# the site's own names. Neither Heroku nor Cloudflare sets X-Forwarded-Host,
+# so trusting it would let anyone choose request.host: the www redirect
+# below, the admin forms' same-site check and the ads all read it.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 
 ##### Redirect #####
 
@@ -156,6 +161,7 @@ app.register_blueprint(connections.bp)
 app.register_blueprint(strands.bp)
 app.register_blueprint(waffle.bp)
 app.register_blueprint(contexto.bp)
+app.register_blueprint(weaver.bp)
 app.register_blueprint(wordiply.bp)
 app.register_blueprint(doghorse.bp)
 app.register_blueprint(espresso.bp)

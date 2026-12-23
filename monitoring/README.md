@@ -402,6 +402,14 @@ when it truncated. Gmail clips a message past ~102 KB behind a "view entire
 message" link, which would otherwise quietly hide the bottom of the email as a
 table grew.
 
+**It needs three config vars**, on prod and staging (in `secret_pass.py` for a
+local run): `GMAIL_PASS`, and since 2026-12-23 `GMAIL_SENDER_EMAIL` and
+`GMAIL_RECEIVER_EMAIL`, the addresses, which are kept out of the code because
+the repo is public. Set the two address vars before deploying the change that
+reads them. With either one missing, `send` raises before it connects and the
+run ends in `digest_failed`. `scheduled_tasks_mtg/mtg_prices_bsky.py` reads the
+same three.
+
 Preview it without sending, or send one on demand:
 
 ```bash
@@ -492,9 +500,9 @@ Seven checks come from `datasets/health_checks.yaml`: `youtube_trending_today`,
 `youtube_grouped_today`, `blossom_idle`, `site_idle`,
 `blossom_errors_today`, `db_size_mb`, `db_connections`.
 
-Eighteen are web probes from `datasets/health_web.yaml`, reported as `web:<name>`:
+Nineteen are web probes from `datasets/health_web.yaml`, reported as `web:<name>`:
 `home`, `blossom`, `smush`, `guess_the_phrase`, `chainle`, `circuits`, `typeshift`,
-`four_by_three`, `four_by_six`, `firsts`, `cube_clear`, `semantle`, `contexto`, `connections`, `strands`, `waffle`, `wordle`, `youtube_trending`. Each asserts three
+`four_by_three`, `four_by_six`, `firsts`, `cube_clear`, `semantle`, `contexto`, `connections`, `strands`, `waffle`, `weaver`, `wordle`, `youtube_trending`. Each asserts three
 things - 200, the body contains an expected substring, and the response
 arrived inside `max_ms`:
 
@@ -1365,8 +1373,8 @@ page can mean a confusing page.
   render has. Side requests (votes, board logging, today's board) and
   `/ribbit_admin/board`, `/circuits_admin/board`, `/typeshift_admin/board`,
   `/4x3_admin/board`, `/4x6_admin/board`, `/firsts_admin/board`,
-  `/cube_clear_admin/board`, `/connections_admin/board`, `/strands_admin/board`
-  and `/waffle_admin/board` never log a use.
+  `/cube_clear_admin/board`, `/connections_admin/board`, `/strands_admin/board`,
+  `/waffle_admin/board` and `/weaver_admin/board` never log a use.
   Quordle's own Sequence-mode request on load doesn't either.
 - **Readers.** The solver views name their pages, and the error views and
   checks match `error`, so none of them counts a `(solve)` row. `site_idle`
@@ -1516,8 +1524,8 @@ derived and therefore touch all four views. Bigger job, deliberately separate.
 
 ### Considered and rejected
 
-- **IP address.** Needs `CF-Connecting-IP`, since `ProxyFix(x_proto=1,
-  x_host=1)` has no `x_for` and `request.remote_addr` is the Cloudflare edge.
+- **IP address.** Needs `CF-Connecting-IP`, since `ProxyFix(x_proto=1)` has
+  no `x_for` and `request.remote_addr` is the Cloudflare edge.
   PII with retention consequences; `country` gives most of the value at none
   of the cost. (Counting people needed only a same-day HMAC of it, added
   2026-10-31: see [Visitor ids and uses](#visitor-ids-and-uses-in-app_visits).)

@@ -9,7 +9,7 @@ is made up from dictionary words, never a real puzzle's.
 import pytest
 
 from data import words
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 
 # STONE, CRANE and BLIMP stacked.
 COLUMNS = ['scb', 'trl', 'oai', 'nm', 'ep']

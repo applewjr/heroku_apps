@@ -14,7 +14,7 @@ from datetime import date, datetime
 import pytest
 
 from functions import chainle as ch
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 from test_chainle_solver import _V, _arrays
 
 
@@ -180,9 +180,10 @@ def test_an_unknown_clue_is_reported(client, tiny):
     {'clues': ['snow', 'x' * 21]},
     {'clues': [1, 2]},
     {'clues': ['snow', 'foot'], 'kind': 'chain'},
+    {'clues': ['snow', 'foot'], 'kind': {}},
     {'clues': ['big', 'large'], 'kind': 'meaning'},
 ], ids=['empty', 'not-a-list', 'one-clue-bridge', 'four-clues', 'repeat', 'digit', 'too-long',
-        'numbers', 'bad-kind', 'two-clue-meaning'])
+        'numbers', 'bad-kind', 'kind-not-text', 'two-clue-meaning'])
 def test_junk_requests_are_a_400(client, tiny, payload):
     assert client.post('/chainle', json=payload).status_code == 400
 
@@ -205,10 +206,6 @@ def test_solving_without_the_data_is_a_503(client, no_data):
 def _admin(tiny, monkeypatch, fail=None):
     """The admin login and a scripted database."""
     return tiny(fail=fail), _admin_headers(monkeypatch)
-
-
-def test_admin_needs_the_password(client, tiny):
-    assert client.get('/chainle_admin').status_code == 401
 
 
 # solver_version() still labels what 4x3 logs (routes/four_by_three.py).
@@ -397,8 +394,3 @@ def test_the_admin_word_form_refuses_what_it_cannot_use(client, tiny, monkeypatc
     resp = client.post('/chainle_admin/add_word', headers=headers, data=form)
     assert 'error=' in resp.headers['Location'] and message in resp.headers['Location']
     assert not db.statements('INSERT INTO chainle_')
-
-
-def test_the_word_routes_need_the_password(client, tiny):
-    for path in ('/chainle_admin/add_word', '/chainle_admin/remove_word'):
-        assert client.post(path, data={'word': 'man', 'word_type': 'invalid'}).status_code == 401

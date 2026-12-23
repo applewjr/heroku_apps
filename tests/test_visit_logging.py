@@ -21,13 +21,12 @@ from flask import jsonify
 import extensions
 from helpers import visitor_hash
 from monitoring import alerts
-from test_blossom import _admin_headers, blossom_client  # noqa: F401
+from support import LIVE, _admin_headers, blossom_client  # noqa: F401
 from test_chainle import tiny  # noqa: F401
 from test_guess_the_phrase import BOARD, gtp_db  # noqa: F401
 from test_ribbit_crowd import LINKS, _nodes
 
 ROOT = Path(__file__).resolve().parent.parent
-LIVE = "https://www.jamesapplewhite.com"
 IPV4 = "198.51.100.7"
 IPV6 = "2001:db8:a:1::5"
 UA = "Mozilla/5.0 (test)"
@@ -63,6 +62,8 @@ SOLVES = {
     "/waffle": ("waffle.html", {"letters": "SWILETMNAMARDIGEFFELD", "colors": "gxgggggggxgggxgggxggg"}),
     # A made-up guess and position.
     "/contexto": ("contexto.html", {"rows": [{"word": "house", "position": "1234"}]}),
+    # Lewis Carroll's ladder, not a Weaver puzzle.
+    "/weaver": ("weaver.html", {"start": "cold", "end": "warm"}),
     "/guess_the_phrase": ("guess_the_phrase.html", {"board": BOARD, "tried": "", "category": "song"}),
     "/wordiply": ("wordiply.html", {"search_string": "ab"}),
     "/wordle": ("wordle_revamp.html", {"wordle_data": []}),
@@ -109,6 +110,7 @@ def no_db(monkeypatch):
     import routes.strands
     import routes.typeshift
     import routes.waffle
+    import routes.weaver
 
     def down():
         raise RuntimeError("no database in tests")
@@ -117,7 +119,7 @@ def no_db(monkeypatch):
                    routes.contexto, routes.cube_clear, routes.dashboards,
                    routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit,
                    routes.semantle, routes.smush, routes.smush_ice, routes.strands, routes.typeshift,
-                   routes.waffle):
+                   routes.waffle, routes.weaver):
         monkeypatch.setattr(module, "db_cursor", down)
 
 
@@ -287,6 +289,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.strands as strands
     import routes.typeshift as typeshift
     import routes.waffle as waffle
+    import routes.weaver as weaver
 
     def reply(*args, **kwargs):
         return jsonify(status="success")
@@ -305,6 +308,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (cube_clear, ("handle_action",)),
                           (semantle, ("handle_action",)),
                           (contexto, ("handle_action",)),
+                          (weaver, ("handle_action",)),
                           (gtp, ("handle_vote",)),
                           (blossom, ("_toggle_invalid", "_suggest_missing", "_log_board",
                                      "_todays_board_reply"))):
@@ -325,6 +329,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
         "/semantle": ("todays_word", "parse", "reject", "restore"),
         "/contexto": ("todays_word", "parse", "reject", "restore"),
+        "/weaver": ("todays_boards", "log_board", "reject", "restore"),
         "/guess_the_phrase": ("suggest_missing",),
         "/blossom": ("toggle_invalid", "suggest_missing", "log_board", "todays_board", "toggle_word"),
     }
@@ -341,7 +346,8 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     auth = _admin_headers(monkeypatch)
     for path in ("/ribbit_admin/board", "/circuits_admin/board", "/typeshift_admin/board",
                  "/4x3_admin/board", "/4x6_admin/board", "/firsts_admin/board", "/cube_clear_admin/board",
-                 "/connections_admin/board", "/strands_admin/board", "/waffle_admin/board"):
+                 "/connections_admin/board", "/strands_admin/board", "/waffle_admin/board",
+                 "/weaver_admin/board"):
         assert client.get(path, headers=auth).status_code == 200, path
     board = {"action": "shared_board", "played_on": "2026-10-27", "first_solve": True}
     assert client.post("/ribbit_admin/board", json=board, headers=auth).status_code == 200
@@ -363,6 +369,8 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     assert client.post("/cube_clear_admin/board", json=cube_clear, headers=auth).status_code == 200
     waffle = dict(SOLVES["/waffle"][1], first_solve=True)
     assert client.post("/waffle_admin/board", json=waffle, headers=auth).status_code == 200
+    weaver = dict(SOLVES["/weaver"][1], first_solve=True)
+    assert client.post("/weaver_admin/board", json=weaver, headers=auth).status_code == 200
     assert _visits() == []
 
 

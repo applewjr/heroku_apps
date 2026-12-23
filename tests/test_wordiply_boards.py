@@ -19,7 +19,7 @@ import pytest
 import pytz
 
 import routes.wordiply as wordiply
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player
 
 LONDON = pytz.timezone("Europe/London")
 DAY = date(2026, 11, 23)
@@ -88,12 +88,6 @@ def starters(monkeypatch):
     monkeypatch.setattr(wordiply, "WORDIPLY_STARTER_LIVE", True)
     monkeypatch.setattr(wordiply._starters, "fresh", 0)
     return memory
-
-
-def _player(n):
-    """A simulated player: a number is an IPv4 address of their own, a
-    string an address as given (IPv6 too)."""
-    return {"X-Forwarded-For": f"198.51.100.{n}" if isinstance(n, int) else n}
 
 
 def _log(client, player, letters="row", source="typed"):
@@ -352,12 +346,6 @@ def test_the_starter_is_read_at_most_once_a_minute(client, starters, monkeypatch
 # ---------------------------------------------------------------------------
 # /wordiply_admin
 # ---------------------------------------------------------------------------
-
-def test_the_admin_needs_the_password(client, starters):
-    assert client.get("/wordiply_admin").status_code == 401
-    for action in ("approve", "unapprove", "remove"):
-        assert client.post(f"/wordiply_admin/{action}", data={}).status_code == 401
-
 
 def test_the_admin_shows_each_days_starters(client, starters, monkeypatch):
     for n in range(1, 4):

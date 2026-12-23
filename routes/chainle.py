@@ -121,7 +121,8 @@ def _clue_list(raw, kind):
 def parse_request(data):
     """(clues, kind) from a POST body."""
     kind = data.get('kind', 'bridge')
-    if kind not in CLUES_PER_KIND:
+    # A string first: a list or an object can't be looked up (a 500).
+    if not isinstance(kind, str) or kind not in CLUES_PER_KIND:
         raise ValidationError('kind must be bridge or meaning')
     return _clue_list(data.get('clues'), kind), kind
 

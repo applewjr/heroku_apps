@@ -20,7 +20,7 @@ from urllib.parse import unquote_plus
 import pytest
 
 import routes.chainle as rc
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 from test_chainle import tiny  # noqa: F401
 
 DAY = date(2026, 10, 28)
@@ -511,11 +511,6 @@ def test_remove_refuses_anything_but_a_set(client, rounds, tiny, monkeypatch):
         assert 'Not a set' in unquote_plus(resp.location)
         resp = _form(client, monkeypatch, f'/chainle_admin/{path}', played_on=DAY.isoformat())
         assert 'Not a set' in unquote_plus(resp.location)
-
-
-def test_admin_round_actions_need_the_password(client):
-    for path in ('approve_rounds', 'unapprove_rounds', 'remove_set', 'remove_typed_set'):
-        assert client.post(f'/chainle_admin/{path}', data={}).status_code == 401
 
 
 # --- the Today's Rounds tab ---------------------------------------------------

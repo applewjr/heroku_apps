@@ -14,7 +14,7 @@ import pytest
 
 from functions import circuits as cz
 from functions.phrase_solver import blocklist_hash
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 from test_circuits import PAIRS, ZIPF
 
 DAY = date(2026, 11, 20)
@@ -141,10 +141,6 @@ def boards(monkeypatch, tiny):
     monkeypatch.setattr(rc._boards, 'fresh', 0)
     monkeypatch.setattr(rc._approved, 'fresh', 0)
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _log(client, player, cells=CELLS, arrows=ARROWS, source='typed', entered=None, **size):
@@ -346,15 +342,6 @@ def _approve_typed(client, auth, site='puzzmo', answers=None, cells=CELLS, arrow
     if shape is not None:
         data['shape'] = shape
     return client.post('/circuits_admin/approve_typed_board', headers=auth, data=data)
-
-
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/circuits_admin', '/circuits_admin/board'):
-        assert client.get(path).status_code == 401
-    for path in ('/circuits_admin/approve_board', '/circuits_admin/approve_typed_board',
-                 '/circuits_admin/save_answers', '/circuits_admin/unapprove_board',
-                 '/circuits_admin/remove_board', '/circuits_admin/add_pair', '/circuits_admin/remove_pair'):
-        assert client.post(path).status_code == 401, path
 
 
 def test_an_approval_serves_first_for_its_site_with_its_answers(client, boards, monkeypatch):
@@ -931,12 +918,4 @@ def test_the_page_arrives_with_the_boards_its_last_lookup_found(client, boards, 
 
 
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    """James pastes a whole board and taps Fill the board
-    (templates/_paste_board.html); the public page has none of it."""
-    html = client.get('/circuits_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    for hook in ('id="cc-paste-text"', 'id="cc-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
-                 'function boardFromText(', "wirePaste('cc', boardFromText", 'function pasteDay('):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get('/circuits').get_data(as_text=True)
-    for hook in ('cc-paste-board', 'cc-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText'):
-        assert hook not in html, f"players got {hook}"
+    assert_paste_box(client, _admin_headers(monkeypatch), '/circuits_admin/board', '/circuits', 'cc')

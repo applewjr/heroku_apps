@@ -277,6 +277,10 @@ def gather_contexto_crowd(cursor):
     return gather_crowd(cursor, 'contexto')
 
 
+def gather_weaver_crowd(cursor):
+    return gather_crowd(cursor, 'weaver')
+
+
 ##### rendering #####
 
 CSS = """
@@ -325,7 +329,8 @@ def _table(columns, rows, limit=MAX_ROWS_PER_TABLE):
 def render(now, health, latency, storage, feedback, blossom=((), (), None),
            smush=((), (), None), gtp=((), (), None), ribbit=((), (), None),
            chainle=((), (), None), typeshift=((), (), None), wordiply=((), (), None),
-           cube_clear=((), (), None), semantle=((), (), None), contexto=((), (), None)):
+           cube_clear=((), (), None), semantle=((), (), None), contexto=((), (), None),
+           weaver=((), (), None)):
     total_mb, tables = storage
     ok = sum(1 for r in health if r[1] == 'ok')
     bad = sum(1 for r in health if r[1] == 'FAIL')
@@ -396,6 +401,7 @@ def render(now, health, latency, storage, feedback, blossom=((), (), None),
             ('Cube Clear word', '/cube_clear_admin', cube_clear),
             ('Semantle word', '/semantle_admin', semantle),
             ('Contexto word', '/contexto_admin', contexto),
+            ('Weaver word', '/weaver_admin', weaver),
             ('Guess The Phrase phrase', '/guess_the_phrase_admin', gtp)):
         h.append('<h2>{} fixes by players, last 24 hours ({})</h2>'.format(title, len(cr_rows)))
         h.append('<p class="sub">Applied on their own once enough different players '
@@ -410,6 +416,10 @@ def render(now, health, latency, storage, feedback, blossom=((), (), None),
 
 
 def send(subject, html):
+    if not (config.GMAIL_SENDER_EMAIL and config.GMAIL_RECEIVER_EMAIL):
+        # Config vars, kept out of the public repo (config.py). Raised, so a
+        # missing one fails the job instead of sending nowhere.
+        raise RuntimeError('GMAIL_SENDER_EMAIL and GMAIL_RECEIVER_EMAIL must both be set')
     msg = MIMEText(html, 'html', 'utf-8')
     msg['Subject'] = subject
     msg['From'] = config.GMAIL_SENDER_EMAIL
@@ -443,6 +453,7 @@ def build(now):
         cube_clear = gather_cube_clear_crowd(cursor)
         semantle = gather_semantle_crowd(cursor)
         contexto = gather_contexto_crowd(cursor)
+        weaver = gather_weaver_crowd(cursor)
     finally:
         cursor.close()
         conn.close()
@@ -453,7 +464,7 @@ def build(now):
 
     html, ok, bad, total_mb = render(now, health, latency, storage, feedback,
                                      blossom, smush, gtp, ribbit, chainle, typeshift, wordiply, cube_clear,
-                                     semantle, contexto)
+                                     semantle, contexto, weaver)
     # The summary goes in the subject so the phone notification is the report.
     # Most days that is the only part read, and it should be enough.
     subject = 'JJ daily {} - {} ok, {} alert{}, {} MB'.format(

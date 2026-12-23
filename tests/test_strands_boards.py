@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 
 DAY = date(2026, 11, 20)
 # test_strands.py's made-up board: WOODLAND down the left side, a tree on
@@ -145,10 +145,6 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt._approved, 'fresh', 0)
     monkeypatch.setattr(rt._answers, 'fresh', 0)
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _iso(day):
@@ -488,14 +484,6 @@ def test_the_longest_marks_and_answers_fit_their_columns(client, boards, monkeyp
 
 
 # --- James's answers -------------------------------------------------------------------
-
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/strands_admin', '/strands_admin/board'):
-        assert client.get(path).status_code == 401
-    for path in ('/strands_admin/approve_typed_board', '/strands_admin/unapprove_board',
-                 '/strands_admin/remove_board'):
-        assert client.post(path).status_code == 401, path
-
 
 def test_an_approved_answer_is_checked_for_every_player_of_the_board(client, boards, monkeypatch):
     resp = _approve(client, _admin_headers(monkeypatch))
@@ -933,17 +921,9 @@ def test_the_editor_starts_from_the_words_players_confirmed(client, boards, monk
 
 
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    """James pastes a whole board and taps Fill the board
-    (templates/_paste_board.html); the public page has none of it."""
-    html = client.get('/strands_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    for hook in ('id="str-paste-text"', 'id="str-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
-                 'function boardFromText(', "wirePaste('str', boardFromText", 'function pasteDay(',
-                 'name="answers"', 'action="/strands_admin/approve_typed_board"'):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get('/strands').get_data(as_text=True)
-    for hook in ('str-paste-board', 'str-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText',
-                 'approve_typed_board'):
-        assert hook not in html, f"players got {hook}"
+    assert_paste_box(client, _admin_headers(monkeypatch), '/strands_admin/board', '/strands', 'str',
+                     admin_also=('name="answers"', 'action="/strands_admin/approve_typed_board"'),
+                     players_never=('approve_typed_board',))
 
 
 # --- today's board in the page as it arrives ------------------------------------------

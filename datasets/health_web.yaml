@@ -151,6 +151,13 @@ waffle:
     expect: 'id="waf-data-ok"'
     sev: warn
 
+# Weaver's page. The marker shows only when its word file loaded.
+weaver:
+    path: "/weaver"
+    max_ms: 3000
+    expect: 'id="wv-data-ok"'
+    sev: warn
+
 wordle:
     path: "/wordle"
     max_ms: 3000

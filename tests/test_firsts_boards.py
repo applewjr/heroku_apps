@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 
 DAY = date(2026, 11, 27)        # No. 002
 TODAY_N = 2
@@ -129,10 +129,6 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt._approved, 'fresh', 0)
     monkeypatch.setattr(rt._answers, 'fresh', 0)
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _log(client, player, tiles=TILES, source='typed', n=None, **extra):
@@ -483,14 +479,6 @@ def test_marks_need_a_board_key(client, boards):
 
 # --- admin ------------------------------------------------------------------------
 
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/firsts_admin', '/firsts_admin/board'):
-        assert client.get(path).status_code == 401
-    for path in ('/firsts_admin/board', '/firsts_admin/approve_typed_board', '/firsts_admin/unapprove_board',
-                 '/firsts_admin/remove_board'):
-        assert client.post(path).status_code == 401, path
-
-
 def test_an_approval_with_answers_serves_them_as_checked(client, boards, monkeypatch):
     auth = _admin_headers(monkeypatch)
     resp = _approve(client, auth, answers={'words': {'0': 'CAT'}, 'readings': {}})
@@ -593,9 +581,11 @@ def test_the_board_entry_page_takes_numbers_weeks_ahead(client, boards, monkeypa
     html = client.get('/firsts').get_data(as_text=True)
     # A player starts on their own newest puzzle (the offer's, by their date).
     assert 'let n = fstNewestN();' in html and f'const LAST_N = {TODAY_N + rt.LOCAL_AHEAD_DAYS};' in html
-    assert 'id="fst-paste-text"' not in html and "'fst-paste-text'" not in html, "players don't get the paste box"
-    for hook in ('fst-paste-board', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText', 'checkPasted'):
-        assert hook not in html, f"players got {hook}"
+
+
+def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
+    assert_paste_box(client, _admin_headers(monkeypatch), '/firsts_admin/board', '/firsts', 'fst',
+                     players_never=('checkPasted',))
 
 
 ADMIN_POSTS =('/firsts_admin/board', '/firsts_admin/approve_typed_board', '/firsts_admin/unapprove_board',

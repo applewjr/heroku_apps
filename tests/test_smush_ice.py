@@ -18,7 +18,7 @@ import pytest
 import routes.smush as smush
 import routes.smush_ice as smush_ice
 from functions import smush_ice_cold as ice
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 from test_smush_boards import DAY, LETTERS, _log, _todays, boards  # noqa: F401 - boards is a fixture
 
 TAG = "e:adilnrst"

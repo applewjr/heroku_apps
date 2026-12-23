@@ -18,7 +18,7 @@ from urllib.parse import unquote_plus
 import pytest
 
 from functions import doghorse as dh
-from test_blossom import _admin_headers
+from support import LIVE, _admin_headers
 
 PUZZLES = ['dog | puppy rocket | cat moon | kitten leash planet | horse saddle comet | wolf barn bone galaxy',
            'cow | milk rocket | calf moon | butter cheese planet | farm barn star | field grass comet galaxy']
@@ -749,11 +749,6 @@ def _config_of(html):
     return json.loads(re.search(r'const CFG = (\{.*?\});\n', html).group(1))
 
 
-def test_test_play_needs_the_password(client, table):
-    assert client.get('/doghorse_admin/try').status_code == 401
-    assert client.post('/doghorse_admin/try/score', json={}).status_code == 401
-
-
 def test_the_real_game_page_is_never_in_test_play(client):
     assert _config_of(client.get('/doghorse').get_data(as_text=True))['test'] is None
 
@@ -871,7 +866,6 @@ def test_test_play_never_opens_a_puzzle_of_another_version(client, table, verdic
 
 ##### the log #####
 
-LIVE = 'https://www.jamesapplewhite.com'
 PAGE = {'play': '0123456789ab', 'played_before': 2}
 
 

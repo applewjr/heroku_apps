@@ -10,8 +10,6 @@ import httpx
 pd.options.mode.chained_assignment = None
 
 
-gmail_sender_email = 'james.r.applewhite@gmail.com'
-gmail_receiver_email = 'james.r.applewhite@gmail.com'
 gmail_subject = 'mtg_prices.py'
 MAX_NAME_LEN = 22
 MAX_SET_LEN = 12
@@ -19,11 +17,15 @@ BSKY_LIMIT = 300
 
 
 def load_config():
+    # The email addresses are config vars too (the same two the daily digest
+    # reads), so the address isn't in the public repo.
     if 'IS_HEROKU' in os.environ:
         bsky_handle = os.environ.get('bsky_handle')
         bsky_app_password = os.environ.get('bsky_app_password')
         GMAIL_PASS = os.environ.get('GMAIL_PASS')
         MTG_PATH = os.environ.get('MTG_PATH')
+        sender = os.environ.get('GMAIL_SENDER_EMAIL')
+        receiver = os.environ.get('GMAIL_RECEIVER_EMAIL')
     else:
         import sys
         script_directory = os.path.dirname(os.path.abspath(__file__))
@@ -34,7 +36,9 @@ def load_config():
         bsky_app_password = secret_pass.bsky_app_password
         GMAIL_PASS = secret_pass.GMAIL_PASS
         MTG_PATH = secret_pass.MTG_PATH
-    return bsky_handle, bsky_app_password, GMAIL_PASS, MTG_PATH
+        sender = secret_pass.GMAIL_SENDER_EMAIL
+        receiver = secret_pass.GMAIL_RECEIVER_EMAIL
+    return bsky_handle, bsky_app_password, GMAIL_PASS, MTG_PATH, sender, receiver
 
 
 def get_bsky_client(handle, app_password):
@@ -114,7 +118,7 @@ def summary_to_email_text(s):
 
 
 # Load configuration
-bsky_handle, bsky_app_password, GMAIL_PASS, MTG_PATH = load_config()
+bsky_handle, bsky_app_password, GMAIL_PASS, MTG_PATH, gmail_sender_email, gmail_receiver_email = load_config()
 
 # Get bluesky client
 try:

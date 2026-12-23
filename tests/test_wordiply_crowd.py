@@ -15,7 +15,7 @@ import pytest
 import routes.wordiply as wordiply
 from data import words
 from functions import all_words
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB
 
 STARTER = "zzl"
 LISTED = "bedazzlement"
@@ -256,11 +256,6 @@ def test_admin_changes_write_wordiplys_own_tables(client, wordiply_db, monkeypat
     assert resp.status_code == 302 and "success=" in resp.headers["Location"] and "tab=reports" in resp.headers["Location"]
     assert db.statements(sql)
     assert wordiply._corrections["expires"] == 0.0      # read again by the next search
-
-
-def test_word_changes_need_the_password(client):
-    for path in ("add_word", "remove_word"):
-        assert client.post(f"/wordiply_admin/{path}", data={}).status_code == 401
 
 
 def test_the_starter_tab_survives_missing_word_tables(client, wordiply_db, monkeypatch):

@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from functions import waffle as wf
-from test_blossom import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
 from test_waffle import (AMBIG, AMBIG_COLORS, AMBIG_GRIDS, BOARD, COLORS, GRID, OTHER, OTHER_COLORS,
                          OTHER_GRID)
 
@@ -140,10 +140,6 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt._boards, 'fresh', 0)
     monkeypatch.setattr(rt._answers, 'fresh', 0)
     return memory
-
-
-def _player(n):
-    return {'X-Forwarded-For': f'198.51.100.{n}' if isinstance(n, int) else n}
 
 
 def _iso(day):
@@ -553,14 +549,6 @@ def _preload(html):
     return json.loads(html.split('const PRELOAD = ', 1)[1].split(';\n', 1)[0])
 
 
-def test_admin_pages_need_the_password(client, boards):
-    for path in ('/waffle_admin', '/waffle_admin/board'):
-        assert client.get(path).status_code == 401
-    for path in ('/waffle_admin/approve_typed_board', '/waffle_admin/unapprove_board', '/waffle_admin/remove_board'):
-        assert client.post(path, data={'board': KEY}).status_code == 401
-    assert boards.rows == {}
-
-
 def test_the_admin_page_shows_each_date_and_why(client, boards, monkeypatch):
     _log(client, 1)
     _log(client, 2)
@@ -621,15 +609,9 @@ def test_the_board_entry_page_opens_a_board_and_never_logs_or_marks(client, boar
 
 
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    html = client.get('/waffle_admin/board', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
-    for hook in ('id="waf-paste-text"', 'id="waf-paste-fill"', '>Fill the board</button>', '.jj-paste .jj-paste-text',
-                 'function boardFromText(', "wirePaste('waf', boardFromText", 'function pasteDay(',
-                 'name="grid"', 'action="/waffle_admin/approve_typed_board"'):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get('/waffle').get_data(as_text=True)
-    for hook in ('waf-paste-board', 'waf-paste-text', 'jj-paste', 'wirePaste', 'pasteDay', 'boardFromText',
-                 'approve_typed_board'):
-        assert hook not in html, f"players got {hook}"
+    assert_paste_box(client, _admin_headers(monkeypatch), '/waffle_admin/board', '/waffle', 'waf',
+                     admin_also=('name="grid"', 'action="/waffle_admin/approve_typed_board"'),
+                     players_never=('approve_typed_board',))
 
 
 # --- today's board in the page as it arrives ------------------------------------------

@@ -1,0 +1,1232 @@
+{% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
+
+{# The questions, once: the page's FAQ and its JSON-LD both loop over these. #}
+{% set faq = [
+    ('What is Weaver?',
+     "Weaver is a daily word ladder game. You get a start word and an end word with the same number of letters, 4 or 5. Change one letter at a time to turn the start word into the end word, and every word on the way has to be a real word. You can take as many moves as you need. Finishing in the fewest moves possible is a perfect game."),
+    ('How does this solver help without spoiling the puzzle?',
+     "Pick Hints and every word between the start and the end stays hidden until you ask: first which letter changes, then the word itself, one rung at a time. Pick Answers to see the whole ladder. The page remembers which one you like."),
+    ('How does it find the fewest moves?',
+     "It works outward from the end word: every word one letter away, then every word one letter away from those, and so on until it reaches your start word. So the ladder it shows is as short as its word list allows. When several ladders are that short, it picks the one whose least common word is the most common, so you're likely to know every word on it."),
+] %}
+{% set faq_boards = [
+    ('Do I have to type the words in?',
+     "Often not. Players enter the start and end words into this solver as they play, so once other players have entered today's, they're offered above the boxes: tap them and the ladder appears. Check they match your game. If they don't, tap Not my board."),
+] if boards_on else [] %}
+{% set faq_more = [
+    ("I'm partway through. Can I still use it?",
+     "Yes. Type the word you're on in the third box, Word you're on, and the solver finds the fewest moves from there to the end word. The start and end words stay as they are."),
+    ('When does a new Weaver puzzle come out?',
+     "At 05:00 UTC, for every player wherever they are: midnight Eastern and 9pm Pacific in winter, 1am Eastern and 10pm Pacific in summer. Each day's puzzle has its own number."),
+    ("Why does the game refuse a word on the ladder?",
+     "The solver uses SCOWL, a public English word list made for spell checkers, not the game's own list, so a few words differ. If Weaver refuses a word on the ladder, tap the cross next to it: the solver finds another ladder without it, and your report helps fix the list."),
+    ('Does it work for older puzzles?',
+     "Yes. The solver only needs the two words you type, so it works for today's puzzle, past puzzles and practice games alike."),
+    ('About this tool',
+     "This is an unofficial helper for Weaver, provided for assistance and entertainment purposes only. It is not affiliated with, endorsed by or sponsored by Weaver or its makers. It never connects to the game: its words come from SCOWL (Spell Checker Oriented Word Lists) by Kevin Atkinson, ranked by how common each word is in English."),
+] %}
+{% set questions = faq + faq_boards + faq_more %}
+
+{% block title %}{% if approve %}Approve your Weaver board{% else %}{{ title }}{% endif %}{% endblock %}
+
+{% block meta %}
+<meta name="description" content="{{ description }}">
+<link rel="canonical" href="https://www.jamesapplewhite.com/weaver">
+<meta name="keywords" content="weaver answer today, weaver hints, weaver word ladder, weaver solver, weaver game, word ladder solver, weaver fewest moves">
+<meta property="og:title" content="{{ title }}">
+<meta property="og:description" content="Enter today's Weaver start and end words for hints one rung at a time, or the whole word ladder in the fewest moves.">
+<meta property="og:url" content="https://www.jamesapplewhite.com/weaver">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="JJ Apps">
+
+{% if schema_data %}
+<script type="application/ld+json">{{ schema_data | tojson }}</script>
+{% endif %}
+
+{% if not approve %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {% for q, a in questions %}
+    {"@type": "Question", "name": {{ q | tojson }}, "acceptedAnswer": {"@type": "Answer", "text": {{ a | tojson }}}}{% if not loop.last %},{% endif %}
+
+    {% endfor %}
+  ]
+}
+</script>
+{% endif %}
+{% endblock %}
+
+{% block head %}
+<style>
+/* ---------- intro ---------- */
+.wv-sub { font-size: 14px; color: #6b7280; margin: 4px auto 0; max-width: 560px; line-height: 1.5; padding: 0 12px; }
+.wv-unofficial { font-size: 12px; color: #6b7280; margin: 6px auto 0; padding: 0 12px; }
+.wv-notice {
+    max-width: 560px; margin: 14px auto 0; padding: 10px 14px; border-radius: 8px;
+    background-color: #fbf0f0; border: 1px solid #ecd3d3; color: #a55; font-size: 14px;
+}
+.wv-h1 { text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2; }
+.wv-h1 .jj-beta-tag { font-size: 0.4em; vertical-align: 0.6em; }
+
+/* ---------- mode pills (as on /cube_clear) ---------- */
+.wv-modes { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; margin: 14px auto 0; padding: 0 12px; }
+.wv-modes[hidden] { display: none; }
+.wv-modes-label { font-size: 13px; color: #6b7280; margin-right: 2px; }
+.wv-mode {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 999px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 7px 16px; min-height: 40px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.wv-mode.active { background-color: #02484d; border-color: #02484d; color: #fff; }
+
+/* ---------- today's boards ---------- */
+.wv-shared {
+    box-sizing: border-box; width: min(92vw, 440px); margin: 12px auto 0; padding: 12px 14px;
+    background-color: #fffbe6; border: 1px solid #f0d97a; border-radius: 10px; text-align: center;
+}
+.wv-shared[hidden] { display: none; }
+.wv-shared-text { font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; margin: 0 0 10px; }
+.wv-shared-text[hidden] { display: none; }
+.wv-shared-picks { display: flex; flex-direction: column; gap: 10px; }
+.wv-shared-pick {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px;
+    width: 100%; box-sizing: border-box; padding: 10px 12px; background-color: #fff;
+    border: 2px solid #02484d; border-radius: 10px; font-family: inherit; cursor: pointer;
+}
+.wv-shared-pick:hover, .wv-shared-pick:focus-visible { border-color: #ffd700; box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.45); outline: none; }
+.wv-mini-pair { display: flex; align-items: center; gap: 6px; }
+.wv-mini { display: flex; gap: 2px; }
+.wv-mini span {
+    display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 3px;
+    background-color: #02484d; color: #fff; font-size: 11px; font-weight: 700; line-height: 1;
+}
+.wv-mini-arrow { color: #02484d; font-size: 14px; font-weight: 700; }
+.wv-shared-side { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.wv-shared-btn {
+    background-color: #02484d; border-radius: 8px; color: #fff; font-size: 15px; font-weight: 600;
+    padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: flex; align-items: center;
+}
+.wv-shared-note { font-size: 12px; font-weight: 600; color: #6b7280; }
+
+/* ---------- the board: two words, and the one you're on ---------- */
+.wv-wrap { box-sizing: border-box; width: min(92vw, 420px); margin: 14px auto 0; }
+.wv-entry {
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 6px 8px;
+    padding: 12px; background-color: #f4f8f8; border: 2px solid #cfe0e0; border-radius: 14px; text-align: left;
+}
+.wv-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.wv-field-wide { grid-column: 1 / -1; margin-top: 4px; }
+.wv-label { font-size: 13px; font-weight: 700; color: #02484d; }
+.wv-label .wv-optional { font-weight: 400; color: #6b7280; }
+.wv-arrow { font-size: 20px; font-weight: 700; color: #02484d; padding-bottom: 12px; }
+/* Two classes, to beat base.html's input[type=text] padding. */
+.wv-entry .wv-input {
+    box-sizing: border-box; width: 100%; min-width: 0; min-height: 48px; margin: 0; padding: 6px 8px;
+    border: 2px solid #02484d; border-radius: 8px; background-color: #fff; color: #02484d;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 22px; font-weight: 700;
+    letter-spacing: 5px; text-align: center; text-transform: uppercase;
+}
+.wv-entry .wv-input:focus { outline: none; box-shadow: 0 0 0 3px #ffd700; }
+.wv-entry .wv-input.bad { border-color: #e55555; }
+.wv-entry .wv-input::placeholder { color: #9cc3c1; letter-spacing: 1px; font-size: 14px; font-weight: 600; text-transform: none; font-family: inherit; }
+.wv-actions-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0 0; min-height: 0; }
+.wv-hint { font-size: 13px; color: #6b7280; margin: 8px auto 0; min-height: 18px; line-height: 1.5; text-align: center; }
+.wv-hint.warn { color: #a55; }
+
+/* ---------- buttons ---------- */
+.wv-btn {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 8px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 44px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 0.15s ease;
+}
+.wv-btn:hover { background-color: #eef4f4; }
+.wv-btn.primary { background-color: #02484d; border-color: #02484d; color: #fff; }
+.wv-btn.primary:hover { background-color: #03595f; }
+.wv-btn[hidden] { display: none; }
+.wv-btn:disabled, .wv-btn:disabled:hover { background-color: #e5e7eb; color: #9ca3af; border-color: #e5e7eb; cursor: not-allowed; }
+
+/* ---------- results: the ladder ---------- */
+.wv-results { box-sizing: border-box; width: min(92vw, 420px); margin: 6px auto 0; text-align: left; }
+.wv-results[hidden] { display: none; }
+.wv-results.stale { opacity: 0.55; }
+.wv-summary { font-size: 15px; font-weight: 600; color: #02484d; margin: 10px 0 0; line-height: 1.5; text-align: center; }
+.wv-note { font-size: 13px; color: #374151; margin: 6px 0 0; line-height: 1.5; text-align: center; }
+.wv-note.warn { color: #a55; }
+.wv-legend { font-size: 12px; color: #6b7280; margin: 6px 0 8px; text-align: center; line-height: 1.5; }
+.wv-legend .key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin: 0 3px 0 6px; }
+.wv-legend .key.match { background-color: #02484d; }
+.wv-legend .key.changed { background-color: #fff; box-shadow: inset 0 0 0 3px #e0a800; }
+.wv-ladder { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; }
+/* Every rung is the same height whatever it shows, so revealing one never
+   moves the rungs or buttons below it. */
+.wv-rung {
+    --t: 32px;
+    display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: calc(var(--t) + 16px);
+    padding: 6px 8px; border: 1px solid #e9ecef; border-radius: 8px; background-color: #f8f9fa;
+}
+.wv-rung.ends { background-color: #eef4f4; border-color: #cfe0e0; }
+.wv-rung-n {
+    flex: 0 0 38px; font-size: 11px; font-weight: 700; color: #02484d; text-align: center;
+    text-transform: uppercase; letter-spacing: 0.5px;
+}
+.wv-rung-n.num {
+    flex: 0 0 24px; height: 24px; margin: 0 7px; border-radius: 50%; background-color: #02484d; color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 12px; letter-spacing: 0;
+}
+.wv-tiles { display: flex; gap: 3px; flex: 0 0 auto; }
+.wv-tile {
+    display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+    width: var(--t); height: var(--t); border: 2px solid #02484d; border-radius: 6px;
+    background-color: #fff; color: #02484d; font-size: 17px; font-weight: 700; line-height: 1;
+}
+/* A letter already where the end word has it. */
+.wv-tile.match { background-color: #02484d; color: #fff; }
+/* The letter this move changes. */
+.wv-tile.changed { box-shadow: 0 0 0 3px #e0a800; }
+.wv-tile.blank { border-style: dashed; border-color: #9cc3c1; background-color: #f9fbfb; color: transparent; }
+.wv-tile.ask { border-color: #e0a800; background-color: #fff4c2; color: #a07800; }
+.wv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wv-rung-act { margin-left: auto; flex: 0 0 auto; display: flex; gap: 6px; }
+.wv-step-btn {
+    min-height: 36px; margin: 0; padding: 0 10px; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 12px; font-weight: 700;
+    white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.wv-step-btn.primary { background-color: #02484d; border-color: #02484d; color: #fff; }
+.wv-step-btn:disabled { background-color: #f3f4f6; border-color: #e5e7eb; color: #9ca3af; cursor: default; }
+.wv-icon-btn {
+    min-width: 40px; min-height: 36px; margin: 0; padding: 0 10px; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #a55; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.wv-icon-btn:hover { background-color: #fbf0f0; }
+.reject-confirm {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+    padding: 8px; border: 1px dashed #e55555; border-radius: 8px; background-color: #fff;
+}
+.reject-confirm-q { width: 100%; font-size: 13px; font-weight: 600; color: #374151; }
+.reject-confirm button {
+    min-height: 36px; padding: 4px 10px; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.reject-confirm .confirm-refused { color: #a55; border-color: #ecd3d3; }
+.wv-section { font-size: 14px; font-weight: 700; color: #02484d; margin: 16px 0 6px; }
+.wv-section .wv-section-note { font-weight: 400; color: #6b7280; font-size: 12px; }
+.wv-hidden-pile { display: flex; flex-wrap: wrap; gap: 6px; }
+.wv-hidden-pile button {
+    min-height: 34px; padding: 4px 10px; border: 1px dashed #cdd8d7; border-radius: 999px; background-color: #fff;
+    color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px;
+    font-weight: 700; letter-spacing: 1px; text-decoration: line-through; cursor: pointer;
+}
+
+{% if approve %}
+/* ---------- James's board entry ---------- */
+.wv-dev-note {
+    box-sizing: border-box; width: calc(100% - 24px); max-width: 460px; margin: 8px auto 0;
+    padding: 8px 12px; font-size: 13px; line-height: 1.4; color: #02484d;
+    background-color: #eef4f4; border: 1px dashed #4f9a97; border-radius: 8px;
+}
+.wv-load-error { color: #a55; background-color: #fbf0f0; border: 1px solid #ecd3d3; }
+.wv-approve {
+    box-sizing: border-box; width: calc(100% - 24px); max-width: 460px; margin: 14px auto 0;
+    padding: 12px; background-color: #eef4f4; border: 1px solid #4f9a97; border-radius: 8px; text-align: left;
+}
+.wv-approve label { font-size: 14px; font-weight: 600; color: #02484d; }
+.wv-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
+.wv-approve .wv-btn { margin-top: 10px; }
+.wv-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{% endif %}
+
+/* ---------- shared bits ---------- */
+.wv-play-row { margin: 20px 0; text-align: center; min-height: 51px; }
+.wv-clear-btn {
+    background-color: #f8f9fa; color: #495057; border: 1px solid #e9ecef; padding: 12px 20px;
+    border-radius: 8px; display: inline-block; margin: 4px; font-family: inherit; font-size: 14px;
+    white-space: nowrap; cursor: pointer; transition: all 0.2s ease;
+}
+.wv-clear-btn:hover { background-color: #e9ecef; }
+/* A side gutter on phones, like the rest of the page. */
+.instructions {
+    background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; width: calc(100% - 24px);
+    box-sizing: border-box; max-width: 600px; font-size: 14px; border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
+}
+.instructions-header {
+    display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin: 0;
+    padding: 10px 15px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none;
+}
+.instructions-header:focus-visible { outline: 3px solid #ffd700; outline-offset: -3px; }
+.instructions-header:hover { background-color: #e9ecef; }
+.instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
+.instructions-body { padding: 0 15px 15px 15px; text-align: left; }
+.instructions.collapsed .instructions-body { display: none; }
+.instructions.collapsed .instructions-toggle-icon { transform: rotate(-90deg); }
+.wv-sources { max-width: 700px; margin: 20px auto 10px; padding: 0 20px; text-align: left; }
+.wv-sources h2 { font-size: 16px; color: #333; margin-bottom: 12px; text-align: center; }
+.wv-sources p { font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6; }
+.wv-sources a { color: #02484d; text-decoration: underline; }
+.wv-toast {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background-color: #333; color: white;
+    padding: 12px 20px; border-radius: 6px; font-weight: bold; box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+    z-index: 2001; font-size: 14px; max-width: 90vw; text-align: center;
+}
+.wv-toast.warn { background-color: #ff6b6b; border: 2px solid #e55555; }
+
+@media (min-width: 480px) {
+    .wv-rung { --t: 36px; }
+    .wv-tile { font-size: 19px; }
+}
+@media (max-width: 480px) {
+    .wv-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
+}
+</style>
+{% if approve %}{{ paste_styles() }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<center>
+<br>
+<h1 class="wv-h1">{% if approve %}Approve your game's board{% else %}Weaver Answers &amp; Hints{% if is_new('/weaver') %} <span class="jj-new-tag">NEW</span>{% elif is_beta('/weaver') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+{% if approve %}
+<p class="wv-dev-note">Enter your game's start and end words: paste them below and tap Fill the board, or type them. Approve serves them to every player on the date you pick, first of the day's boards. Nothing here counts as a player. <a href="/weaver_admin">Back to Weaver admin</a></p>
+{% if load_error %}<p class="wv-dev-note wv-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('wv', 'wv-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'The start word, then the end word: RAIN SNOW'], rows=3) }}
+{% endif %}
+{% if data_ok %}
+<p class="wv-sub" id="wv-data-ok">Help with Weaver, the daily word ladder: hints one rung at a time, or the whole ladder in the fewest moves.{% if today_label %} Today is {{ today_label }}.{% endif %}</p>
+{% else %}
+<div class="wv-notice" role="alert">The solver is unavailable right now. Please try again in a few minutes.</div>
+{% endif %}
+<p class="wv-unofficial">Unofficial helper. Not affiliated with or endorsed by Weaver.</p>
+
+{# Hidden, not left out, on the approve page: the script below wires it. #}
+<div class="instructions collapsed" id="instructions-panel"{% if approve %} style="display: none;"{% endif %}>
+    <button type="button" class="instructions-header" id="instructions-toggle" aria-expanded="false" aria-controls="instructions-panel">
+        <strong>How to use</strong>
+        <span class="instructions-toggle-icon" aria-hidden="true">&#9660;</span>
+    </button>
+    <div class="instructions-body">
+        <strong>1. Enter the board.</strong> Type your game's start word and end word, 4 or 5 letters each.{% if boards_on %}
+        Once other players have entered today's, you can skip this: tap them above the boxes.{% endif %}
+        <br><br>
+        <strong>2. Hints or Answers.</strong> Pick one above the ladder. <strong>Hints</strong> keep every word
+        between the start and the end hidden: tap <strong>Which letter</strong> to see which letter changes next, then
+        <strong>Show word</strong>. <strong>Answers</strong> show the whole ladder. Letters already where the end word
+        has them are filled in, and the letter each move changes is ringed in gold.
+        <br><br>
+        <strong>3. Partway through?</strong> Type the word you're on in the third box, and the ladder starts from there.
+        If Weaver refuses a word on the ladder, tap &#10007; next to it and the solver finds another way.
+    </div>
+</div>
+
+{% if boards_on %}
+<div class="wv-shared" id="wv-shared" hidden>
+    <p class="wv-shared-text" id="wv-shared-one">Other players already entered today's words for you. Tap them to load them.</p>
+    <p class="wv-shared-text" id="wv-shared-many" hidden>Players entered more than one board today. Tap the one that matches your game.</p>
+    <div class="wv-shared-picks" id="wv-shared-picks"></div>
+</div>
+<script>
+/* The offer of today's boards (and yesterday's, early in the day), drawn
+   here while the page is still arriving, from what the server last looked
+   up (routes/weaver.py first_paint_reply), so it's in the first paint: drawn
+   later, it would push the boxes down, a layout shift. The main script draws
+   the offer with this same function, and still asks for the newest. `picks`
+   is [{b, number, yesterday}], b.start and b.end the two words. */
+function wvShowOffer(picks) {
+    const one = document.getElementById('wv-shared-one');
+    const picksEl = document.getElementById('wv-shared-picks');
+    if (one.dataset.text === undefined) one.dataset.text = one.textContent;
+    one.hidden = picks.length > 1;
+    document.getElementById('wv-shared-many').hidden = !one.hidden;
+    one.textContent = picks.length === 1 && picks[0].yesterday
+        ? "Still on yesterday's puzzle? Other players entered its words. Tap them to load them."
+        : one.dataset.text;
+    const mini = word => {
+        const el = document.createElement('span');
+        el.className = 'wv-mini';
+        [...word].forEach(ch => {
+            const s = document.createElement('span');
+            s.textContent = ch.toUpperCase();
+            el.appendChild(s);
+        });
+        return el;
+    };
+    picksEl.replaceChildren(...picks.map((p, k) => {
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = 'wv-shared-pick';
+        pick.dataset.pick = String(k);
+        pick.setAttribute('aria-label', 'Load the board ' + p.b.start.toUpperCase() + ' to ' + p.b.end.toUpperCase());
+        const pair = document.createElement('span');
+        pair.className = 'wv-mini-pair';
+        pair.setAttribute('aria-hidden', 'true');
+        const arrow = document.createElement('span');
+        arrow.className = 'wv-mini-arrow';
+        arrow.textContent = '\u2192';
+        pair.append(mini(p.b.start), arrow, mini(p.b.end));
+        const side = document.createElement('span');
+        side.className = 'wv-shared-side';
+        const label = document.createElement('span');
+        label.className = 'wv-shared-btn';
+        label.textContent = 'Load this board';
+        const note = document.createElement('span');
+        note.className = 'wv-shared-note';
+        note.textContent = (p.yesterday ? "Yesterday's puzzle, " : '') + (p.number ? 'Weaver #' + p.number : '');
+        side.append(label, note);
+        pick.append(pair, side);
+        return pick;
+    }));
+    picksEl._picks = picks;
+    document.getElementById('wv-shared').hidden = false;
+}
+(function () {
+    const reply = {{ first_reply | default(none) | tojson }};
+    if (!reply) return;
+    const picks = reply.boards.map(b => ({b, day: reply.day, number: reply.number, yesterday: false}))
+        .concat(reply.yesterday.map(b => ({b, day: reply.yesterday_day, number: reply.yesterday_number, yesterday: true})));
+    if (!picks.length) return;
+    // A saved board of the player's own comes back instead (restore). One
+    // from an earlier day is cleared there, and the offer then comes late.
+    try {
+        const s = JSON.parse(localStorage.getItem('weaverSolverState_v1'));
+        if (s && (s.start || s.end)) return;
+    } catch (_) {}
+    wvShowOffer(picks);
+})();
+</script>
+{% endif %}
+
+<div class="wv-wrap" id="wv-wrap">
+    <div class="wv-entry" role="group" aria-label="Your board">
+        <div class="wv-field">
+            <label class="wv-label" for="wv-start">Start</label>
+            <input type="text" class="wv-input" id="wv-start" maxlength="5" autocomplete="off" autocorrect="off"
+                   autocapitalize="characters" spellcheck="false" enterkeyhint="next" placeholder="4-5 letters">
+        </div>
+        <span class="wv-arrow" aria-hidden="true">&#8594;</span>
+        <div class="wv-field">
+            <label class="wv-label" for="wv-end">End</label>
+            <input type="text" class="wv-input" id="wv-end" maxlength="5" autocomplete="off" autocorrect="off"
+                   autocapitalize="characters" spellcheck="false" enterkeyhint="next" placeholder="4-5 letters">
+        </div>
+        <div class="wv-field wv-field-wide">
+            <label class="wv-label" for="wv-current">Word you're on <span class="wv-optional">(optional, if you're partway)</span></label>
+            <input type="text" class="wv-input" id="wv-current" maxlength="5" autocomplete="off" autocorrect="off"
+                   autocapitalize="characters" spellcheck="false" enterkeyhint="done" placeholder="leave blank at the start">
+        </div>
+    </div>
+    <div class="wv-actions-row">
+        <button type="button" class="wv-btn" id="wv-not-mine" hidden>&#8617; Not my board</button>
+    </div>
+    <p class="wv-hint" id="wv-hint" aria-live="polite"></p>
+</div>
+
+{% if approve %}
+{# The board goes in `board` when Approve is pressed (see the approve section
+   of the script); routes/weaver.py checks it all again. #}
+<form method="POST" action="/weaver_admin/approve_typed_board" class="wv-approve" id="wv-approve">
+    <label>Date <input type="date" name="played_on" id="wv-approve-date" value="{{ approve_day.strftime('%Y-%m-%d') }}" required></label>
+    <input type="hidden" name="board" id="wv-approve-board">
+    <input type="hidden" name="tab" value="boards">
+    <div><button type="submit" class="wv-btn primary" id="wv-approve-btn" disabled>Approve</button></div>
+    <p class="wv-approve-status" id="wv-approve-status" aria-live="polite"></p>
+</form>
+{% endif %}
+
+{# Hints or Answers, right above what it changes: hidden until the board can
+   be solved (renderResults). #}
+<div class="wv-modes" id="wv-modes" role="group" aria-label="Show me" hidden>
+    <span class="wv-modes-label">Show me:</span>
+    <button type="button" class="wv-mode" data-mode="help">Hints</button>
+    <button type="button" class="wv-mode" data-mode="solve">Answers</button>
+</div>
+
+<div class="wv-results" id="wv-results" aria-live="polite" hidden></div>
+
+<br>
+<div class="wv-play-row">
+    {% if not approve %}
+    <a href="https://wordwormdormdork.com/weaver/" class="action-btn" target="_blank" rel="noopener noreferrer">&#129692; Play Weaver</a>
+    <a href="/feedback" class="action-btn">&#128172; Give Feedback</a>
+    {% endif %}
+    <button type="button" class="wv-clear-btn" id="wv-clear">&#128260; Clear board</button>
+</div>
+
+{% if not approve %}
+{% with current='/weaver' %}{% include '_related_solvers.html' %}{% endwith %}
+
+<section style="max-width: 700px; margin: 30px auto 10px; padding: 0 20px; text-align: left;">
+  <h2 style="font-size: 18px; color: #333; margin-bottom: 16px; text-align: center;">Frequently Asked Questions</h2>
+  <div style="border-top: 1px solid #e9ecef;">
+    {% for q, a in questions %}
+    <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
+      <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">{{ q }}</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">{{ a }}</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section id="wv-sources" class="wv-sources">
+  <h2>Data sources</h2>
+  <p>This helper is not affiliated with or endorsed by Weaver. Its ladders come from the public word lists below, never from the game's puzzles or answers.</p>
+  <p><strong>Words.</strong> The 4- and 5-letter words of <a href="http://wordlist.aspell.net/" target="_blank" rel="noopener noreferrer">SCOWL</a> (Spell Checker Oriented Word Lists) size 60, American spelling. Copyright 2000-2018 by Kevin Atkinson; used under its permission notice, which allows any use.</p>
+  <p><strong>Word frequencies.</strong> From Peter Norvig's English word counts, with gaps filled from <a href="https://github.com/rspeer/wordfreq" target="_blank" rel="noopener noreferrer">wordfreq</a> by Robyn Speer (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>). When several ladders are equally short, the one with commoner words comes first.</p>
+</section>
+{% endif %}
+<br>
+<br>
+</center>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+
+    // Yesterday's board stays on offer, and saved, this many hours into
+    // Weaver's new day (routes/weaver.py YESTERDAY_HOURS).
+    const YESTERDAY_HOURS = {{ yesterday_hours }};
+    // Weaver's puzzle #1 (functions/weaver.py PUZZLE_ZERO).
+    const PUZZLE_ZERO = {{ puzzle_zero | tojson }};
+    const MAX_EXCLUDE = {{ max_exclude }};
+    // Where this copy posts, and whether it offers today's boards.
+    const POST_URL = {{ post_url | tojson }};
+    const BOARDS_ON = {{ 'true' if boards_on else 'false' }};
+    const APPROVE = {{ 'true' if approve else 'false' }};
+    {# James's board entry keeps a board of its own, so it never touches his
+       game on the public page, and it never logs a board or a vote. Jinja
+       comments here keep that page's address out of the public page. #}
+    const STORAGE_KEY = {{ ('weaverApproveState_v1' if approve else 'weaverSolverState_v1') | tojson }};
+    const LOG_BOARDS = !APPROVE;
+    const VOTES = !APPROVE;
+    const MODE_KEY = 'weaverMode_v1';
+    // A board the player has looked at this long, untouched, counts as used
+    // and is logged (once per version).
+    const LOG_AFTER_MS = 4000;
+    // Typing pauses this long before the ladder is worked out.
+    const TYPE_PAUSE_MS = 350;
+
+    /* ---------- state ---------- */
+    let start = '', end = '', current = '';   // lower case, letters only
+    let hidden = [];                          // words hidden with ✗ (Weaver refused them)
+    let boardSource = 'typed';                // 'typed' | 'shared' (a board on offer, untouched) | 'edited' (shared, then changed)
+    let boardDay = '';                        // Weaver's date when this board was started
+    let loggedSig = '';                       // the board as last logged
+    let offerClear = false;                   // a board from the offer is loaded: show Not my board
+    let mode = 'help';
+    let last = null, lastSig = '';            // the solver's reply, and what it answers
+    let reveal = [], revealFor = '';          // Hints: per rung, 0 hidden, 1 which letter, 2 the word; for the ladder revealFor
+    let solveTimer = null, solveSeq = 0, logTimer = null;
+    let sharedBoards = [], sharedYesterday = [], sharedDay = '', sharedYesterdayDay = '';
+    let sharedNumber = null, sharedYesterdayNumber = null, sharedFetchedOn = '';
+
+    const startEl = document.getElementById('wv-start');
+    const endEl = document.getElementById('wv-end');
+    const currentEl = document.getElementById('wv-current');
+    const hintEl = document.getElementById('wv-hint');
+    const notMineBtn = document.getElementById('wv-not-mine');
+    const resultsEl = document.getElementById('wv-results');
+    const modesEl = document.getElementById('wv-modes');
+    const sharedEl = document.getElementById('wv-shared');
+    const sharedPicks = document.getElementById('wv-shared-picks');
+
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+    const up = w => String(w).toUpperCase();
+    const WORD_RE = /^[a-z]{4,5}$/;
+
+    /* ---------- Weaver's calendar ---------- */
+    // Weaver's day is the date five hours behind UTC, for every player: a new
+    // puzzle at 05:00 UTC, with no daylight saving shift (routes/weaver.py).
+    const SHIFT_MS = 5 * 3600000, DAY_MS = 86400000;
+    const pad2 = n => String(n).padStart(2, '0');
+    const gameDate = () => new Date(Date.now() - SHIFT_MS);
+    function gameDay() {
+        const d = gameDate();
+        return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+    }
+    const gameHour = () => gameDate().getUTCHours();
+    function dayMs(day) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || '');
+        return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
+    }
+    function dayBefore(day) {
+        const ms = dayMs(day);
+        if (isNaN(ms)) return '';
+        const d = new Date(ms - DAY_MS);
+        return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+    }
+    const puzzleNumber = day => Math.round((dayMs(day) - dayMs(PUZZLE_ZERO)) / DAY_MS) + 1;
+
+    /* ---------- the board ---------- */
+    // Why the board can't be solved yet, or '' if it can.
+    function problem() {
+        if (!start && !end) return 'Type the start and end words from your game.';
+        if (!start || !end) return start ? 'Now the end word.' : 'Now the start word.';
+        for (const [w, name] of [[start, 'start'], [end, 'end']]) {
+            if (w.length < 4) return "Weaver's words have 4 or 5 letters: the " + name + ' word needs more.';
+        }
+        if (start.length !== end.length) return 'The start and end words need the same number of letters.';
+        if (start === end) return 'The start and end words are the same word.';
+        if (current && current.length !== start.length) {
+            return 'The word you are on needs ' + start.length + ' letters, like the start word.';
+        }
+        return '';
+    }
+    const ready = () => !problem();
+    // The word the ladder climbs from: the one they're on, if they gave one.
+    const fromWord = () => (current && current !== start ? current : '');
+    const sigOf = () => JSON.stringify([start, end, fromWord(), hidden.slice().sort()]);
+    const fresh = () => last && lastSig === sigOf();
+
+    function clean(value) {
+        return String(value || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 5);
+    }
+
+    function renderInputs() {
+        if (startEl.value.toLowerCase() !== start) startEl.value = start;
+        if (endEl.value.toLowerCase() !== end) endEl.value = end;
+        if (currentEl.value.toLowerCase() !== current) currentEl.value = current;
+        const p = problem();
+        endEl.classList.toggle('bad', !!(start && end && end.length >= 4 && (end.length !== start.length || end === start)));
+        currentEl.classList.toggle('bad', !!(current && start && current.length !== start.length && current.length >= 4));
+        notMineBtn.hidden = !offerClear;
+        return p;
+    }
+
+    function renderHint(msg, warn) {
+        let text = msg, isWarn = !!warn;
+        if (msg === undefined) {
+            text = problem();
+            isWarn = false;
+        }
+        hintEl.textContent = text || '';
+        hintEl.classList.toggle('warn', isWarn);
+    }
+
+    function onType(el) {
+        const value = clean(el.value);
+        if (el.value !== value && el.value.toLowerCase() !== value) el.value = value;
+        if (el === currentEl) {
+            current = value;
+        } else {
+            if (el === startEl) start = value; else end = value;
+            if (boardSource === 'shared') boardSource = 'edited';
+            if (!boardDay) boardDay = gameDay();
+            offerClear = false;
+            if (sharedEl && (start || end)) sharedEl.hidden = true;
+        }
+        renderInputs();
+        renderHint();
+        renderApprove();
+        persist();
+        scheduleSolve(TYPE_PAUSE_MS);
+    }
+    [startEl, endEl, currentEl].forEach(el => {
+        el.addEventListener('input', () => onType(el));
+        el.addEventListener('keydown', e => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (el === startEl) endEl.focus();
+            else { el.blur(); scheduleSolve(0); }
+        });
+    });
+
+    /* ---------- solving ---------- */
+    function scheduleSolve(delay) {
+        clearTimeout(solveTimer);
+        if (!ready()) { renderResults(); return; }
+        if (fresh()) { renderResults(); return; }
+        solveTimer = setTimeout(solve, delay);
+    }
+
+    async function solve() {
+        if (!ready()) return;
+        const seq = ++solveSeq;
+        const sig = sigOf();
+        const body = {start: start, end: end, exclude: hidden.slice(0, MAX_EXCLUDE)};
+        if (fromWord()) body.current = fromWord();
+        renderResults(true);
+        try {
+            const resp = await fetch(POST_URL, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body)
+            });
+            const data = await resp.json();
+            if (seq !== solveSeq || sig !== sigOf()) return;
+            if (!resp.ok) {
+                renderHint((data && data.error) || 'Something went wrong. Tap Hints or Answers to try again.', true);
+                last = null; lastSig = '';
+                renderResults();
+                return;
+            }
+            // What this reply answers, kept with it: while the next one is
+            // on its way (or fails), the old reply stays in view, faded, and
+            // must not be read against the words now in the boxes.
+            data.asked = {from: body.current || '', end: body.end, hid: body.exclude.length > 0};
+            last = data;
+            lastSig = sig;
+            const ladderSig = Array.isArray(data.ladder) ? data.ladder.join(' ') : '';
+            if (ladderSig !== revealFor) {
+                revealFor = ladderSig;
+                reveal = (data.ladder || []).map(() => 0);
+            }
+            persist();
+            renderHint('');
+            renderResults();
+            gaOnce(mode === 'help' ? 'weaver_help' : 'weaver_solve');
+            clearTimeout(logTimer);
+            logTimer = setTimeout(maybeLog, LOG_AFTER_MS);
+        } catch (_) {
+            if (seq === solveSeq) {
+                toast('Could not reach the solver. Check your connection, then tap Hints or Answers.', true);
+                renderResults();
+            }
+        }
+    }
+
+    /* ---------- results ---------- */
+    function summaryText(r) {
+        const asked = r.asked;
+        const without = asked.hid ? ' without the words you hid' : '';
+        if (r.status === 'done') return "You're on the end word already: that's the puzzle solved.";
+        if (r.status === 'no_ladder') {
+            return 'No ladder in our word list joins these words' + without + '. Check them against your game.';
+        }
+        if (asked.from) return 'From ' + up(asked.from) + ', the fewest moves to ' + up(asked.end) + without + ': ' + r.moves + '.';
+        return 'Fewest moves' + without + ': ' + r.moves + '.';
+    }
+
+    function renderResults(waiting) {
+        const ok = ready();
+        modesEl.hidden = !ok;
+        if (!ok) {
+            resultsEl.hidden = true;
+            resultsEl.innerHTML = '';
+            return;
+        }
+        if (!last) {
+            resultsEl.hidden = false;
+            resultsEl.innerHTML = waiting ? '<p class="wv-summary">Working out the ladder...</p>' : '';
+            return;
+        }
+        resultsEl.hidden = false;
+        resultsEl.classList.toggle('stale', !fresh());
+        let html = '<p class="wv-summary">' + esc(summaryText(last)) + '</p>';
+        const unlisted = Array.isArray(last.unlisted) ? last.unlisted : [];
+        if (unlisted.length) {
+            html += '<p class="wv-note warn">' + esc(unlisted.map(up).join(' and ')) + (unlisted.length > 1 ? " aren't" : " isn't") +
+                ' in our word list. If that is a typo, fix it above; if it is the word in your game, the ladder still uses it.</p>';
+        }
+        if (last.status === 'ok' && Array.isArray(last.ladder) && last.ladder.length) {
+            html += '<p class="wv-legend"><span class="key match"></span>already in place<span class="key changed"></span>the letter this move changes</p>';
+            html += '<div class="wv-ladder">' + last.ladder.map(rungHtml).join('') + '</div>';
+        }
+        html += hiddenHtml();
+        resultsEl.innerHTML = html;
+    }
+
+    // The rung's tiles: each letter, filled if it's where the end word has
+    // it, ringed if this move changed it. In Hints, a rung not shown yet is
+    // blank tiles; "which letter" shows the word before it with a ? where
+    // the change goes.
+    function tilesHtml(word, k, state) {
+        const ladder = last.ladder;
+        const at = k > 0 ? last.changes[k - 1] : -1;
+        const prev = k > 0 ? ladder[k - 1] : '';
+        const goal = ladder[ladder.length - 1];
+        let out = '';
+        for (let i = 0; i < word.length; i++) {
+            let cls = 'wv-tile', ch = word[i];
+            if (state === 0) { cls += ' blank'; ch = ''; }
+            else if (state === 1) {
+                if (i === at) { cls += ' ask'; ch = '?'; }
+                else { ch = prev[i]; if (ch === goal[i]) cls += ' match'; }
+            } else {
+                if (ch === goal[i]) cls += ' match';
+                if (i === at) cls += ' changed';
+            }
+            out += '<span class="' + cls + '">' + esc(up(ch)) + '</span>';
+        }
+        return '<span class="wv-tiles" aria-hidden="true">' + out + '</span>';
+    }
+
+    function rungHtml(word, k) {
+        const ladder = last.ladder;
+        const n = ladder.length - 1;
+        const ends = k === 0 || k === n;
+        const shown = mode === 'solve' || ends ? 2 : (reveal[k] || 0);
+        const label = k === 0 ? (last.asked.from ? 'Now' : 'Start') : k === n ? 'End' : String(k);
+        let spoken = label + ': ';
+        if (shown === 2) spoken += up(word).split('').join(' ');
+        else if (shown === 1) spoken += 'letter ' + (last.changes[k - 1] + 1) + ' changes';
+        else spoken += 'hidden';
+        let act = '';
+        if (!ends) {
+            if (shown === 0) {
+                const can = k === 1 || (reveal[k - 1] || 0) === 2;
+                act = '<button type="button" class="wv-step-btn primary" data-act="letter" data-k="' + k + '"' + (can ? '' : ' disabled') + '>Which letter</button>';
+            } else if (shown === 1) {
+                act = '<button type="button" class="wv-step-btn" data-act="word" data-k="' + k + '">Show word</button>';
+            } else if (VOTES) {
+                act = '<button type="button" class="wv-icon-btn" data-act="reject" data-word="' + esc(word) + '" aria-label="' + esc(up(word)) + ' was refused" title="Weaver refused it">&#10007;</button>';
+            }
+        }
+        return '<div class="wv-rung' + (ends ? ' ends' : '') + '" data-row="' + k + '">' +
+            '<span class="wv-rung-n' + (ends ? '' : ' num') + '" aria-hidden="true">' + esc(label) + '</span>' +
+            '<span class="wv-sr">' + esc(spoken) + '</span>' +
+            tilesHtml(word, k, shown) +
+            '<span class="wv-rung-act">' + act + '</span></div>';
+    }
+
+    function hiddenHtml() {
+        if (!hidden.length) return '';
+        return '<p class="wv-section">Hidden <span class="wv-section-note">(Weaver refused them; tap one to bring it back)</span></p>' +
+            '<div class="wv-hidden-pile">' + hidden.map(w =>
+                '<button type="button" data-act="restore" data-word="' + esc(w) + '">' + esc(up(w)) + '</button>').join('') +
+            '</div>';
+    }
+
+    resultsEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-act]');
+        if (!btn || btn.disabled) return;
+        const act = btn.dataset.act;
+        if (act === 'restore') return restoreRejected(btn.dataset.word);
+        // Results for an older board stay in view, faded, until the new
+        // ones come; their buttons wait for those.
+        if (!fresh()) return;
+        const k = Number(btn.dataset.k);
+        if (act === 'letter') reveal[k] = 1;
+        else if (act === 'word') reveal[k] = 2;
+        else if (act === 'reject') { askRejected(btn, btn.dataset.word); return; }
+        else return;
+        persist();
+        renderResults();
+        // Keep the next control under the thumb: focus the button that took
+        // the place of the one tapped.
+        const again = resultsEl.querySelector('.wv-rung[data-row="' + k + '"] button');
+        if (again) again.focus({preventScroll: true});
+    });
+
+    /* ---------- refused words ---------- */
+    /* ✗ asks before it reports, as on /cube_clear: some players would ✗
+       words the game took. Taking a ✗ back, from the hidden list, stays one
+       tap. */
+    function askRejected(btn, word) {
+        const open = resultsEl.querySelector('.reject-confirm');
+        if (open) {
+            open.remove();
+            if (open.dataset.word === word) return;
+        }
+        const row = btn.closest('.wv-rung');
+        if (!row) return;
+        const upper = esc(up(word));
+        row.insertAdjacentHTML('afterend',
+            '<div class="reject-confirm" data-word="' + esc(word) + '" role="group" aria-label="Did Weaver refuse ' + upper + '?">' +
+            '<span class="reject-confirm-q">Did Weaver refuse ' + upper + '?</span>' +
+            '<button type="button" class="confirm-refused">&#10007; Weaver refused it</button>' +
+            '<button type="button" class="confirm-cancel">Cancel</button>' +
+            '</div>');
+        const strip = row.nextElementSibling;
+        strip.addEventListener('click', e => {
+            e.stopPropagation();
+            const answer = e.target.closest('button');
+            if (!answer) return;
+            strip.remove();
+            if (answer.classList.contains('confirm-refused')) markRejected(word);
+        });
+    }
+
+    // The game refused this word: hide it and climb again without it, and
+    // tell the server, which fixes the word list once enough players agree.
+    function markRejected(word) {
+        if (hidden.includes(word) || hidden.length >= MAX_EXCLUDE) return;
+        hidden.push(word);
+        toast(up(word) + ' hidden. Thanks for the report. Finding another ladder...');
+        postVote({action: 'reject', word: word}).catch(() => {});
+        persist();
+        renderResults();
+        scheduleSolve(0);
+    }
+
+    function restoreRejected(word) {
+        hidden = hidden.filter(w => w !== word);
+        postVote({action: 'restore', word: word}).catch(() => {});
+        persist();
+        renderResults();
+        scheduleSolve(0);
+    }
+
+    /* Players are never told how many reports a change takes, or when theirs
+       tipped a word over: the server doesn't say. */
+    function postVote(payload) {
+        if (!VOTES || !ready()) return Promise.resolve(null);
+        const body = Object.assign(payload, {start: start, end: end, mode: mode});
+        if (fromWord()) body.current = fromWord();
+        return fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body)
+        }).then(r => {
+            if (!r.ok) throw new Error('vote failed: ' + r.status);
+            return r.json();
+        });
+    }
+
+    /* ---------- modes ---------- */
+    function setMode(m) {
+        mode = m;
+        modesEl.querySelectorAll('.wv-mode').forEach(btn => {
+            const on = btn.dataset.mode === m;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        if (!APPROVE) { try { localStorage.setItem(MODE_KEY, m); } catch (_) {} }
+        renderResults();
+        if (fresh()) gaOnce(m === 'help' ? 'weaver_help' : 'weaver_solve');
+    }
+    modesEl.addEventListener('click', e => {
+        const btn = e.target.closest('.wv-mode');
+        if (!btn) return;
+        setMode(btn.dataset.mode);
+        // No reply for the board as it is (a solve failed): this asks again.
+        if (!fresh()) scheduleSolve(0);
+    });
+
+    /* ---------- today's boards ---------- */
+    function postJSON(payload) {
+        return fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        }).then(r => {
+            if (!r.ok) throw new Error('request failed: ' + r.status);
+            return r.json();
+        });
+    }
+
+    const isBoard = b => b && typeof b.start === 'string' && typeof b.end === 'string'
+        && WORD_RE.test(b.start) && WORD_RE.test(b.end) && b.start.length === b.end.length;
+
+    function takeReply(data) {
+        sharedBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+        sharedYesterday = (data && Array.isArray(data.yesterday) ? data.yesterday : []).filter(isBoard);
+        sharedDay = data && typeof data.day === 'string' ? data.day : gameDay();
+        sharedYesterdayDay = data && typeof data.yesterday_day === 'string' ? data.yesterday_day : dayBefore(sharedDay);
+        sharedNumber = data && Number.isInteger(data.number) ? data.number : puzzleNumber(sharedDay);
+        sharedYesterdayNumber = data && Number.isInteger(data.yesterday_number) ? data.yesterday_number : puzzleNumber(sharedYesterdayDay);
+    }
+    const FIRST_REPLY = {{ first_reply | default(none) | tojson }};
+    if (FIRST_REPLY) {
+        takeReply(FIRST_REPLY);
+        sharedFetchedOn = sharedDay;
+    }
+
+    // Only the newest ask's reply is drawn (an older one may be from before
+    // Weaver's day changed), and sharedFetchedOn is the day of the reply
+    // drawn, so a failed ask leaves it as it was.
+    let sharedSeq = 0;
+    function fetchShared() {
+        if (!BOARDS_ON) return;
+        const seq = ++sharedSeq, asked = gameDay();
+        postJSON({action: 'todays_boards'})
+            .then(data => {
+                if (seq !== sharedSeq) return;
+                takeReply(data);
+                sharedFetchedOn = asked;
+                renderShared();
+            })
+            .catch(() => {});
+    }
+
+    function renderShared() {
+        if (!sharedEl) return;
+        const picks = sharedBoards.map(b => ({b, day: sharedDay, number: sharedNumber, yesterday: false}))
+            .concat(sharedYesterday.map(b => ({b, day: sharedYesterdayDay, number: sharedYesterdayNumber, yesterday: true})));
+        if (picks.length > 0 && !start && !end) wvShowOffer(picks);
+        else sharedEl.hidden = true;
+    }
+
+    if (sharedPicks) sharedPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const p = el && sharedPicks._picks && sharedPicks._picks[Number(el.dataset.pick)];
+        if (!p) return;
+        // Weaver's day has changed since this list came: ask for the new
+        // day's first.
+        if (sharedFetchedOn && sharedFetchedOn !== gameDay()) {
+            sharedBoards = [];
+            sharedYesterday = [];
+            renderShared();
+            fetchShared();
+            renderHint("Weaver's new puzzle is out (it changes at 05:00 UTC). The list now shows the new day's board, and yesterday's for a few hours.");
+            return;
+        }
+        // Yesterday's boards are on offer only in the first hours of the day.
+        if (p.yesterday && gameHour() >= YESTERDAY_HOURS) {
+            sharedYesterday = [];
+            const todays = sharedPicks._picks.filter(x => !x.yesterday);
+            if (todays.length) wvShowOffer(todays);
+            else sharedEl.hidden = true;
+            renderHint("Yesterday's board is off the list now: today's puzzle is out.");
+            return;
+        }
+        loadBoard(p.b.start, p.b.end, 'shared', p.day);
+        offerClear = !APPROVE;
+        renderInputs();
+        persist();
+        gaOnce('weaver_board_loaded');
+        renderHint(p.yesterday ? "Loaded yesterday's words, entered by other players. Check they match your game."
+            : "Loaded today's words, entered by other players. Check they match your game.");
+    });
+
+    // A board from the offer (or the admin page): it fills in and solves.
+    function loadBoard(s, e, source, day) {
+        start = clean(s); end = clean(e); current = '';
+        hidden = []; reveal = []; revealFor = '';
+        last = null; lastSig = '';
+        boardSource = source;
+        boardDay = day || gameDay();
+        offerClear = false;
+        sharedBoards = []; sharedYesterday = [];
+        renderInputs();
+        renderShared();
+        renderResults();
+        renderApprove();
+        persist();
+        scheduleSolve(0);
+    }
+
+    // Not my board: back to empty boxes, with the offer back up.
+    notMineBtn.addEventListener('click', () => {
+        const offered = sharedPicks && sharedPicks._picks ? sharedPicks._picks : [];
+        clearBoard(false);
+        if (offered.length) wvShowOffer(offered);
+    });
+
+    /* ---------- logging ---------- */
+    // A board the player uses (a ladder, then a few seconds of looking) is
+    // logged once per version: the start and end words only, never the word
+    // they're on. A board loaded from today's boards and left as it is is
+    // never sent (routes/weaver.py), so it can't confirm itself. Nothing in
+    // here may stop the page.
+    let logPending = '';
+    function maybeLog() {
+        try {
+            if (!LOG_BOARDS || !ready() || !last || last.status !== 'ok' || !fresh()) return;
+            if (boardSource === 'shared') return;
+            const day = boardDay || gameDay();
+            const sig = day + '|' + start + ':' + end + '|' + boardSource;
+            if (sig === loggedSig || sig === logPending) return;
+            logPending = sig;
+            fetch(POST_URL, {
+                method: 'POST',
+                keepalive: true,
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'log_board', start: start, end: end, source: boardSource, day: day})
+            }).then(r => {
+                if (r.ok) {
+                    loggedSig = sig;
+                    persist();
+                }
+            }).catch(() => {}).finally(() => { if (logPending === sig) logPending = ''; });
+        } catch (_) {}
+    }
+
+    // Players switch to the game and back: log on the way out, and ask for
+    // today's boards again on the way back (more may be in by then).
+    let sharedAt = 0;
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') maybeLog();
+        else if (Date.now() - sharedAt > 60000 && !start && !end) { sharedAt = Date.now(); fetchShared(); }
+    });
+
+    /* ---------- GA4 ---------- */
+    // weaver_help / weaver_solve when results first show in that mode,
+    // weaver_board_loaded the first time a board on offer is loaded: each at
+    // most once per page load.
+    const gaSent = new Set();
+    function gaOnce(name) {
+        if (APPROVE || gaSent.has(name) || typeof gtag !== 'function') return;
+        gaSent.add(name);
+        if (document.readyState === 'complete') gtag('event', name);
+        else window.addEventListener('load', () => gtag('event', name));
+    }
+
+    {% if approve %}
+    /* ---------- approve ---------- */
+    // Approve is ready once the two words make a board.
+    const approveForm = document.getElementById('wv-approve');
+    const approveBtn = document.getElementById('wv-approve-btn');
+    const approveStatus = document.getElementById('wv-approve-status');
+    const PRELOAD = {{ preload | tojson }};
+    // Set when Approve is pressed; the admin page drops the draft once the
+    // approval worked (templates/weaver_admin.html), and keeps it if not.
+    const APPROVE_PENDING = 'weaverApprovePending_v1';
+
+    function renderApprove() {
+        const ok = ready();
+        approveStatus.textContent = ok ? 'Ready: ' + up(start) + ' to ' + up(end) + '.' : problem();
+        approveBtn.disabled = !ok;
+    }
+    approveForm.addEventListener('submit', e => {
+        const day = document.getElementById('wv-approve-date').value;
+        if (!ready() || !confirm('Serve ' + up(start) + ' to ' + up(end) + ' on ' + day + '?')) {
+            e.preventDefault();
+            return;
+        }
+        document.getElementById('wv-approve-board').value = start + ':' + end;
+        approveBtn.disabled = true;
+        approveStatus.textContent = 'Approving...';
+        persist();
+        try { sessionStorage.setItem(APPROVE_PENDING, '1'); } catch (_) {}
+    });
+
+    // A board clicked on the admin page: it replaces the draft, to check and
+    // approve.
+    function preloaded() {
+        if (!Array.isArray(PRELOAD) || !isBoard({start: PRELOAD[0], end: PRELOAD[1]})) return false;
+        loadBoard(PRELOAD[0], PRELOAD[1], 'shared', gameDay());
+        renderHint('Loaded from the admin page. Check it against your game, then approve it.');
+        try {
+            const url = new URL(location.href);
+            url.searchParams.delete('board');
+            history.replaceState(null, '', url.pathname + url.search);
+        } catch (_) {}
+        return true;
+    }
+{{ paste_script() }}
+    // Two lines: the date, then the start and end words (split by a space,
+    // a colon, a comma or an arrow).
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], gameDay());
+        if (day.error) return day;
+        if (lines.length !== 2) {
+            return {error: 'A board is 2 lines: the date, then the start and end words. Found ' + lines.length + '.'};
+        }
+        const words = lines[1].toLowerCase().split(/[\s:,>\u2192-]+/).filter(Boolean);
+        if (words.length !== 2) return {error: 'Line 2 needs two words, the start and the end. It has ' + words.length + '.'};
+        for (const w of words) {
+            if (!WORD_RE.test(w)) return {error: 'Line 2: ' + up(w) + ' is not a word of 4 or 5 letters.'};
+        }
+        if (words[0].length !== words[1].length) return {error: 'Line 2: the two words need the same number of letters.'};
+        return {day: day.day, start: words[0], end: words[1]};
+    }
+    wirePaste('wv', boardFromText, got => {
+        loadBoard(got.start, got.end, 'typed', gameDay());
+        pasteKeepDay(document.getElementById('wv-approve-date'), got.day, ['board']);
+        return 'Filled ' + got.day + ': ' + up(got.start) + ' to ' + up(got.end) + '. Check it against your game, then approve it.';
+    });
+    {% else %}
+    function renderApprove() {}
+    function preloaded() { return false; }
+    {% endif %}
+
+    /* ---------- saving ---------- */
+    function persist() {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                start, end, current, hidden, boardSource, loggedSig, boardDay, offerClear, reveal, revealFor, savedAt: Date.now()
+            }));
+        } catch (_) {}
+    }
+
+    // A board saved on an earlier Weaver day is a finished puzzle: start
+    // fresh, except yesterday's in the first hours of the new day. James's
+    // approval draft never runs out.
+    function restore() {
+        let s = null;
+        try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (_) {}
+        if (!s || typeof s !== 'object') return false;
+        const today = gameDay();
+        const yesterdays = !APPROVE && s.boardDay === dayBefore(today) && gameHour() < YESTERDAY_HOURS;
+        if (!APPROVE && s.boardDay && s.boardDay !== today && !yesterdays) {
+            try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+            if (s.start || s.end) toast("Cleared yesterday's board - enter today's");
+            return false;
+        }
+        // Anything stored is checked before use: a bad value would stick.
+        start = clean(s.start); end = clean(s.end); current = clean(s.current);
+        hidden = Array.isArray(s.hidden) ? s.hidden.filter(w => typeof w === 'string' && WORD_RE.test(w)).slice(0, MAX_EXCLUDE) : [];
+        boardSource = ['typed', 'shared', 'edited'].includes(s.boardSource) ? s.boardSource : 'typed';
+        loggedSig = typeof s.loggedSig === 'string' ? s.loggedSig.slice(0, 100) : '';
+        boardDay = typeof s.boardDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.boardDay) ? s.boardDay : '';
+        offerClear = s.offerClear === true && !APPROVE;
+        revealFor = typeof s.revealFor === 'string' ? s.revealFor.slice(0, 200) : '';
+        reveal = Array.isArray(s.reveal) ? s.reveal.slice(0, 30).map(x => (x === 1 || x === 2 ? x : 0)) : [];
+        if (yesterdays && (start || end)) {
+            renderHint("This board is from yesterday's puzzle. Today's is out: tap Clear board for it.");
+        }
+        return true;
+    }
+
+    function clearBoard(ask) {
+        if (ask && (start || end || current) && !confirm('Clear the board and start over?')) return;
+        start = ''; end = ''; current = '';
+        hidden = []; reveal = []; revealFor = '';
+        boardSource = 'typed'; loggedSig = ''; boardDay = ''; offerClear = false;
+        last = null; lastSig = '';
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        renderInputs();
+        renderResults();
+        renderHint();
+        renderApprove();
+        fetchShared();
+    }
+    document.getElementById('wv-clear').addEventListener('click', () => clearBoard(true));
+
+    /* ---------- toast ---------- */
+    let toastEl = null, toastTimer = null;
+    function toast(msg, warn) {
+        if (toastEl) toastEl.remove();
+        clearTimeout(toastTimer);
+        toastEl = document.createElement('div');
+        toastEl.className = 'wv-toast' + (warn ? ' warn' : '');
+        toastEl.setAttribute('role', 'status');
+        toastEl.textContent = msg;
+        document.body.appendChild(toastEl);
+        const el = toastEl;
+        toastTimer = setTimeout(() => {
+            el.style.transition = 'opacity 0.5s ease';
+            el.style.opacity = '0';
+            setTimeout(() => { el.remove(); if (toastEl === el) toastEl = null; }, 500);
+        }, 2600);
+    }
+
+    /* ---------- instructions toggle ---------- */
+    const instructionsPanel = document.getElementById('instructions-panel');
+    const instructionsBtn = document.getElementById('instructions-toggle');
+    function setInstructions(collapsed) {
+        instructionsPanel.classList.toggle('collapsed', collapsed);
+        instructionsBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    instructionsBtn.addEventListener('click', () => {
+        const collapsed = !instructionsPanel.classList.contains('collapsed');
+        setInstructions(collapsed);
+        try { localStorage.setItem('weaverInstructionsCollapsed', collapsed); } catch (_) {}
+    });
+    try {
+        if (localStorage.getItem('weaverInstructionsCollapsed') === 'false') setInstructions(false);
+    } catch (_) {}
+
+    /* ---------- boot ---------- */
+    if (APPROVE) {
+        mode = 'solve';
+    } else {
+        try { const m = localStorage.getItem(MODE_KEY); if (m === 'solve' || m === 'help') mode = m; } catch (_) {}
+    }
+    if (!preloaded()) {
+        restore();
+        renderInputs();
+        if (!hintEl.textContent) renderHint();
+        renderApprove();
+        scheduleSolve(0);
+    }
+    setMode(mode);
+    if (!start && !end) { sharedAt = Date.now(); fetchShared(); }
+});
+</script>
+{% endblock %}
