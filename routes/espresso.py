@@ -28,7 +28,7 @@ from decimal import Decimal
 
 from flask import Blueprint, redirect, render_template, request, url_for
 
-from extensions import auth, db_cursor
+from extensions import auth, db_cursor, transaction
 from functions import espresso as esp
 from helpers import (PACIFIC, ValidationError, fit_text, pacific_today, parse_choice, parse_float,
                      parse_int, parse_iso_day)
@@ -191,19 +191,8 @@ def _prep_used(shot):
 @contextmanager
 def _writing():
     """A cursor whose writes all happen, or none do."""
-    with db_cursor() as (conn, cursor):
-        # The Heroku pool runs with autocommit on (config.py), so several
-        # writes need a transaction of their own to be one change.
-        cursor.execute('START TRANSACTION')
-        try:
-            yield cursor
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute('ROLLBACK')
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        yield cursor
 
 
 def _now():

@@ -21,13 +21,14 @@ import hmac
 import re
 import threading
 import time
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 
 from flask import current_app, request
 
 from data import word_pop
-from extensions import db_cursor, pst_now_str
+from extensions import db_cursor, pst_now_str, transaction
 from helpers import PACIFIC, hashable_ip
 from monitoring import alerts
 from monitoring.crowd_report import CROWD_GAMES, report_sql
@@ -167,6 +168,34 @@ def newest_keys(rows, day, sources, key, voter, source, played, updated):
         if mine is None or row[updated] > mine[updated]:
             newest[row[voter]] = row
     return {row[key] for row in newest.values()}
+
+
+def first_seen(rows, networks, least, approval, played, source):
+    """The first date with enough on it to say the board was that day's: an
+    approval of James's (its source is `approval`), or players on `least`
+    networks (networks(day_rows) is the page's own count). None if no date
+    has. `played` and `source` are the columns of a row."""
+    by_day = defaultdict(list)
+    for row in rows:
+        by_day[row[played]].append(row)
+    for day in sorted(by_day):
+        day_rows = by_day[day]
+        if any(row[source] == approval for row in day_rows) or len(networks(day_rows)) >= least:
+            return day
+    return None
+
+
+def serve_top(offered, limit, entry):
+    """Serve the first `limit` of the boards ready for a day. `offered` is in
+    the page's own order, approved ones first (some pages also order those by
+    when they were approved). Marks each served group 'served', gives the
+    rest their 'why' for the admin page, and returns [entry(g)] for the
+    served ones: the boards as the page gets them."""
+    for g in offered[limit:]:
+        g['why'] = 'past the limit of boards a day'
+    for g in offered[:limit]:
+        g['served'] = True
+    return [entry(g) for g in offered[:limit]]
 
 
 def remove_votes_needed(word):
@@ -730,32 +759,21 @@ class CrowdList:
             return
         table, other = self.tables[kind]
         marks = ', '.join(['%s'] * len(words))
-        with db_cursor() as (conn, cursor):
-            # The Heroku pool runs with autocommit on (config.py), so the
-            # statements need a transaction of their own to be one change.
-            cursor.execute("START TRANSACTION")
-            try:
-                cursor.execute(
-                    f"INSERT INTO {table} (word, added_date, source) VALUES "
-                    + ', '.join(["(%s, CONVERT_TZ(NOW(), 'UTC', 'America/Los_Angeles'), 'admin')"]
-                                * len(words))
-                    + " ON DUPLICATE KEY UPDATE source = 'admin'", words)
-                cursor.execute(f"DELETE FROM {other} WHERE word IN ({marks})", words)
-                # Each word's votes, for its log row's detail, as admin_set
-                # logs the rows its DELETE took.
-                cursor.execute(f"SELECT word, COUNT(*) FROM {self.votes_table} "
-                               f"WHERE word IN ({marks}) GROUP BY word", words)
-                votes = {str(word).lower(): n for word, n in cursor.fetchall()}
-                cursor.execute(f"DELETE FROM {self.votes_table} WHERE word IN ({marks})", words)
-                self._log_many(cursor, [('admin_set', word, kind, str(votes.get(word, 0)))
-                                        for word in words])
-                conn.commit()
-            except Exception:
-                try:
-                    cursor.execute("ROLLBACK")
-                except Exception:
-                    pass
-                raise
+        with db_cursor() as (conn, cursor), transaction(conn, cursor):
+            cursor.execute(
+                f"INSERT INTO {table} (word, added_date, source) VALUES "
+                + ', '.join(["(%s, CONVERT_TZ(NOW(), 'UTC', 'America/Los_Angeles'), 'admin')"]
+                            * len(words))
+                + " ON DUPLICATE KEY UPDATE source = 'admin'", words)
+            cursor.execute(f"DELETE FROM {other} WHERE word IN ({marks})", words)
+            # Each word's votes, for its log row's detail, as admin_set
+            # logs the rows its DELETE took.
+            cursor.execute(f"SELECT word, COUNT(*) FROM {self.votes_table} "
+                           f"WHERE word IN ({marks}) GROUP BY word", words)
+            votes = {str(word).lower(): n for word, n in cursor.fetchall()}
+            cursor.execute(f"DELETE FROM {self.votes_table} WHERE word IN ({marks})", words)
+            self._log_many(cursor, [('admin_set', word, kind, str(votes.get(word, 0)))
+                                    for word in words])
         self._changed()
 
     def _log_many(self, cursor, rows):

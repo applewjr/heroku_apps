@@ -28,8 +28,8 @@ from datetime import date, datetime, timedelta, timezone
 from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, enqueue_write, limiter, log_page_visit, pst_now_str,
-                        real_site)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, enqueue_write, limiter, log_page_visit,
+                        pst_now_str, real_site, transaction)
 from functions import doghorse as dh
 from helpers import (PACIFIC, ISO_DATE, NOT_A_PERSON, ValidationError, json_object, make_schema_data,
                      parse_iso_day, visitor_hash)
@@ -473,20 +473,11 @@ def store_puzzles(placed):
     """Queue these puzzles, all or none. Raises (a taken day or a puzzle
     queued already): the admin page says what happened."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor):
-        cursor.execute("START TRANSACTION")
-        try:
-            for day, v in placed:
-                cursor.execute(
-                    "INSERT INTO doghorse_puzzles (play_day, words, puzzle, created_at) VALUES (%s, %s, %s, %s)",
-                    (day, v['line'], json.dumps(v['puzzle'], separators=(',', ':')), now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        for day, v in placed:
+            cursor.execute(
+                "INSERT INTO doghorse_puzzles (play_day, words, puzzle, created_at) VALUES (%s, %s, %s, %s)",
+                (day, v['line'], json.dumps(v['puzzle'], separators=(',', ':')), now))
     _clear_cache()
 
 
@@ -507,23 +498,14 @@ def swap_puzzles(first, second, second_live=False):
     write itself finds it and nothing changes (raises): a live day's
     puzzle never moves."""
     parking = date(1000, 1, 1)
-    with db_cursor() as (conn, cursor):
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (parking, first))
-            had_first = cursor.rowcount > 0
-            cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (first, second))
-            had_second = cursor.rowcount > 0
-            if had_second and second_live:
-                raise ValueError(f'{second.isoformat()} is live and has a puzzle now')
-            cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (second, parking))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (parking, first))
+        had_first = cursor.rowcount > 0
+        cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (first, second))
+        had_second = cursor.rowcount > 0
+        if had_second and second_live:
+            raise ValueError(f'{second.isoformat()} is live and has a puzzle now')
+        cursor.execute("UPDATE doghorse_puzzles SET play_day = %s WHERE play_day = %s", (second, parking))
     _clear_cache()
     return had_first, had_second
 

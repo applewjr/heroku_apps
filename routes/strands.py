@@ -30,15 +30,14 @@ import os
 import threading
 import time
 from collections import Counter, OrderedDict, defaultdict
-from contextlib import contextmanager
 from datetime import date, timedelta
 
 from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder, word_pop, words
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
-                        pst_now_str)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve, named_lock,
+                        pst_now_str, transaction)
 from functions import phrase_solver as ps
 from functions import strands as st
 # _pacific_today is a name of this module's own so tests can set the day.
@@ -359,25 +358,11 @@ def approved_rows(limit):
         (APPROVAL, limit))
 
 
-@contextmanager
 def _one_at_a_time(cursor, voter, day):
-    """Hold a database lock on one voter's rows for one date, so two of their
-    requests can't both count the same rows and then both insert
-    (routes/connections.py). Raises if another request keeps it
-    LOCK_SECONDS."""
-    name = f'{GAME}:{voter}:{day}'
-    cursor.execute("SELECT GET_LOCK(%s, %s)", (name, LOCK_SECONDS))
-    got = cursor.fetchone()
-    if not got or got[0] != 1:
-        raise RuntimeError('another write for the same voter and date is still running')
-    try:
-        yield
-    finally:
-        try:
-            cursor.execute("SELECT RELEASE_LOCK(%s)", (name,))
-            cursor.fetchone()
-        except Exception:
-            pass
+    """One of a voter's writes for a date at a time, so two of their requests
+    can't both count the same rows and then both insert. Raises if the other
+    keeps the lock LOCK_SECONDS."""
+    return named_lock(cursor, f'{GAME}:{voter}:{day}', LOCK_SECONDS)
 
 
 def _under_cap(cursor, voter, day, letters):
@@ -438,31 +423,20 @@ def store_approval(day, letters, theme, count, answers, top, version):
     or neither. Returns how many other boards' approvals it replaced.
     Raises: the admin page says whether it worked."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM strands_boards WHERE voter_hash = %s AND played_on = %s "
-                           "AND letters <> %s", (APPROVAL, day, letters))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO strands_boards (played_on, voter_hash, letters, theme, word_count, source,
-                       answers, solver_top, solver_version, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE theme = new.theme, word_count = new.word_count,
-                       answers = new.answers,
-                       solver_top = COALESCE(strands_boards.solver_top, new.solver_top),
-                       solver_version = COALESCE(strands_boards.solver_version, new.solver_version),
-                       updated_at = new.updated_at""",
-                (day, APPROVAL, letters, theme or None, count, APPROVAL, answers, top, version, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day), transaction(conn, cursor):
+        cursor.execute("DELETE FROM strands_boards WHERE voter_hash = %s AND played_on = %s "
+                       "AND letters <> %s", (APPROVAL, day, letters))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO strands_boards (played_on, voter_hash, letters, theme, word_count, source,
+                   answers, solver_top, solver_version, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE theme = new.theme, word_count = new.word_count,
+                   answers = new.answers,
+                   solver_top = COALESCE(strands_boards.solver_top, new.solver_top),
+                   solver_version = COALESCE(strands_boards.solver_version, new.solver_version),
+                   updated_at = new.updated_at""",
+            (day, APPROVAL, letters, theme or None, count, APPROVAL, answers, top, version, now, now))
     return replaced
 
 
@@ -555,14 +529,7 @@ def first_seen(rows):
     """The first date this board was a day's puzzle: the earliest James
     approved it for, or that ARCHIVE_MIN_NETWORKS networks entered it on.
     None if neither yet."""
-    by_day = defaultdict(list)
-    for row in rows:
-        by_day[row[PLAYED_ON]].append(row)
-    for day in sorted(by_day):
-        day_rows = by_day[day]
-        if any(row[SOURCE] == APPROVAL for row in day_rows) or len(_networks(day_rows)) >= ARCHIVE_MIN_NETWORKS:
-            return day
-    return None
+    return crowd.first_seen(rows, _networks, ARCHIVE_MIN_NETWORKS, APPROVAL, PLAYED_ON, SOURCE)
 
 
 def todays_boards(rows, day):
@@ -594,13 +561,8 @@ def todays_boards(rows, day):
     groups.sort(key=lambda g: (-g['players'], g['letters']))
     ready = [g for g in groups if g['why'] is None]
     offered = [g for g in ready if g['approved']] + [g for g in ready if not g['approved']]
-    for g in offered[TODAYS_BOARDS_MAX:]:
-        g['why'] = 'past the limit of boards a day'
-    boards = []
-    for g in offered[:TODAYS_BOARDS_MAX]:
-        g['served'] = True
-        boards.append({'letters': g['letters'], 'theme': g['theme'], 'count': g['count'],
-                       'approved': g['approved']})
+    boards = crowd.serve_top(offered, TODAYS_BOARDS_MAX, lambda g: {
+        'letters': g['letters'], 'theme': g['theme'], 'count': g['count'], 'approved': g['approved']})
     return boards, groups
 
 

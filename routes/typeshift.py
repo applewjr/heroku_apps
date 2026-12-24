@@ -40,8 +40,8 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder, word_pop, words
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
-                        pst_now_str)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve, pst_now_str,
+                        transaction)
 from functions import typeshift as ts
 from functions.phrase_solver import is_blocked, load_blocklist
 from helpers import ISO_DATE as _DATE
@@ -293,27 +293,16 @@ def store_approval(day, site, key, letters):
     unlike store_board: the admin page says whether it worked."""
     now = pst_now_str()
     voter = f'{APPROVAL}:{site}'
-    with db_cursor() as (conn, cursor):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM typeshift_boards WHERE voter_hash = %s AND played_on = %s AND board_key <> %s",
-                           (voter, day, key))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO typeshift_boards (played_on, voter_hash, board_key, letters, site, source,
-                       created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE letters = new.letters, updated_at = new.updated_at""",
-                (day, voter, key, letters, site, APPROVAL, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        cursor.execute("DELETE FROM typeshift_boards WHERE voter_hash = %s AND played_on = %s AND board_key <> %s",
+                       (voter, day, key))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO typeshift_boards (played_on, voter_hash, board_key, letters, site, source,
+                   created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE letters = new.letters, updated_at = new.updated_at""",
+            (day, voter, key, letters, site, APPROVAL, now, now))
     return replaced
 
 
@@ -402,14 +391,7 @@ def first_seen(rows):
     """The first day this board was a day's puzzle: the earliest date James
     approved it for, or that PAST_MIN_NETWORKS networks entered it on. None
     if neither yet (one player alone can't date a board)."""
-    by_day = {}
-    for row in rows:
-        by_day.setdefault(row[PLAYED_ON], []).append(row)
-    for day in sorted(by_day):
-        day_rows = by_day[day]
-        if any(row[SOURCE] == APPROVAL for row in day_rows) or len(_networks(day_rows)) >= PAST_MIN_NETWORKS:
-            return day
-    return None
+    return crowd.first_seen(rows, _networks, PAST_MIN_NETWORKS, APPROVAL, PLAYED_ON, SOURCE)
 
 
 def todays_boards(rows, day):
@@ -462,12 +444,8 @@ def todays_boards(rows, day):
     ready = [g for g in groups if g['why'] is None]
     approved = sorted((g for g in ready if g['approved']), key=lambda g: g['approved_at'])
     offered = approved + [g for g in ready if not g['approved']]
-    for g in offered[TODAYS_BOARDS_MAX:]:
-        g['why'] = 'past the limit of boards a day'
-    boards = []
-    for g in offered[:TODAYS_BOARDS_MAX]:
-        g['served'] = True
-        boards.append({'columns': g['columns'], 'sites': [SITE_NAMES.get(s, s) for s in g['sites']]})
+    boards = crowd.serve_top(offered, TODAYS_BOARDS_MAX, lambda g: {
+        'columns': g['columns'], 'sites': [SITE_NAMES.get(s, s) for s in g['sites']]})
     return boards, groups
 
 

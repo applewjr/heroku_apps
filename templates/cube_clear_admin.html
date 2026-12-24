@@ -3,8 +3,9 @@
 {% block title %}Cube Clear Admin - Boards and Words{% endblock %}
 
 {% block content %}
-{% from '_crowd_admin.html' import styles, pager, pop_cell, keep_view, flash, search_form,
-   word_form, reports_head, removed_tab, added_tab, word_form_script with context %}
+{% from '_crowd_admin.html' import styles, pager, pop_cell, keep_view, flash, search_form, word_form,
+                                   reports_head, reports_help, row_actions, removed_tab, added_tab,
+                                   word_form_script with context %}
 {{ styles() }}
 <style>
 /* A Cube Clear board: 6 rows of 6, top row first. */
@@ -32,56 +33,6 @@
     font-size: 13px;
     letter-spacing: 2px;
     white-space: nowrap;
-}
-
-.report-missing {
-    color: #218838;
-    font-weight: bold;
-}
-
-.status-served {
-    color: #218838;
-    font-weight: bold;
-}
-
-.status-waiting {
-    color: #666;
-}
-
-.when {
-    white-space: nowrap;
-    font-size: 12px;
-}
-
-/* Approve your game's board: one line above the days. */
-.approve-entry {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 10px;
-    margin: 6px 0 4px;
-}
-
-.approve-entry .btn {
-    margin: 0;
-    padding: 6px 12px;
-    font-size: 13px;
-}
-
-/* A board on the Today's Boards tab: a link that opens it in the board
-   editor, /cube_clear_admin/board. */
-.board-open {
-    display: inline-block;
-    padding: 4px 6px;
-    border: 1px solid #cdd8d7;
-    border-radius: 6px;
-    color: #02484d;
-    text-decoration: none;
-}
-
-.board-open:hover {
-    border-color: #02484d;
-    background-color: #eef4f4;
 }
 
 .board-open-label {
@@ -249,10 +200,7 @@
     <!-- Player Reports Tab -->
     <div id="reports-tab" class="tab-content{% if active_tab == 'reports' %} active{% endif %}">
         {% call reports_head() %}
-        <p class="crowd-note">"invalid" is a ✗ on a word of a route (Cube Clear refused it). "missing" (green) is "Yes, add it" on a word a player traced that our list lacks (Cube Clear took it).
-            A word is removed once enough different players flag it - the rarer the word, the fewer it takes: {% for floor, needed in crowd_remove_bands %}{{ needed }} at popularity {{ floor }} or above, {% endfor %}{{ crowd_remove_rare }} below that or none. A word is added once {{ crowd_add_votes }} players say so. Needed is that number for each word.
-            Players counts every vote in the window, including ones from a player over the daily flag limit, which don't count toward a removal.
-            Either button clears that word's votes, whichever kind they were.</p>
+        {% call reports_help(adds='players say so') %}"invalid" is a ✗ on a word of a route (Cube Clear refused it). "missing" (green) is "Yes, add it" on a word a player traced that our list lacks (Cube Clear took it).{% endcall %}
         {% endcall %}
         {% if reports %}
         <div class="table-wrap">
@@ -287,14 +235,7 @@
                     <td>{{ r[7].strftime('%m-%d') if r[7] else 'N/A' }}</td>
                     <td class="result-{{ 'waiting' if r[4] == 'waiting' else 'done' }}">{{ r[4] }}</td>
                     <td>
-                        {% if r[4] == 'waiting' %}
-                        <form method="POST" action="/cube_clear_admin/add_word" class="remove-form row-actions">
-                            <input type="hidden" name="word" value="{{ r[0] }}">
-                            {{ keep_view() }}
-                            <button type="submit" name="word_type" value="invalid" class="btn btn-danger">Remove now</button>
-                            <button type="submit" name="word_type" value="missing" class="btn btn-success">Add now</button>
-                        </form>
-                        {% endif %}
+                        {{ row_actions('/cube_clear_admin/add_word', r) }}
                     </td>
                 </tr>
                 {% endfor %}

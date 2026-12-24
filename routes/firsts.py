@@ -37,15 +37,14 @@ import re
 import threading
 import time
 from collections import Counter, OrderedDict, defaultdict
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
-                        pst_now_str)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve, named_lock,
+                        pst_now_str, transaction)
 from functions import firsts as fz
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
@@ -430,24 +429,11 @@ def approved_boards(limit):
 LOCK_SECONDS = 3
 
 
-@contextmanager
 def _one_at_a_time(cursor, voter, day):
-    """Hold a database lock on one voter's rows for one date, so two of
-    their requests can't both count the same rows and then both insert (as
-    routes/four_by_six.py)."""
-    name = f'firsts:{voter}:{day}'
-    cursor.execute("SELECT GET_LOCK(%s, %s)", (name, LOCK_SECONDS))
-    got = cursor.fetchone()
-    if not got or got[0] != 1:
-        raise RuntimeError('another write for the same voter and date is still running')
-    try:
-        yield
-    finally:
-        try:
-            cursor.execute("SELECT RELEASE_LOCK(%s)", (name,))
-            cursor.fetchone()
-        except Exception:
-            pass
+    """One of a voter's writes for a date at a time, so two of their requests
+    can't both count the same rows and then both insert. Raises if the other
+    keeps the lock LOCK_SECONDS."""
+    return named_lock(cursor, f'firsts:{voter}:{day}', LOCK_SECONDS)
 
 
 def _under_cap(cursor, voter, day, key):
@@ -506,30 +492,19 @@ def store_approval(day, key, details, answers, top, version):
     solver that has seen them. Both writes happen or neither. Returns how
     many other boards' approvals it replaced. Raises."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM firsts_boards WHERE voter_hash = %s AND played_on = %s "
-                           "AND board_key <> %s", (APPROVAL, day, key))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO firsts_boards (played_on, voter_hash, board_key, details, source, answers,
-                       solver_top, solver_version, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE details = new.details, answers = new.answers,
-                       solver_top = COALESCE(firsts_boards.solver_top, new.solver_top),
-                       solver_version = COALESCE(firsts_boards.solver_version, new.solver_version),
-                       updated_at = new.updated_at""",
-                (day, APPROVAL, key, details, APPROVAL, answers, top, version, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day), transaction(conn, cursor):
+        cursor.execute("DELETE FROM firsts_boards WHERE voter_hash = %s AND played_on = %s "
+                       "AND board_key <> %s", (APPROVAL, day, key))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO firsts_boards (played_on, voter_hash, board_key, details, source, answers,
+                   solver_top, solver_version, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE details = new.details, answers = new.answers,
+                   solver_top = COALESCE(firsts_boards.solver_top, new.solver_top),
+                   solver_version = COALESCE(firsts_boards.solver_version, new.solver_version),
+                   updated_at = new.updated_at""",
+            (day, APPROVAL, key, details, APPROVAL, answers, top, version, now, now))
     return replaced
 
 
@@ -635,12 +610,8 @@ def todays_boards(rows, day):
         groups.append(result)
     groups.sort(key=lambda g: (not g['approved'], -g['players'], g['key']))
     ready = [g for g in groups if g['why'] is None]
-    for g in ready[TODAYS_BOARDS_MAX:]:
-        g['why'] = 'past the limit of boards a day'
-    boards = []
-    for g in ready[:TODAYS_BOARDS_MAX]:
-        g['served'] = True
-        boards.append({'key': g['key'], 'details': g['details'], 'approved': g['approved']})
+    boards = crowd.serve_top(ready, TODAYS_BOARDS_MAX, lambda g: {
+        'key': g['key'], 'details': g['details'], 'approved': g['approved']})
     flagged = any(g['approved'] for g in groups) and any(
         not g['approved'] and g['players'] >= SERVE_NETWORKS for g in groups)
     return boards, groups, flagged

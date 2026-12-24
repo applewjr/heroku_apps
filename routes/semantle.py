@@ -33,7 +33,6 @@ import re
 import threading
 import time
 from collections import defaultdict
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
 import pytz
@@ -41,8 +40,8 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
-                        pst_now_str)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve, named_lock,
+                        pst_now_str, transaction)
 from functions import semantle as sm
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, release_memory
@@ -371,25 +370,11 @@ def rows_logged_between(first, last):
 LOCK_SECONDS = 3
 
 
-@contextmanager
 def _one_at_a_time(cursor, voter, day):
-    """Hold a database lock on one voter's rows for one date, so two of their
-    requests (or James's two approvals) can't both count the same rows and
-    then both insert (routes/cube_clear.py). Raises if another request keeps
-    it LOCK_SECONDS."""
-    name = f'semantle:{voter}:{day}'
-    cursor.execute("SELECT GET_LOCK(%s, %s)", (name, LOCK_SECONDS))
-    got = cursor.fetchone()
-    if not got or got[0] != 1:
-        raise RuntimeError('another write for the same voter and date is still running')
-    try:
-        yield
-    finally:
-        try:
-            cursor.execute("SELECT RELEASE_LOCK(%s)", (name,))
-            cursor.fetchone()
-        except Exception:
-            pass
+    """One of a voter's writes for a date at a time, so two of their requests
+    can't both count the same rows and then both insert. Raises if the other
+    keeps the lock LOCK_SECONDS."""
+    return named_lock(cursor, f'semantle:{voter}:{day}', LOCK_SECONDS)
 
 
 def store_answer(day, voter, prefix, word):
@@ -420,24 +405,15 @@ def store_approval(day, word):
     that day. Both writes happen or neither. Returns how many other words'
     approvals it replaced. Raises: the admin page says whether it worked."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day):
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM semantle_boards WHERE voter_hash = %s AND played_on = %s AND word <> %s",
-                           (APPROVAL, day, word))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO semantle_boards (played_on, voter_hash, word, source, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE updated_at = new.updated_at""",
-                (day, APPROVAL, word, APPROVAL, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day), transaction(conn, cursor):
+        cursor.execute("DELETE FROM semantle_boards WHERE voter_hash = %s AND played_on = %s AND word <> %s",
+                       (APPROVAL, day, word))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO semantle_boards (played_on, voter_hash, word, source, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE updated_at = new.updated_at""",
+            (day, APPROVAL, word, APPROVAL, now, now))
     return replaced
 
 
@@ -471,14 +447,7 @@ def _networks(rows):
 def first_seen(rows):
     """The first day this word was a day's puzzle: the earliest James
     approved it for, or that PAST_MIN_NETWORKS networks solved it on."""
-    by_day = defaultdict(list)
-    for row in rows:
-        by_day[row[PLAYED_ON]].append(row)
-    for day in sorted(by_day):
-        day_rows = by_day[day]
-        if any(r[SOURCE] == APPROVAL for r in day_rows) or len(_networks(day_rows)) >= PAST_MIN_NETWORKS:
-            return day
-    return None
+    return crowd.first_seen(rows, _networks, PAST_MIN_NETWORKS, APPROVAL, PLAYED_ON, SOURCE)
 
 
 def todays_word(rows, day):

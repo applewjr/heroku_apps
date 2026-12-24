@@ -518,6 +518,37 @@
     font-size: 12px;
     text-align: left;
 }
+
+/* The Today's Board(s) tab: a board's status, its times, the line that
+   approves your game's board, and a board as a link that opens it in the
+   board editor. A page's own differences go in its own <style>. */
+.status-served { color: #218838; font-weight: bold; }
+.status-waiting { color: #666; }
+.when { white-space: nowrap; font-size: 12px; }
+
+.approve-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin: 6px 0 4px;
+}
+
+.approve-entry .btn { margin: 0; padding: 6px 12px; font-size: 13px; }
+
+.board-open {
+    display: inline-block;
+    padding: 4px 6px;
+    border: 1px solid #cdd8d7;
+    border-radius: 6px;
+    color: #02484d;
+    text-decoration: none;
+}
+
+.board-open:hover { border-color: #02484d; background-color: #eef4f4; }
+
+/* A "missing" report on the Player Reports tab. */
+.report-missing { color: #218838; font-weight: bold; }
 </style>
 {% endmacro %}
 
@@ -605,6 +636,42 @@
         </span>
         <details class="admin-help"><summary>How reports count</summary>{{ caller() }}</details>
     </div>
+{% endmacro %}
+
+{# How many players remove a word, by its popularity. #}
+{% macro _bands() %}the rarer the word, the fewer it takes: {% for floor, needed in crowd_remove_bands %}{{ needed }} at popularity {{ floor }} or above, {% endfor %}{{ crowd_remove_rare }} below that or none.{% endmacro %}
+
+{# How reports count, for the call's body of reports_head(). This one's own
+   body says what a report is in the game. `adds` is what players do to add a
+   word ('suggest it'), left out where they can't; `pangram` is how many
+   letters one has, where the game has them; `limit` names the daily limit and
+   `note` is a sentence of the page's own. #}
+{% macro reports_help(adds='', pangram='', limit='flag', note='') %}
+        <p class="crowd-note">{{ caller() }}
+            A word is removed once enough different players flag it - {{ _bands() }}{% if pangram %} A pangram (all {{ pangram }} letters) takes {{ pangram_remove_votes }}, however rare.{% endif %}{% if adds %} A word is added once {{ crowd_add_votes }} {{ adds }}.{% endif %} Needed is that number for each word.
+            Players counts every vote in the window, including ones from a player over the daily {{ limit }} limit, which don't count toward a removal.
+            {{ note }} Either button clears that word's votes{% if adds %}, whichever kind they were{% endif %}.</p>
+{% endmacro %}
+
+{# The same for the games whose players can only report a word (Chainle,
+   Contexto, Semantle), under the page's own paragraph on what a report is. #}
+{% macro reports_help_removals() %}
+        <p class="crowd-note">A word comes off once enough different players report it - {{ _bands() }} Needed is that number for each word.
+            Players counts every report in the window, including ones from a player over the daily limit, which don't count toward a removal.
+            Either button clears that word's votes.</p>
+{% endmacro %}
+
+{# A waiting report's two buttons: settle it now, one way or the other. `r` is
+   a row of `reports`; both post its word to `action`. #}
+{% macro row_actions(action, r, add='Add now', remove='Remove now') %}
+    {% if r[4] == 'waiting' %}
+    <form method="POST" action="{{ action }}" class="remove-form row-actions">
+        <input type="hidden" name="word" value="{{ r[0] }}">
+        {{ keep_view() }}
+        <button type="submit" name="word_type" value="invalid" class="btn btn-danger">{{ remove }}</button>
+        <button type="submit" name="word_type" value="missing" class="btn btn-success">{{ add }}</button>
+    </form>
+    {% endif %}
 {% endmacro %}
 
 {# The Removed and Added Words tabs; Undo posts to `action`. #}

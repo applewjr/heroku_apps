@@ -33,15 +33,14 @@ import json
 import threading
 import time
 from collections import Counter, OrderedDict, defaultdict
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import df, word_pop, words
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
-                        pst_now_str)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve, named_lock,
+                        pst_now_str, transaction)
 from functions import waffle as wf
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, json_object, make_schema_data, parse_iso_day, parse_played_on
@@ -315,25 +314,11 @@ def approved_rows(limit):
         (APPROVAL, limit))
 
 
-@contextmanager
 def _one_at_a_time(cursor, voter, day):
-    """Hold a database lock on one voter's rows for one date, so two of their
-    requests can't both count the same rows and then both insert
-    (routes/connections.py). Raises if another request keeps it
-    LOCK_SECONDS."""
-    name = f'{GAME}:{voter}:{day}'
-    cursor.execute("SELECT GET_LOCK(%s, %s)", (name, LOCK_SECONDS))
-    got = cursor.fetchone()
-    if not got or got[0] != 1:
-        raise RuntimeError('another write for the same voter and date is still running')
-    try:
-        yield
-    finally:
-        try:
-            cursor.execute("SELECT RELEASE_LOCK(%s)", (name,))
-            cursor.fetchone()
-        except Exception:
-            pass
+    """One of a voter's writes for a date at a time, so two of their requests
+    can't both count the same rows and then both insert. Raises if the other
+    keeps the lock LOCK_SECONDS."""
+    return named_lock(cursor, f'{GAME}:{voter}:{day}', LOCK_SECONDS)
 
 
 def _under_cap(cursor, voter, day, key):
@@ -393,30 +378,19 @@ def store_approval(day, key, answer, top, version):
     approval. Both writes happen or neither. Returns how many other boards'
     approvals it replaced. Raises: the admin page says whether it worked."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM waffle_boards WHERE voter_hash = %s AND played_on = %s AND board <> %s",
-                           (APPROVAL, day, key))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO waffle_boards (played_on, voter_hash, board, source, answer, solver_top,
-                       solver_version, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE answer = new.answer,
-                       solver_top = COALESCE(waffle_boards.solver_top, new.solver_top),
-                       solver_version = COALESCE(waffle_boards.solver_version, new.solver_version),
-                       updated_at = new.updated_at""",
-                (day, APPROVAL, key, APPROVAL, answer, top, version, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day), transaction(conn, cursor):
+        cursor.execute("DELETE FROM waffle_boards WHERE voter_hash = %s AND played_on = %s AND board <> %s",
+                       (APPROVAL, day, key))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO waffle_boards (played_on, voter_hash, board, source, answer, solver_top,
+                   solver_version, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE answer = new.answer,
+                   solver_top = COALESCE(waffle_boards.solver_top, new.solver_top),
+                   solver_version = COALESCE(waffle_boards.solver_version, new.solver_version),
+                   updated_at = new.updated_at""",
+            (day, APPROVAL, key, APPROVAL, answer, top, version, now, now))
     return replaced
 
 
