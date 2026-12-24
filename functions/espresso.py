@@ -5,7 +5,9 @@ draws the pages.
 How it decides:
 
 1. Every shot is a point: grind (against what that bean usually takes), ratio
-   (g out per g in), water temp, dose, pressure profile and bean.
+   (g out per g in), water temp, dose, pressure profile and bean. Profiles
+   are compared by their pressure curves, so two versions of one teach each
+   other.
 2. The taste to expect from a setting is an average of the shots so far, the
    most similar counting most. Few similar shots means it isn't sure, and it
    says so. (This is a Gaussian process: nearest neighbors, plus a measure of
@@ -28,6 +30,9 @@ A shot can be logged without a taste (pulled for someone who didn't say). It
 still says how the beans ran, so it counts for all of the above, and a fast
 or slow one fixes the grind for its taster's next shot. It teaches the model
 nothing, and no taste average or chart counts it (scored).
+
+Now and then there's a profile to try as well: a known pressure curve to
+program into the machine, never one made up (profile_to_try).
 
 scripts/backtest_espresso.py tests all this and is where the model's numbers
 came from.
@@ -65,7 +70,9 @@ def sour_bitter(shot):
 # biggest of them is also the furthest it goes from the bag's last shot.
 Knob = namedtuple('Knob', 'low high moves')
 KNOBS = {
-    'grind': Knob(8, 24, (-1, -0.5, 0.5, 1)),
+    # The low was 8 until half the shots after the 12-11 re-zero sat on it,
+    # some still running fast (2026-12-24).
+    'grind': Knob(4, 24, (-1, -0.5, 0.5, 1)),
     'ratio': Knob(1.6, 2.8, (-0.4, -0.2, 0.2, 0.4)),
     'temp_f': Knob(195, 205, (-4, -2, 2, 4)),
     'dose_g': Knob(17.5, 19, (-0.5, 0.5)),
@@ -126,6 +133,14 @@ NOISE_PER_YEAR = 0.5
 
 # How much credit "Try next" gives to doubt.
 EXPLORE = 1.0
+
+# How far apart two pressure curves are, in bar (their usual gap over the first
+# CURVE_S seconds), before one says little about the other. E4 and E5 are 1.4
+# apart, B2 and E5 are 4. Matching by curve rather than by version lets a new
+# version start from what the old one taught, and scores a curve never pulled.
+# It predicts James's shots no better (off by 1.13 points, against 1.14).
+CURVE_APART = 2.0
+CURVE_S = 35
 
 # The newest shots the model learns from. Its memory grows with the square of
 # them, for each page load: 11 MB at 500, 64 MB at 1,230.
@@ -218,16 +233,58 @@ def usual_grind(shots, bean, era):
     return START['grind'] if usual is None else usual
 
 
+##### pressure profiles #####
+
+LETTERS = ('A', 'B', 'C', 'D', 'E')   # the machine's five profile slots
+STEPS = range(1, 6)                   # a profile's steps
+
+
+def steps_of(profile):
+    """[(seconds, bar)] of a profile's steps, without the unused ones."""
+    return [(profile[f't{i}'], profile[f'p{i}']) for i in STEPS if profile[f't{i}']]
+
+
+def curve(steps):
+    """The bar at each half second of a shot's first CURVE_S. The last step's
+    holds until the machine is turned off."""
+    ends, bars = np.cumsum([t for t, _ in steps]), np.array([p for _, p in steps], float)
+    at = np.arange(0.25, CURVE_S, 0.5)
+    return bars[np.minimum(np.searchsorted(ends, at), len(bars) - 1)]
+
+
+def curves_of(profiles):
+    """{profile id: its curve}"""
+    return {p['id']: curve(steps_of(p)) for p in profiles}
+
+
+def _gap(a, b):
+    """How far apart two curves are, in bar."""
+    return float(np.sqrt(((a - b) ** 2).mean()))
+
+
+def drops_off(profile):
+    """The second at which the pump drops to 0 bar and stays there, or None
+    for a profile that holds pressure to the end."""
+    steps = steps_of(profile)
+    if not steps or steps[-1][1]:
+        return None
+    while steps and not steps[-1][1]:
+        steps.pop()
+    return sum(t for t, _ in steps)
+
+
 class Model:
     """The taste to expect from a setting. `shots` are one taster's scored
-    ones, at least one; `usual` is _usuals() of everyone's."""
+    ones, at least one; `usual` is _usuals() of everyone's; `curves` is
+    curves_of() every profile in the shots, and any to be asked about."""
 
-    def __init__(self, shots, now, usual):
+    def __init__(self, shots, now, usual, curves):
+        self.curves = curves
         self.offsets = [s['grind'] - usual[s['bean'], s['grind_era']] for s in shots]
         self.x = np.array([self._x(offset, s['out_g'] / s['dose_g'], s['temp_f'], s['dose_g'])
                            for offset, s in zip(self.offsets, shots)])
         self.beans = np.array([s['bean'] for s in shots])
-        self.profiles = np.array([s['profile_id'] for s in shots])
+        self.profiles = self._curves_of(shots)
         taste = np.array([s['taste'] for s in shots])
         years = np.array([max((now - s['pulled_at']).days, 0) / 365 for s in shots])
         self.mean = taste.mean()
@@ -245,10 +302,15 @@ class Model:
         apart = (a ** 2).sum(1)[:, None] + (b ** 2).sum(1)[None, :] - 2 * a @ b.T
         return np.exp(-0.5 * np.maximum(apart, 0))
 
+    def _curves_of(self, settings):
+        """Their curves, scaled so that _close is how alike two are."""
+        curves = np.array([self.curves[s['profile_id']] for s in settings])
+        return curves / (CURVE_APART * math.sqrt(curves.shape[1]))
+
     def _alike(self, x, beans, profiles):
         """How alike each of these settings is to each shot."""
         bean = beans[:, None] == self.beans[None, :]
-        profile = profiles[:, None] == self.profiles[None, :]
+        profile = self._close(profiles, self.profiles)
         settings = self._close(x, self.x) * (ACROSS_BEANS + (1 - ACROSS_BEANS) * bean)
         return FROM_BEAN * bean + FROM_PROFILE * profile + FROM_SETTINGS * settings
 
@@ -256,11 +318,11 @@ class Model:
         """Three numbers for each setting on this bean: the taste to expect,
         how far out that could be, and about how many shots were like it."""
         x = np.array([self._x(s['grind'] - usual, s['ratio'], s['temp_f'], s['dose_g']) for s in settings])
-        profiles = np.array([s['profile_id'] for s in settings])
+        profiles = self._curves_of(settings)
         alike = self._alike(x, np.array([bean] * len(settings)), profiles)
         expected = self.mean + alike @ self.weights
         doubt = FROM_BEAN + FROM_PROFILE + FROM_SETTINGS - (alike @ self.inverse * alike).sum(1)
-        near = (self._close(x, self.x) * (profiles[:, None] == self.profiles[None, :])).sum(1)
+        near = (self._close(x, self.x) * self._close(profiles, self.profiles)).sum(1)
         return expected, np.sqrt(np.maximum(doubt, 0)), near
 
 
@@ -400,13 +462,14 @@ def _settable(setting, way=0):
             'temp_f': round(setting['temp_f'], 1), 'profile_id': setting['profile_id']}
 
 
-def suggest(shots, bag, profile_ids, now, taster, era=None):
+def suggest(shots, bag, profile_ids, curves, now, taster, era=None):
     """What to set for this taster's next shot from this bag: {'next': ...,
     'safe': ..., 'why': ...}, or None with no profile to use.
 
     `shots` is everyone's every shot, oldest first; `bag` has its id and bean;
-    `profile_ids` are the profiles on the machine; `era` is the grind era the
-    next shot is in (grind_era), the latest shot's unless said. 'next' and
+    `profile_ids` are the profiles on the machine; `curves` is curves_of()
+    every profile, on or off; `era` is the grind era the next shot is in
+    (grind_era), the latest shot's unless said. 'next' and
     'safe' are settings (see _settable), each with the taste to `expect`, how
     far `out` that could be and how many shots were `near` it, all None where
     they mean nothing. 'why' is what a rule had to say about them, if one did.
@@ -423,7 +486,7 @@ def suggest(shots, bag, profile_ids, now, taster, era=None):
         last = None   # its grind can't be set any more
 
     known = scored(theirs)[-MODEL_SHOTS:]
-    model = Model(known, now, _usuals(good)) if known else None
+    model = Model(known, now, _usuals(good), curves) if known else None
 
     def pick(setting):
         expected = doubt = near = None
@@ -514,6 +577,79 @@ def followed(shot, suggestion):
     return (shot['profile_id'] == suggestion['profile_id']
             and all(abs(shot[k] - suggestion[k]) <= by for k, by in FOLLOW_WITHIN.items())
             and abs(shot['out_g'] - suggestion['out_g']) <= max(KNOBS['ratio'].moves) * shot['dose_g'] + 0.01)
+
+
+##### a profile to try #####
+
+# Curves worth programming, all of known shapes: the only ones
+# profile_to_try offers, so it never makes one up. All five steps are given,
+# as the machine asks for them, and the last is held until you stop. `why` is
+# what the curve is for.
+Curve = namedtuple('Curve', 'label why steps')
+KNOWN_CURVES = (
+    Curve('Long soak, 9 bar, 6 bar tail', 'A long gentle soak and a short peak, then easing off late, a common fix for '
+          'bitterness.', ((12.5, 1), (2, 3), (2, 6), (10, 9), (30, 6))),
+    Curve('6 bar all the way', 'Never over 6 bar: gentler on the puck, so a fine grind is less likely to clog.',
+          ((3.5, 2), (30, 6), (2, 6), (2, 6), (2, 6))),
+    Curve('Long soak, then 6 bar', 'A long gentle soak that never goes over 6 bar.',
+          ((12.5, 1), (2, 3), (30, 6), (2, 6), (2, 6))),
+    Curve('Lever style, 9 falling to 6', 'Peaks early and falls the whole way, as a spring lever machine does.',
+          ((6, 3), (8, 9), (5, 8), (5, 7), (30, 6))),
+    Curve('Short start, 9 bar held', 'The classic: a short soak, then 9 bar to the end.',
+          ((5, 3), (30, 9), (2, 9), (2, 9), (2, 9))),
+)
+# Nearer than this to a profile that was ever saved, a curve isn't new.
+SAME_CURVE = 0.5
+# Scored shots the newest profile gets before another is offered. Programming
+# one takes a while at the machine and a few shots say little, so this is a
+# thing for every month or so, not every day (James, 2026-12-24).
+FAIR_TRY = 10
+
+
+def profile_to_try(shots, profiles, now, taster):
+    """A profile to program next, from KNOWN_CURVES; None when there's nothing
+    to go on, or none left. `shots` is everyone's every shot, oldest first;
+    `profiles` is every one saved.
+
+    While the newest profile on the machine hasn't had its FAIR_TRY, just
+    {'waiting': that profile, 'tried': its scored shots}. After that:
+    {'curves': the ones never saved, best first, 'letter': the slot to put it
+    in, 'replaces': the profile there now, if one is, 'like': the saved
+    profile most like the first curve among those with scored shots}. Best is
+    as for "Try next": the taste to expect, plus credit for doubt."""
+    on = [p for p in profiles if p['active']]
+    known = scored(s for s in shots if s['taster'] == taster)[-MODEL_SHOTS:]
+    if not on or not known:
+        return None
+    newest = max(on, key=lambda p: p['id'])
+    tried = sum(s['profile_id'] == newest['id'] for s in known)
+    if tried < FAIR_TRY:
+        return {'waiting': newest, 'tried': tried}
+    saved = curves_of(profiles)
+    fresh = {c: curve(c.steps) for c in KNOWN_CURVES}
+    fresh = {c: bars for c, bars in fresh.items() if all(_gap(bars, theirs) >= SAME_CURVE for theirs in saved.values())}
+    if not fresh:
+        return None
+
+    # Each on the latest shot's bean and settings, so only the curve differs.
+    good = [s for s in shots if not s['bad']]
+    last = known[-1]
+    model = Model(known, now, _usuals(good), {**saved, **fresh})
+    asked = list(fresh) + [p['id'] for p in on]
+    expected, doubt, _near = model.predict([{**_of_shot(last), 'profile_id': key} for key in asked], last['bean'],
+                                           usual_grind(good, last['bean'], last['grind_era']))
+    worth = dict(zip(asked, expected + EXPLORE * doubt))
+    expected = dict(zip(asked, expected))
+    best = sorted(fresh, key=lambda c: -worth[c])
+
+    # Into a slot with nothing on; else over one whose pump drops off early;
+    # else over the one expected to taste worst. Never over the best.
+    free = [letter for letter in LETTERS if letter not in {p['letter'] for p in on}]
+    ranked = sorted(on, key=lambda p: expected[p['id']])
+    replaces = None if free else min(ranked[:-1] or ranked, key=lambda p: drops_off(p) is None)
+    pulled = {s['profile_id'] for s in known}
+    return {'curves': best, 'letter': free[0] if free else replaces['letter'], 'replaces': replaces,
+            'like': min((p for p in profiles if p['id'] in pulled), key=lambda p: _gap(saved[p['id']], fresh[best[0]]))}
 
 
 ##### how it's going #####

@@ -24,17 +24,18 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 
 from functions import espresso as esp  # noqa: E402
-from routes.espresso import JAMES, read_shots  # noqa: E402
+from routes.espresso import JAMES, _read  # noqa: E402
 
 FIRST = 60             # shots to learn from before the first prediction
 WORLDS = 60
 OLD_BAGS, BAGS, SHOTS = 18, 8, 8   # bags logged before the suggestions, bags since, and shots in each
 NOISE = 1.15           # how far taste moves on the same settings
 PROFILES = (1, 2, 3, 4)
+CURVES = {i: esp.curve(known.steps) for i, known in zip(PROFILES, esp.KNOWN_CURVES)}
 EXPLORES = (0.0, 0.3, 0.7, 1.0)
 
 
-def forward(shots):
+def forward(shots, curves):
     # As the page does: how the beans ran (the usual grind) is every shot but
     # the bad ones, tasted or not; taste is learned from the tasted ones.
     ran = [s for s in shots if not s['bad']]
@@ -49,7 +50,7 @@ def forward(shots):
         before = ran[:place[id(shot)]]   # nothing from after the shot
         usual = esp.usual_grind(before, shot['bean'], shot['grind_era'])
         setting = {**shot, 'ratio': shot['out_g'] / shot['dose_g']}
-        predicted.append(esp.Model(past, shot['pulled_at'], esp._usuals(before)).predict([setting], shot['bean'], usual)[0][0])
+        predicted.append(esp.Model(past, shot['pulled_at'], esp._usuals(before), curves).predict([setting], shot['bean'], usual)[0][0])
         guessed.append(np.mean([s['taste'] for s in past]))
         real.append(shot['taste'])
     predicted, guessed, real = map(np.array, (predicted, guessed, real))
@@ -102,7 +103,7 @@ def habit(shots, bag, _now, rng):
 
 
 def suggested(shots, bag, now, _rng):
-    pick = esp.suggest(shots, bag, PROFILES, now, JAMES)['next']
+    pick = esp.suggest(shots, bag, PROFILES, CURVES, now, JAMES)['next']
     return {k: pick[k] for k in esp.SETTINGS}
 
 
@@ -132,8 +133,8 @@ def simulate(policy):
 def main():
     from extensions import db_cursor
     with db_cursor() as (_conn, cursor):
-        shots = [s for s in read_shots(cursor) if s['taster'] == JAMES]
-    forward(shots)
+        _bags, profiles, shots = _read(cursor)
+    forward([s for s in shots if s['taster'] == JAMES], esp.curves_of(profiles))
     print(f'\nSimulated, {WORLDS} worlds: real taste over shots   1-16  17-32  33-48  49-64')
     rows = [('old habits', habit, esp.EXPLORE)] + [(f'suggestions, EXPLORE {e}', suggested, e) for e in EXPLORES]
     for name, policy, esp.EXPLORE in rows:

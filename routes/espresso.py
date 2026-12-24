@@ -3,7 +3,8 @@
 /espresso          the next shot's settings, and the form that logs it: shots are
                    logged on a phone, while they're pulled
 /espresso/history  how taste is going, and what it goes with
-/espresso/setup    bags (and the freezer), the grinder, puck prep and pressure profiles
+/espresso/setup    bags (and the freezer), the grinder, puck prep and pressure profiles,
+                   and now and then a profile to try
 
 Every page is behind the admin password (James, 2026-10-11): it's a personal
 tool. Shots, bags and profiles are in MySQL (mysql_tables/espresso_log.sql);
@@ -37,8 +38,6 @@ bp = Blueprint('espresso', __name__)
 
 RECENT_SHOTS = 5
 CHART_SHOTS = 60
-LETTERS = ('A', 'B', 'C', 'D', 'E')   # the machine's five profile slots
-STEPS = range(1, 6)                   # a profile's steps
 JAMES = 'James'                       # whose shot it is, unless the form says
 SHOWN_MAX = 500                       # espresso_shots.shown's width
 NOT_TASTED = 'none'                   # the taste answer for a shot nobody tasted
@@ -119,11 +118,11 @@ def _part_gone(part, whole):
     return 100 * (1 - part / whole) if part and whole else None
 
 
-def _steps(profile):
+def _steps(steps):
     """'12.5 s at 1 bar, then 9 bar until you stop'. The machine holds the last
     pressure until James turns it off at the target weight, so how long
     the last steps say is no guide to how long they ran."""
-    steps = [(profile[f't{i}'], profile[f'p{i}']) for i in STEPS if profile[f't{i}']]
+    steps = list(steps)
     held = steps[-1][1] if steps else 0
     while held and steps and steps[-1][1] == held:
         steps.pop()
@@ -167,7 +166,8 @@ def _read_setup(cursor):
         bag['freezer_days'] = esp.freezer_days(bag, day)
     profiles = _rows(cursor, PROFILES_SQL)
     for profile in profiles:
-        profile['steps'] = _steps(profile)
+        profile['steps'] = _steps(esp.steps_of(profile))
+        profile['drops_off'] = esp.drops_off(profile)
     return bags, profiles
 
 
@@ -329,8 +329,8 @@ def espresso_log():
     picks, why, cards = None, None, {}
     if bag and not edit:
         last = next((s for s in reversed(shots) if s['bag_id'] == bag['id']), None)
-        picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], _now(), who,
-                            era=esp.grind_era(shots, zeroed))
+        picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], esp.curves_of(profiles), _now(),
+                            who, era=esp.grind_era(shots, zeroed))
         if picks:
             why = picks.pop('why')
             cards = {name: _card(pick, last) for name, pick in picks.items()}
@@ -565,13 +565,26 @@ def espresso_history():
 
 ##### /espresso/setup #####
 
+def _to_try(shots, profiles):
+    """esp.profile_to_try, as the page shows it: James's, since he programs
+    the machine. It's on Setup, not the Log page, so it's there when a bag is
+    opened and not at every shot: not a daily thing (James, 2026-12-24)."""
+    found = esp.profile_to_try(shots, profiles, _now(), JAMES)
+    if not found or 'waiting' in found:
+        return found
+    # How the profile it's most like has tasted.
+    _key, n, average, _top = next(row for row in esp.averages([s for s in shots if s['taster'] == JAMES],
+                                                              lambda s: s['profile_id']) if row[0] == found['like']['id'])
+    curves = [{'label': c.label, 'why': c.why, 'steps': c.steps, 'said': _steps(c.steps)} for c in found['curves']]
+    return {**found, 'first': curves[0], 'others': curves[1:], 'like_n': n, 'like_average': average}
+
+
 @bp.route('/espresso/setup')
 @auth.login_required
 def espresso_setup():
     with db_cursor() as (_conn, cursor):
-        bags, profiles = _read_setup(cursor)
+        bags, profiles, shots = _read(cursor)
         zeroed = _zeroed(cursor)
-        eras = _rows(cursor, ERAS_SQL)
         prep = _rows(cursor, PREP_SQL)
     edit = next((b for b in bags if str(b['id']) == request.args.get('edit')), None)
     # What earlier labels said, offered as you type, so one origin isn't
@@ -586,9 +599,10 @@ def espresso_setup():
         beans.setdefault(bag['bean'], bag)
     return render_template(
         'espresso_setup.html', bags=bags, edit=edit or opening, opening=opening, beans=list(beans.values()),
-        profiles=profiles, roasts=esp.ROASTS, letters=LETTERS, steps=STEPS, today=pacific_today(),
+        profiles=profiles, to_try=_to_try(shots, profiles), fair_try=esp.FAIR_TRY, roasts=esp.ROASTS,
+        letters=esp.LETTERS, steps=esp.STEPS, today=pacific_today(),
         saved=request.args.get('saved'), last_zeroed=zeroed[-1] if zeroed else None,
-        rezero_pending=bool(esp.zeroed_since(eras, zeroed)), prep=prep, said=said, widths=BAG_SAYS)
+        rezero_pending=bool(esp.zeroed_since(shots, zeroed)), prep=prep, said=said, widths=BAG_SAYS)
 
 
 @bp.route('/espresso/bag', methods=['POST'])
@@ -730,12 +744,12 @@ def espresso_prep():
 def espresso_profile():
     """Save what was just programmed into one of the machine's letters as a
     new version of it. The old version goes off."""
-    letter = parse_choice(request.form.get('letter'), 'Letter', LETTERS, default='E')
+    letter = parse_choice(request.form.get('letter'), 'Letter', esp.LETTERS, default='E')
     profile = {'letter': letter, 'label': _text('label', 60, 'Name')}
-    for i in STEPS:
+    for i in esp.STEPS:
         profile[f't{i}'] = parse_float(request.form.get(f't{i}'), f'Step {i} seconds', default=0, min_value=0, max_value=99)
         profile[f'p{i}'] = parse_float(request.form.get(f'p{i}'), f'Step {i} bar', default=0, min_value=0, max_value=15)
-    if not any(profile[f't{i}'] and profile[f'p{i}'] for i in STEPS):
+    if not any(bar for _seconds, bar in esp.steps_of(profile)):
         raise ValidationError('A profile needs at least one step with seconds and bar')
     with _writing() as cursor:
         taken = [p['version'] for p in _rows(cursor, PROFILES_SQL) if p['letter'] == letter]
