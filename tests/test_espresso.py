@@ -38,8 +38,20 @@ def _shot(**changes):
     return shot
 
 
+def _profile(profile_id, letter, *steps, active=1):
+    profile = {'id': profile_id, 'version': f'{letter}{profile_id}', 'letter': letter, 'active': active}
+    for i in esp.STEPS:
+        profile[f't{i}'], profile[f'p{i}'] = steps[i - 1] if i <= len(steps) else (0, 0)
+    return profile
+
+
+PROFILES = [_profile(1, 'A', (30, 9)), _profile(2, 'B', (9, 2), (30, 6)), _profile(3, 'C', (15, 1), (30, 9)),
+            _profile(4, 'D', (5, 3), (30, 3), active=0)]
+CURVES = esp.curves_of(PROFILES)
+
+
 def _suggest(shots, bag=BAG, profiles=(1, 2, 3), taster='James', era=None):
-    return esp.suggest(shots, bag, list(profiles), NOW, taster, era=era)
+    return esp.suggest(shots, bag, list(profiles), CURVES, NOW, taster, era=era)
 
 
 def _picks(*args, **kwargs):
@@ -61,7 +73,7 @@ def test_no_suggestion_ever_leaves_the_limits():
                        bad=int(rng.random() < 0.2), bean=f'bean {rng.integers(1, 4)}')
                  for i in range(int(rng.integers(1, 30)))]
         for pick in _picks(shots):
-            assert 8 <= pick['grind'] <= 24
+            assert 4 <= pick['grind'] <= 24
             assert 195 <= pick['temp_f'] <= 205
             assert 17.5 <= pick['dose_g'] <= 19
             assert 1.6 * pick['dose_g'] - 1e-6 <= pick['out_g'] <= 2.8 * pick['dose_g'] + 1e-6
@@ -96,7 +108,7 @@ def test_flows_tapped_on_the_page_compare_with_the_scales():
     assert move > 0 and '40 s' in ran   # what was timed, not what it's taken as
 
 
-@pytest.mark.parametrize('grind, flow, forced', [(9, 12, 8), (8, 12, None), (23, 45, 24), (24, 45, None)])
+@pytest.mark.parametrize('grind, flow, forced', [(8, 12, 6), (5, 12, 4), (4, 12, None), (23, 45, 24), (24, 45, None)])
 def test_a_grind_already_at_its_limit_isnt_the_whole_suggestion(grind, flow, forced):
     out = _suggest([_shot(grind=grind)] * 5 + [_shot(grind=grind, flow_s=flow)])
     if forced:
@@ -134,7 +146,7 @@ def test_a_retired_profile_changes_only_the_profile():
 
 def test_the_taste_to_expect_is_of_the_numbers_shown():
     shots = [_shot(dose_g=18.2, out_g=36.4 + i, taste=5.0 + i) for i in range(4)]
-    model, usual = esp.Model(shots, NOW, esp._usuals(shots)), esp.usual_grind(shots, BAG['bean'], 1)
+    model, usual = esp.Model(shots, NOW, esp._usuals(shots), CURVES), esp.usual_grind(shots, BAG['bean'], 1)
     for pick in _picks(shots):
         shown = {**pick, 'ratio': pick['out_g'] / pick['dose_g']}
         assert pick['expect'] == pytest.approx(model.predict([shown], BAG['bean'], usual)[0][0])
@@ -333,6 +345,79 @@ def test_a_shot_nobody_tasted_is_in_no_taste_average():
     assert esp.summary(shots) == esp.summary(tasted)
     assert esp.averages(shots, lambda s: s['bag_id']) == esp.averages(tasted, lambda s: s['bag_id'])
     assert esp.against(shots, 'temp_f') == esp.against(tasted, 'temp_f')
+
+
+def test_versions_of_a_profile_teach_each_other():
+    # Matched by curve, one never pulled starts from the one it's most like.
+    profiles = [_profile(1, 'E', (15, 1), (4, 3), (30, 9)), _profile(2, 'E', (12.5, 1), (4, 3), (30, 9)),
+                _profile(3, 'B', (3, 2), (6, 6), (30, 9)), _profile(4, 'B', (4, 2), (6, 6), (30, 9))]
+    shots = [_shot(profile_id=1, taste=9.0)] * 5 + [_shot(profile_id=3, taste=3.0)] * 5
+    model = esp.Model(shots, NOW, esp._usuals(shots), esp.curves_of(profiles))
+    expected, _doubt, near = model.predict([{**esp._of_shot(shots[0]), 'profile_id': i} for i in (1, 2, 3, 4)], BAG['bean'], 13)
+    assert expected[0] > expected[1] > 6 > expected[3] > expected[2]
+    assert 0 < near[1] < near[0]
+
+
+@pytest.mark.parametrize('steps, at', [
+    (((5, 3), (25, 9), (5, 0), (5, 0), (5, 0)), 30), (((40, 9), (5, 0)), 40),
+    (((30, 9),), None), (((5, 3), (5, 0), (30, 6)), None), (((30, 9), (0, 0)), None)])
+def test_a_profile_that_ends_at_0_bar_says_when_the_pump_drops_off(steps, at):
+    # An unused step has no seconds, and a pause in the middle comes back up.
+    assert esp.drops_off(_profile(1, 'D', *steps)) == at
+
+
+def _to_try(shots, profiles=PROFILES):
+    return esp.profile_to_try(shots, profiles, NOW, 'James')
+
+
+def test_a_profile_to_try_waits_for_the_newest_one_to_get_a_fair_try():
+    # Not a daily thing (James, 2026-12-24).
+    tried = [_shot(profile_id=3)] * esp.FAIR_TRY
+    assert _to_try(tried)['curves']
+    # Shots that teach nothing, or are someone else's or another profile's,
+    # don't count.
+    others = [_shot(profile_id=3, bad=1), _shot(profile_id=3, taste=None), _shot(profile_id=3, taster='Sam'), _shot()]
+    waiting = _to_try(tried[1:] + others * 10)
+    assert waiting == {'waiting': PROFILES[2], 'tried': esp.FAIR_TRY - 1}
+    # One turned off isn't waited for, so a dud can't end the offers.
+    dud = _profile(5, 'D', (30, 5), active=0)
+    assert _to_try(tried, PROFILES + [dud])['curves']
+    assert _to_try(tried, PROFILES + [{**dud, 'active': 1}])['tried'] == 0
+    assert _to_try([]) is None and _to_try(tried, []) is None
+
+
+def test_a_profile_to_try_is_never_one_already_saved():
+    tried = [_shot(profile_id=3)] * esp.FAIR_TRY
+    profiles, seen = PROFILES, []
+    while found := _to_try(tried, profiles):
+        first = found['curves'][0]
+        assert first in esp.KNOWN_CURVES and first not in seen
+        seen.append(first)
+        # On or off, it's been saved. (An older id, so there's no waiting.)
+        profiles = [_profile(-len(seen), 'E', *first.steps, active=0)] + profiles
+    assert len(seen) == len(esp.KNOWN_CURVES)
+
+
+def test_a_profile_to_try_goes_where_it_costs_least():
+    tried = [_shot(profile_id=3, taste=8.0)] * esp.FAIR_TRY + [_shot(profile_id=2, taste=2.0)] * 5
+    found = _to_try(tried)
+    assert found['letter'] == 'D' and found['replaces'] is None   # nothing's on there
+    full = PROFILES[:3] + [_profile(-1, 'D', (5, 3), (30, 9)), _profile(-2, 'E', (10, 2), (30, 9))]
+    assert _to_try(tried, full)['replaces']['id'] == 2   # what tasted worst
+    fading = full[:4] + [_profile(-2, 'E', (10, 2), (20, 9), (5, 0))]
+    assert _to_try(tried, fading)['letter'] == 'E'
+    # Never over the best, even if its pump drops off.
+    best = full[:2] + [_profile(3, 'C', (15, 1), (18, 9), (5, 0))] + full[3:]
+    assert _to_try(tried, best)['replaces']['id'] == 2
+
+
+def test_the_known_curves_can_be_programmed_and_hold_pressure():
+    curves = [esp.curve(c.steps) for c in esp.KNOWN_CURVES]
+    for known in esp.KNOWN_CURVES:
+        assert len(known.steps) == len(esp.STEPS) and len(known.label) <= 60
+        assert all(0 < t <= 99 and 0 < p <= 9 for t, p in known.steps)
+        assert sum(t for t, _ in known.steps) > esp.CURVE_S
+    assert all(esp._gap(a, b) >= esp.SAME_CURVE for i, a in enumerate(curves) for b in curves[:i])
 
 
 def test_a_suggestion_counts_as_followed_when_what_was_set_matches():
@@ -921,6 +1006,31 @@ def test_a_new_profile_version_replaces_the_one_on_its_letter(admin, log):
     for junk in ({'letter': 'Z', 't1': '1', 'p1': '1'}, {'letter': 'A'}, {'letter': 'A', 't1': 'x', 'p1': '9'}):
         assert admin.post('/espresso/profile', data=junk).status_code == 400
     assert _on(log) == ['A3', 'B1']
+
+
+def test_a_profile_ending_at_0_bar_is_saved_with_a_warning(admin, log):
+    assert 'the pump drops off at 30 s' not in _page(admin, '/espresso/setup')
+    form = {'letter': 'D', 'label': 'Pre then 9', 't1': '5', 'p1': '3', 't2': '25', 'p2': '9', 't3': '5', 'p3': '0'}
+    assert admin.post('/espresso/profile', data=form).status_code == 302
+    assert 'the pump drops off at 30 s' in _page(admin, '/espresso/setup')
+
+
+def test_setup_offers_a_profile_to_try_until_its_programmed(admin, log):
+    assert 'id="try"' not in _page(admin, '/espresso/setup')
+    for i in range(esp.FAIR_TRY):
+        form = {**FORM, 'form_id': f'form{i}', 'profile_id': '3', 'pulled_at': f'2026-12-03T08:{i + 10}'}
+        assert admin.post('/espresso/log', data=form).status_code == 302
+    page = _page(admin, '/espresso/setup')
+    assert 'id="try"' in page and 'href="#try"' in page
+    assert 'id="try"' not in _page(admin, '/espresso')   # not where every shot is logged
+    # Each is one tap into the form, and saves as it is.
+    curves = [json.loads(html.unescape(c)) for c in re.findall(r"data-curve='([^']*)'", page)]
+    assert len(curves) == len(esp.KNOWN_CURVES)
+    first = curves[0]
+    steps = {f'{k}{i}': str(v) for i, step in enumerate(first['steps'], 1) for k, v in zip('tp', step)}
+    assert admin.post('/espresso/profile', data={'letter': first['letter'], 'label': first['label'], **steps}).status_code == 302
+    page = _page(admin, '/espresso/setup')
+    assert first['label'] in page and 'id="try"' not in page and "data-curve='" not in page
 
 
 def test_one_profile_is_on_for_each_letter(admin, log):

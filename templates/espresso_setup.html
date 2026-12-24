@@ -80,6 +80,7 @@
     <div>
         <strong>{{ p.version }} {{ p.label }}</strong>
         <div class="esp-note">{{ p.steps }}</div>
+        {% if p.drops_off is not none %}<div class="esp-note esp-warn">Ends at 0 bar, so the pump drops off at {{ p.drops_off|espresso_num }} s.</div>{% endif %}
     </div>
     <form method="post" action="/espresso/profile_active">
         <input type="hidden" name="id" value="{{ p.id }}">
@@ -87,6 +88,11 @@
         <button type="submit" class="esp-chip small">{{ 'Turn off' if p.active else 'Turn on' }}</button>
     </form>
 </li>
+{% endmacro %}
+
+{# Puts a known curve in the form that saves a profile. #}
+{% macro fill_in(curve) %}
+<button type="button" class="esp-chip small" data-curve='{{ {"letter": to_try.letter, "label": curve.label, "steps": curve.steps}|tojson }}'>Fill in the form</button>
 {% endmacro %}
 
 {% block content %}
@@ -110,11 +116,20 @@
 .esp-item.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
 .esp-item .esp-note { margin: 2px 0 0; }
 .esp .esp-grid.esp-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.esp .esp-warn { color: #b42318; }
+.esp .esp-try { margin: 12px 0 4px; }
+.esp .esp-try h3 { margin: 0 0 4px; font-size: 15px; color: #02484d; }
+.esp .esp-try p { margin: 0; font-size: 14px; line-height: 1.45; }
+.esp .esp-try .esp-table { width: auto; margin: 8px 0; }
+.esp .esp-try .esp-table :is(th, td) { padding: 3px 16px 3px 0; }
 .esp-steps-grid { display: grid; grid-template-columns: 56px 1fr 1fr; gap: 6px 10px; align-items: center; font-size: 14px; }
 </style>
 
 <div class="esp">
     {{ top('Espresso Setup', 'Setup', saved) }}
+    {% if to_try and to_try.first %}
+    <p class="esp-row"><a href="#try" class="esp-chip small">A profile to try</a></p>
+    {% endif %}
     {% set unfinished = bags|selectattr('finished', 'none')|list %}
     {% set open = unfinished|selectattr('opened')|list %}
     {% set sealed = unfinished|rejectattr('opened')|list %}
@@ -309,9 +324,41 @@
     <ul class="esp-list">
         {% for p in profiles if p.active %}{{ profile_row(p) }}{% else %}<li class="esp-note">None.</li>{% endfor %}
     </ul>
-    <details>
+    {% if to_try and to_try.first %}
+    {% set new, old = to_try.first, to_try.replaces %}
+    <div class="esp-box esp-try" id="try">
+        <h3>A profile to try: {{ new.label }}</h3>
+        <p>{{ new.why }} Of the ones you've pulled it's most like {{ to_try.like.version }}, which averages {{ '%.1f'|format(to_try.like_average) }} over {{ to_try.like_n }} shot{{ '' if to_try.like_n == 1 else 's' }}. Worth trying, but your shots can't say it will taste better.</p>
+        <table class="esp-table">
+            <tr><th>Step</th><th class="num">Seconds</th><th class="num">Bar</th></tr>
+            {% for t, p in new.steps %}<tr><td>{{ loop.index }}</td><td class="num">{{ t|espresso_num }}</td><td class="num">{{ p|espresso_num }}</td></tr>{% endfor %}
+        </table>
+        <p>Program it into slot {{ to_try.letter }}{% if not old %}, which has nothing on{% elif old.drops_off is not none %}, over {{ old.version }}, whose pump drops off early{% else %}, over {{ old.version }}, the one expected to taste worst{% endif %}. Then save it here:</p>
+        <div class="esp-row" style="margin-top: 8px">{{ fill_in(new) }}</div>
+        {% if to_try.others %}
+        <details>
+            <summary>Others on the list</summary>
+            <ul class="esp-list">
+                {% for c in to_try.others %}
+                <li class="esp-item">
+                    <div>
+                        <strong>{{ c.label }}</strong>
+                        <div class="esp-note">{{ c.said }}</div>
+                        <div class="esp-note">{{ c.why }}</div>
+                    </div>
+                    {{ fill_in(c) }}
+                </li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endif %}
+    </div>
+    {% elif to_try %}
+    <p class="esp-note">Another profile to try shows here once {{ to_try.waiting.version }} has {{ fair_try }} scored shots ({{ to_try.tried }} so far), or is turned off.</p>
+    {% endif %}
+    <details id="esp-programmed">
         <summary>Programmed a new one?</summary>
-        <form method="post" action="/espresso/profile" class="esp-box">
+        <form method="post" action="/espresso/profile" class="esp-box" id="esp-profile-form">
             <div class="esp-grid">
                 <div>
                     <label class="esp-label" for="esp-letter">Into letter</label>
@@ -330,6 +377,7 @@
                 <input type="number" name="p{{ i }}" class="esp-input" inputmode="decimal" min="0" max="15" step="0.1" aria-label="Step {{ i }} bar">
                 {% endfor %}
             </div>
+            <p class="esp-note esp-warn" id="esp-drops-off" role="status" hidden>Ends at 0 bar, so the pump drops off at <span></span> s. To hold the pressure until you stop, give the last steps the same bar as the one before them.</p>
             <p class="esp-note">Saved as the letter's next version. The one it replaces turns off, and its shots keep it.</p>
             <button type="submit" class="esp-save">Save profile</button>
         </form>
@@ -427,6 +475,43 @@
         self.checked = bag.roaster === 'Self';
         if (self.checked) field.size_g.value = '';   // each roast yields its own
         mine();
+    });
+})();
+
+(function () {
+    const form = document.getElementById('esp-profile-form'), field = form.elements;
+    const warning = document.getElementById('esp-drops-off');
+
+    // Say so when the last step with seconds is at 0 bar: the machine holds
+    // the last pressure, so the pump would stop there, mid-shot. A bar not
+    // typed yet isn't a 0 yet. (esp.drops_off, for one being typed.)
+    function check() {
+        let at = 0, until = 0, last = '';
+        for (const i of {{ steps|list }}) {
+            const seconds = +field['t' + i].value;
+            if (!seconds) continue;
+            at += seconds;
+            last = field['p' + i].value;
+            if (+last) until = at;
+        }
+        warning.hidden = !(until && last !== '' && +last === 0);
+        warning.querySelector('span').textContent = +until.toFixed(1);
+    }
+    form.addEventListener('input', check);
+
+    document.querySelectorAll('[data-curve]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            const curve = JSON.parse(button.dataset.curve);
+            field.letter.value = curve.letter;
+            field.label.value = curve.label;
+            curve.steps.forEach(function (step, i) {
+                field['t' + (i + 1)].value = step[0];
+                field['p' + (i + 1)].value = step[1];
+            });
+            check();
+            document.getElementById('esp-programmed').open = true;
+            form.scrollIntoView({ block: 'center' });
+        });
     });
 })();
 </script>
