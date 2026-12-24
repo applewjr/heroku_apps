@@ -458,6 +458,57 @@ def db_cursor():
         _close_quietly(cursor, 'cursor')
         _close_quietly(conn, 'connection')
 
+
+@contextmanager
+def transaction(conn, cursor):
+    """The statements inside are one change: all of them happen, or none do.
+
+    The Heroku pool runs with autocommit on (config.py), so several writes
+    need a transaction of their own. Commits at the end of the block; any
+    error inside rolls back and carries on to the caller, and a rollback that
+    fails too never hides it.
+    """
+    cursor.execute("START TRANSACTION")
+    try:
+        yield
+        conn.commit()
+    except Exception:
+        try:
+            cursor.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+
+
+@contextmanager
+def named_lock(cursor, name, seconds):
+    """Hold a database lock by name, for writes that count or look for rows
+    before they insert: there may be no row yet to lock, and a named lock
+    holds whatever the isolation level.
+
+    The name says whose rows, as 'game:voter:date' (64 characters at most).
+    Every write to them must use the same name, on the old and the new dyno
+    alike during a deploy. Raises if another request keeps it `seconds`.
+    Closing the connection, or its reset on going back to the pool, lets go
+    of the lock too, so a failed release is harmless.
+
+    List it before transaction() in a with line: the commit then happens
+    while the lock is still held.
+    """
+    cursor.execute("SELECT GET_LOCK(%s, %s)", (name, seconds))
+    got = cursor.fetchone()
+    if not got or got[0] != 1:
+        raise RuntimeError('another write for the same voter and date is still running')
+    try:
+        yield
+    finally:
+        try:
+            cursor.execute("SELECT RELEASE_LOCK(%s)", (name,))
+            cursor.fetchone()
+        except Exception:
+            pass
+
+
 ##### write-behind logging #####
 
 # Visit and click logging used to run inline: an INSERT, an explicit COMMIT

@@ -28,7 +28,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder
-from extensions import auth, db_cursor, pst_now_str
+from extensions import auth, db_cursor, pst_now_str, transaction
 from functions import chainle as ch
 from helpers import ValidationError, parse_iso_day, parse_played_on, release_memory
 from helpers import pacific_today as _today
@@ -235,39 +235,28 @@ def save_best(day, rounds):
     # Before the transaction, which shouldn't wait on the solver.
     version = solver_version()
     had = [_solver_had(clues, kind_of(clues), word) if word else (None, None) for clues, word in rounds]
-    with db_cursor() as (conn, cursor):
-        # The Heroku pool runs with autocommit on (config.py), so several
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            for (clues, word), (top, rank) in zip(rounds, had):
-                kind, key = kind_of(clues), clue_key(clue_text(clues))
-                if word is None:
-                    cursor.execute("DELETE FROM chainle_best WHERE kind = %s AND clue_key = %s", (kind, key))
-                    cleared += cursor.rowcount
-                    continue
-                # The same word saved again keeps the rank it was first
-                # saved with: what the solver said before it was told.
-                cursor.execute(
-                    """INSERT INTO chainle_best (kind, clue_key, word, played_on, solver_top, solver_rank,
-                           solver_version, created_at, updated_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
-                       ON DUPLICATE KEY UPDATE
-                           solver_top = IF(chainle_best.word = new.word, chainle_best.solver_top, new.solver_top),
-                           solver_rank = IF(chainle_best.word = new.word, chainle_best.solver_rank, new.solver_rank),
-                           solver_version = IF(chainle_best.word = new.word, chainle_best.solver_version,
-                                               new.solver_version),
-                           word = new.word, updated_at = new.updated_at""",
-                    (kind, key, word, day, top, rank, version, now, now))
-                saved += 1
-                first += rank == 1
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        for (clues, word), (top, rank) in zip(rounds, had):
+            kind, key = kind_of(clues), clue_key(clue_text(clues))
+            if word is None:
+                cursor.execute("DELETE FROM chainle_best WHERE kind = %s AND clue_key = %s", (kind, key))
+                cleared += cursor.rowcount
+                continue
+            # The same word saved again keeps the rank it was first
+            # saved with: what the solver said before it was told.
+            cursor.execute(
+                """INSERT INTO chainle_best (kind, clue_key, word, played_on, solver_top, solver_rank,
+                       solver_version, created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
+                   ON DUPLICATE KEY UPDATE
+                       solver_top = IF(chainle_best.word = new.word, chainle_best.solver_top, new.solver_top),
+                       solver_rank = IF(chainle_best.word = new.word, chainle_best.solver_rank, new.solver_rank),
+                       solver_version = IF(chainle_best.word = new.word, chainle_best.solver_version,
+                                           new.solver_version),
+                       word = new.word, updated_at = new.updated_at""",
+                (kind, key, word, day, top, rank, version, now, now))
+            saved += 1
+            first += rank == 1
     return saved, cleared, first
 
 

@@ -52,8 +52,8 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
-                        pst_now_str)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve, pst_now_str,
+                        transaction)
 from functions import four_by_three as fbt
 # _pacific_today is a name of this module's own so tests can set the day.
 from helpers import ISO_DATE as _DATE
@@ -459,30 +459,19 @@ def store_approval(day, key, words, answers, top, version):
     Returns how many other boards' approvals it replaced. Raises: the admin
     page says whether it worked."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM four_by_three_boards WHERE voter_hash = %s AND played_on = %s "
-                           "AND board_key <> %s", (APPROVAL, day, key))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO four_by_three_boards (played_on, voter_hash, board_key, words, source, answers,
-                       solver_top, solver_version, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE words = new.words, answers = new.answers,
-                       solver_top = COALESCE(four_by_three_boards.solver_top, new.solver_top),
-                       solver_version = COALESCE(four_by_three_boards.solver_version, new.solver_version),
-                       updated_at = new.updated_at""",
-                (day, APPROVAL, key, words, APPROVAL, answers, top, version, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        cursor.execute("DELETE FROM four_by_three_boards WHERE voter_hash = %s AND played_on = %s "
+                       "AND board_key <> %s", (APPROVAL, day, key))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO four_by_three_boards (played_on, voter_hash, board_key, words, source, answers,
+                   solver_top, solver_version, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE words = new.words, answers = new.answers,
+                   solver_top = COALESCE(four_by_three_boards.solver_top, new.solver_top),
+                   solver_version = COALESCE(four_by_three_boards.solver_version, new.solver_version),
+                   updated_at = new.updated_at""",
+            (day, APPROVAL, key, words, APPROVAL, answers, top, version, now, now))
     return replaced
 
 
@@ -544,14 +533,7 @@ def first_seen(rows):
     """The first date this board was a day's puzzle: the earliest James
     approved it for, or that ARCHIVE_MIN_NETWORKS networks entered it on.
     None if neither yet."""
-    by_day = defaultdict(list)
-    for row in rows:
-        by_day[row[PLAYED_ON]].append(row)
-    for day in sorted(by_day):
-        day_rows = by_day[day]
-        if any(row[SOURCE] == APPROVAL for row in day_rows) or len(_networks(day_rows)) >= ARCHIVE_MIN_NETWORKS:
-            return day
-    return None
+    return crowd.first_seen(rows, _networks, ARCHIVE_MIN_NETWORKS, APPROVAL, PLAYED_ON, SOURCE)
 
 
 def todays_boards(rows, day):
@@ -594,12 +576,7 @@ def todays_boards(rows, day):
 
     ready = [g for g in groups if g['why'] is None]
     offered = [g for g in ready if g['approved']] + [g for g in ready if not g['approved']]
-    for g in offered[TODAYS_BOARDS_MAX:]:
-        g['why'] = 'past the limit of boards a day'
-    boards = []
-    for g in offered[:TODAYS_BOARDS_MAX]:
-        g['served'] = True
-        boards.append({'tiles': g['tiles'], 'approved': g['approved']})
+    boards = crowd.serve_top(offered, TODAYS_BOARDS_MAX, lambda g: {'tiles': g['tiles'], 'approved': g['approved']})
     return boards, groups
 
 

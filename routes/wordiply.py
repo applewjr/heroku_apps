@@ -30,7 +30,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import words
-from extensions import auth, db_cursor, pst_now_str
+from extensions import auth, db_cursor, pst_now_str, transaction
 from functions import all_words
 from helpers import ValidationError, parse_iso_day
 from memo import DayMemo, days_around
@@ -147,27 +147,16 @@ def store_approval(day, letters):
     Returns how many other approvals it replaced. Raises, unlike
     store_starter: the admin page says whether it worked."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute(
-                "DELETE FROM wordiply_boards WHERE played_on = %s AND source = %s AND letters <> %s",
-                (day, APPROVAL, letters))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO wordiply_boards (played_on, voter_hash, letters, source, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE updated_at = new.updated_at""",
-                (day, APPROVAL, letters, APPROVAL, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        cursor.execute(
+            "DELETE FROM wordiply_boards WHERE played_on = %s AND source = %s AND letters <> %s",
+            (day, APPROVAL, letters))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO wordiply_boards (played_on, voter_hash, letters, source, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE updated_at = new.updated_at""",
+            (day, APPROVAL, letters, APPROVAL, now, now))
     return replaced
 
 

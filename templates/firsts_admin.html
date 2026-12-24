@@ -6,22 +6,15 @@
 {% from '_crowd_admin.html' import styles, flash with context %}
 {{ styles() }}
 <style>
-.board-open { display: inline-block; padding: 4px 6px; border: 1px solid #cdd8d7; border-radius: 6px; color: #02484d; text-decoration: none; }
-.board-open:hover { border-color: #02484d; background-color: #eef4f4; }
 .board-letters { font-family: monospace; font-size: 12px; letter-spacing: 1px; }
 .board-open-label { display: block; margin-top: 3px; font-size: 11px; text-decoration: underline; }
-.status-served { color: #218838; font-weight: bold; }
-.status-waiting { color: #666; }
 .flagged { color: #b02a37; font-weight: bold; }
-.when { white-space: nowrap; font-size: 12px; }
 .answers { margin: 0; padding-left: 18px; font-size: 12px; }
 .answers li { margin: 0 0 2px; }
 .answers .checked { color: #02484d; font-weight: bold; }
 .answers .players { color: #555; }
 .answers .top { color: #888; }
 .answers .refused { color: #a55; }
-.approve-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 4px; }
-.approve-entry .btn { margin: 0; padding: 6px 12px; font-size: 13px; }
 .approve-entry input { width: 64px; font-size: 14px; padding: 4px 6px; }
 </style>
 

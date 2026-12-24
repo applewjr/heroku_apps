@@ -402,12 +402,7 @@ def todays_boards(rows, day):
             settled.remove(g)
     approved = sorted((g for g in settled if g['approved']), key=lambda g: g['approved_at'])
     offered = approved + [g for g in settled if not g['approved']]
-    for g in offered[TODAYS_BOARDS_MAX:]:
-        g['why'] = 'past the limit of boards a day'
-    boards = []
-    for g in offered[:TODAYS_BOARDS_MAX]:
-        g['served'] = True
-        boards.append(in_view(g['letters'], g['links'], g['orientation']))
+    boards = crowd.serve_top(offered, TODAYS_BOARDS_MAX, lambda g: in_view(g['letters'], g['links'], g['orientation']))
     return boards, groups
 
 

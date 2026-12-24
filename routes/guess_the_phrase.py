@@ -23,7 +23,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder
-from extensions import auth, db_cursor, pst_now_str
+from extensions import auth, db_cursor, pst_now_str, transaction
 from functions import phrase_solver as ps
 from helpers import NOT_A_PERSON, ValidationError, parse_iso_day, release_memory
 from memo import DayMemo, days_around
@@ -454,26 +454,15 @@ def store_approval(day, shape, category):
     many other approvals it replaced. Raises, unlike store_board: the admin
     page says whether it worked."""
     now = pst_now_str()
-    with db_cursor() as (conn, cursor):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM gtp_boards WHERE played_on = %s AND source = %s AND shape <> %s",
-                           (day, APPROVAL, shape))
-            replaced = cursor.rowcount
-            cursor.execute(
-                """INSERT INTO gtp_boards (played_on, voter_hash, shape, category, source, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s) AS new
-                   ON DUPLICATE KEY UPDATE category = new.category, updated_at = new.updated_at""",
-                (day, APPROVAL, shape, category, APPROVAL, now, now))
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        cursor.execute("DELETE FROM gtp_boards WHERE played_on = %s AND source = %s AND shape <> %s",
+                       (day, APPROVAL, shape))
+        replaced = cursor.rowcount
+        cursor.execute(
+            """INSERT INTO gtp_boards (played_on, voter_hash, shape, category, source, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s) AS new
+               ON DUPLICATE KEY UPDATE category = new.category, updated_at = new.updated_at""",
+            (day, APPROVAL, shape, category, APPROVAL, now, now))
     return replaced
 
 
@@ -522,14 +511,7 @@ def first_seen(rows):
     """The first day one board was the day's puzzle: the earliest James
     approved it for, or that ARCHIVE_MIN_NETWORKS networks entered it on.
     None if neither yet."""
-    by_day = defaultdict(list)
-    for row in rows:
-        by_day[row[PLAYED_ON]].append(row)
-    for day in sorted(by_day):
-        if (any(r[SOURCE] == APPROVAL for r in by_day[day])
-                or len(_networks(by_day[day])) >= ARCHIVE_MIN_NETWORKS):
-            return day
-    return None
+    return crowd.first_seen(rows, _networks, ARCHIVE_MIN_NETWORKS, APPROVAL, PLAYED_ON, SOURCE)
 
 
 def _starts(shape, longer):

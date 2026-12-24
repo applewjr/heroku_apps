@@ -41,8 +41,8 @@ from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
 from data import data_folder
-from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve,
-                        pst_now_str)
+from extensions import (INTERACTIVE_LIMITS, auth, db_cursor, limiter, log_page_visit, log_solve, pst_now_str,
+                        transaction)
 from functions import circuits as cz
 from functions.phrase_solver import is_blocked, load_blocklist
 from helpers import ISO_DATE as _DATE
@@ -399,22 +399,11 @@ def store_approval(day, site, key, cells, arrows, answers=None, shape='5x3'):
     whether it worked."""
     now = pst_now_str()
     voter = f'{APPROVAL}:{site}'
-    with db_cursor() as (conn, cursor):
-        # The Heroku pool runs with autocommit on (config.py), so the two
-        # writes need a transaction of their own to be one change.
-        cursor.execute("START TRANSACTION")
-        try:
-            cursor.execute("DELETE FROM circuits_boards WHERE voter_hash = %s AND played_on = %s AND board_key <> %s",
-                           (voter, day, key))
-            replaced = cursor.rowcount
-            _insert_approval(cursor, day, voter, site, key, cells, arrows, answers, shape, now)
-            conn.commit()
-        except Exception:
-            try:
-                cursor.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
+    with db_cursor() as (conn, cursor), transaction(conn, cursor):
+        cursor.execute("DELETE FROM circuits_boards WHERE voter_hash = %s AND played_on = %s AND board_key <> %s",
+                       (voter, day, key))
+        replaced = cursor.rowcount
+        _insert_approval(cursor, day, voter, site, key, cells, arrows, answers, shape, now)
     return replaced
 
 
@@ -592,14 +581,10 @@ def todays_boards(rows, day):
     settled = [g for g in groups if g['arrows'] is not None]
     approved = sorted((g for g in settled if g['approved']), key=lambda g: g['approved_at'])
     offered = approved + [g for g in settled if not g['approved']]
-    for g in offered[TODAYS_BOARDS_MAX:]:
-        g['why'] = 'past the limit of boards a day'
-    boards = []
-    for g in offered[:TODAYS_BOARDS_MAX]:
-        g['served'] = True
-        boards.append({'cells': g['cells'], 'rows': g['rows'], 'cols': g['cols'],
-                       'arrows': [list(pair) for pair in g['arrows']],
-                       'sites': [SITE_NAMES.get(s, s) for s in g['sites']]})
+    boards = crowd.serve_top(offered, TODAYS_BOARDS_MAX, lambda g: {
+        'cells': g['cells'], 'rows': g['rows'], 'cols': g['cols'],
+        'arrows': [list(pair) for pair in g['arrows']],
+        'sites': [SITE_NAMES.get(s, s) for s in g['sites']]})
     return boards, groups
 
 
