@@ -1,0 +1,568 @@
+"""Pulse, James's own task list (routes/pulse.py): what must never go wrong is
+losing something he typed. So: every kind of change, two devices at once, an
+answer that got lost, an error halfway, a restore; and that nobody gets in
+without its sign-in. Made-up lines only, the repo is public.
+
+tests/browser/test_pulse_page.py covers the page.
+"""
+
+import json
+import random
+import threading
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+import config
+import extensions
+from functions import pulse_days, pulse_ops, pulse_store
+from pulse_fakes import BACKLOG, NOW, TODAY, Device, Lite, MySQL, day, random_op, under
+from support import _admin_headers
+
+
+# ---- days
+
+@pytest.mark.parametrize('utc, day', [
+    ('2027-01-05T10:59', '2027-01-04'),     # 0259 in winter: still yesterday
+    ('2027-01-05T11:00', '2027-01-05'),
+    ('2027-07-05T09:59', '2027-07-04'),     # 0259 in summer
+    ('2027-07-05T10:00', '2027-07-05'),
+    ('2027-03-14T09:59', '2027-03-13'),     # the clocks go from 0159 to 0300
+    ('2027-03-14T10:00', '2027-03-14'),
+    ('2027-11-07T10:59', '2027-11-06'),     # and from 0159 back to 0100
+    ('2027-11-07T11:00', '2027-11-07'),
+    ('2027-01-01T10:30', '2026-12-31'),
+])
+def test_a_new_day_starts_at_0300_pacific(utc, day):
+    assert pulse_days.today_at(datetime.fromisoformat(utc + '+00:00')).isoformat() == day
+
+
+# ---- the list, with no database
+
+class Paper:
+    """A Book on its own: do() is one change, shape() the list as nested words."""
+
+    def __init__(self, today=TODAY):
+        self.book, self.rev, self.pc, self.phone = pulse_ops.Book([], today), 0, Device('pc'), Device('phone')
+
+    def do(self, op, at=NOW):
+        at = at.replace(tzinfo=None)
+        _, _, became = self.book.apply(op, at)
+        self.rev += 1
+        self.book.finish(op, self.rev, at, became)
+        return op
+
+    def add(self, line, to=None, after=None, text=None):
+        return self.do(self.pc.op('add', line, text=text or line, to=to or day(), after=after))
+
+    def shape(self, to=None):
+        return shape(self.book.rows.values(), to or day())
+
+
+def shape(rows, to, today=TODAY):
+    def here(r):
+        if r['place'] != to['place'] or r['state'] != 'open':
+            return False
+        if to['place'] == 'day':
+            shown = max(r['day'] if isinstance(r['day'], date) else date.fromisoformat(r['day']), today)
+            return r['part'] == to['part'] and shown == max(date.fromisoformat(to['day']), today)
+        return r['parent'] == to.get('parent')
+    out = []
+    for r in sorted((r for r in rows if here(r)), key=lambda r: (r['pos'], r['id'])):
+        kids = shape(rows, under(r['id']), today)
+        out.append([r['text'], kids] if kids else r['text'])
+    return out
+
+
+A, B, C, D = 'aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'dddddddd'
+
+
+@pytest.fixture
+def abc():
+    p = Paper()
+    for line, after in ((A, None), (B, A), (C, B)):
+        p.add(line, after=after, text=line[0])
+    return p
+
+
+def test_new_lines_go_where_they_were_put(abc):
+    abc.add(D, after=A, text='d')
+    abc.add('eeeeeeee', to=under(B), text='e')
+    abc.add('ffffffff', to=under(B), text='f')
+    assert abc.shape() == ['a', 'd', ['b', ['f', 'e']], 'c']
+
+
+def test_a_line_from_an_earlier_day_shows_today_and_comes_first():
+    p = Paper()
+    p.add(A, text='today')
+    p.add(B, to=day(-2), text='monday')
+    p.add(C, to=day(1), text='tomorrow')
+    assert p.shape() == ['monday', 'today']
+    # Only its order changes: it's still the line from Monday.
+    p.do(p.pc.op('move', B, to=day(), after=A))
+    assert p.shape() == ['today', 'monday']
+    assert p.book.rows[B]['day'] == TODAY - timedelta(2)
+    # Another day is another matter: the count starts again there.
+    p.do(p.pc.op('move', B, to=day(1), after=None))
+    assert p.shape(day(1)) == ['monday', 'tomorrow'] and p.book.rows[B]['day'] == TODAY + timedelta(1)
+
+
+def test_there_is_always_room_between_two_lines(abc):
+    for n in range(60):         # far more than halving a gap of 1,024 allows
+        abc.add(f'mid{n:05}', after=A, text=str(n))
+    assert abc.shape() == ['a', *[str(n) for n in reversed(range(60))], 'b', 'c']
+    assert len({r['pos'] for r in abc.book.rows.values()}) == 63
+
+
+def test_a_place_marked_by_a_line_that_is_gone(abc):
+    abc.do(abc.phone.op('check', B))
+    abc.add(D, after=B, text='d')
+    assert abc.shape() == ['a', 'd', 'c']               # where b was
+    abc.do(abc.phone.op('move', C, to=BACKLOG, after=None))
+    abc.add('eeeeeeee', after=C, text='e')
+    assert abc.shape() == ['e', 'a', 'd']               # c left for another place: on top
+
+
+def test_moving_a_line_takes_what_is_under_it(abc):
+    abc.add(D, to=under(B), text='d')
+    abc.do(abc.pc.op('move', B, to=under(A), after=None))
+    assert abc.shape() == [['a', [['b', ['d']]]], 'c']
+    abc.do(abc.pc.op('move', A, to=BACKLOG, after=None))
+    assert abc.shape() == ['c'] and abc.shape(BACKLOG) == [['a', [['b', ['d']]]]]
+
+
+@pytest.mark.parametrize('to', [B, D])
+def test_a_line_never_goes_under_itself(abc, to):
+    abc.add(D, to=under(B), text='d')
+    with pytest.raises(pulse_ops.Refused):
+        abc.do(abc.pc.op('move', B, to=under(to), after=None))
+    assert abc.shape() == ['a', ['b', ['d']], 'c']
+
+
+def test_undo_opens_exactly_what_the_check_closed(abc):
+    abc.add(D, to=under(B), text='d')
+    abc.add('eeeeeeee', to=under(B), text='e')
+    abc.do(abc.pc.op('check', D))
+    checked = abc.do(abc.pc.op('check', B))
+    assert abc.shape() == ['a', 'c']
+    abc.do(abc.pc.op('uncheck', undoes=checked['id']))
+    assert abc.shape() == ['a', ['b', ['e']], 'c']      # d had been checked off before
+    gone = abc.do(abc.pc.op('remove', B))
+    abc.do(abc.pc.op('restore', undoes=gone['id']))
+    assert abc.shape() == ['a', ['b', ['e']], 'c']
+    with pytest.raises(pulse_ops.Refused):
+        abc.do(abc.pc.op('uncheck', undoes=gone['id']))
+
+
+def test_typing_in_or_under_a_line_that_was_checked_off_elsewhere_brings_it_back(abc):
+    abc.add(D, to=under(B), text='d')
+    abc.do(abc.phone.op('check', B))
+    abc.do(abc.pc.op('add', 'eeeeeeee', text='e', to=under(D), after=None))
+    assert abc.shape() == ['a', ['b', [['d', ['e']]]], 'c']
+    abc.do(abc.phone.op('remove', A))
+    abc.do(abc.pc.op('text', A, text='a and more', over=1))
+    assert abc.shape() == ['a and more', ['b', [['d', ['e']]]], 'c']
+
+
+# ---- two devices in the same words
+
+LATER, EARLIER = NOW + timedelta(minutes=5), NOW - timedelta(minutes=5)
+
+
+@pytest.mark.parametrize('typed_at, kept, other', [(LATER, 'mine', 'theirs'), (EARLIER, 'theirs', 'mine')])
+def test_both_versions_are_kept_the_newer_in_the_line(abc, typed_at, kept, other):
+    seen = abc.book.rows[A]['text_rev']
+    abc.do(abc.phone.op('text', A, text='theirs', over=seen))
+    abc.do(abc.pc.op('text', A, text='mine', over=seen), at=typed_at)
+    assert abc.shape()[0] == [kept, [pulse_ops.OTHER + other]]
+
+
+def test_typing_on_after_losing_goes_on_in_the_same_sub_line(abc):
+    seen = abc.book.rows[A]['text_rev']
+    abc.do(abc.phone.op('text', A, text='theirs', over=seen))
+    first = abc.do(abc.pc.op('text', A, text='mi', over=seen), at=EARLIER)
+    second = abc.do(abc.pc.op('text', A, text='mine', over=seen, on=first['id']), at=EARLIER)
+    abc.do(abc.pc.op('text', A, text='mine too', over=seen, on=second['id']), at=EARLIER)
+    assert abc.shape()[0] == ['theirs', [pulse_ops.OTHER + 'mine too']]
+
+
+def test_typing_on_is_no_conflict_with_oneself(abc):
+    seen = abc.book.rows[A]['text_rev']
+    first = abc.do(abc.pc.op('text', A, text='m', over=seen))
+    abc.do(abc.pc.op('text', A, text='mine', over=seen, on=first['id']))
+    assert abc.shape()[0] == 'mine'
+
+
+def notes_after(*steps):
+    p, last = Paper(), {}
+    for who, text, at in steps:
+        device = getattr(p, who)
+        op = p.do(device.op('notes', text=text, over=0, **({'on': last[who]} if who in last else {})), at=at)
+        last[who] = op['id']
+    return p.book.notes[0]
+
+
+def test_notes_typed_on_both_devices_keep_both():
+    S = pulse_ops.NOTES_OTHER
+    assert notes_after(('pc', 'milk', NOW), ('pc', 'milk, eggs', NOW)) == 'milk, eggs'
+    assert notes_after(('phone', 'theirs', NOW), ('pc', 'mine', LATER)) == 'mine' + S + 'theirs'
+    assert notes_after(('phone', 'theirs', NOW), ('pc', 'mine', EARLIER)) == 'theirs' + S + 'mine'
+    # Typing on, in a box that doesn't show the other version yet, keeps it.
+    assert notes_after(('phone', 'theirs', NOW), ('pc', 'mine', LATER), ('pc', 'mine 2', LATER)) == 'mine 2' + S + 'theirs'
+    assert notes_after(('phone', 'theirs', NOW), ('pc', 'mi', EARLIER), ('pc', 'mine', EARLIER)) == 'theirs' + S + 'mine'
+    assert notes_after(('phone', 'both', NOW), ('pc', 'both', EARLIER)) == 'both'
+
+
+def test_what_cannot_be_done_changes_nothing(abc):
+    before = json.dumps(abc.book.rows, default=str, sort_keys=True)
+    pc = abc.pc
+    for op in [pc.op('text', A, text='x' * 5000), pc.op('text', 'zzzzzzzz', text='x'), pc.op('text', A),
+               pc.op('add', D, text='d', to={'place': 'day', 'day': 'soon', 'part': 'e'}), pc.op('add', D, text='d'),
+               pc.op('add', D, text='d', to=under('zzzzzzzz')), pc.op('add', A, text='again', to=day()),
+               pc.op('move', A, to=under('zzzzzzzz')), pc.op('move', A, to={'place': 'day', 'day': None, 'part': 'q'}),
+               pc.op('dance', A), pc.op('check'), pc.op('notes', text='x' * 70000), pc.op('uncheck', undoes='zzzzzzzz')]:
+        with pytest.raises(pulse_ops.Refused):
+            abc.do(op)
+        assert json.dumps(abc.book.rows, default=str, sort_keys=True) == before, op
+
+
+def test_whatever_happens_an_open_line_can_be_reached():
+    for seed in range(12):
+        rng, p, lines, known, typed = random.Random(seed), Paper(), [A], {}, set()
+        p.add(A)
+        for _ in range(400):
+            op = random_op(rng, rng.choice([p.pc, p.phone]), lines, known)
+            try:
+                p.do(op, at=NOW + timedelta(seconds=rng.randint(-600, 600)))
+            except pulse_ops.Refused:
+                continue
+            if op['kind'] in ('add', 'text'):
+                typed.add(op['text'])
+            if rng.random() < .3:
+                known = {id: r['text_rev'] for id, r in p.book.rows.items()}
+        rows = p.book.rows
+        for row in rows.values():
+            seen = set()
+            while row['state'] == 'open' and row['parent']:
+                assert row['id'] not in seen, seed
+                seen.add(row['id'])
+                row = rows[row['parent']]
+            assert not seen or row['state'] == 'open', seed
+
+
+# ---- saving
+
+@pytest.fixture(params=['lite', 'mysql'])
+def db(request, tmp_path, monkeypatch):
+    if request.param == 'mysql' and not MySQL.running():
+        pytest.skip('no throwaway MySQL on 127.0.0.1:33999')
+    base = Lite(tmp_path) if request.param == 'lite' else MySQL()
+    monkeypatch.setattr(pulse_store, 'db_cursor', base.cursor)
+    yield base
+    base.drop()
+
+
+@pytest.fixture
+def lite(tmp_path, monkeypatch):
+    base = Lite(tmp_path)
+    monkeypatch.setattr(pulse_store, 'db_cursor', base.cursor)
+    return base
+
+
+REAL, TRY = pulse_store.REAL, pulse_store.PRACTICE
+
+
+def save(ops, since=0, list_id='', store=TRY):
+    return store.save(ops, since, list_id, NOW)
+
+
+def whole(store=TRY):
+    # A list nobody has written to has nothing new for anyone.
+    return store.state(0, '') or {'lines': [], 'notes': {'text': '', 'rev': 0}}
+
+
+def test_the_same_change_twice_is_done_once(db):
+    pc = Device('pc')
+    ops = [pc.op('add', A, text='é 🧊 "quoted"', to=day(), after=None), pc.op('text', A, text='changed', over=0)]
+    ops[1]['on'] = ops[0]['id']
+    first = save(ops)
+    again = save(ops + [pc.op('add', B, text='b', to=day(), after=A)], since=first['rev'])
+    assert [r['ok'] for r in again['results']] == [True] * 3
+    assert shape(whole()['lines'], day()) == ['changed', 'b']
+    assert [line['id'] for line in again['lines']] == [B]       # only what's new since then
+    assert TRY.state(again['rev'], '') is None
+
+
+def test_words_come_back_as_they_were_typed(db):
+    text = 'é 🧊 "quoted" \\ % %s \' -- ; ' + 'x' * 3900
+    save([Device('pc').op('add', A, text=text, to=day(), after=None), Device('phone').op('notes', text='a\n\t• b', over=0)])
+    assert whole()['lines'][0]['text'] == text and whole()['notes']['text'] == 'a\n\t• b'
+
+
+def test_a_refused_change_does_not_hold_up_the_others(db):
+    pc = Device('pc')
+    answer = save([pc.op('add', A, text='a', to=day(), after=None), pc.op('text', A, text='x' * 5000, over=0),
+                   pc.op('add', B, text='b', to=day(), after=A)])
+    assert [r['ok'] for r in answer['results']] == [True, False, True]
+    assert '4,000' in answer['results'][1]['why'] or '4,016' in answer['results'][1]['why']
+    assert shape(whole()['lines'], day()) == ['a', 'b']
+
+
+def test_an_error_halfway_saves_nothing_and_can_be_sent_again(db, monkeypatch):
+    pc = Device('pc')
+    ops = [pc.op('add', id, text=id[0], to=day(), after=None) for id in (A, B, C)]
+    real, calls = pulse_store.Store._log, []
+
+    def fail(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 3:
+            raise ConnectionError('gone')
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pulse_store.Store, '_log', fail)
+    with pytest.raises(ConnectionError):
+        save(ops)
+    assert whole()['lines'] == []
+    assert shape(save(ops)['lines'], day()) == ['c', 'b', 'a']
+
+
+def test_two_devices_writing_at_once(db):
+    answers = []
+
+    def write(name):
+        device, since = Device(name), 0
+        for n in range(15):
+            answer = save([device.op('add', f'{name}line{n:04}', text=f'{name} {n}', to=day(), after=None)], since)
+            since = answer['rev']
+            answers.append((since, answer))
+
+    threads = [threading.Thread(target=write, args=(name,)) for name in ('pc00', 'phon')]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len({rev for rev, _ in answers}) == 30       # every change got a number of its own
+    assert len(whole()['lines']) == 30
+
+
+def test_a_device_catches_up_on_what_the_other_did(db):
+    pc, phone = Device('pc'), Device('phone')
+    rev = save([pc.op('add', A, text='a', to=day(), after=None), pc.op('add', B, text='b', to=under(A), after=None)])['rev']
+    save([phone.op('check', A), phone.op('notes', text='n', over=0)], since=rev)
+    news = TRY.state(rev, '')
+    assert {line['id']: line['state'] for line in news['lines']} == {A: 'done', B: 'done'}
+    assert news['notes']['text'] == 'n' and 'whole' not in news
+
+
+def test_a_change_from_another_process_is_seen_within_a_minute(db, monkeypatch):
+    rev = save([Device('pc').op('add', A, text='a', to=day(), after=None)])['rev']
+    other = pulse_store.Store('pulse_try_', 'jj:pulse_try')     # the old dyno during a deploy
+    other.save([Device('phone').op('add', B, text='b', to=day(), after=None)], rev, '', NOW)
+    assert TRY.state(rev, '') is None
+    clock = pulse_store.time.monotonic
+    monkeypatch.setattr(pulse_store.time, 'monotonic', lambda: clock() + 61)
+    assert [line['id'] for line in TRY.state(rev, '')['lines']] == [B]
+    # And a device ahead of what this process remembers is not told it's behind.
+    assert 'behind' not in (pulse_store.Store('pulse_try_', 'x').state(rev + 1, '') or {})
+
+
+def test_a_database_that_went_back_in_time_is_noticed(db):
+    save([Device('pc').op('add', A, text='a', to=day(), after=None)])
+    TRY.forget()
+    answer = TRY.state(500, '')
+    assert answer['behind'] and answer['open'] == 1
+    late = save([Device('pc').op('add', B, text='b', to=day(), after=None)], since=500)
+    assert late['behind'] and late['results'] == [] and len(whole()['lines']) == 1
+
+
+def test_a_download_can_be_put_back(db):
+    pc = Device('pc')
+    save([pc.op('add', A, text='a', to=day(), after=None), pc.op('add', B, text='b', to=under(A), after=None),
+          pc.op('add', C, text='c', to=BACKLOG, after=None), pc.op('notes', text='keep', over=0)])
+    file = json.loads(json.dumps(TRY.everything()))
+    rev = save([pc.op('remove', A), pc.op('text', C, text='spoiled', over=99), pc.op('notes', text='spoiled', over=99),
+                pc.op('add', D, text='d', to=day(), after=None)])['rev']
+    answer = TRY.restore(file)
+    for got in (answer, whole()):
+        assert shape(got['lines'], day()) == [['a', ['b']]] and shape(got['lines'], BACKLOG) == ['c']
+        assert got['notes']['text'] == 'keep'
+    # Every device takes the list whole, and what it still had waiting is done after that.
+    waiting = [pc.op('add', 'eeeeeeee', text='e', to=day(), after=A)]
+    first = save(waiting, since=rev)
+    assert first['whole'] and first['results'] == []
+    assert save(waiting, since=first['rev'], list_id=first['list'])['results'][0]['ok']
+    assert shape(whole()['lines'], day()) == [['a', ['b']], 'e']
+
+
+def test_a_file_that_makes_no_sense_changes_nothing(lite):
+    save([Device('pc').op('add', A, text='a', to=day(), after=None)])
+    line = {'id': B, 'place': 'day', 'day': '2027-03-10', 'part': 'e', 'pos': 1, 'text': 'b'}
+    for file in [None, {}, {'lines': 'x'}, {'lines': [1]}, {'lines': [{**line, 'day': None}]}, {'lines': [line, line]},
+                 {'lines': [{**line, 'place': 'sub', 'parent': C}]}, {'lines': [{**line, 'pos': '1'}]},
+                 {'lines': [line], 'notes': 5}, {'lines': [{**line, 'state': 'gone'}]}]:
+        with pytest.raises(pulse_ops.Refused):
+            TRY.restore(file)
+    assert shape(whole()['lines'], day()) == ['a']
+
+
+def test_the_real_list_and_the_practice_list_never_mix(lite, flask_app):
+    save([Device('pc').op('add', A, text='practice', to=day(), after=None)])
+    assert whole(REAL)['lines'] == []
+    for host, store in [('www.jamesapplewhite.com', REAL), ('localhost', TRY), ('apple-apps-staging.herokuapp.com', TRY)]:
+        with flask_app.test_request_context(base_url=f'https://{host}/'):
+            assert pulse_store.store() is store
+
+
+# ---- signing in
+
+@pytest.fixture
+def signed(client, lite, monkeypatch):
+    """Signs in: signed(mine=True) -> the test client."""
+    _admin_headers(monkeypatch)
+
+    def go(mine=True, using=client):
+        answer = post(using, '/pulse/signin', username=config.ADMIN_USERNAME, password=config.ADMIN_PASSWORD, mine=mine)
+        assert answer.status_code == 200
+        return using
+    return go
+
+
+def post(client, path, headers=None, **body):
+    return client.post(path, json=body, base_url='https://localhost', headers={'X-Pulse': '1', **(headers or {})})
+
+
+def get(client, path, **more):
+    return client.get(path, base_url='https://localhost', **more)
+
+
+def is_in(client):
+    code = get(client, '/pulse/state').status_code
+    assert code in (204, 401)       # the list is empty in these tests
+    return code == 204
+
+
+def test_nothing_opens_without_the_sign_in(client, lite, monkeypatch):
+    admin = _admin_headers(monkeypatch)
+    page = get(client, '/pulse', headers=admin)         # the admin login alone doesn't open it either
+    assert page.status_code == 200 and 'id="signin"' in page.get_data(as_text=True)
+    assert 'view.js' not in page.get_data(as_text=True)
+    for path in ('/pulse/state', '/pulse/download'):
+        assert get(client, path, headers=admin).status_code == 401
+    for path in ('/pulse/ops', '/pulse/restore', '/pulse/signout'):
+        assert post(client, path, headers=admin, ops=[], since=0, list='').status_code == 401
+    assert post(client, '/pulse/signin', username=config.ADMIN_USERNAME, password='wrong').status_code == 401
+    assert post(client, '/pulse/signin', username=['x'], password={'a': 1}).status_code == 401
+
+
+def test_signed_in_the_list_works_and_nothing_may_keep_or_frame_it(signed):
+    client = signed()
+    page = get(client, '/pulse')
+    assert 'view.js' in page.get_data(as_text=True) and 'practice list' in page.get_data(as_text=True)
+    op = Device('pc').op('add', A, text='a', to=day(), after=None)
+    saved = post(client, '/pulse/ops', ops=[op], since=0, list='')
+    assert saved.get_json()['results'] == [{'id': op['id'], 'ok': True}]
+    state = get(client, '/pulse/state?since=0')
+    assert state.get_json()['lines'][0]['text'] == 'a'
+    assert get(client, f"/pulse/state?since={state.get_json()['rev']}").status_code == 204
+    assert get(client, '/pulse/download').headers['Content-Disposition'].startswith('attachment; filename="pulse-practice')
+    for answer in (page, saved, state):
+        assert answer.headers['Cache-Control'] == 'private, no-store'
+        assert answer.headers['X-Frame-Options'] == 'DENY' and 'noindex' in answer.headers['X-Robots-Tag']
+        assert "script-src 'self';" in answer.headers['Content-Security-Policy']
+        assert answer.headers['X-Pulse-Version'] and answer.headers['X-Pulse-Now']
+
+
+def test_the_cookie_is_only_for_pulse(signed):
+    client = signed()
+    cookie = client.get_cookie('pulse_in', path='/pulse')
+    assert cookie.http_only and cookie.secure and cookie.same_site == 'Lax' and cookie.max_age == 60 * 24 * 3600
+    assert get(client, '/jj_admin').status_code == 401
+
+
+def test_a_device_that_is_not_his_is_let_go_after_a_day(signed, monkeypatch):
+    client = signed(mine=False)
+    assert client.get_cookie('pulse_in', path='/pulse').max_age is None
+    assert is_in(client)
+    import routes.pulse as rt
+    monkeypatch.setattr(rt, 'GUEST_SECONDS', -1)
+    assert not is_in(client)
+
+
+def test_a_sign_in_is_renewed_once_a_day(signed, monkeypatch):
+    client = signed()
+    assert 'Set-Cookie' not in get(client, '/pulse/state').headers
+    import routes.pulse as rt
+    monkeypatch.setattr(rt, 'RENEW_SECONDS', -1)
+    assert 'pulse_in=' in get(client, '/pulse/state').headers['Set-Cookie']
+
+
+def test_sign_out_everywhere_ends_the_other_devices_too(signed, flask_app):
+    here, phone = signed(), signed(using=flask_app.test_client())
+    assert is_in(phone)
+    assert post(here, '/pulse/signout', everywhere=True).get_json() == {'out': 1}
+    for client in (here, phone):
+        refused = get(client, '/pulse/state')
+        # The count tells the device to forget its copy of the list.
+        assert refused.status_code == 401 and refused.get_json()['out'] == 1
+    assert get(signed(), '/pulse/state').status_code == 200     # by now it has one change, the signing out
+
+
+def test_a_new_password_ends_every_sign_in(signed, monkeypatch):
+    client = signed()
+    monkeypatch.setattr(config, 'ADMIN_PASSWORD', 'another one')
+    assert not is_in(client)
+
+
+def test_wrong_logins_count_with_the_admin_ones(signed, client, monkeypatch):
+    monkeypatch.setattr(extensions.limiter, 'enabled', True)
+    monkeypatch.setattr(extensions, '_login_locked', lambda key: True)
+    assert post(client, '/pulse/signin', username=config.ADMIN_USERNAME, password=config.ADMIN_PASSWORD).status_code == 401
+
+
+def test_another_site_can_not_write(signed):
+    client = signed()
+    for headers in ({'Sec-Fetch-Site': 'cross-site'}, {'Origin': 'https://example.com'}):
+        for path in ('/pulse/ops', '/pulse/restore', '/pulse/signout', '/pulse/signin'):
+            assert post(client, path, headers=headers).status_code == 403
+    assert client.post('/pulse/ops', json={'ops': []}, base_url='https://localhost').status_code == 403     # no X-Pulse
+
+
+@pytest.mark.parametrize('body', [
+    None, [], {}, {'ops': 'x', 'since': 0, 'list': ''}, {'ops': [1], 'since': 0, 'list': ''},
+    {'ops': [], 'since': '0', 'list': ''}, {'ops': [{'id': 'x', 'by': 'y', 'kind': 'add'}], 'since': 0, 'list': ''},
+    {'ops': [{}] * 201, 'since': 0, 'list': ''}])
+def test_a_batch_that_is_not_one_is_refused(signed, body):
+    client = signed()
+    assert client.post('/pulse/ops', json=body, base_url='https://localhost', headers={'X-Pulse': '1'}).status_code == 400
+
+
+def test_notes_may_be_bigger_than_the_sites_limit(signed):
+    client = signed()
+    answer = post(client, '/pulse/ops', ops=[Device('pc').op('notes', text='é' * 60000, over=0)], since=0, list='')
+    assert answer.get_json()['notes']['text'] == 'é' * 60000
+    assert post(client, '/pulse/ops', junk='x' * 1_100_000).status_code == 413
+
+
+def test_a_failure_says_try_again_and_never_logs_the_words(signed, monkeypatch, capsys):
+    client = signed()
+
+    def broken(*args):
+        raise RuntimeError('secret words near line 1')
+
+    monkeypatch.setattr(pulse_store.PRACTICE, 'save', broken)
+    answer = post(client, '/pulse/ops', ops=[Device('pc').op('add', A, text='secret words')], since=0, list='')
+    assert answer.status_code == 503
+    logged = capsys.readouterr().out
+    assert 'check=pulse_failed' in logged and 'exc=RuntimeError' in logged and 'secret' not in logged
+
+
+def test_the_page_still_opens_while_the_database_is_down(signed, monkeypatch):
+    client = signed()
+
+    def down():
+        raise ConnectionError('no database')
+
+    pulse_store.PRACTICE.forget()
+    monkeypatch.setattr(pulse_store, 'db_cursor', down)
+    assert 'view.js' in get(client, '/pulse').get_data(as_text=True)
+    assert get(client, '/pulse/state').status_code == 503

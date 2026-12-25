@@ -1,0 +1,915 @@
+"""Pulse's page (routes/pulse.py) in a real Chrome: typing and the rest of
+what James does all day, then saving when things go wrong. The server's own
+side is tests/test_pulse.py. Made-up lines only, the repo is public.
+"""
+
+import datetime as dt
+import json
+import os
+import random
+import re
+import time
+
+import pytest
+
+import config
+from functions import pulse_days, pulse_ops, pulse_store
+from pulse_fakes import BACKLOG, NOW, TODAY, Device, Lite, day, random_op, under
+from pulse_page import BIG, PC, PHONE, Window, cut_off, dump
+from support import _admin_headers
+
+STORE = pulse_store.PRACTICE
+
+
+class Clock:
+    """The server's time: noon on TODAY when the test starts. When a test moves
+    it on, the page follows: it sets its clock by the server's answers."""
+
+    def __init__(self):
+        self.ahead = NOW.timestamp() - time.time()
+
+    def time(self):
+        return time.time() + self.ahead
+
+    def now(self, tz=None):
+        return dt.datetime.fromtimestamp(self.time(), tz or dt.timezone.utc)
+
+    def days_on(self, n, hour=12):
+        self.ahead += n * 86400 + (hour - 12) * 3600
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    import routes.pulse as rt
+    clock = Clock()
+    monkeypatch.setattr(rt, 'time', clock)
+    monkeypatch.setattr(rt, 'datetime', clock)
+    # Cookies are dated by the real clock, months before this one.
+    monkeypatch.setattr(rt, 'GUEST_SECONDS', 10 ** 10)
+    return clock
+
+
+@pytest.fixture
+def pulse(browser, live_server, tmp_path, monkeypatch, clock):
+    """pulse(size=PC, mine=True) -> a signed-in Window."""
+    base = Lite(tmp_path)
+    monkeypatch.setattr(pulse_store, 'db_cursor', base.cursor)
+    STORE.forget()
+    _admin_headers(monkeypatch)
+    live_server.accepting = True
+    opened = []
+
+    def go(**how):
+        opened.append(Window(browser, live_server.url, ahead=clock.ahead, **how))
+        return opened[-1]
+
+    yield go
+    problems = [p for w in opened for p in w.problems]
+    for w in opened:
+        w.close()
+    live_server.wait_idle()
+    live_server.accepting = False
+    live_server.wait_idle()
+    assert problems == []
+
+
+def seed(*lines, notes=None):
+    """Put lines in the list: (text, place, [the ones under it])."""
+    device, ops, last = Device('seed'), [], {}
+
+    def add(text, to, kids=()):
+        op = device.op('add', f'seedline{len(ops):04}', text=text, to=to, after=last.get(str(to)))
+        last[str(to)] = op['line']
+        ops.append(op)
+        for kid in kids:
+            words, below = (kid, ()) if isinstance(kid, str) else kid
+            add(words, under(op['line']), below)
+
+    for text, to, *kids in lines:
+        add(text, to, *kids)
+    if notes is not None:
+        ops.append(device.op('notes', text=notes, over=0))
+    head = STORE.head()
+    answer = STORE.save(ops, head.rev, head.list_id, NOW)
+    assert all(r['ok'] for r in answer['results']), answer['results']
+
+
+def server():
+    """The server's open lines and Notes, as pulse_page.dump() has them."""
+    found = STORE.everything()
+    rows = sorted([r['id'], r['place'], r['day'], r['part'], r['parent'], r['pos'], r['text']]
+                  for r in found['lines'] if r['state'] == 'open')
+    return rows, found['notes']
+
+
+def texts():
+    return [r[-1] for r in server()[0]]
+
+
+SOME = [('water the plants', day(0, 'd')), ('call the office', day(0, 'd'), ['ask about the form', 'and the fee']),
+        ('a third thing', day(0, 'd'))]
+
+
+# ---- typing
+
+def test_typing_like_a_document(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.edit('water the plants')
+    w.key('Enter')
+    w.type('buy cat litter')
+    w.key('Enter', 'Tab')
+    w.type('the big bag')
+    w.key('Escape')
+    assert w.lines('today')[:3] == [[0, 'water the plants'], [0, 'buy cat litter'], [1, 'the big bag']]
+    w.edit('buy cat litter')
+    w.key('Alt+ArrowUp', 'Escape')
+    assert w.lines('today')[:3] == [[0, 'buy cat litter'], [1, 'the big bag'], [0, 'water the plants']]
+    w.edit('the big bag')
+    w.key('Shift+Tab', 'Escape')
+    assert [0, 'the big bag'] in w.lines('today')
+    w.edit('the big bag')
+    w.key('Control+a', 'Delete', 'Backspace', 'Escape')
+    assert 'the big bag' not in str(w.lines('today'))
+    # Enter in the middle splits, at the start opens a line above, Backspace at the start joins.
+    w.edit('water the plants')
+    w.key(*['ArrowLeft'] * 7, 'Enter')
+    w.key('Escape')
+    assert w.lines('today')[1:3] == [[0, 'water the'], [0, 'plants']]
+    w.edit('plants')
+    w.key('Home', 'Backspace', 'Escape')
+    w.edit('water the plants')
+    w.key('Home', 'Enter')
+    w.type('above it')
+    w.key('Escape')
+    assert w.lines('today')[:3] == [[0, 'buy cat litter'], [0, 'above it'], [0, 'water the plants']]
+    w.edit('above it')
+    w.key('Home', *['Shift+ArrowRight'] * 5, 'Control+b', 'Escape')
+    assert w.line('above it').locator('b').inner_text() == 'above'
+    w.edit('above it')
+    w.key('ArrowDown')
+    assert w.page.locator('.ln.ed .tx').inner_text() == 'water the plants'
+    w.key('Escape')
+    # Alt+Down past the end of a part goes into the next one.
+    w.edit('a third thing')
+    w.key('Alt+ArrowDown', 'Escape')
+    w.saved()
+    assert dump(w) == server()
+    assert [r['part'] for r in STORE.everything()['lines'] if r['text'] == 'a third thing'] == ['e']
+
+
+def test_checking_off_and_undo(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.line('call the office').locator('.box').first.click()
+    assert 'done' in w.line('call the office').get_attribute('class')
+    assert w.page.inner_text('#toast button') == 'Undo'
+    w.until("!document.querySelector('.ln.done')")
+    assert w.lines('today') == [[0, 'water the plants'], [0, 'a third thing']]
+    w.key('Control+z')
+    assert w.lines('today')[1:4] == [[0, 'call the office'], [1, 'ask about the form'], [1, 'and the fee']]
+    assert w.page.locator('.ln.done').count() == 0
+    # Clicking it again while it's struck puts it back too.
+    w.line('a third thing').locator('.box').click()
+    w.line('a third thing').locator('.box').click()
+    assert w.page.locator('.ln.done').count() == 0
+    w.edit('a third thing')
+    w.key('Control+Enter')
+    w.until("!document.querySelector('.ln.done')")
+    w.saved()
+    assert texts() == ['water the plants', 'call the office', 'ask about the form', 'and the fee']
+
+
+def test_checking_off_while_typing_in_another_line_keeps_both(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.edit('water the plants')
+    w.type(' today')
+    box = w.line('a third thing').locator('.box').bounding_box()
+    w.page.mouse.move(box['x'] + 6, box['y'] + 8)
+    w.page.mouse.down()
+    w.page.wait_for_timeout(120)
+    w.page.mouse.up()
+    w.until("document.querySelector('.ln.done') && !document.querySelector('.ln.ed')")
+    w.saved()
+    assert 'water the plants today' in texts() and 'a third thing' not in texts()
+
+
+def test_undo_leaves_words_alone_that_another_device_added_to(pulse):
+    seed(*SOME)
+    w, phone = pulse(), pulse(size=PHONE)
+    w.edit('a third thing')
+    w.type(' one')
+    w.key('Escape')
+    w.saved()
+    phone.caught_up(STORE.head().rev)
+    phone.edit('a third thing one')
+    phone.type(' two')
+    phone.key('Escape')
+    phone.saved()
+    w.caught_up(STORE.head().rev)
+    w.key('Control+z')
+    assert 'stays as it is' in w.page.inner_text('#toast')
+    w.saved()
+    assert 'a third thing one two' in texts()
+
+
+def test_quick_add_lands_where_it_belongs(pulse):
+    seed(('0900 - early', day(0, 'd')), ('1400 - late', day(0, 'd')), ('no time', day(0, 'd')))
+    w = pulse()
+    w.key('n')
+    w.type('1300 - in between')
+    w.key('Enter')
+    w.type('just now')
+    w.key('Enter')
+    assert [t for _, t in w.lines('today')] == ['just now', '0900 - early', '1300 - in between', '1400 - late', 'no time']
+    w.page.select_option('#where', day(3)['day'])
+    w.page.fill('#add', '<img src=x onerror=alert(1)> **bold** https://example.com/a/b?c=1')
+    w.key('Enter')
+    assert w.page.locator('#root img').count() == 0
+    assert w.page.locator("#root a[href='https://example.com/a/b?c=1']").count() == 1
+    assert [r['part'] for r in STORE.everything()['lines'] if 'img' in r['text']] in ([], ['a'])
+
+
+def paste(w, html, plain='x'):
+    w.js("""([html, plain]) => {
+        const d = new DataTransfer(); if (html) d.setData('text/html', html); d.setData('text/plain', plain);
+        document.querySelector('.ln.ed .tx').dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true}));
+    }""", [html, plain])
+
+
+def test_pasting_a_list_from_a_google_doc(pulse):
+    seed(('here', BACKLOG))
+    w = pulse()
+    w.edit('here')
+    w.key('Control+a', 'Delete')
+    paste(w, '<b style="font-weight:normal"><ul><li aria-level="1" dir="ltr"><p><span style="font-weight:400">Thursday</span></p></li>'
+             '<ul><li aria-level="2"><p><span style="font-weight:400">Pay the </span><span style="font-weight:700">big</span>'
+             '<span style="font-weight:400"> bill</span></p></li><ul><li aria-level="3"><p><a href="https://example.com/pay">'
+             '<span>pay here</span></a></p></li></ul></ul><li aria-level="1"><p><span>Friday</span></p></li></ul></b>')
+    assert w.lines('backlog') == [[0, 'Thursday'], [1, 'Pay the big bill'], [2, 'pay here'], [0, 'Friday']]
+    w.saved()
+    assert set(texts()) == {'Thursday', 'Pay the **big** bill', '[pay here](https://example.com/pay)', 'Friday'}
+    w.key('Control+z')
+    assert w.lines('backlog') == []
+    w.page.click('#backlog .dayh [data-act=newline]')
+    paste(w, '', 'one\n  - two\n    - three\nfour')
+    assert w.lines('backlog')[:4] == [[0, 'one'], [1, 'two'], [2, 'three'], [0, 'four']]
+
+
+def test_dragging_a_line_to_another_day(pulse):
+    seed(*SOME, ('friday one', day(2, 'd')), ('friday two', day(2, 'd')))
+    w = pulse()
+    row, to = w.line('call the office'), w.line('friday two').bounding_box()
+    row.hover()
+    grip = row.locator('.grip').first.bounding_box()
+    w.page.mouse.move(grip['x'] + 4, grip['y'] + 8)
+    w.page.mouse.down()
+    w.page.mouse.move(to['x'] + 60, to['y'] + 3, steps=5)
+    w.page.mouse.up()
+    assert w.lines(day(2)['day']) == [[0, 'friday one'], [0, 'call the office'], [1, 'ask about the form'], [1, 'and the fee'], [0, 'friday two']]
+    w.key('Control+z')
+    assert w.lines('today')[1] == [0, 'call the office']
+
+
+def test_picking_several_lines(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.line('water the plants').locator('.tx').click()
+    w.line('and the fee').locator('.tx').click(modifiers=['Shift'])
+    assert w.page.inner_text('#picked span') == '4 lines'
+    w.key('Control+c')
+    w.page.wait_for_selector('#toast')
+    assert w.js('navigator.clipboard.readText()') == 'water the plants\ncall the office\n\task about the form\n\tand the fee'
+    w.key('Delete')
+    assert w.lines('today') == [[0, 'a third thing']]
+    w.key('Control+z')
+    assert len(w.lines('today')) == 5
+    w.line('water the plants').locator('.tx').click()
+    w.line('call the office').locator('.tx').click(modifiers=['Shift'])
+    w.page.click('#picked button[value=move]')
+    w.page.click('#menu .mv button:has-text("Backlog")')
+    assert w.lines('backlog') == [[0, 'water the plants'], [0, 'call the office'], [1, 'ask about the form'], [1, 'and the fee']]
+
+
+def test_moving_to_a_far_day_and_back(pulse):
+    seed(*SOME, ('old one', day(-4, 'd')))
+    w = pulse()
+    assert w.lines('today')[0] == [0, 'old one'] and 'from Sat' in w.line('old one').inner_text()
+    w.line('old one').hover()
+    w.line('old one').locator('[data-act=tobacklog]').click()
+    assert w.lines('backlog') == [[0, 'old one']]
+    w.line('a third thing').hover()
+    w.line('a third thing').locator('[data-act=menu]').click()
+    w.page.fill('#menu input[type=date]', day(30)['day'])
+    w.page.click('#menu label button')
+    assert w.lines('later') == [[0, 'a third thing']]
+    w.saved()
+    assert dump(w) == server()
+
+
+def test_notes(pulse):
+    w = pulse()
+    w.page.click('.nv')
+    w.type('gate code is on the fridge')
+    w.key('Enter')
+    w.type('- car')
+    w.key('Enter', 'Tab')
+    w.type('wipers https://example.com/wipers')
+    w.key('Enter')
+    w.type('oil')
+    text = lambda: w.js('Pulse.book().notes.text')      # noqa: E731
+    assert text() == 'gate code is on the fridge\n• car\n\t• wipers https://example.com/wipers\n\t• oil'
+    w.key('Shift+Tab', 'Enter', 'Enter')
+    w.type('plain')
+    w.key('Tab')
+    w.type('text')
+    assert text().endswith('\n• oil\nplain\ttext')
+    w.key('Home', 'Shift+ArrowUp', 'Shift+ArrowUp', 'Tab')
+    assert text().split('\n')[2:] == ['\t\t• wipers https://example.com/wipers', '\t• oil', 'plain\ttext']
+    w.key('Control+z')
+    assert text().split('\n')[3] == '• oil'
+    w.page.click('.big .dayh .ct')
+    w.page.wait_for_selector(".nv a[href='https://example.com/wipers']")
+    w.saved()
+    assert server()[1] == text()
+    w.page.reload()
+    w.page.wait_for_selector('.nv')
+    assert 'wipers' in w.page.inner_text('.nv')
+
+
+def test_folds_stay_and_a_day_button_opens_its_day(pulse):
+    seed(*SOME, ('friday', day(2, 'd'), ['one', 'two']))
+    w = pulse()
+    friday = day(2)['day']
+    assert w.page.locator('.kids').count() == 0         # everything starts open
+    w.line('call the office').locator('.fold').first.click()
+    w.page.click(f'#d{friday} .dayh .fold')
+    w.page.reload()
+    w.page.wait_for_selector('#root .panel')
+    w.js('Pulse.changed()')
+    assert w.line('call the office').locator('.kids').inner_text() == '+2' and w.lines(friday) == []
+    w.page.click(f'#strip [data-key="{friday}"]')
+    assert w.lines(friday) == [[0, 'friday'], [1, 'one'], [1, 'two']]
+    w.page.click('#setb')
+    assert w.page.locator('.set').count() == 1
+    w.page.click('#brand')                              # the name goes back to the list
+    assert w.page.locator('.set').count() == 0 and w.page.locator('.big').count() == 1
+
+
+def test_a_new_day(pulse, clock):
+    seed(*SOME, ('for tomorrow', day(1, 'd')), ('later', day(8, 'e')))
+    w = pulse()
+    w.edit('water the plants')
+    w.type(' well')
+    w.key('Escape')
+    w.saved()
+    rev = STORE.head().rev
+    clock.days_on(1, hour=2)                # 0200 is still today
+    w.js('Pulse.sync()')
+    w.until("Pulse.clock().startsWith('26')")
+    assert w.js('Pulse.today()') == TODAY.isoformat()
+    clock.days_on(0, hour=13)               # 0300
+    w.js('Pulse.sync()')
+    w.until('day => Pulse.today() === day', day(1)['day'])
+    w.js('Pulse.changed()')
+    assert [t for _, t in w.lines('today')][:1] == ['water the plants well'] and 'from Wed' in w.line('water the plants').inner_text()
+    assert [0, 'for tomorrow'] in w.lines('today')
+    assert STORE.head().rev == rev          # nothing had to run for it
+
+
+def test_on_the_phone(pulse):
+    seed(*SOME)
+    w = pulse(size=PHONE)
+    page = w.page
+    w.line('a third thing').locator('.tx').tap()
+    assert page.is_visible('#keys') and page.is_hidden('#addbar')
+    page.tap('#keys [aria-label=Indent]')
+    assert w.lines('today')[-1] == [1, 'a third thing'] and page.locator('.ln.ed').count() == 1
+    page.tap('#keys [aria-label=Outdent]')
+    page.tap('#keys [aria-label=Up]')
+    w.type('!')                             # and the keyboard is still there
+    page.tap('#keys [aria-label=Done]')
+    assert [d for d, _ in w.lines('today')] == [0, 0, 0, 1, 1] and '!' in w.lines('today')[1][1]
+    page.fill('#add2', 'milk')
+    page.tap('#addbar button')
+    assert w.lines('today')[0] == [0, 'milk']
+    w.line('milk').locator('.box').tap()
+    w.until("!document.querySelector('.ln.done')")
+    page.select_option('#where2', 'backlog')
+    page.fill('#add2', 'someday')
+    page.tap('#addbar button')
+    assert w.lines('backlog') == [[0, 'someday']]
+    page.tap('.nv')
+    w.type('buy milk')
+    page.tap('#keys [aria-label=Indent]')
+    assert w.js('Pulse.book().notes.text') == '\tbuy milk' and w.js('document.activeElement.id') == 'notes'
+    page.tap('#keys [aria-label=Done]')
+    w.line('call the office').locator('.tx').tap()
+    page.tap('#keys [aria-label=Move]')
+    page.tap('#menu .mv button:has-text("Backlog")')
+    assert [0, 'call the office'] in w.lines('backlog')
+    w.saved()
+    assert dump(w) == server()
+
+
+LONG = 'https://example.com/' + 'a-very-long-address-without-a-break/' * 6
+WORDS = 'a line that goes on for a good while ' * 5
+
+
+@pytest.mark.parametrize('size, theme', [(PHONE, 'dark'), (PC, 'light'), (BIG, 'dark')])
+def test_no_words_are_cut_off(pulse, size, theme):
+    kids = [WORDS, (LONG, [('x' * 300, [(WORDS, [])])])]
+    seed((LONG, day(0, 'a')), (WORDS, day(-6, 'm'), kids), (r'C:\Example\tool.exe --with ' + 'arguments ' * 30, day(0, 'e')),
+         ('w' * 200, day(3, 'd')), (WORDS, day(20, 'd')), (LONG, BACKLOG, kids), notes='\t\t• ' + LONG + '\n' + 'y' * 300)
+    w = pulse(size=size, theme=theme)
+    for name in ('small', 'normal', 'large'):
+        w.js('size => { document.documentElement.dataset.size = size; }', name)
+        assert cut_off(w.page) == []
+    w.edit('w' * 200)
+    assert cut_off(w.page) == []
+    w.key('Escape')
+    w.page.click('#setb')
+    assert cut_off(w.page) == []
+
+
+# ---- the page and the server do the same with a change
+
+def test_the_page_and_the_server_follow_the_same_rules(pulse):
+    w = pulse()
+    for seed_no in range(6):
+        rng, pc, lines = random.Random(seed_no), Device('pc'), ['lineaaaa']
+        first = pc.op('add', 'lineaaaa', text='a', to=day(), after=None)
+        book, ops, rev = pulse_ops.Book([], TODAY), [], 0
+        for n in range(250):
+            known = {id: r['text_rev'] for id, r in book.rows.items()}
+            op = random_op(rng, pc, lines, known) if n else first
+            ops.append(op)
+            try:
+                _, _, became = book.apply(op, NOW.replace(tzinfo=None))
+            except pulse_ops.Refused:
+                continue
+            rev += 1
+            book.finish(op, rev, NOW.replace(tzinfo=None), became)
+        shown = w.js("""([ops, today]) => {
+            const book = {rows: {}, notes: {text: '', rev: 0}}, did = {}, real = Pulse.today;
+            Pulse.today = () => today;
+            ops.forEach(op => {
+                if (op.undoes) { const was = did[op.undoes]; op.closed = was && was.kind === (op.kind === 'uncheck' ? 'check' : 'remove') && was.closed || []; }
+                Pulse.apply(book, op); did[op.id] = op;
+            });
+            Pulse.today = real; return book.rows;
+        }""", [ops, TODAY.isoformat()])
+        fields = ('place', 'day', 'part', 'parent', 'pos', 'state', 'text')
+        want = {id: [json.loads(json.dumps(r[f], default=str)) for f in fields] for id, r in book.rows.items()}
+        assert {id: [r[f] for f in fields] for id, r in shown.items()} == want, seed_no
+
+
+# ---- when saving goes wrong
+
+CALLS = re.compile(r'127\.0\.0\.1:\d+/pulse/')
+
+
+def no_answer(w):
+    w.context.route(CALLS, lambda route: route.abort())
+
+
+def answers_again(w):
+    w.context.unroute(CALLS)
+    w.js('Pulse.sync()')
+
+
+def test_without_signal_everything_waits(pulse):
+    seed(*SOME)
+    w = pulse()
+    no_answer(w)
+    w.page.fill('#add', 'typed on a plane')
+    w.key('Enter')
+    w.until("document.querySelector('#sync').innerText.trim() === 'Offline, 1 waiting'")
+    w.edit('water the plants')
+    w.type(' twice')
+    w.key('Escape')
+    answers_again(w)
+    w.saved()
+    assert w.page.inner_text('#sync').strip() == 'Saved'
+    assert 'typed on a plane' in texts() and 'water the plants twice' in texts()
+
+
+def test_typing_on_does_not_put_off_the_next_try(pulse):
+    seed(*SOME)
+    w, tries = pulse(), []
+    w.context.route(CALLS, lambda route: (tries.append(1), route.abort()))
+    w.edit('water the plants')
+    end = time.monotonic() + 4.5
+    while time.monotonic() < end:
+        w.type('a')
+        w.key('Enter')
+        w.page.wait_for_timeout(100)
+    assert len(tries) >= 3                  # at once, after 1 s and after 2 more
+    answers_again(w)
+    w.key('Escape')
+    w.saved()
+
+
+def test_a_closed_window_loses_nothing(pulse):
+    seed(*SOME)
+    w = pulse()
+    no_answer(w)
+    w.edit('water the plants')
+    w.type(' and more')                     # still typing when the window goes
+    other = w.open()
+    w.page.close()
+    w.page = other
+    other.wait_for_selector('#root .panel')
+    assert 'water the plants and more' in str(w.lines('today'))
+    answers_again(w)
+    w.saved()
+    assert 'water the plants and more' in texts()
+    assert w.js("Object.keys(localStorage).filter(k => k.startsWith('pulse:wait:'))") == []
+
+
+def test_closing_right_after_typing_still_sends_it(pulse, live_server):
+    seed(*SOME)
+    w = pulse()
+    w.edit('water the plants')
+    w.type(' now')
+    w.page.close()
+    deadline = time.monotonic() + 5
+    while 'water the plants now' not in texts() and time.monotonic() < deadline:
+        time.sleep(.05)
+    live_server.wait_idle()
+    assert 'water the plants now' in texts()
+
+
+def test_two_tabs_on_one_device(pulse):
+    seed(*SOME)
+    w = pulse()
+    two = w.open()
+    two.wait_for_selector('#root .panel')
+    no_answer(w)
+    w.page.bring_to_front()
+    w.page.fill('#add', 'seen in both')
+    w.key('Enter')
+    w.until("document.body.innerText.includes('seen in both')", page=two)
+    two.fill('#add', 'from the second')
+    two.keyboard.press('Enter')
+    w.until("document.body.innerText.includes('from the second')")
+    answers_again(w)
+    two.evaluate('Pulse.sync()')
+    w.saved()
+    w.until("Pulse.status()[0] === 'ok'", page=two)
+    assert {'seen in both', 'from the second'} <= set(texts()) and len(texts()) == 7
+
+
+def test_the_same_line_changed_on_two_devices(pulse):
+    seed(*SOME, notes='start')
+    pc, phone = pulse(), pulse(size=PHONE)
+    no_answer(phone)
+    phone.edit('water the plants')
+    phone.type(' at noon')
+    phone.key('Escape')
+    pc.edit('water the plants')
+    pc.type(' at night')
+    pc.saved()
+    pc.type(', twice')                      # still in the line while the phone's version comes in
+    pc.saved()
+    answers_again(phone)
+    phone.saved()
+    pc.caught_up(STORE.head().rev)
+    pc.type(' over')
+    pc.key('Escape')
+    pc.saved()
+    found = texts()
+    assert 'water the plants at night, twice over' in found
+    assert pulse_ops.OTHER + 'water the plants at noon' in found
+    phone.caught_up(STORE.head().rev)
+    assert dump(pc) == dump(phone) == server()
+
+
+def test_typing_goes_on_where_it_was_when_the_other_version_wins(pulse):
+    seed(*SOME)
+    pc, phone = pulse(), pulse(size=PHONE)
+    no_answer(phone)
+    phone.edit('water the plants')
+    phone.type(' at noon')
+    phone.page.wait_for_timeout(50)
+    pc.edit('water the plants')
+    pc.type(' at night')
+    pc.key('Escape')
+    pc.saved()
+    answers_again(phone)                    # its older words lose the line, and go under it
+    phone.until("!Pulse.waiting().length")
+    phone.type(' or so')
+    phone.key('Escape')
+    phone.saved()
+    pc.caught_up(STORE.head().rev)
+    assert 'water the plants at night' in texts() and pulse_ops.OTHER + 'water the plants at noon or so' in texts()
+    assert dump(pc) == dump(phone) == server()
+
+
+def test_what_the_server_will_not_take_stays_on_the_page(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.edit('water the plants')
+    w.page.keyboard.insert_text(' ' + 'z' * 4100)
+    w.key('Escape')
+    w.page.fill('#add', 'the next one')
+    w.key('Enter')
+    w.page.wait_for_selector('.refused')
+    w.saved()
+    assert 'the next one' in texts() and 'water the plants' in texts()
+    assert '4,0' in w.page.inner_text('.refused .why') and 'z' * 4100 in w.page.inner_text('.refused .words')
+    assert cut_off(w.page) == []
+    w.page.click('.refused [data-act=refusedclose]')
+    assert w.page.locator('.refused').count() == 0
+
+
+def test_one_change_that_breaks_the_server_does_not_hold_up_the_rest(pulse, monkeypatch):
+    seed(*SOME)
+    w = pulse()
+    real = pulse_store.Store._log
+
+    def log(self, cursor, kind, at, op_id=None, device=None, target=None, was=None, became=None):
+        if (was or {}).get('text') == 'a third thing':
+            raise ValueError('a bug')
+        return real(self, cursor, kind, at, op_id, device, target, was, became)
+
+    monkeypatch.setattr(pulse_store.Store, '_log', log)
+    w.js("Pulse.quick = setInterval(() => Pulse.sync(), 60)")          # not the real waits between tries
+    w.edit('a third thing')
+    w.type(' breaks it')
+    w.key('Escape')
+    w.page.fill('#add', 'after the bad one')
+    w.key('Enter')
+    w.page.wait_for_selector('.refused', timeout=15000)
+    w.saved()
+    assert 'after the bad one' in texts() and 'a third thing breaks it' in w.page.inner_text('.refused')
+
+
+@pytest.mark.parametrize('keep', ["This device's list", "The server's list"])
+def test_a_database_that_went_back_in_time(pulse, keep):
+    seed(*SOME)
+    w = pulse()
+    with pulse_store.db_cursor() as (conn, cursor):         # an old backup: the last line isn't in it yet
+        for table in (STORE.changes, STORE.lines):
+            cursor.execute(f"DELETE FROM {table} WHERE id = %s", (5 if table == STORE.changes else 'seedline0004',))
+    STORE.forget()
+    w.js('Pulse.sync()')
+    w.page.wait_for_selector('#over')
+    assert 'This device has 5 lines, the server 4.' in w.page.inner_text('#over')
+    w.page.click(f'#over button:has-text("{keep}")')
+    w.page.wait_for_selector('#over', state='detached')
+    w.saved()
+    assert len(texts()) == (5 if keep.startswith('This') else 4)
+    assert dump(w) == server()
+
+
+# ---- signing in and out, and Settings
+
+def test_a_sign_in_that_ran_out_keeps_what_was_typed(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.context.clear_cookies()
+    w.page.fill('#add', 'typed signed out')
+    w.key('Enter')
+    w.page.wait_for_selector('#over [name=username]')
+    assert 'typed signed out' in w.page.inner_text('#root')
+    w.page.fill('#over [name=username]', config.ADMIN_USERNAME)
+    w.page.fill('#over [name=current-password]', config.ADMIN_PASSWORD)
+    w.page.click('#over button[type=submit]')
+    w.page.wait_for_selector('#over', state='detached')
+    w.saved()
+    assert 'typed signed out' in texts()
+
+
+def test_sign_out_everywhere_clears_the_other_device(pulse):
+    seed(*SOME)
+    pc, phone = pulse(), pulse(size=PHONE)
+    pc.page.click('#setb')
+    pc.page.click('[data-act=signoutall]')
+    pc.page.click('[data-act=signoutall]')
+    pc.page.wait_for_selector('#signin')
+    phone.js('Pulse.sync()')
+    phone.page.wait_for_selector('#over [name=username]')
+    assert 'water the plants' not in phone.page.inner_text('body')
+    for w in (pc, phone):
+        assert 'water the plants' not in w.js('JSON.stringify(localStorage)')
+
+
+def test_nothing_stays_on_a_device_that_is_not_his(pulse):
+    seed(*SOME)
+    w = pulse(mine=False)
+    assert len(w.lines('today')) == 5
+    assert 'water' not in w.js('JSON.stringify(localStorage)')
+
+
+def test_download_everything_and_put_it_back(pulse, tmp_path):
+    seed(*SOME, notes='keep this')
+    w = pulse()
+    w.page.click('#setb')
+    with w.page.expect_download() as got:
+        w.page.click('[data-act=download]')
+    path = tmp_path / 'list.json'
+    got.value.save_as(path)
+    before = server()
+    w.page.click('[data-act=size][value=large]')
+    w.page.click('#brand')
+    w.line('call the office').hover()
+    w.line('call the office').locator('[data-act=menu]').click()
+    w.page.click('#menu button:has-text("Delete")')
+    w.page.click('.nv')
+    w.key('Control+a', 'Delete')
+    w.key('Escape')
+    w.saved()
+    assert server() != before
+    w.page.click('#setb')
+    w.page.set_input_files('#restorefile', path)
+    w.page.wait_for_selector('[data-act=restore]')
+    with w.page.expect_download() as safety:            # the list as it is now, first
+        w.page.click('[data-act=restore]')
+    assert safety.value.suggested_filename == 'pulse-before-restore.json'
+    w.page.wait_for_selector('#toast')
+    w.page.click('#brand')
+    assert dump(w) == server() == before
+    w.page.reload()
+    assert w.js('document.documentElement.dataset.size') == 'large'
+
+
+def test_an_error_report_never_holds_his_words(pulse):
+    w, sent = pulse(), []
+    w.page.on('request', lambda r: sent.append(r.post_data) if r.url.endswith('/js-error') else None)
+    w.js("setTimeout(() => JSON.parse('water the plants'))")
+    w.js("void Promise.reject(new RangeError('water the plants'))")
+    w.page.wait_for_timeout(200)
+    assert len(sent) == 2 and 'SyntaxError' in sent[0] and 'RangeError' in sent[1]
+    assert 'water' not in ' '.join(sent) and '"path":"/pulse"' in sent[0]
+    w.problems.clear()
+
+
+def test_a_new_version_loads_itself_when_nothing_is_going_on(pulse, monkeypatch):
+    seed(*SOME)
+    w = pulse()
+    w.edit('water the plants')
+    import routes.pulse as rt
+    monkeypatch.setattr(rt, 'VERSION', 'newer')
+    w.type(' s')
+    w.saved()
+    w.page.wait_for_timeout(3200)
+    assert w.page.locator('.ln.ed').count() == 1        # not while he's in a line
+    w.key('Escape')
+    w.until("document.documentElement.dataset.version === 'newer'")
+
+
+# ---- the one that matters: nothing is ever lost
+
+class Hands:
+    """Someone at one window, doing anything at all, with the real mouse and
+    keyboard. Every word typed is one of a kind, so none can go missing
+    unnoticed. A word he takes back himself with Undo is let go."""
+
+    def __init__(self, window, rng, name):
+        self.w, self.rng, self.name, self.n = window, rng, name, 0
+        self.typed, self.taken_back = set(), set()
+
+    def word(self):
+        self.n += 1
+        self.typed.add(f'{self.name}{self.n:04}')
+        return f'{self.name}{self.n:04}'
+
+    def there(self):
+        """Every word in this window's list, checked off and deleted lines too."""
+        return set(re.findall(r'\b(?:pc|ph)\d{4}\b', self.w.js(
+            "JSON.stringify([Object.values(Pulse.book().rows).map(r => r.text), Pulse.book().notes.text])")))
+
+    def click(self, css, what='', **how):
+        """Click any one of these (`what`: a part of it), wherever it is."""
+        box = self.w.js("""([css, what, at]) => {
+            const all = document.querySelectorAll(css), one = all[Math.floor(at * all.length)]; if (!one) return null;
+            one.scrollIntoView({block: 'center'});
+            const r = (what ? one.querySelector(what) : one).getClientRects()[0]; return r && [r.left + Math.min(r.width / 2, 20), r.top + r.height / 2];
+        }""", [css, what, self.rng.random()])
+        if box:
+            self.w.page.mouse.click(*box, **how)
+        return box
+
+    def line(self):
+        return self.click('.ln:not(.done):not(.ed)', '.tx') and self.w.page.locator('.ln.ed').count()
+
+    def act(self):
+        w, rng = self.w, self.rng
+        kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave'],
+                           [5, 10, 6, 8, 2, 2, 1, 4, 3, 2, 3])[0]
+        if kind == 'add':
+            w.page.select_option('#where', index=rng.choice([0, 0, 0, 1, 3, 7]))
+            w.page.focus('#add')
+            w.type(rng.choice(['', '1430 - ']) + self.word())
+            w.key('Enter')
+        elif kind == 'type' and self.line():        # and maybe stay in the line for a while
+            w.key(rng.choice(['End', 'Home']))
+            w.type(f' {self.word()} ')
+        elif kind == 'enter' and self.line():
+            w.key('End', 'Enter')
+            w.type(self.word())
+            if rng.random() < .5:
+                w.key('Enter', 'Tab')
+                w.type(self.word())
+        elif kind == 'move' and self.line():
+            w.key(*rng.choices(['Tab', 'Shift+Tab', 'Alt+ArrowUp', 'Alt+ArrowDown'], k=2))
+        elif kind == 'check':
+            self.click('.ln:not(.done)', '.box')
+        elif kind == 'undo':
+            w.key('Escape', 'Escape')
+            before = self.there()
+            w.js('document.activeElement.blur()')
+            w.key('Control+z')
+            self.taken_back |= before - self.there()
+        elif kind == 'delete':
+            w.key('Escape')
+            if self.click('.ln:not(.done):not(.ed)', '.tx', button='left') and w.page.locator('.ln.ed').count():
+                w.key('Shift+ArrowDown', 'Delete')
+        elif kind == 'notes' and self.click('.nv'):
+            w.key(rng.choice(['Control+Home', 'Control+End', 'End']))
+            w.type(f' {self.word()} ')
+        elif kind == 'drag':
+            w.key('Escape')
+            self.click('.ln:not(.done) ', '.grip')
+        elif kind == 'backlog':
+            b = w.page.locator('.tob')
+            if b.count():
+                b.first.click()
+        elif kind == 'leave':
+            w.key('Escape')
+
+
+def bad_line(w, rng, how):
+    """A fifth of this window's requests are lost: half never arrive, half
+    arrive and the answer is lost. Another tenth arrive twice."""
+    def handle(route):
+        luck = rng.random()
+        if how['bad'] and luck < .1:
+            route.abort()
+        elif how['bad'] and luck < .2:
+            route.fetch()
+            route.abort()
+        elif how['bad'] and luck < .3:
+            route.fetch()
+            route.fulfill(response=route.fetch())
+        else:
+            route.continue_()
+        how['calls'] += 1
+    w.context.route(CALLS, handle)
+
+
+# PULSE_RUNS=12 does it that many times, each with other random edits.
+@pytest.mark.parametrize('seed_no', range(1, 1 + int(os.environ.get('PULSE_RUNS', 1))))
+def test_500_edits_in_two_windows_on_a_bad_line_and_a_restart(pulse, live_server, monkeypatch, seed_no):
+    seed(*SOME, ('old one', day(-4, 'd')), *((f'line {n}', day(n % 7, 'amde'[n % 4]), ['under it']) for n in range(8)),
+         ('someday', BACKLOG), notes='notes')
+    rng, how = random.Random(seed_no), {'bad': True, 'calls': 0}
+    hands = [Hands(pulse(size=BIG), rng, 'pc'), Hands(pulse(size=PC), rng, 'ph')]
+    for h in hands:
+        bad_line(h.w, rng, how)
+    real, halfway = pulse_store.Store._log, []
+
+    def log(self, *args, **more):
+        if halfway and rng.random() < .3:               # the server dies in the middle of a save
+            halfway.append(1)
+            raise SystemError('killed')
+        return real(self, *args, **more)
+
+    monkeypatch.setattr(pulse_store.Store, '_log', log)
+    for n in range(500):
+        rng.choice(hands).act()
+        hands[0].w.page.wait_for_timeout(rng.choice([0, 0, 0, 0, 20, 120]))
+        if n == 220:
+            halfway.append(0)
+        elif n == 250:                                  # it's gone, and comes back with nothing in memory
+            live_server.accepting = False
+            STORE.forget()
+        elif n == 270:
+            live_server.accepting = True
+            halfway.clear()
+        elif n in (120, 400):                            # a window is loaded again while things wait
+            hands[n > 200].w.page.reload()
+            hands[n > 200].w.page.wait_for_selector('#root .panel')
+    how['bad'] = False
+    for h in hands:
+        h.w.key('Escape')
+    for h in hands:
+        h.w.caught_up(0)
+    rev = STORE.head().rev
+    for h in hands:
+        h.w.caught_up(rev)
+    assert how['calls'] > 50
+    want = json.loads(json.dumps(server()))
+    for h in hands:
+        assert json.loads(json.dumps(dump(h.w))) == want
+        assert h.w.js('Pulse.refused()') == []
+    with pulse_store.db_cursor() as (_conn, cursor):
+        cursor.execute(f"SELECT text FROM {STORE.lines}")
+        kept = ' '.join(row[0] for row in cursor.fetchall()) + ' ' + want[1]
+        cursor.execute(f"SELECT COUNT(*) FROM {STORE.changes}")
+        changes = cursor.fetchone()[0]
+    missing = {word for h in hands for word in h.typed - h.taken_back if word not in kept}
+    assert missing == set()
+    assert changes > 300 and len(hands[0].typed | hands[1].typed) > 200

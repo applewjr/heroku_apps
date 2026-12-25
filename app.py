@@ -7,6 +7,7 @@ Routes live in the routes/ package:
     routes/smush.py      - smush word list, crowd corrections, admin
     routes/espresso.py   - espresso shot log and suggestions
     routes/dashboards.py - youtube trending, etl status, mtg prices
+    routes/pulse.py      - James's own task list, with a sign-in of its own
     routes/misc.py       - front page, games, feedback, SEO files, redirects
 
 Shared services (db, cache, limiter, auth) live in extensions.py,
@@ -47,7 +48,7 @@ pin_malloc_thresholds()
 from extensions import (NOT_FOUND_LIMITS, cache, keep_admin_out_of_frames, limiter, log_page_visit,
                         show_ads)
 from routes import (blossom, chainle, circuits, connections, contexto, cube_clear, dashboards, doghorse,
-                    espresso, firsts, four_by_six, four_by_three, guess_the_phrase, misc, ribbit, semantle, smush, strands,
+                    espresso, firsts, four_by_six, four_by_three, guess_the_phrase, misc, pulse, ribbit, semantle, smush, strands,
                     typeshift, waffle, weaver, wordgames, wordiply)
 
 class JJFlask(Flask):
@@ -100,7 +101,8 @@ app.after_request(keep_admin_out_of_frames)
 def no_type_sniffing(response):
     # A browser takes every response as the type it says it is, so a text or
     # JSON reply can never be run as a script. Safe here: every script and
-    # style is inline, and nosniff leaves images and fonts alone.
+    # style is inline, or served as what it is (routes/pulse.py), and nosniff
+    # leaves images and fonts alone.
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     return response
 
@@ -166,6 +168,7 @@ app.register_blueprint(wordiply.bp)
 app.register_blueprint(doghorse.bp)
 app.register_blueprint(espresso.bp)
 app.register_blueprint(dashboards.bp)
+app.register_blueprint(pulse.bp)
 
 ##### templates #####
 

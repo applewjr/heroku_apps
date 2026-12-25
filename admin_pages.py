@@ -18,6 +18,7 @@ from typing import NamedTuple
 # path -> (title, description). The ETL dashboard's sheets are added from
 # etl_dash_queries.yaml (cards()), since they come and go with it.
 ADMIN_CARDS = {
+    '/pulse': ('Pulse', 'Your task list: this week, Notes and Backlog. It has a sign-in of its own'),
     '/blossom_admin': ('Blossom Admin', "Today's board, word reports, removed and added words, recent Blossom feedback"),
     '/smush_admin': ('Smush Admin', "Today's board, word reports, removed and added words"),
     '/chainle_admin': ('Chainle Admin', "Today's rounds to approve and their #1 words, word reports, removed and allowed words"),
@@ -58,6 +59,8 @@ ADMIN_CARDS = {
 # The hub as it was laid out before James could change it, and what it falls
 # back to when his outline can't be read. {etl} is the dashboard's sheets.
 DEFAULT_OUTLINE = """\
+# Every day
+/pulse
 # Word lists and player reports
 ## Manual
 /blossom_admin

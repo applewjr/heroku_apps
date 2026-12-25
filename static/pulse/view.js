@@ -1,0 +1,761 @@
+"use strict";
+/* Pulse: drawing the list, and typing in it.
+
+   Everything James does goes through op(): the change is put on the waiting
+   list (sync.js), done on the page's copy (list.js), and what takes it back is
+   remembered for Undo. draw() then builds the page anew and patch() moves only
+   what differs into the real one, so the line being typed in is never touched. */
+(function (P) {
+  var DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], NAMES = { m: "MORNING", d: "DAY", e: "EVENING" };
+  var small = matchMedia("(max-width: 700px)"), $ = function (id) { return document.getElementById(id); }, root = $("root");
+  var S = { rows: {}, notes: { text: "", rev: 0 } };     // the list as shown: P.replay(), and a new line not typed in yet
+  var view = "week", hist = [], today = P.today();
+  P.grace = 6000;                               // a checked line stays this long after the last check
+
+  function el(tag, cls, text) { var x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }
+  function btn(cls, text, act, title) { var b = el("button", cls, text); b.type = "button"; b.dataset.act = act; if (title) { b.title = title; b.setAttribute("aria-label", title); } return b; }
+  function key(x, k) { x.dataset.key = k; return x; }
+  function nice(day) { return DAYS[P.dow(day)] + " " + +day.slice(8, 10); }
+  function md(day) { return +day.slice(5, 7) + "/" + +day.slice(8, 10); }
+  function week() { return [0, 1, 2, 3, 4, 5, 6].map(function (n) { return P.plus(today, n); }); }
+  P.el = el; P.btn = btn;
+
+  /* ---------------------------------------------------------------- changes, and taking them back */
+  var group = null;
+  function refresh() { S = P.replay(); if (edit && edit.draft) P.apply(S, edit.draft); }
+  function op(o) {
+    var row = S.rows[o.line], back = null;
+    if (o.kind === "add") back = { kind: "remove", line: o.line };
+    if (o.kind === "text") { back = { kind: "text", line: o.line, text: row.text, from: o.text }; Object.assign(o, P.over(o.line)); }
+    if (o.kind === "move") { back = P.where(S, row); back.kind = "move"; back.line = o.line; }
+    P.push(o); P.apply(S, o);
+    if (o.kind === "check") back = { kind: "uncheck", undoes: o.id, closed: o.closed || [] };
+    if (o.kind === "remove") back = { kind: "restore", undoes: o.id, closed: o.closed || [] };
+    if (group && back) group.unshift(back);
+    return o;
+  }
+  function remember(back) { if (back.length) { hist.push(back); if (hist.length > 80) hist.shift(); } }
+  /* Everything inside is one step for Undo. */
+  function act(fn) { var outer = group; group = []; try { fn(); } finally { var back = group; group = outer; if (outer) outer.unshift.apply(outer, back); else remember(back); } }
+  function undo() {
+    endEdit(); var back = hist.pop(), looked = {}; if (!back) return;
+    // Another device added to these words since: undoing would drop those too.
+    var moved = back.some(function (o) { var first = o.kind === "text" && !looked[o.line], row = S.rows[o.line]; looked[o.line] = 1; return first && row && row.text !== o.from; });
+    if (moved) { draw(); toast("That line has changed since, so it stays as it is"); return; }
+    back.forEach(function (o) { if (o.line && !S.rows[o.line]) return; delete o.from; op(o); if (o.kind === "uncheck") delete struck[o.undoes]; });
+    hideToast(); draw();
+  }
+  P.undo = undo;
+
+  function kids(id) { return P.linesIn(S, { place: "sub", parent: id }); }
+  function siblings(row) { return P.linesIn(S, P.placeOf(row)); }
+  /* A new or moved line with a time goes after the last one that's earlier;
+     any other goes on top. */
+  function spot(to, text, not) {
+    var time = P.timeOf(text), after = null;
+    if (time) P.linesIn(S, to).forEach(function (r) { var t = P.timeOf(r.text); if (r.id !== not && t && t <= time) after = r.id; });
+    return after;
+  }
+  function landing(day, text) {
+    if (day === "backlog") return { place: "backlog" };
+    var time = P.timeOf(text);
+    return { place: "day", day: day, part: time ? P.partAt(day, time) : day === today ? P.partAt(day, P.clock()) : "a" };
+  }
+  function add(text, day) {
+    text = text.trim(); if (!text) return;
+    endEdit(); var to = landing(day, text);
+    act(function () { op({ kind: "add", line: P.newId(), text: text, to: to, after: to.place === "day" ? spot(to, text) : null }); });
+    draw();
+  }
+  function sendTo(ids, day) {
+    endEdit();
+    act(function () {
+      ids.slice().reverse().forEach(function (id) {
+        var row = S.rows[id]; if (!row) return;
+        var to = landing(day, row.text); if (day !== "backlog" && row.place === "day") to.part = row.part;
+        op({ kind: "move", line: id, to: to, after: day === "backlog" ? null : spot(to, row.text, id) });
+      });
+    });
+    pickNone(); draw(); toast("Moved to " + (day === "backlog" ? "Backlog" : day === today ? "today" : week().indexOf(day) < 0 ? nice(day) + ", " + md(day) + ". It waits under Later" : nice(day)), true);
+  }
+  function remove(ids) {
+    endEdit(); act(function () { ids.forEach(function (id) { op({ kind: "remove", line: id }); }); });
+    pickNone(); draw(); toast(ids.length === 1 ? "Deleted" : ids.length + " deleted", true);
+  }
+
+  /* ---------------------------------------------------------------- checking off: nothing leaves until 6 s after the last check */
+  var struck = {}, sweeper = 0;                 // the check's id -> the lines it closed, still shown
+  function isStruck(id) { for (var k in struck) if (struck[k].indexOf(id) >= 0) return k; return ""; }
+  function check(ids) {
+    endEdit();
+    var by = ids.length === 1 && isStruck(ids[0]);
+    act(function () {
+      if (by) { op({ kind: "uncheck", undoes: by, closed: struck[by] }); delete struck[by]; }
+      else ids.forEach(function (id) { if (S.rows[id] && S.rows[id].state === "open") { var o = op({ kind: "check", line: id }); struck[o.id] = o.closed; } });
+    });
+    pickNone(); draw(); P.gem.flick(.35);
+    var n = Object.keys(struck).length;
+    if (n) toast(n === 1 ? "Checked off" : n + " checked off", true); else hideToast();
+    clearTimeout(sweeper); sweeper = setTimeout(sweep, P.grace);
+  }
+  function sweep() {
+    clearTimeout(sweeper); if (!Object.keys(struck).length) return;
+    var todays = Object.keys(struck).some(function (k) { var r = S.rows[struck[k][0]]; return r && r.place === "day" && P.shownOn(r.day) === today; });
+    document.querySelectorAll(".ln.done").forEach(function (x) { x.classList.add("bye"); });
+    setTimeout(function () { struck = {}; draw({ hold: true }); if (todays && !openToday()) P.gem.win(); }, 170);
+  }
+  function openToday() { var n = 0; for (var id in S.rows) { var r = S.rows[id]; if (r.state === "open" && r.place === "day" && P.shownOn(r.day) === today) n++; } return n; }
+
+  /* ---------------------------------------------------------------- folding: on this device only, kept */
+  var fold = {}, shut = {};
+  function foldKey() { return "folds-" + (small.matches ? "phone" : "pc"); }
+  function readFolds() { var f = P.read(foldKey()) || [{}, {}]; fold = f[0]; shut = f[1]; }
+  function keepFolds() { P.write(foldKey(), [fold, shut]); }
+  function unfold(id) { if (fold[id]) { delete fold[id]; keepFolds(); } }
+
+  /* ---------------------------------------------------------------- drawing */
+  /* Words to nodes: links, bold, a leading time and commands. Never as HTML. */
+  function format(to, raw, day) {
+    if (/^(& )?([A-Z]:\\|\.venv\\)/.test(raw)) { to.append(el("span", "cmd", raw), btn("cp", "copy", "copy", "Copy the whole command")); return; }
+    var time = /^(\**)((?:[01]\d|2[0-3])[0-5]\d(?:-\d{4})?)(?= ?- )/.exec(raw), rest = raw;
+    if (time) { to.append(el("span", "tm" + (day === today && time[2].slice(0, 4) < P.clock() ? " late" : ""), time[2])); rest = time[1] + raw.slice(time[0].length); }
+    var re = /\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:[^)\s]+)\)|(https?:\/\/[^\s]+)/g, at = 0, m;
+    while ((m = re.exec(rest))) {
+      if (m.index > at) to.append(rest.slice(at, m.index));
+      if (m[1]) { var b = el("b"); format(b, m[1]); to.append(b); } else to.append(link(m[3] || m[4], m[2] || m[4]));
+      at = re.lastIndex;
+    }
+    if (at < rest.length) to.append(rest.slice(at));
+  }
+  function link(url, text) { var a = el("a", "", text); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.title = url; return a; }
+  function ago(day) { return P.gap(day, today) < 7 ? "from " + DAYS[P.dow(day)] : "since " + md(day); }
+
+  /* Every line that shows, by where it shows. */
+  function sorted() {
+    var out = { sub: {}, days: {}, backlog: [], later: [] }, last = P.plus(today, 6);
+    week().forEach(function (d) { out.days[d] = { a: [], m: [], d: [], e: [] }; });
+    for (var id in S.rows) {
+      var r = S.rows[id]; if (r.state !== "open" && !isStruck(id)) continue;
+      if (r.place === "sub") (out.sub[r.parent] = out.sub[r.parent] || []).push(r);
+      else if (r.place === "backlog") out.backlog.push(r);
+      else { var d = P.shownOn(r.day); if (d > last) out.later.push(r); else out.days[d][r.part].push(r); }
+    }
+    for (var p in out.sub) out.sub[p].sort(P.inOrder);
+    for (var day in out.days) P.PARTS.forEach(function (part) { out.days[day][part].sort(P.inOrder); });
+    out.backlog.sort(P.inOrder);
+    out.later.sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : P.PARTS.indexOf(a.part) - P.PARTS.indexOf(b.part) || P.inOrder(a, b); });
+    return out;
+  }
+  var L;                                        // sorted(), while drawing
+  function subs(l) { return L.sub[l.id] || []; }
+  function count(l) { return subs(l).reduce(function (s, x) { return s + 1 + count(x); }, 0); }
+  function arrow(open, what, act) { return btn("fold" + (open ? " open" : ""), "", act, (open ? "Fold " : "Open ") + what); }
+  function drawHead(to, k, name, lines, extra) {
+    var closed = !!shut[k], head = key(el("div", "dayh"), "h"), more = lines.filter(function (l) { return subs(l).length; }), open = more.some(function (l) { return !fold[l.id]; });
+    head.append(arrow(!closed, name, "shut"), btn("nm", name, "shut", (closed ? "Open " : "Fold ") + name));
+    extra.forEach(function (x) { if (x) head.append(x); });
+    if (!closed && more.length) head.append(btn("lnk", open ? "fold lines" : "open lines", "foldall", open ? "Fold every line here" : "Open every line here"));
+    to.append(head); return closed;
+  }
+  function drawLine(to, l, d, day) {
+    var more = subs(l), open = !fold[l.id], editing = edit && edit.id === l.id, late = d === 0 && l.place === "day" && l.day < today;
+    var row = key(el("div", "ln" + (d ? " sub" : "") + (l.state === "done" ? " done" : "") + (editing ? " ed" : "") + (sel.ids.indexOf(l.id) >= 0 ? " sel" : "")), "l:" + l.id);
+    row.style.setProperty("--d", d); row.dataset.id = l.id;
+    var gut = el("div", "gut"), body = el("div", "body"), tx = el("span", "tx"), grip = btn("grip", "\u283F", "", "Drag to move");
+    gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
+    if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = false; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day);
+    body.append(tx);
+    if (day === "later" && d === 0) body.append(el("span", "tag", nice(l.day) + ", " + md(l.day)));
+    if (late) body.append(el("span", "tag", ago(l.day)));
+    if (more.length && !open) body.append(el("span", "kids", "+" + count(l)));
+    if (late && P.gap(l.day, today) >= 3) body.append(btn("tob", "to Backlog", "tobacklog", "It has been moving along for " + P.gap(l.day, today) + " days"));
+    if (d === 0) {
+      var tools = el("span", "tools"), next = day === "backlog" || day === "later" ? today : P.plus(day, 1);
+      if (week().indexOf(next) >= 0) { var b = btn("", "\u2192", "send", "Move to " + (next === today ? "today" : DAYS[P.dow(next)])); b.dataset.to = next; tools.append(b); }
+      tools.append(btn("", "\u22EF", "menu", "Move")); body.append(tools);
+    }
+    row.append(gut, body); to.append(row);
+    if (open) more.forEach(function (x) { drawLine(to, x, d + 1, day); });
+  }
+  function drawDay(day) {
+    var to = key(el("div", "panel" + (day === today ? " big" : "")), "d:" + day), d = L.days[day], all = d.a.concat(d.m, d.d, d.e), now = day === today ? P.partAt(day, P.clock()) : "";
+    to.dataset.day = day; to.dataset.p = "e"; to.id = "d" + day;
+    if (drawHead(to, day, nice(day) + (now ? "  Today" : ""), all, [el("span", "ct", all.filter(function (l) { return l.state === "open"; }).length + " open")])) return to;
+    d.a.forEach(function (l) { drawLine(to, l, 0, day); });
+    ["m", "d", "e"].forEach(function (p) {
+      if (!d[p].length && !(now && "mde".indexOf(p) >= "mde".indexOf(now))) return;
+      var h = key(el("div", "part" + (now === p ? " now" : ""), p === "d" && P.dow(day) < 5 ? "WORK 0600-1500" : NAMES[p]), "p:" + p); h.dataset.day = day; h.dataset.p = p;
+      h.append(btn("", "+", "newline", "Add a line here")); to.append(h);
+      d[p].forEach(function (l) { drawLine(to, l, 0, day); });
+    });
+    return to;
+  }
+  function drawBox(k, name, lines, note, button) {        // Backlog, Later
+    var b = key(el("div", "panel"), k); b.dataset.day = k; b.id = k;
+    if (!drawHead(b, k, name, lines, [el("span", "ct", lines.length + note), button])) lines.forEach(function (l) { drawLine(b, l, 0, k); });
+    return b;
+  }
+  function drawRefused() {
+    var b = key(el("div", "panel refused"), "refused"); b.append(key(el("b", "", "Not saved"), "h"));
+    P.refused().forEach(function (x) {
+      var one = key(el("div", "one"), x.id); one.dataset.id = x.id;
+      one.append(el("div", "why", "Pulse couldn't take this: " + x.why + "."), el("div", "words", x.text), btn("btn", "Copy", "refusedcopy"), btn("btn", "Close", "refusedclose")); b.append(one);
+    });
+    return b;
+  }
+  var drawing = false, dragging = false, stale = false, scrolls = {};
+  function draw(how) {
+    if (dragging) { stale = true; return; }
+    how = how || {}; today = P.today(); L = sorted(); drawing = true; stale = false;
+    var layout = view + (small.matches ? "-phone" : "-pc") + (P.erased ? "-erased" : ""), fresh = document.createDocumentFragment();
+    if (P.erased) { /* nothing: this device let go of the list */ } else if (view === "set") fresh.append(P.drawSettings()); else {
+      var wrap = key(el("div", "wrap"), "wrap"), left = small.matches ? wrap : key(el("div", "col days"), "days"), right = small.matches ? wrap : key(el("div", "col side"), "side");
+      if (P.refused().length) right.append(drawRefused());
+      right.append(drawNotes(), drawBox("backlog", "Backlog", L.backlog, ", no date", btn("lnk", "+ add", "newline", "Add a line to Backlog")));
+      if (L.later.length) right.append(drawBox("later", "Later", L.later, ""));
+      week().forEach(function (day) { left.append(drawDay(day)); });
+      if (!small.matches) wrap.append(left, right);
+      fresh.append(wrap);
+    }
+    var hold = how.hold ? holdStill() : null;
+    if (root.dataset.layout !== layout) {
+      root.querySelectorAll("[data-key]").forEach(function (x) { if (x.scrollTop) scrolls[root.dataset.layout + x.dataset.key] = x.scrollTop; });
+      root.replaceChildren(fresh); root.dataset.layout = layout;
+      root.querySelectorAll("[data-key]").forEach(function (x) { var y = scrolls[layout + x.dataset.key]; if (y) x.scrollTop = y; });
+    } else patch(root, fresh);
+    if (hold) hold();
+    drawAround(); drawing = false;
+    if (edit) focusEdit();
+  }
+  P.draw = draw;
+  /* Only what differs changes in the page. The line being typed in is never
+     moved or rebuilt: the ones around it are. */
+  function patch(old, fresh) {
+    var have = {}, at = old.firstChild, typed = old.querySelector(":scope > .ln.ed, :scope > .nt");
+    old.childNodes.forEach(function (c) { have[c.dataset.key] = c; });
+    Array.from(fresh.childNodes).forEach(function (n) {
+      var was = have[n.dataset.key];
+      if (!was) { old.insertBefore(n, at); return; }
+      delete have[n.dataset.key];
+      if (was !== at && was === typed) while (at && at !== was) { var gone = at; at = at.nextSibling; gone.remove(); }
+      if (was === at) at = at.nextSibling; else old.insertBefore(was, at);
+      if (was.className === "nt" && n.className === "nt") return;
+      if (/^(wrap|col|panel)\b/.test(n.className)) {
+        if (was.className !== n.className) was.className = n.className;
+        patch(was, n);
+      } else if (was === typed && n.classList.contains("ed")) {
+        was.className = n.className; was.style.cssText = n.style.cssText; was.firstChild.replaceWith(n.firstChild);
+      } else if (!was.isEqualNode(n)) was.replaceWith(n);
+    });
+    for (var k in have) have[k].remove();
+  }
+  /* Another device's change, or a line leaving, must not move what James is
+     looking at: the first line in view stays where it is. */
+  function holdStill() {
+    var held = Array.from(root.querySelectorAll(small.matches ? ".wrap" : ".col")).filter(function (c) { return c.scrollTop > 0; }).map(function (c) {
+      var top = c.getBoundingClientRect().top, rows = Array.from(c.querySelectorAll(".ln, .part, .nv, .nt")), ed = c.querySelector(".ln.ed, .nt");
+      var x = ed || rows.filter(function (r) { return !r.classList.contains("bye") && r.getBoundingClientRect().bottom > top + 30; })[0];
+      return x && { c: c, k: x.dataset.key, y: x.getBoundingClientRect().top };
+    }).filter(Boolean);
+    return function () { held.forEach(function (h) { var x = h.c.querySelector('[data-key="' + h.k + '"]'); if (x) h.c.scrollTop += x.getBoundingClientRect().top - h.y; }); };
+  }
+  /* The bars around the list. */
+  function drawAround() {
+    document.body.classList.toggle("editing", !!edit); document.body.classList.toggle("noting", !!noting); document.body.classList.toggle("set-open", view === "set");
+    var strip = document.createDocumentFragment();
+    week().forEach(function (day) { var b = key(btn(day === today ? "on" : "", DAYS[P.dow(day)], "jump", "Go to " + nice(day)), day); b.append(el("b", "", String(+day.slice(8, 10)))); strip.append(b); });
+    var at = $("strip").querySelector(".at"); if (at) strip.childNodes.forEach(function (b) { if (b.dataset.key === at.dataset.key) b.classList.add("at"); });
+    patch($("strip"), strip); mark();
+    ["where", "where2"].forEach(function (id) {
+      var s = $(id); if (s.dataset.day === today) return;
+      var was = s.value; s.textContent = ""; s.dataset.day = today;
+      week().forEach(function (day) { s.append(new Option(day === today ? "Today" : nice(day), day)); }); s.append(new Option("Backlog", "backlog"));
+      s.value = was === "backlog" || week().indexOf(was) >= 0 ? was : today;
+    });
+    $("setb").classList.toggle("on", view === "set");
+    sync(); drawPicked(); P.drawOver();
+  }
+  function mark() {                             // the day at the top of the list, in the strip
+    var c = root.querySelector(small.matches ? ".wrap" : ".col.days"), on = ""; if (!c) return;
+    var top = c.getBoundingClientRect().top + 40;
+    week().forEach(function (day) { var x = $("d" + day); if (x && x.getBoundingClientRect().top <= top) on = day; });
+    $("strip").childNodes.forEach(function (b) { b.classList.toggle("at", b.dataset.key === on); });
+  }
+  function sync() { var s = P.status(), x = $("sync"); x.className = "sync " + s[0]; x.lastElementChild.textContent = s[1]; }
+  P.told = sync;
+  function jump(day) { if (shut[day]) { delete shut[day]; keepFolds(); draw(); } $("d" + day).scrollIntoView(); }
+  function show(what) { endEdit(); endNotes(); pickNone(); view = what; draw(); }
+  P.show = show;
+
+  /* ---------------------------------------------------------------- Notes: free text. Tab, bullets and Enter work as in a Word doc */
+  var noting = null;                            // while typing: {over, on, was}
+  function drawNotes() {
+    var a = key(el("div", "panel notes"), "notes"); a.id = "notesbox";
+    if (drawHead(a, "notes", "Notes", [], [])) return a;
+    if (noting) { a.append(key(el("textarea", "nt"), "t")); return a; }
+    var v = key(el("div", "nv"), "t"), at = 0; v.tabIndex = 0; v.setAttribute("role", "textbox"); v.setAttribute("aria-label", "Notes");
+    if (!S.notes.text) v.append(el("span", "ph", small.matches ? "Stray notes" : "Stray notes. Tab indents, - and a space starts a bullet"));
+    else S.notes.text.split("\n").forEach(function (raw) {
+      var tabs = /^\t*/.exec(raw)[0].length, bullet = raw.slice(tabs, tabs + 2) === "\u2022 ", row = el("div"), re = /https?:\/\/[^\s]+/g, from = tabs, m;
+      row.style.paddingLeft = tabs * 26 + (bullet ? 10 : 0) + "px"; if (bullet) row.style.textIndent = "-10px"; row.dataset.at = at + tabs;
+      while ((m = re.exec(raw))) { row.append(raw.slice(from, m.index), link(m[0], m[0])); from = re.lastIndex; }
+      row.append(raw.slice(from)); v.append(row); at += raw.length + 1;
+    });
+    a.append(v); return a;
+  }
+  function startNotes(e) {
+    var pos = S.notes.text.length, r = e && document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY), row = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement : r.startContainer).closest("[data-at]");
+    if (row) { var pre = document.createRange(); pre.selectNodeContents(row); pre.setEnd(r.startContainer, r.startOffset); pos = +row.dataset.at + pre.toString().length; }
+    endEdit(); pickNone(); noting = P.over(""); draw();
+    var t = root.querySelector(".nt"); t.id = "notes"; t.value = noting.text = S.notes.text; t.setAttribute("aria-label", "Notes"); grow(t); t.focus({ preventScroll: true }); t.setSelectionRange(pos, pos);
+  }
+  function endNotes() { if (noting) { noting = null; P.settle(); draw(); } }
+  function typedNotes(t) {
+    grow(t); noting.text = t.value; S.notes.text = t.value;
+    noting.on = P.type({ kind: "notes", text: t.value, over: noting.over, on: noting.on }).id;
+  }
+  function grow(t) { if (!CSS.supports("field-sizing", "content")) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; } }
+  function put(text) { document.execCommand("insertText", false, text); }      // through the browser, so its own Ctrl+Z still works
+  function noteKey(e) {
+    var t = e.target, v = t.value, a = t.selectionStart, b = t.selectionEnd, from = v.lastIndexOf("\n", a - 1) + 1, before = v.slice(from, a), lead = /^\t*(?:\u2022 )?/.exec(v.slice(from))[0];
+    if (e.key === "Escape") { e.preventDefault(); endNotes(); }
+    else if (e.key === "Tab") { e.preventDefault(); shiftNotes(t, e.shiftKey); }
+    else if (e.key === " " && a === b && /^\t*[-*]$/.test(before)) { e.preventDefault(); t.setSelectionRange(a - 1, a); put("\u2022 "); }
+    else if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && lead && a - from >= lead.length) {
+      e.preventDefault();
+      if (a === b && /\u2022/.test(lead) && v.slice(from).split("\n")[0] === lead) { t.setSelectionRange(from, from + lead.length); document.execCommand("delete"); }   // Enter on an empty bullet ends the list
+      else put("\n" + lead);
+    }
+  }
+  function shiftNotes(t, out, line) {           // line: the phone's button, which always means the whole line
+    var v = t.value, a = t.selectionStart, b = t.selectionEnd, from = v.lastIndexOf("\n", a - 1) + 1, to = v.indexOf("\n", b > a && v[b - 1] === "\n" ? b - 1 : b); if (to < 0) to = v.length;
+    var was = v.slice(from, to);
+    if (!out && !line && a === b && v.slice(from, a).trim() && !/^\t*\u2022 /.test(was)) { put("\t"); return; }      // in the middle of a sentence: just a tab
+    var now = was.split("\n").map(function (x) { return out ? x.replace(/^(\t| {1,4})/, "") : "\t" + x; }).join("\n"); if (now === was) return;
+    t.setSelectionRange(from, to); if (now) put(now); else document.execCommand("delete");
+    var first = now.split("\n")[0].length - was.split("\n")[0].length, start = Math.max(from, a + first);
+    t.setSelectionRange(start, a === b ? start : b + now.length - was.length);
+  }
+
+  /* ---------------------------------------------------------------- typing, like a Google Doc */
+  // {id, was: its words before, over and on: what they're typed over, pos: the caret,
+  //  draft: a new line's add, kept back until there is something in it, added: it's new}
+  var edit = null, pressed = false;
+  function editor() { return root.querySelector(".ln.ed .tx"); }
+  function startEdit(id, pos, draft) {
+    if (edit && edit.id !== id) endEdit();
+    if (noting) { noting = null; P.settle(); }
+    pickNone(); var o = P.over(id);
+    if (!edit) edit = { id: id, was: draft ? "" : S.rows[id].text, over: o.over, on: o.on, draft: draft || null, added: false };
+    edit.pos = pos; edit.place = true; draw();
+  }
+  function newLine(to, after) {
+    endEdit(); var o = { kind: "add", line: P.newId(), text: "", to: to, after: after };
+    if (to.place === "sub") unfold(to.parent);
+    P.apply(S, o); startEdit(o.line, 0, o);
+  }
+  function setText(text) {
+    S.rows[edit.id].text = text;
+    if (!edit.draft) { edit.on = P.type({ kind: "text", line: edit.id, text: text, over: edit.over, on: edit.on }).id; return; }
+    edit.draft.text = text; if (!text.trim()) return;
+    edit.on = P.push(edit.draft, true).id; edit.draft = null; edit.added = true;
+  }
+  /* Keep what was typed. A line left empty goes away. */
+  function endEdit() {
+    if (!edit) return; var e = edit, row = S.rows[e.id]; edit = null; P.settle();
+    if (e.draft) { delete S.rows[e.id]; return; }
+    if (!row) return;
+    if (!row.text.trim() && !kids(e.id).length) {
+      var o = P.push({ kind: "remove", line: e.id }); P.apply(S, o);
+      if (!e.added) remember([{ kind: "restore", undoes: o.id, closed: o.closed || [] }, { kind: "text", line: e.id, text: e.was, from: row.text }]);
+    } else if (e.added) remember([{ kind: "remove", line: e.id }]);
+    else if (row.text !== e.was) remember([{ kind: "text", line: e.id, text: e.was, from: row.text }]);
+  }
+  function stopEdit() { if (edit) { endEdit(); draw(); } }
+  function focusEdit() {
+    var t = editor(); if (!t || document.activeElement === t && !edit.place) return;
+    if (document.activeElement !== t) t.focus({ preventScroll: true });
+    setCaret(t, edit.pos); edit.place = false; t.closest(".ln").scrollIntoView({ block: "nearest" });
+  }
+  function setCaret(t, pos) {
+    var s = getSelection(), r = document.createRange(), node = t.firstChild;
+    if (node) r.setStart(node, Math.min(pos, node.length)); else r.setStart(t, 0);
+    r.collapse(true); s.removeAllRanges(); s.addRange(r);
+  }
+  function caret(t) { var s = getSelection(); if (!s.rangeCount) return 0; var r = document.createRange(); r.selectNodeContents(t); r.setEnd(s.getRangeAt(0).endContainer, s.getRangeAt(0).endOffset); return r.toString().length; }
+  function atEdge(t, dir) { var s = getSelection(); if (!s.rangeCount) return true; var c = s.getRangeAt(0).getClientRects()[0], b = t.getBoundingClientRect(); return !c || (dir < 0 ? c.top - b.top < 9 : b.bottom - c.bottom < 9); }
+  function rewrite(text, pos) { var t = editor(); t.textContent = text; setText(text); edit.pos = pos; setCaret(t, pos); }
+  function shown() { return Array.from(root.querySelectorAll(".ln[data-id]:not(.done)")).map(function (x) { return x.dataset.id; }); }
+  function hop(dir) { var all = shown(), to = all[all.indexOf(edit.id) + dir]; if (to) startEdit(to, dir < 0 ? 1e6 : 0); }
+
+  /* These work on the line being typed in, or on the lines picked. */
+  function indent(ids, out) {
+    var any = false;
+    act(function () {
+      (out ? ids.slice().reverse() : ids).forEach(function (id) {
+        var row = S.rows[id], move = { kind: "move", line: id };
+        if (out) { if (row.place !== "sub") return; var up = S.rows[row.parent]; move.to = P.placeOf(up); if (move.to.day) move.to.day = P.shownOn(up.day); move.after = up.id; }
+        else {
+          var all = siblings(row), over = all[all.indexOf(row) - 1]; if (!over) return;
+          var under = kids(over.id); move.to = { place: "sub", parent: over.id }; move.after = under.length ? under[under.length - 1].id : null; unfold(over.id);
+        }
+        any = true; op(move);
+      });
+    });
+    return any;
+  }
+  function shift(ids, dir) {                    // up or down one place, past the end of a part into the next
+    var rows = ids.map(function (id) { return S.rows[id]; }), all = siblings(rows[0]), to = P.placeOf(rows[0]);
+    if (rows.some(function (r) { return all.indexOf(r) < 0; })) return;
+    var first = all.indexOf(rows[0]), last = all.indexOf(rows[rows.length - 1]), other = dir < 0 ? all[first - 1] : all[last + 1];
+    if (to.day) to.day = P.shownOn(to.day);
+    act(function () {
+      if (other) { op({ kind: "move", line: other.id, to: to, after: dir < 0 ? rows[rows.length - 1].id : first ? all[first - 1].id : null }); return; }
+      if (to.place !== "day") return;
+      var p = P.PARTS.indexOf(to.part) + dir; if (p < 0 || p > 3) return;
+      to.part = P.PARTS[p]; var there = P.linesIn(S, to), after = dir < 0 && there.length ? there[there.length - 1].id : null;
+      ids.forEach(function (id) { op({ kind: "move", line: id, to: to, after: after }); after = id; });
+    });
+  }
+  /* On the line being typed in: the typing so far is one step for Undo, this
+     is the next, and typing goes on. */
+  function onEdit(fn) {
+    var id = edit.id, pos = edit.pos, draft = edit.draft;
+    if (draft) {                                // nothing in it yet, so there's nothing to save: just put it elsewhere
+      var before = hist.length, row = S.rows[id], push = P.push; P.push = function (o) { return o; };
+      try { fn([id]); } finally { P.push = push; } hist.length = Math.min(hist.length, before);
+      var now = P.where(S, row); draft.to = now.to; if (draft.to.day) draft.to.day = P.shownOn(draft.to.day); draft.after = now.after;
+    } else {
+      if (!S.rows[id].text.trim()) return;      // emptied: it goes away when he leaves it
+      endEdit(); fn([id]);
+    }
+    startEdit(id, pos, draft);
+  }
+
+  function enter(t, pos) {
+    var id = edit.id, row = S.rows[id], text = t.textContent, to = P.placeOf(row); if (to.day) to.day = P.shownOn(to.day);
+    if (!text.trim()) { if (row.place === "sub") onEdit(function (ids) { indent(ids, true); }); else stopEdit(); return; }
+    if (!pos) { var where = P.where(S, row); newLine(to, where.after); return; }       // at the start: a new line above
+    var head = text.slice(0, pos).trim(), rest = text.slice(pos).trim(), after = id;
+    if (kids(id).length && !fold[id]) { to = { place: "sub", parent: id }; after = null; }
+    if (!rest) { if (head !== text) rewrite(head, pos); newLine(to, after); return; }
+    endEdit(); var line = P.newId();
+    act(function () { op({ kind: "text", line: id, text: head }); op({ kind: "add", line: line, text: rest, to: to, after: after }); });
+    startEdit(line, 0);
+  }
+  function editKey(e, t) {
+    var pos = edit.pos = caret(t), id = edit.id, text = t.textContent, mod = e.ctrlKey || e.metaKey;
+    function take() { e.preventDefault(); }
+    if (e.isComposing) return;
+    if (e.key === "Escape") { take(); stopEdit(); }
+    else if (e.key === "Enter" && mod) { take(); if (edit.draft) stopEdit(); else check([id]); }
+    else if (e.key === "Enter") { take(); enter(t, pos); }
+    else if (e.key === "Tab") { take(); onEdit(function (ids) { indent(ids, e.shiftKey); }); }
+    else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { take(); onEdit(function (ids) { shift(ids, e.key === "ArrowUp" ? -1 : 1); }); }
+    else if (e.shiftKey && (e.key === "ArrowUp" && atEdge(t, -1) || e.key === "ArrowDown" && atEdge(t, 1)) && !edit.draft) { take(); endEdit(); pick(id, id); pickMore(e.key === "ArrowUp" ? -1 : 1); }
+    else if (e.key === "ArrowUp" && !e.shiftKey && atEdge(t, -1)) { take(); hop(-1); }
+    else if (e.key === "ArrowDown" && !e.shiftKey && atEdge(t, 1)) { take(); hop(1); }
+    else if (e.key === "Backspace" && !pos && getSelection().isCollapsed && !kids(id).length) {
+      var all = shown(), before = all[all.indexOf(id) - 1];
+      if (!text) { take(); endEdit(); if (before) startEdit(before, 1e6); else draw(); return; }
+      if (!before) return;
+      take(); var had = S.rows[before].text; endEdit();                    // at the start: join the line above
+      act(function () { op({ kind: "text", line: before, text: had + " " + text }); op({ kind: "remove", line: id }); });
+      startEdit(before, had.length + 1);
+    }
+    else if (mod && e.key.toLowerCase() === "b") {
+      take(); var s = String(getSelection()); if (!s) return; var from = pos - s.length; if (text.slice(from, pos) !== s) from = pos;
+      rewrite(text.slice(0, from) + "**" + s + "**" + text.slice(from + s.length), from + s.length + 4);
+    }
+  }
+  function paste(e) {
+    var tree = pasted(e.clipboardData); if (!tree) return; e.preventDefault();
+    var id = edit.id, row = S.rows[id], to = P.placeOf(row), empty = !row.text.trim() && !kids(id).length, after = empty ? P.where(S, row).after : id, n = 0;
+    if (to.day) to.day = P.shownOn(to.day);
+    endEdit();                                  // an empty line goes away: what's pasted takes its place
+    act(function () {
+      (function lay(lines, to, after) {
+        lines.forEach(function (x) { after = op({ kind: "add", line: P.newId(), text: x[0], to: to, after: after }).line; n++; lay(x[1], { place: "sub", parent: after }, null); });
+      })(tree, to, after);
+    });
+    draw(); toast("Pasted " + n + " line" + (n > 1 ? "s" : ""), true);
+  }
+  /* A bulleted list from Google Docs (or any page), or indented text, to
+     [[words, [the ones under it]], ...]. */
+  function pasted(data) {
+    var html = data.getData("text/html"), rows = [];
+    if (/<li/i.test(html)) new DOMParser().parseFromString(html, "text/html").querySelectorAll("li").forEach(function (li) {
+      var level = +li.getAttribute("aria-level") || 0;
+      if (!level) for (var p = li.parentElement; p; p = p.parentElement) if (/^(UL|OL)$/.test(p.tagName)) level++;
+      var t = inline(li, false).replace(/\s+/g, " ").replace(/\*\*\*\*/g, "").trim(); if (t) rows.push([level, t]);
+    });
+    else {
+      var lines = data.getData("text/plain").replace(/\r/g, "").split("\n").filter(function (x) { return x.trim(); }); if (lines.length < 2) return null;
+      lines.forEach(function (x) { rows.push([/^[ \t]*/.exec(x)[0].replace(/\t/g, "    ").length, x.trim().replace(/^[-*\u2022\u25CB\u25CF\u25A0] +/, "")]); });
+    }
+    if (!rows.length) return null;
+    var top = [], stack = [];
+    rows.forEach(function (r) { while (stack.length && stack[stack.length - 1][0] >= r[0]) stack.pop(); var x = [r[1], []]; (stack.length ? stack[stack.length - 1][1] : top).push(x); stack.push([r[0], x[1]]); });
+    return top;
+  }
+  function inline(node, bold) {
+    var out = "";
+    node.childNodes.forEach(function (c) {
+      if (c.nodeType === 3) { out += c.data; return; }
+      if (c.nodeType !== 1 || /^(UL|OL)$/.test(c.tagName)) return;
+      if (c.tagName === "BR") { out += " "; return; }
+      if (c.tagName === "A" && /^https?:/.test(c.getAttribute("href") || "")) { var u = c.getAttribute("href"), t = c.textContent.trim(); out += t === u || !t ? u : "[" + t + "](" + u + ")"; return; }
+      // Read from the text: this page's style-src keeps c.style empty.
+      var w = (/font-weight:\s*(\w+)/.exec(c.getAttribute("style")) || [])[1], b = !bold && (w ? +w >= 600 || w === "bold" : /^(B|STRONG)$/.test(c.tagName)), t2 = inline(c, bold || b);
+      out += b && t2.trim() ? "**" + t2.trim() + "**" + (/\s$/.test(t2) ? " " : "") : t2;
+    });
+    return out;
+  }
+
+  /* ---------------------------------------------------------------- picking several lines: Shift+click, Shift+Up and Down */
+  var sel = { ids: [], from: null, to: null };
+  function pick(from, to) {
+    var all = shown(), a = all.indexOf(from), b = all.indexOf(to); if (a < 0 || b < 0) return pickNone();
+    sel = { ids: all.slice(Math.min(a, b), Math.max(a, b) + 1), from: from, to: to };
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    getSelection().removeAllRanges(); draw();
+  }
+  function pickMore(dir) { var all = shown(), to = all[all.indexOf(sel.to) + dir]; if (to) { pick(sel.from, to); root.querySelector('[data-id="' + to + '"]').scrollIntoView({ block: "nearest" }); } }
+  function pickNone() { if (sel.ids.length) sel = { ids: [], from: sel.from, to: null }; }
+  /* The picked lines that aren't under another picked one. */
+  function tops() { return sel.ids.filter(function (id) { for (var up = S.rows[id]; up && up.parent; up = S.rows[up.parent]) if (sel.ids.indexOf(up.parent) >= 0) return false; return !!S.rows[id]; }); }
+  function drawPicked() {
+    sel.ids = sel.ids.filter(function (id) { return S.rows[id] && S.rows[id].state === "open"; });
+    var bar = $("picked"); bar.hidden = !sel.ids.length; bar.firstElementChild.textContent = sel.ids.length + (sel.ids.length === 1 ? " line" : " lines");
+  }
+  function pickKey(e) {
+    var ids = tops(), mod = e.ctrlKey || e.metaKey, up = e.key === "ArrowUp", down = e.key === "ArrowDown";
+    function again(fn) { var from = sel.from, to = sel.to; fn(); draw(); pick(from, to); }
+    if (e.key === "Escape") { pickNone(); draw(); }
+    else if (e.key === "Enter" && mod) check(ids);
+    else if (e.key === "Delete" || e.key === "Backspace") remove(ids);
+    else if (e.key === "Tab") again(function () { indent(ids, e.shiftKey); });
+    else if (e.altKey && (up || down)) again(function () { shift(ids, up ? -1 : 1); });
+    else if (e.shiftKey && (up || down)) pickMore(up ? -1 : 1);
+    else return;
+    e.preventDefault();
+  }
+  function picked() {                           // as text and as a list, so a Google Doc, or Pulse itself, gets the levels too
+    var plain = [], html = "";
+    function depth(id) { var n = 0; for (var r = S.rows[id]; r.parent && sel.ids.indexOf(r.parent) >= 0; r = S.rows[r.parent]) n++; return n; }
+    sel.ids.forEach(function (id) { var d = depth(id), li = el("li"); li.setAttribute("aria-level", d + 1); format(li, S.rows[id].text); li.querySelectorAll("button").forEach(function (b) { b.remove(); }); plain.push("\t".repeat(d) + S.rows[id].text); html += "<ul>".repeat(d + 1) + li.outerHTML + "</ul>".repeat(d + 1); });
+    return { "text/plain": plain.join("\n"), "text/html": html };
+  }
+  function copyPicked(e) {
+    if (!sel.ids.length || edit) return; e.preventDefault();
+    var data = picked(); for (var type in data) e.clipboardData.setData(type, data[type]); toast("Copied");
+  }
+
+  /* ---------------------------------------------------------------- dragging, by the dots before a line */
+  function drag(id) {
+    endEdit(); draw(); dragging = true; document.body.classList.add("dragging");
+    var row = S.rows[id], ghost = el("div", "ghost", row.text.replace(/\*\*/g, "")), bar = el("div", "drop"), to = null, inside = [id].concat(P.under(S, id)); document.body.append(ghost, bar); bar.hidden = true;
+    function line(x, y, w) { bar.hidden = false; bar.style.left = x + "px"; bar.style.top = y + "px"; bar.style.width = w + "px"; }
+    function move(e) {
+      ghost.style.left = e.clientX + 12 + "px"; ghost.style.top = e.clientY + 8 + "px"; to = null; bar.hidden = true;
+      var over = document.elementFromPoint(e.clientX, e.clientY), ln = over && over.closest(".ln[data-id]"), part = over && over.closest("[data-day]");
+      if (ln && inside.indexOf(ln.dataset.id) < 0) { var b = ln.getBoundingClientRect(), after = e.clientY > b.top + b.height / 2; to = { line: ln.dataset.id, after: after }; line(b.left + 14, (after ? b.bottom : b.top) - 1, b.width - 14); }
+      else if (part && part.dataset.day !== "later") { var q = part.getBoundingClientRect(); to = { day: part.dataset.day, part: part.dataset.p, end: part.classList.contains("panel") }; line(q.left, q.bottom, q.width); }
+    }
+    function drop() {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", drop); removeEventListener("pointercancel", drop);
+      document.body.classList.remove("dragging"); ghost.remove(); bar.remove(); dragging = false; refresh();
+      row = S.rows[id]; var by = to && to.line && S.rows[to.line];
+      if (to && row && (by || !to.line)) act(function () {
+        var place = by ? P.placeOf(by) : to.day === "backlog" ? { place: "backlog" } : { place: "day", day: to.day, part: to.part };
+        if (place.day) place.day = P.shownOn(place.day);
+        var there = P.linesIn(S, place).filter(function (r) { return r !== row; }), i = by ? there.indexOf(by) + (to.after ? 1 : 0) : to.end ? there.length : 0;
+        op({ kind: "move", line: id, to: place, after: i ? there[i - 1].id : null });
+      });
+      draw();
+    }
+    addEventListener("pointermove", move); addEventListener("pointerup", drop); addEventListener("pointercancel", drop);
+  }
+
+  /* ---------------------------------------------------------------- the menu, and the message at the bottom */
+  function menu(at, ids, day) {
+    closeMenu(); stopEdit(); var m = el("div", "menu"), row = el("div", "mv"), date = el("input"), other = el("label", "", "Another day ");
+    m.id = "menu"; m.append(el("b", "", (ids.length === 1 ? S.rows[ids[0]].text.replace(/\*\*/g, "") : ids.length + " lines") + ": move to"));
+    function to(name, day) { var b = el("button", "", name); b.type = "button"; b.onclick = function () { closeMenu(); sendTo(ids, day); }; row.append(b); }
+    week().forEach(function (d) { if (d !== day) to(d === today ? "Today" : nice(d), d); }); if (day !== "backlog") to("Backlog", "backlog");
+    date.type = "date"; date.min = today; date.max = "2099-12-31"; date.setAttribute("aria-label", "Another day");
+    var go = el("button", "", "Move"); go.type = "button"; go.onclick = function () { if (date.value >= date.min && date.value <= date.max) { closeMenu(); sendTo(ids, date.value); } };
+    other.append(date, go); m.append(row, other);
+    if (ids.length === 1) {
+      var under = el("button", "", "Add a line under it"), del = el("button", "", "Delete"); under.type = del.type = "button";
+      under.onclick = function () { closeMenu(); var k = kids(ids[0]); newLine({ place: "sub", parent: ids[0] }, k.length ? k[k.length - 1].id : null); };
+      del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del);
+    }
+    document.body.append(m); m.style.left = Math.max(4, Math.min(at.left, innerWidth - m.offsetWidth - 8)) + "px"; m.style.top = Math.max(4, Math.min(at.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px";
+  }
+  function closeMenu() { var m = $("menu"); if (m) m.remove(); }
+  var toastT = 0;
+  function toast(text, canUndo) {
+    hideToast(); var t = el("div", "toast"); t.id = "toast"; t.setAttribute("role", "status"); t.append(text);
+    if (canUndo) { var b = el("button", "", "Undo"); b.type = "button"; b.title = "Undo (Ctrl+Z)"; b.onclick = undo; t.append(b); }
+    document.body.append(t); toastT = setTimeout(hideToast, canUndo ? P.grace : 2500);
+  }
+  function hideToast() { clearTimeout(toastT); var t = $("toast"); if (t) t.remove(); }
+  P.toast = toast;
+  function copy(text, b) { navigator.clipboard.writeText(text).then(function () { b.textContent = "Copied"; }, function () { toast("The browser didn't allow copying"); }); }
+
+  /* ---------------------------------------------------------------- the list moved on: a save, another device, another tab */
+  P.changed = function () {
+    var typedIn = edit && editor(), notes = noting && $("notes");
+    refresh();
+    if (P.erased) { edit = noting = null; }
+    if (edit) {
+      if (P.aside && P.aside.indexOf(edit.on) >= 0) edit.aside = true;     // what he's typing went into a line of its own; it stays here until he's done
+      var row = S.rows[edit.id], waits = P.waiting().some(function (o) { return o.line === edit.id && (o.kind === "text" || o.kind === "add"); });
+      if (!row || row.state !== "open" && !isStruck(edit.id)) { edit = null; P.settle(); }
+      else if (!edit.draft && !waits && !edit.aside && typedIn) {
+        // Nothing of his is on its way, so the line's words are the server's.
+        if (row.text !== typedIn.textContent) { edit.pos = slide(typedIn.textContent, row.text, caret(typedIn)); if (!edit.added && edit.on === null) edit.was = row.text; typedIn.textContent = row.text; setCaret(typedIn, edit.pos); }
+        edit.over = row.text_rev; edit.on = null;
+      } else if (typedIn) row.text = typedIn.textContent;
+    }
+    if (noting && notes) {
+      if (P.aside && P.aside.indexOf(noting.on) >= 0) noting.aside = true;
+      if (!P.waiting().some(function (o) { return o.kind === "notes"; }) && !noting.aside) {
+        if (S.notes.text !== notes.value) { var a = slide(notes.value, S.notes.text, notes.selectionStart), b = slide(notes.value, S.notes.text, notes.selectionEnd); notes.value = S.notes.text; notes.setSelectionRange(a, b); grow(notes); }
+        noting.over = S.notes.rev; noting.on = null;
+      } else S.notes.text = notes.value;
+    }
+    draw({ hold: true });
+  };
+  /* Where the caret belongs once `was` has become `now`. */
+  function slide(was, now, pos) {
+    var a = 0, most = Math.min(was.length, now.length); while (a < most && was[a] === now[a]) a++;
+    if (pos <= a) return pos;
+    var z = 0; while (z < most - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+    return was.length - pos <= z ? now.length - (was.length - pos) : now.length - z;
+  }
+  P.busy = function () { return !!(edit || noting || dragging || $("menu") || $("toast") || sel.ids.length || $("add").value || $("add2").value || Object.keys(struck).length || view === "set"); };
+
+  /* ---------------------------------------------------------------- clicks and keys */
+  var acts = {
+    check: function (b, id) { check([id]); },
+    fold: function (b, id) { if (fold[id]) delete fold[id]; else fold[id] = 1; keepFolds(); draw(); },
+    shut: function (b) { var k = b.closest(".panel").dataset.key.replace(/^d:/, ""); if (shut[k]) delete shut[k]; else shut[k] = 1; keepFolds(); draw(); },
+    foldall: function (b) {
+      var p = b.closest(".panel"), all = Array.from(p.querySelectorAll(".ln:not(.sub)")).filter(function (x) { return x.querySelector("button.fold"); }), open = all.some(function (x) { return !fold[x.dataset.id]; });
+      all.forEach(function (x) { if (open) fold[x.dataset.id] = 1; else delete fold[x.dataset.id]; }); keepFolds(); draw();
+    },
+    copy: function (b, id) { copy(S.rows[id].text, b); },
+    tobacklog: function (b, id) { sendTo([id], "backlog"); },
+    send: function (b, id) { sendTo([id], b.dataset.to); },
+    menu: function (b, id) { menu(b.getBoundingClientRect(), [id], b.closest(".panel").dataset.day); },
+    newline: function (b) {
+      var at = b.closest("[data-day]"); if (at.dataset.day === "backlog") { newLine({ place: "backlog" }, null); return; }
+      var to = { place: "day", day: at.dataset.day, part: at.dataset.p }, all = P.linesIn(S, to); newLine(to, all.length ? all[all.length - 1].id : null);
+    },
+    jump: function (b) { if (view !== "week") show("week"); jump(b.dataset.key); },
+    refusedcopy: function (b) { var id = b.parentNode.dataset.id; copy(P.refused().filter(function (x) { return x.id === id; })[0].text, b); },
+    refusedclose: function (b) { P.closeRefused(b.parentNode.dataset.id); draw(); }
+  };
+  P.acts = acts;
+  function clicked(e) {
+    var b = e.target.closest("[data-act]"), ln = e.target.closest(".ln[data-id]"), id = ln && ln.dataset.id;
+    if (b) { if (acts[b.dataset.act]) acts[b.dataset.act](b, id, e); return; }
+    if (e.target.closest("a") || String(getSelection()).length) return;
+    if (e.target.closest(".nv")) { startNotes(e); return; }
+    if (ln && ln.classList.contains("ed")) return;
+    if (sel.ids.length && !e.shiftKey) { pickNone(); draw(); }
+    if (!ln || !e.target.closest(".body")) return;
+    if (e.shiftKey) { pick(sel.from || id, id); return; }
+    if (ln.classList.contains("done")) return;
+    var text = S.rows[id].text, tx = ln.querySelector(".tx"), pos = text.length, r = document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY);
+    if (r && tx.contains(r.startContainer) && tx.textContent === text) { var pre = document.createRange(); pre.selectNodeContents(tx); pre.setEnd(r.startContainer, r.startOffset); pos = pre.toString().length; }
+    sel.from = id; startEdit(id, pos);
+  }
+  root.addEventListener("click", clicked); $("strip").addEventListener("click", clicked);
+  root.addEventListener("pointerdown", function (e) {
+    var ln = e.target.closest(".ln[data-id]"); if (!ln) return;
+    if (e.target.closest(".grip")) { e.preventDefault(); drag(ln.dataset.id); }
+    else if (e.shiftKey && !ln.classList.contains("ed") && e.target.closest(".body")) { e.preventDefault(); if (edit) { sel.from = edit.id; stopEdit(); } }
+  });
+  root.addEventListener("input", function (e) {
+    if (e.target.id === "notes") typedNotes(e.target);
+    else if (e.target.matches(".ln.ed .tx")) { setText(e.target.textContent.replace(/\n/g, " ")); edit.pos = caret(e.target); }
+  });
+  root.addEventListener("keydown", function (e) {
+    if (e.target.id === "notes") noteKey(e);
+    else if (e.target.matches(".ln.ed .tx")) editKey(e, e.target);
+    else if (e.target.classList.contains("nv") && e.key === "Enter") { e.preventDefault(); startNotes(); }
+  });
+  root.addEventListener("paste", function (e) { if (e.target.closest(".ln.ed .tx")) paste(e); });
+  root.addEventListener("scroll", mark, { capture: true, passive: true });
+  /* Leaving a line: a click that's on its way lands first. */
+  addEventListener("pointerdown", function (e) { pressed = true; if (!e.target.closest("#menu, .tools, #keys, #picked")) closeMenu(); }, true);
+  ["pointerup", "pointercancel"].forEach(function (k) { addEventListener(k, function () { pressed = false; }, true); });
+  root.addEventListener("focusout", function (e) {
+    var t = e.target; if (drawing) return;
+    function left() {
+      if (t.id === "notes") { if (noting && document.activeElement !== t && document.hasFocus()) endNotes(); }
+      else if (edit && t.closest(".ln") && t.closest(".ln").dataset.id === edit.id && document.activeElement !== editor()) stopEdit();
+    }
+    if (!t.matches("#notes, .ln .tx")) return;
+    if (pressed) addEventListener("pointerup", function () { setTimeout(left, 30); }, { once: true }); else setTimeout(left, 30);
+  });
+  document.addEventListener("copy", copyPicked);
+  addEventListener("keydown", function (e) {
+    var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || edit;
+    if (e.key === "Escape") closeMenu();
+    if (typing || e.defaultPrevented) return;
+    if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); undo(); }
+    else if (sel.ids.length) pickKey(e);
+    else if (e.key === "n" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (view !== "week") show("week"); $(small.matches ? "add2" : "add").focus(); }
+  });
+  $("picked").addEventListener("click", function (e) {
+    var b = e.target.closest("button"), ids = tops(); if (!b) return;
+    if (b.value === "check") check(ids); else if (b.value === "delete") remove(ids);
+    else if (b.value === "copy") {
+      var data = picked(); for (var type in data) data[type] = new Blob([data[type]], { type: type });
+      navigator.clipboard.write([new ClipboardItem(data)]).then(function () { toast("Copied"); }, function () { toast("The browser didn't allow copying"); });
+    } else if (b.value === "none") { pickNone(); draw(); }
+    else menu(b.getBoundingClientRect(), ids, "");
+  });
+  [["qa", "add", "where"], ["addbar", "add2", "where2"]].forEach(function (f) {
+    $(f[0]).onsubmit = function (e) { e.preventDefault(); if (view !== "week") show("week"); add($(f[1]).value, $(f[2]).value); $(f[1]).value = ""; $(f[2]).value = today; };
+  });
+  $("setb").onclick = function () { show(view === "set" ? "week" : "set"); };
+  /* The crystal and the name go back to the list, wherever James is. */
+  $("brand").onclick = function () { P.gem.flick(1); if (view !== "week") show("week"); else jump(today); };
+  P.setTheme = function (t) { document.documentElement.dataset.theme = t; P.write("theme", t); P.gem.paint(); };
+  $("theme").onclick = function () { P.setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); };
+  [["\u21E4", "Outdent", function () { if (noting) shiftNotes($("notes"), true); else onEdit(function (ids) { indent(ids, true); }); }],
+    ["\u21E5", "Indent", function () { if (noting) shiftNotes($("notes"), false, true); else onEdit(function (ids) { indent(ids, false); }); }],
+    ["\u2191", "Up", function () { onEdit(function (ids) { shift(ids, -1); }); }], ["\u2193", "Down", function () { onEdit(function (ids) { shift(ids, 1); }); }],
+    ["\u2713", "Check off", function () { if (edit.draft) stopEdit(); else check([edit.id]); }],
+    ["\u22EF", "Move", function (e) { var r = S.rows[edit.id]; if (edit.draft) { stopEdit(); return; } while (r.parent) r = S.rows[r.parent]; stopEdit(); menu(e.target.getBoundingClientRect(), [r.id], r.place === "day" ? P.shownOn(r.day) : r.place); }],
+    ["Done", "Done", function () { if (noting) endNotes(); else stopEdit(); }]
+  ].forEach(function (k, i) {
+    var b = el("button", i > 1 && i < 6 ? "line" : "", k[0]); b.type = "button"; b.title = k[1]; b.setAttribute("aria-label", k[1]);
+    b.onpointerdown = function (e) { e.preventDefault(); };      // the keyboard stays up
+    b.onclick = function (e) { if (edit) edit.pos = caret(editor()); if (edit || noting) k[2](e); }; $("keys").append(b);
+  });
+  small.addEventListener("change", function () { readFolds(); draw(); });
+
+  /* The iPhone's keyboard covers the bottom of the page instead of shrinking
+     it, so the page is made as tall as what's left. */
+  var vv = window.visualViewport;
+  if (vv && matchMedia("(pointer: coarse)").matches) {
+    var fit = function () {
+      if (vv.scale > 1.01) return; var r = document.documentElement.style;
+      r.setProperty("--vh", vv.height + "px"); r.setProperty("--vt", vv.offsetTop + "px"); document.body.classList.toggle("kb", innerHeight - vv.height > 120);
+      var t = edit && editor(); if (t) t.closest(".ln").scrollIntoView({ block: "nearest" });
+    };
+    vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
+  }
+  /* The minute hand: a time that has passed turns red, and at 0300 the day
+     moves on. */
+  setInterval(function () { var day = P.today(); if (day !== today && !small.matches && !edit && root.querySelector(".days")) root.querySelector(".days").scrollTop = 0; draw({ hold: day === today }); }, 30000);
+
+  P.book = function () { return S; };           // for the tests
+  P.begin = function () { readFolds(); refresh(); draw(); P.start(); };
+})(window.Pulse);

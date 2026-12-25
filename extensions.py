@@ -133,7 +133,7 @@ def _login_serializer():
                                   signer_kwargs={'digest_method': hashlib.sha256})
 
 
-def _login_mark():
+def login_mark():
     """A keyed hash of the admin login: it changes whenever the login does.
     None when the login or the app secret is unset, so nothing opens."""
     if not (config.ADMIN_USERNAME and config.ADMIN_PASSWORD and current_app.secret_key):
@@ -148,7 +148,7 @@ def remembered_login():
     """Does this request carry a login cookie that is under 18 hours old and
     from the current login?"""
     token = request.cookies.get(ADMIN_COOKIE)
-    mark = _login_mark()
+    mark = login_mark()
     if not token or not mark:
         return False
     try:
@@ -161,7 +161,7 @@ def remembered_login():
 def _remember_login():
     """Set the login cookie on this response: 18 hours from now, never sent
     with a request from another site, and out of the page's scripts' reach."""
-    mark = _login_mark()
+    mark = login_mark()
     if not mark:
         return
 
@@ -187,13 +187,23 @@ def verify_password(username, password):
         # auth.current_user() empty, and that is what keeps ads off and
         # X-Frame-Options on for these pages.
         return COOKIE_USER if remembered_login() else False
+    if not try_login(username, password):
+        return False
+    if not remembered_login():
+        _remember_login()
+    return True
+
+
+def try_login(username, password):
+    """Is this the admin login? A wrong one counts towards the visitor's cap,
+    and past the cap even the right one is refused. Used by every
+    password-only page and by Pulse's own sign-in (routes/pulse.py), so a
+    guesser has one budget for all of them."""
     counted = limiter.enabled   # off in the test suite (conftest.py)
     key = visitor_key(LOGIN_V6_BITS) if counted else None
     if counted and _login_locked(key):
         return False
     if login_matches(username, password):
-        if not remembered_login():
-            _remember_login()
         return True
     if counted:
         for item in ADMIN_LOGIN_FAILURE_LIMITS:

@@ -1,0 +1,13 @@
+{
+  "name": "Pulse",
+  "short_name": "Pulse",
+  "start_url": "/pulse",
+  "scope": "/pulse",
+  "display": "standalone",
+  "background_color": "#181818",
+  "theme_color": "#1e1e1e",
+  "icons": [
+    { "src": "/static/pulse/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/static/pulse/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

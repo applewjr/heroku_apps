@@ -546,6 +546,23 @@ def no_doghorse_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_pulse_db(monkeypatch):
+    """Keep Pulse off the database, for every test: it holds James's own task
+    list, and ``secret_pass.py`` points at the production JawsDB. Every cursor
+    in functions/pulse_store.py fails here, as in an outage, and nothing is in
+    memory. tests/test_pulse.py puts a database of its own in place of it.
+    """
+    from functions import pulse_store
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(pulse_store, "db_cursor", down)
+    for store in (pulse_store.REAL, pulse_store.PRACTICE):
+        store.forget()
+
+
+@pytest.fixture(autouse=True)
 def no_espresso_db(monkeypatch):
     """Keep the espresso pages off the database, for every test: they read
     and write the shot log, and ``secret_pass.py`` points at the production

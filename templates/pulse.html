@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+{# James's own task list (routes/pulse.py). Not base.html: that brings the site
+   header, Analytics and ads. This page holds no list data: its scripts draw the
+   device's own copy, then ask the server. #}
+<html lang="en" data-theme="dark" data-size="normal" data-version="{{ version }}" data-out="{{ out }}" data-mine="{{ 1 if mine else 0 }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Pulse</title>
+{% include '_pulse_head.html' %}
+<script src="/static/pulse/sync.js?v={{ version }}"></script>
+</head>
+<body>
+<header class="top">
+<button class="brand" id="brand" type="button" title="Back to the list" aria-label="Pulse: back to the list"><canvas id="gem" width="84" height="108" aria-hidden="true"></canvas><span>Pulse</span></button>
+{% if practice %}<span class="practice" title="Staging and local runs have a list of their own">practice list</span>{% endif %}
+<form class="qa" id="qa"><input id="add" placeholder="Add a line (N)" aria-label="Add a line" autocomplete="off"><select id="where" aria-label="Which day"></select></form>
+<nav class="strip" id="strip" aria-label="Days"></nav>
+<span class="grow"></span>
+<div class="sync" id="sync" role="status"><i></i><span>Saved</span></div>
+<button class="btn" id="setb" type="button" aria-label="Settings">Settings</button>
+<button class="btn" id="theme" type="button" aria-label="Light or dark">&#9680;</button>
+</header>
+<main id="root"></main>
+<form class="addbar" id="addbar"><select id="where2" aria-label="Where it goes"></select><input id="add2" placeholder="Add a line" aria-label="Add a line" autocomplete="off" enterkeyhint="done"><button type="submit" aria-label="Add">+</button></form>
+<div class="keys" id="keys"></div>
+<div class="picked" id="picked" hidden><span></span><button type="button" value="check">Check off</button><button type="button" value="move">Move</button><button type="button" value="copy">Copy</button><button type="button" value="delete">Delete</button><button type="button" value="none" aria-label="Pick none">&#10005;</button></div>
+<script src="/static/pulse/list.js?v={{ version }}"></script>
+<script src="/static/pulse/signin.js?v={{ version }}"></script>
+<script src="/static/pulse/view.js?v={{ version }}"></script>
+<script src="/static/pulse/crystal.js?v={{ version }}"></script>
+<script src="/static/pulse/settings.js?v={{ version }}"></script>
+</body>
+</html>

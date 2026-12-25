@@ -1,0 +1,328 @@
+"use strict";
+/* Pulse: what this device keeps, and how it gets to the server.
+
+   Every change goes on a waiting list on the device first, then to the server.
+   It leaves the waiting list only when the server says it's saved. The screen
+   is always `base` (the last copy from the server) with the waiting changes
+   done on top, so nothing on it can be lost by a dead spot, a closed laptop or
+   a restart.
+
+   In storage, each key starting with "pulse:":
+     base          {rev, list, lines, notes}; written only under the sync lock
+     wait:<tab>    one waiting list per open tab, so two tabs never overwrite
+                   each other's. A closed tab's list is taken over by another
+     refused       what the server wouldn't take, until James closes it
+     out           how often "Sign out everywhere" had been used
+
+   Loaded before the page is drawn, for the theme and the text size. */
+window.Pulse = {};
+(function (P) {
+  var page = document.documentElement.dataset, KEY = "pulse:";
+  // Not James's own device: nothing stays on it once the tab is closed.
+  var box = page.mine === "1" ? localStorage : sessionStorage;
+  var TIMEOUT = 8000, RETRY = [1000, 2000, 5000, 10000], RETRY_MAX = 30000, TYPING = 800;
+  var OPS_MOST = 200, CHARS_MOST = 300000, LEAVING_MOST = 60000, KEEP_CLOSED = 3600000;
+
+  function read(key) { try { return JSON.parse(box.getItem(KEY + key)); } catch (e) { return null; } }
+  function write(key, value) {
+    try { box.setItem(KEY + key, JSON.stringify(value)); P.full = false; } catch (e) { P.full = true; }
+    return !P.full;
+  }
+  function drop(key) { try { box.removeItem(KEY + key); } catch (e) { /* storage is off */ } }
+  function newId() {                            // 24 letters and digits
+    var out = "c", bytes = crypto.getRandomValues(new Uint8Array(23));
+    bytes.forEach(function (b) { out += (b % 36).toString(36); });
+    return out;
+  }
+
+  P.read = read; P.write = write; P.newId = newId;
+  P.full = false;          // the browser has no room left
+  P.signedOut = false;
+  P.erased = false;        // signed out everywhere: this device let go of its copy
+  P.behind = null;         // the server's list is older than ours: James has to choose
+  P.changed = function () {};   // view.js: the list moved on, from outside this page or by a save
+  P.told = function () {};      // view.js: the word next to the dot may have changed
+  P.busy = function () { return true; };        // view.js: is James in the middle of something?
+
+  page.theme = read("theme") || "dark";
+  page.size = read("size") || "normal";
+  if (page.out !== undefined) write("out", +page.out);
+
+  /* ---------------------------------------------------------------- the clock, set right by the server's */
+  var skew = 0, lastAt = 0;
+  P.now = function () { return Date.now() + skew; };
+
+  /* ---------------------------------------------------------------- the two copies */
+  var tab = newId(), mine = [], others = {}, lastKey = 0, base = read("base") || blank(), refused = read("refused") || [];
+  function blank() { return { rev: 0, list: "", lines: {}, notes: { text: "", rev: 0 } }; }
+  function keep() { if (mine.length) write("wait:" + tab, mine); else drop("wait:" + tab); }
+  function otherTabs() {
+    var ids = [];
+    for (var i = 0; i < box.length; i++) if (box.key(i).indexOf(KEY + "wait:") === 0) ids.push(box.key(i).slice(KEY.length + 5));
+    return ids.filter(function (id) { return id !== tab; });
+  }
+  function lookAround() { others = {}; otherTabs().forEach(function (id) { others[id] = read("wait:" + id) || []; }); }
+  function byTime(a, b) { return a.at - b.at; }
+  function waiting() { return Object.keys(others).reduce(function (all, id) { return all.concat(others[id]); }, []).concat(mine).sort(byTime); }
+  P.waiting = waiting;
+  P.refused = function () { return refused; };
+  P.closeRefused = function (id) { refused = refused.filter(function (x) { return x.id !== id; }); write("refused", refused); };
+  P.base = function () { return base; };
+
+  /* The list as James sees it. */
+  P.replay = function () {
+    var book = { rows: {}, notes: { text: base.notes.text, rev: base.notes.rev } };
+    Object.keys(base.lines).forEach(function (id) { book.rows[id] = Object.assign({}, base.lines[id]); });
+    waiting().forEach(function (op) { P.apply(book, op); });
+    return book;
+  };
+
+  /* ---------------------------------------------------------------- a new change */
+  P.push = function (op, typing) {
+    op.id = newId(); op.by = tab; op.at = lastAt = Math.max(P.now(), lastAt + 1);
+    mine.push(op); keep();
+    lastKey = typing ? Date.now() : 0;
+    P.told(); next(); return op;
+  };
+  /* Typing changes one waiting change on every key, until it has been sent
+     once. After that it may be saved already, so it's never touched again. */
+  P.type = function (op) {
+    var last = mine[mine.length - 1];
+    if (last && !last.tried && last.line === op.line && (last.kind === op.kind || last.kind === "add" && op.kind === "text")) {
+      last.text = op.text; keep(); lastKey = Date.now(); P.told(); next(); return last;
+    }
+    return P.push(op, true);
+  };
+  P.settle = function () { if (lastKey) { lastKey = 0; next(); } };      // done typing: send it now
+  /* What a new text for a line is typed over: the last change to it that's
+     still waiting, or else the version the server gave us. */
+  P.over = function (line) {
+    var row = line ? base.lines[line] : null, on = null;
+    waiting().forEach(function (op) { if (line ? op.line === line && (op.kind === "text" || op.kind === "add") : op.kind === "notes") on = op.id; });
+    return { over: line ? (row ? row.text_rev : 0) : base.notes.rev, on: on };
+  };
+
+  /* ---------------------------------------------------------------- talking to the server */
+  async function call(path, body) {
+    var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, TIMEOUT), from = Date.now();
+    try {
+      var answer = await fetch(path, {
+        method: body ? "POST" : "GET", body: body && JSON.stringify(body), signal: stop.signal, cache: "no-store",
+        headers: body ? { "Content-Type": "application/json", "X-Pulse": "1" } : {}
+      });
+      var json = answer.status === 204 ? null : await answer.json().catch(function () { return null; });
+      var clock = +answer.headers.get("X-Pulse-Now"), version = answer.headers.get("X-Pulse-Version");
+      if (clock) { var off = clock - (from + Date.now()) / 2; skew = Math.abs(off) > 2000 ? Math.round(off) : 0; }
+      if (version) P.newVersion = version !== page.version;
+      if (answer.status === 200 && !json) return { status: 0 };        // not Pulse's answer: a hotel's sign-in page, say
+      return { status: answer.status, json: json };
+    } catch (e) { return { status: 0 }; } finally { clearTimeout(timer); }
+  }
+  P.call = call;
+
+  /* Changes left by a tab that's closed. A tab holds a lock for as long as
+     it's open, so a list whose lock is free belongs to nobody. */
+  navigator.locks.request("pulse-tab-" + tab, function () { return new Promise(function () {}); });
+  async function adopt() {
+    for (var id of otherTabs()) {
+      await navigator.locks.request("pulse-tab-" + id, { ifAvailable: true }, function (lock) {
+        if (!lock) return;
+        var have = {}; mine.forEach(function (op) { have[op.id] = 1; });
+        var left = (read("wait:" + id) || []).filter(function (op) { return !have[op.id]; });
+        left.forEach(function (op) { op.tried = 1; });
+        mine = left.concat(mine).sort(byTime);
+        if (!mine.length || write("wait:" + tab, mine)) drop("wait:" + id);
+        delete others[id];
+      });
+    }
+  }
+
+  function typing() { return lastKey && Date.now() - lastKey < TYPING; }
+  function ready() {
+    var ops = typing() ? mine.slice(0, -1) : mine, size = 0;
+    if (single) return ops.slice(0, 1);
+    return ops.filter(function (op, i) { size += JSON.stringify(op).length; return !i || i < OPS_MOST && size < CHARS_MOST; });
+  }
+
+  var running = false, again = false, timer = 0, fails = 0, failedAt = 0, bad = 0, single = false, strikes = {}, used = Date.now();
+  async function cycle() {
+    clearTimeout(timer);
+    if (running) { again = true; return; }
+    if (P.signedOut || P.behind) return;
+    running = true; again = false;
+    try { await navigator.locks.request("pulse-sync", run); } finally { running = false; }
+    P.told();
+    if (again) cycle(); else next();
+  }
+  P.sync = cycle;
+
+  async function run() {
+    await adopt();
+    var ops = ready(), answer;
+    base = read("base") || base;                // another tab may have moved it on
+    if (ops.length) {
+      ops.forEach(function (op) { op.tried = 1; }); keep();
+      answer = await call("/pulse/ops", { since: base.rev, list: base.list, ops: ops });
+    } else answer = await call("/pulse/state?since=" + base.rev + "&list=" + encodeURIComponent(base.list));
+    if (answer.status === 401) return signedOut(answer.json);
+    if (answer.status === 204 || answer.status === 200 && take(answer.json, ops)) { fails = bad = 0; if (!mine.length) single = false; return; }
+    fails++; failedAt = Date.now();
+    var refusing = answer.status >= 400 && answer.status !== 429 && ops.length;
+    if (!refusing) return;
+    if (!single) { single = ++bad >= 3; return; }
+    // One change at a time, and this one failed. Is it this change, or the
+    // server? An empty batch goes the same way without it. Three rounds of
+    // that, with the usual waits between, before giving up on the change.
+    var test = await call("/pulse/ops", { since: base.rev, list: base.list, ops: [] });
+    if (test.status !== 200) return;
+    answer = await call("/pulse/ops", { since: base.rev, list: base.list, ops: ops });
+    if (answer.status === 200 && take(answer.json, ops)) { fails = 0; return; }
+    if (answer.status < 400 || answer.status === 401 || answer.status === 429) return;
+    var id = ops[0].id, n = (strikes[id] || 0) + 1; strikes = {}; strikes[id] = n; if (n < 3) return;
+    fails = 0; refuse(ops[0], "the server couldn't save it"); done([id]); P.changed();
+  }
+
+  /* The server's answer. False when it isn't one we can use. */
+  function take(json, sent) {
+    if (json.behind) { P.behind = json; P.changed(); return true; }
+    var whole = json.whole || json.list !== base.list, results = json.results || [], now = Date.now();
+    if (sent.length && !results.length && !whole) return false;
+    var was = base;
+    base = whole ? blank() : { rev: base.rev, list: base.list, lines: Object.assign({}, base.lines), notes: base.notes };
+    json.lines.forEach(function (row) { if (row.state !== "open") row.t = now; base.lines[row.id] = row; });
+    if (json.notes) base.notes = json.notes;
+    base.rev = json.rev; base.list = json.list;
+    // Checked off lines stay a while, so Undo shows them at once.
+    Object.keys(base.lines).forEach(function (id) { var t = base.lines[id].t; if (t && now - t > KEEP_CLOSED) delete base.lines[id]; });
+    write("base", base);
+    results.forEach(function (r) { if (!r.ok) refuse(sent.filter(function (op) { return op.id === r.id; })[0], r.why); });
+    done(results.map(function (r) { return r.id; }));
+    P.aside = results.filter(function (r) { return r.aside; }).map(function (r) { return r.id; });
+    if (whole || json.lines.length || json.notes || results.length || was.rev !== base.rev) P.changed();
+    return true;
+  }
+  function done(ids) { mine = mine.filter(function (op) { return ids.indexOf(op.id) < 0; }); keep(); }
+  /* Nothing typed is thrown away: words the server won't take stay on the page. */
+  function refuse(op, why) {
+    if (!op || typeof op.text !== "string" || !op.text.trim()) return;
+    refused = refused.filter(function (x) { return x.id !== op.on; });       // he typed on from that one: this has it all
+    refused.push({ id: op.id, line: op.line, text: op.text, why: why }); write("refused", refused);
+  }
+
+  function next() {
+    clearTimeout(timer);
+    if (running) { again = again || !!mine.length && !typing(); return; }
+    if (P.signedOut || P.behind) return;
+    var ms;
+    if (fails) ms = Math.max(0, failedAt + (RETRY[fails - 1] || RETRY_MAX) - Date.now());      // from the failure, or typing on would keep putting it off
+    else if (ready().length) ms = 0;
+    else if (mine.length) ms = TYPING;
+    else ms = Date.now() - used < 120000 ? 5000 : 15000;
+    if (document.hidden && !mine.length) return;       // nothing to send and nobody looking
+    timer = setTimeout(cycle, ms);
+  }
+
+  /* What the dot says: [look, words]. */
+  P.status = function () {
+    var n = waiting().length, some = n ? ", " + n + " waiting" : "";
+    if (P.full) return ["off", "This browser is out of room" + some];
+    if (P.signedOut) return ["off", "Signed out" + some];
+    if (P.behind) return ["off", "Which list?"];
+    if (fails) return ["off", "Offline" + some];
+    return n ? ["busy", "Saving"] : ["ok", "Saved"];
+  };
+
+  /* ---------------------------------------------------------------- signing in and out */
+  function signedOut(json) {
+    P.signedOut = true;
+    if (json && json.out > +page.out) {         // "Sign out everywhere": this device forgets the list
+      P.erased = true; base = blank(); drop("base"); others = {};
+    }
+    P.changed();
+  }
+  P.signIn = async function (username, password, own) {
+    var answer = await call("/pulse/signin", { username: username, password: password, mine: own });
+    if (answer.status !== 200) return answer.status === 401 ? "wrong" : "offline";
+    if (P.erased) { location.reload(); return ""; }
+    page.out = answer.json.out; write("out", +page.out);
+    P.signedOut = false; fails = 0; cycle(); return "";
+  };
+  P.signOut = async function (everywhere) {
+    var answer = await call("/pulse/signout", { everywhere: everywhere });
+    if (answer.status !== 200) return false;
+    drop("base"); location.reload(); return true;
+  };
+
+  /* ---------------------------------------------------------------- putting a list back */
+  P.restore = async function (file) {
+    var answer = await call("/pulse/restore", file);
+    if (answer.status !== 200) return answer.json && answer.json.error || "The server didn't answer. Nothing was changed.";
+    await navigator.locks.request("pulse-sync", function () {
+      // What's still waiting was typed over the lines just put back.
+      mine.forEach(function (op) { if ("over" in op) op.over = answer.json.rev; });
+      P.behind = null; take(answer.json, []);
+    });
+    cycle(); return "";
+  };
+  P.useServers = async function () {            // the server's list is older, and it's the one James wants
+    var answer = await call("/pulse/state?since=0&list=");
+    if (answer.status !== 200 && answer.status !== 204) return "The server didn't answer. Try again.";
+    await navigator.locks.request("pulse-sync", function () {
+      P.behind = null; take(answer.json || { whole: true, rev: 0, list: "", lines: [] }, []);
+    });
+    cycle(); return "";
+  };
+  P.ownCopy = function () {                     // the device's copy, as a file Restore can read
+    return { pulse: 1, saved_at: new Date(P.now()).toISOString(), notes: base.notes.text,
+      lines: Object.keys(base.lines).map(function (id) { return base.lines[id]; }).filter(function (r) { return r.state === "open"; })
+        .map(function (r) { return { id: r.id, parent: r.parent, place: r.place, day: r.day, part: r.part, pos: r.pos, text: r.text, state: r.state }; }) };
+  };
+
+  /* ---------------------------------------------------------------- when to look */
+  function wake() { if (!document.hidden) { used = Date.now(); cycle(); } }
+  function touched() { var idle = Date.now() - used; used = Date.now(); if (idle > 15000) cycle(); }
+  /* Leaving: what's still waiting goes out with a request that outlives the
+     page. The answer goes nowhere, so it's all sent again on the next visit,
+     and the server skips what it already has. */
+  function leave() {
+    lastKey = 0;
+    if (P.signedOut || P.behind || !mine.length) return;
+    var ops = mine.slice(0, OPS_MOST), body;
+    while (ops.length && new Blob([body = JSON.stringify({ since: base.rev, list: base.list, ops: ops })]).size > LEAVING_MOST) ops.pop();
+    if (!ops.length) return;
+    ops.forEach(function (op) { op.tried = 1; }); keep();
+    fetch("/pulse/ops", { method: "POST", keepalive: true, body: body, headers: { "Content-Type": "application/json", "X-Pulse": "1" } }).catch(function () {});
+  }
+  addEventListener("focus", wake); addEventListener("online", wake); addEventListener("pageshow", wake);
+  addEventListener("offline", function () { cycle(); });
+  addEventListener("pagehide", leave);
+  document.addEventListener("visibilitychange", function () { if (document.hidden) leave(); else wake(); });
+  ["pointerdown", "pointermove", "keydown"].forEach(function (k) { addEventListener(k, touched, { passive: true, capture: true }); });
+  addEventListener("storage", function (e) {   // another tab on this device
+    if (e.storageArea !== box || !e.key) return;
+    if (e.key === KEY + "base" && e.newValue) base = read("base") || base;
+    else if (e.key.indexOf(KEY + "wait:") === 0) lookAround();
+    else if (e.key === KEY + "refused") refused = read("refused") || [];
+    else return;
+    P.changed(); P.told();
+  });
+  /* A new version of Pulse: load it once nothing is being typed or waiting.
+     At most once every few minutes, since two versions answer during a deploy. */
+  setInterval(function () {
+    if (!P.newVersion || waiting().length || P.busy() || Date.now() - (read("reloaded") || 0) < 180000) return;
+    write("reloaded", Date.now()); location.reload();
+  }, 3000);
+
+  /* ---------------------------------------------------------------- when Pulse itself breaks */
+  var told = 0;
+  function tell(kind, name, place) {            // the error's name and place only: a message can quote a line
+    var at = /([\w.]+\.js)[^:]*:(\d+)(?::(\d+))?/.exec(place || "") || [];
+    if (told++ < 3) fetch("/js-error", { method: "POST", keepalive: true, body: JSON.stringify({ kind: kind, path: "/pulse", message: (name || "Error") + " in " + (at[1] || "?"), line: +at[2] || 0, col: +at[3] || 0 }) }).catch(function () {});
+  }
+  addEventListener("error", function (e) { if (e.error) tell("error", e.error.name, e.filename + ":" + e.lineno + ":" + e.colno); });
+  addEventListener("unhandledrejection", function (e) { tell("rejection", e.reason && e.reason.name, e.reason && String(e.reason.stack).split("\n").slice(1).join(" ")); });
+
+  lookAround();
+  if (navigator.storage && navigator.storage.persist && page.mine === "1") navigator.storage.persist().catch(function () {});
+  P.start = function () { cycle(); };
+})(window.Pulse);
