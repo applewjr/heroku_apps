@@ -7,7 +7,8 @@ phone. This file has the page, its sign-in and the calls its scripts make.
     functions/pulse_calendar.py reads Google Calendar into the list
     static/pulse/              the page itself: sync.js keeps every change on
                                the device until the server has it, list.js is
-                               the list, view.js draws it
+                               the list, view.js draws it, sw.js keeps the page
+                               on the device so it opens without signal
 
 The repo is public, so nothing James writes in Pulse may show up in code,
 tests or a log line: a failure is logged by its type and place only.
@@ -15,12 +16,13 @@ tests or a log line: a failure is logged by its type and place only.
 
 import functools
 import hashlib
+import json
 import mimetypes
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Blueprint, current_app, g, jsonify, render_template, request
+from flask import Blueprint, current_app, g, jsonify, make_response, render_template, request
 from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException
 
@@ -38,10 +40,33 @@ mimetypes.add_type('application/manifest+json', '.webmanifest')
 ##### the page's version #####
 
 _ROOT = Path(__file__).resolve().parent.parent
-_FILES = sorted([*_ROOT.glob('static/pulse/*'), *_ROOT.glob('templates/pulse*.html')])
+_FILES = sorted([*_ROOT.glob('static/pulse/*'), *_ROOT.glob('templates/pulse*.html'),
+                 _ROOT / 'templates' / '_pulse_head.html'])
 # Every answer carries it. The page stays open for days, so when this changes
 # it loads itself again, once nothing is being typed or waiting to be saved.
 VERSION = hashlib.sha256(b'\0'.join(f.read_bytes() for f in _FILES)).hexdigest()[:12]
+
+##### opening without signal #####
+
+# False takes it all back: each device drops its stored copy the next time it
+# opens Pulse with signal, and goes back to plain pages. For when the stored
+# copy itself is the thing that's broken.
+OFFLINE = True
+_WORKER = (_ROOT / 'static' / 'pulse' / 'sw.js').read_text(encoding='utf-8')
+_WORKER_GONE = """self.addEventListener("install", function () { self.skipWaiting(); });
+self.addEventListener("activate", function (e) {
+  e.waitUntil(caches.keys().then(function (names) {
+    return Promise.all(names.filter(function (n) { return n.indexOf("pulse-") === 0; }).map(function (n) { return caches.delete(n); }));
+  }).then(function () { return self.registration.unregister(); }));
+});
+"""
+
+
+def _page_files():
+    """What the page needs beside itself, at the addresses it asks for them."""
+    versioned = ('pulse.css', 'sync.js', 'list.js', 'signin.js', 'view.js', 'crystal.js', 'settings.js')
+    plain = ('icon.svg', 'icon-180.png', 'manifest.webmanifest')
+    return [f'/static/pulse/{name}?v={VERSION}' for name in versioned] + [f'/static/pulse/{name}' for name in plain]
 
 ##### signing in #####
 
@@ -95,7 +120,9 @@ def check_request():
         # Only Pulse's own scripts send this header, and another site's page can't add it.
         if from_another_site() or 'X-Pulse' not in request.headers:
             return jsonify(error='not from Pulse'), 403
-    if request.endpoint in ('pulse.page', 'pulse.sign_in'):
+    # offline_worker: nothing in it but file names, and a signed-out device
+    # has to be able to get the version that removes it.
+    if request.endpoint in ('pulse.page', 'pulse.sign_in', 'pulse.offline_worker'):
         return None
     return _need_sign_in()
 
@@ -160,7 +187,24 @@ def page():
     if who is None or who['out'] != out:
         return render_template('pulse_signin.html', version=VERSION, out=out)
     g.pulse = who
-    return render_template('pulse.html', version=VERSION, out=out, mine=who['mine'], practice=not real_site())
+    response = make_response(render_template('pulse.html', version=VERSION, out=out, mine=who['mine'],
+                                             practice=not real_site(), offline=OFFLINE))
+    if who['mine']:     # the only answer sw.js keeps: never the sign-in form, nor another device's page
+        response.headers['X-Pulse-Page'] = '1'
+    return response
+
+
+@bp.route('/pulse/sw.js')
+def offline_worker():
+    """static/pulse/sw.js, told this version and its files. A service worker
+    has to be served from where it works: from /static it couldn't."""
+    if OFFLINE:
+        source = f'var VERSION = {json.dumps(VERSION)}, FILES = {json.dumps(_page_files())};\n{_WORKER}'
+    else:
+        source = _WORKER_GONE
+    response = current_app.response_class(source, mimetype='text/javascript')
+    response.headers['Service-Worker-Allowed'] = '/pulse'       # or it would cover /pulse/... and miss /pulse
+    return response
 
 
 def _body(most):

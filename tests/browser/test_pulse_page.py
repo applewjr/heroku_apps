@@ -152,12 +152,82 @@ def test_quick_add_lands_where_it_belongs(pulse):
     w.type('just now')
     w.key('Enter')
     assert [t for _, t in w.lines('today')] == ['just now', '0900 - early', '1300 - in between', '1400 - late', 'no time']
+    assert w.js('document.activeElement.id') == 'add'       # it stays open for the next one
+    w.page.fill('#add', 'half typed')
+    w.key('Escape')
+    assert w.page.is_hidden('#qa')
+    w.key('n')
+    assert w.page.input_value('#add') == 'half typed'       # nothing typed is thrown away
+    w.page.fill('#add', '')
     w.page.select_option('#where', day(3)['day'])
+    w.add_box()
     w.page.fill('#add', '<img src=x onerror=alert(1)> **bold** https://example.com/a/b?c=1')
     w.key('Enter')
     assert w.page.locator('#root img').count() == 0
     assert w.page.locator("#root a[href='https://example.com/a/b?c=1']").count() == 1
     assert [r['part'] for r in STORE.everything()['lines'] if 'img' in r['text']] in ([], ['a'])
+
+
+def test_search_goes_to_the_line(pulse):
+    seed(*SOME, ('friday', day(2, 'd'), ['buy gloves']), ('someday soon', BACKLOG), ('far off', day(20, 'd')))
+    repeats(('feed the cat', {'slots': [['m', '', [0, 1, 2, 3, 4, 5, 6]]]}))
+    w = pulse()
+    w.line('friday').locator('.fold').first.click()
+    w.key('/')
+    w.type('glove')
+    assert w.page.locator('.hits button').count() == 1
+    assert 'under friday' in w.page.inner_text('.hits') and 'Fri 12' in w.page.inner_text('.hits')
+    w.key('Enter')
+    w.until("document.querySelector('.ln.hit')")        # opened what it was folded into
+    assert w.page.locator('.ln.hit .tx').inner_text() == 'buy gloves' and w.page.is_hidden('#hits')
+    w.until("!document.querySelector('.ln.hit')")
+    w.key('/')
+    w.type('cat')                                       # on every day, and listed once
+    assert w.page.locator('.hits button').count() == 1
+    w.key('Escape')
+    assert w.page.input_value('#find') == '' and w.page.is_hidden('#hits')
+    w.page.click('#setb')                               # from Settings too, with the mouse
+    w.page.click('#find')
+    w.type('soon someday')
+    w.page.click('.hits button')
+    assert w.page.locator('.set').count() == 0 and w.page.locator('.ln.hit .tx').inner_text() == 'someday soon'
+    w.key('/')
+    w.type('nothing says this')
+    assert 'No open line says that' in w.page.inner_text('.hits')
+    w.page.fill('#find', 'far off')                     # past Later's reach it would still be found
+    assert w.page.locator('.hits button').count() == 1
+
+
+def test_search_leaves_out_what_was_just_checked_off(pulse):
+    seed(*SOME)
+    repeats(('feed the cat', {'slots': [['m', '', [0, 1, 2, 3, 4, 5, 6]]]}))
+    w = pulse()
+    w.js('Pulse.grace = 60000')                         # it stays on the page, struck out
+    w.line('feed the cat').locator('.box').click()
+    w.line('water the plants').locator('.box').click()
+    w.key('/')
+    w.type('cat')
+    assert w.page.locator('.hits .where').all_inner_texts() == ['Thu 11']      # tomorrow's, which is open
+    w.page.fill('#find', 'water')
+    assert w.page.locator('.hits button').count() == 0
+
+
+def test_the_days_along_the_top(pulse, clock):
+    seed(*SOME, ('a week out', day(7, 'd')), ('past that', day(8, 'd')))
+    w = pulse()
+    strip = "[...document.querySelectorAll('#strip > *')].map(x => x.textContent)"
+    assert w.js(strip) == ['MAR', 'Wed10', 'Thu11', 'Fri12', 'Sat13', 'Sun14', 'Mon15', 'Tue16', 'Wed17']
+    assert w.lines(day(7)['day']) == [[0, 'a week out']] and w.lines('later') == [[0, 'past that']]
+    # The line under a day goes straight to the one clicked, the last one too.
+    w.page.click(f'#strip [data-key="{day(7)["day"]}"]')
+    assert w.page.locator('#strip .at').get_attribute('data-key') == day(7)['day']
+    clock.days_on(21)
+    w.js('Pulse.sync()')
+    w.until('day => Pulse.today() === day', day(21)['day'])
+    w.js('Pulse.changed()')
+    assert w.js(strip)[:4] == ['MAR', 'Wed31', 'APR', 'Thu1']
+    assert w.page.locator('#strip .at').count() == 1    # the day clicked is gone, the line isn't
+    assert cut_off(w.page) == []
 
 
 def test_pasting_a_list_from_a_google_doc(pulse):
@@ -229,6 +299,7 @@ def test_an_empty_line_goes_away_when_it_is_dragged_or_gets_a_menu(pulse):
     w.page.mouse.up()
     w.until("!document.querySelector('.ln.ed')")
     assert len(w.lines('today')) == 5 and w.page.locator('.ghost, .dragging').count() == 0
+    w.add_box()
     w.page.fill('#add', 'and the page still works')
     w.key('Enter')
     assert 'and the page still works' in [t for _, t in w.lines('today')]
@@ -490,6 +561,7 @@ def test_without_signal_everything_waits(pulse):
     seed(*SOME)
     w = pulse()
     no_answer(w)
+    w.add_box()
     w.page.fill('#add', 'typed on a plane')
     w.key('Enter')
     w.until("document.querySelector('#sync').innerText.trim() === 'Offline, 1 waiting'")
@@ -592,9 +664,11 @@ def test_two_tabs_on_one_device(pulse):
     two.wait_for_selector('#root .panel')
     no_answer(w)
     w.page.bring_to_front()
+    w.add_box()
     w.page.fill('#add', 'seen in both')
     w.key('Enter')
     w.until("document.body.innerText.includes('seen in both')", page=two)
+    w.add_box(two)
     two.fill('#add', 'from the second')
     two.keyboard.press('Enter')
     w.until("document.body.innerText.includes('from the second')")
@@ -721,6 +795,7 @@ def test_what_the_server_will_not_take_stays_on_the_page(pulse):
     w.edit('water the plants')
     w.page.keyboard.insert_text(' ' + 'z' * 4100)
     w.key('Escape')
+    w.add_box()
     w.page.fill('#add', 'the next one')
     w.key('Enter')
     w.page.wait_for_selector('.refused')
@@ -747,6 +822,7 @@ def test_one_change_that_breaks_the_server_does_not_hold_up_the_rest(pulse, monk
     w.edit('a third thing')
     w.type(' breaks it')
     w.key('Escape')
+    w.add_box()
     w.page.fill('#add', 'after the bad one')
     w.key('Enter')
     w.page.wait_for_selector('.refused', timeout=15000)
@@ -781,6 +857,7 @@ def test_a_sign_in_that_ran_out_keeps_what_was_typed(pulse):
     w.js("() => new Promise(held => { navigator.locks.request('pulse-sync', () => { held(); return new Promise(done => { window.letGo = done; }); }); })")
     w.context.clear_cookies()
     w.js('letGo()')
+    w.add_box()
     w.page.fill('#add', 'typed signed out')
     w.key('Enter')
     w.page.wait_for_selector('#over [name=username]')
@@ -900,6 +977,7 @@ def test_the_server_s_list_is_taken_and_this_device_s_is_downloaded_whole(pulse)
     seed(*SOME, notes='old notes')
     w = pulse()
     w.context.route('**/pulse/ops', lambda route: route.abort())
+    w.add_box()
     w.page.fill('#add', 'typed offline')
     w.key('Enter')
     w.page.click('.nv')
@@ -1074,7 +1152,8 @@ class Hands:
         kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave', 'repeat'],
                            [5, 10, 6, 8, 2, 2, 1, 4, 3, 2, 3, 2])[0]
         if kind == 'add':
-            w.page.select_option('#where', index=rng.choice([0, 0, 0, 1, 3, 7]))
+            w.add_box()
+            w.page.select_option('#where', index=rng.choice([0, 0, 0, 1, 3, 8]))
             w.page.focus('#add')
             w.type(rng.choice(['', '1430 - ']) + self.word())
             w.key('Enter')

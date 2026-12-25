@@ -266,7 +266,12 @@ window.Pulse = {};
   /* James signed out, so this device forgets the list, in every open tab. What
      it hadn't sent yet stays, and goes out after the next sign-in here. */
   var tabs = new BroadcastChannel("pulse"); tabs.onmessage = letGo;
-  function letGo() { P.signedOut = P.erased = true; base = blank(); drop("base"); others = {}; P.changed(); }
+  function letGo() { P.signedOut = P.erased = true; base = blank(); drop("base"); others = {}; P.changed(); return forgetPage(); }
+  /* The page sw.js kept goes too: signed out, Pulse doesn't open without signal. */
+  function forgetPage() {
+    if (!window.caches) return Promise.resolve();
+    return caches.keys().then(function (names) { return Promise.all(names.filter(function (n) { return n.indexOf("pulse-") === 0; }).map(function (n) { return caches.delete(n); })); }).catch(function () {});
+  }
   function signedOut(json) {
     if (json && json.out > +page.out) { tabs.postMessage("out"); letGo(); return; }      // "Sign out everywhere"
     P.signedOut = true; P.changed();            // it only ran out: the list stays
@@ -284,7 +289,7 @@ window.Pulse = {};
     return navigator.locks.request("pulse-sync", async function () {
       var answer = await call("/pulse/signout", { everywhere: everywhere });
       if (answer.status !== 200) return false;
-      tabs.postMessage("out"); letGo(); location.reload(); return true;
+      tabs.postMessage("out"); await letGo(); location.reload(); return true;
     });
   };
 
@@ -372,5 +377,11 @@ window.Pulse = {};
 
   lookAround();
   if (navigator.storage && navigator.storage.persist && page.mine === "1") navigator.storage.persist().catch(function () {});
-  P.start = function () { cycle(); };
+  /* So the Home Screen app opens without signal (sw.js). Only on James's own
+     device: nothing is to stay on any other. */
+  function keepPage() {
+    if (page.mine !== "1" || page.offline !== "1" || !navigator.serviceWorker) return;
+    navigator.serviceWorker.register("/pulse/sw.js", { scope: "/pulse" }).catch(function () {});       // no signal, or the browser won't
+  }
+  P.start = function () { cycle(); keepPage(); };
 })(window.Pulse);

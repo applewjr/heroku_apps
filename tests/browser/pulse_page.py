@@ -49,11 +49,14 @@ class Clock:
 class Window:
     """One device: its own storage and sign-in."""
 
-    def __init__(self, browser, url, size=PC, mine=True, theme='dark', ahead=0):
+    def __init__(self, browser, url, size=PC, mine=True, theme='dark', ahead=0, offline=False):
         phone = size == PHONE
+        # Without offline, no service worker (static/pulse/sw.js): a test that
+        # loses or holds requests has to see every one of them.
         self.context = browser.new_context(viewport={'width': size[0], 'height': size[1]}, is_mobile=phone,
                                            has_touch=phone, device_scale_factor=2 if phone else 1,
-                                           permissions=['clipboard-read', 'clipboard-write'])
+                                           permissions=['clipboard-read', 'clipboard-write'],
+                                           service_workers='allow' if offline else 'block')
         self.context.route(lambda address: not address.startswith((url, 'blob:', 'data:')), lambda route: route.abort())
         if ahead:                       # seconds: the device's clock, like the server's in the test
             self.context.add_init_script("""(() => {
@@ -110,6 +113,10 @@ class Window:
 
     def js(self, code, arg=None):
         return self.page.evaluate(code, arg)
+
+    def add_box(self, page=None):
+        """Open the add box, as N does."""
+        (page or self.page).evaluate('Pulse.quickAdd()')
 
     def key(self, *keys):
         for key in keys:
