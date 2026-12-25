@@ -479,6 +479,43 @@ def test_typing_on_does_not_put_off_the_next_try(pulse):
     w.saved()
 
 
+def test_how_often_it_asks_for_news(pulse):
+    """Every time is a line in the site's log, so a screen nobody touches asks
+    less often. Coming back to it asks at once, and only once."""
+    w, asked = pulse(), []
+    w.saved()
+    w.page.on('request', lambda request: '/pulse/state' in request.url and asked.append(1))
+    w.js("""() => {
+        const set = setTimeout, now = Date.now; window.waits = []; window.later = 0;
+        window.setTimeout = (f, ms, ...more) => { if (f === Pulse.sync) waits.push(ms); return set(f, ms, ...more); };
+        Date.now = () => now() + later;
+    }""")
+
+    def after(code):
+        """How often it asked after `code`, and how long it waits now."""
+        asked.clear()
+        w.js('waits.length = 0')
+        w.js(code)
+        w.until('waits.length')
+        w.page.wait_for_timeout(300)
+        return len(asked), w.js('waits[waits.length - 1]')
+
+    move = "dispatchEvent(new Event('pointermove'))"
+    back = "dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); dispatchEvent(new Event('pageshow'))"
+    w.js(move)
+    assert after('Pulse.sync(); 0') == (1, 30000)
+    assert after('later += 50000; Pulse.sync(); 0') == (1, 30000)
+    assert after('later += 15000; Pulse.sync(); 0') == (1, 300000)       # not touched for a minute
+    assert after(move) == (1, 30000)
+    asked.clear()
+    w.js('later += 5000')
+    w.js(move)                                                          # in use: the next one is soon enough
+    w.page.wait_for_timeout(300)
+    assert asked == []
+    assert after('later += 65000; Pulse.sync(); 0') == (1, 300000)
+    assert after('later += 5000; ' + back) == (1, 30000)
+
+
 def test_a_closed_window_loses_nothing(pulse):
     seed(*SOME)
     w = pulse()

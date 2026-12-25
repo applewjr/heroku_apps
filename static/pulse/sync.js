@@ -22,6 +22,10 @@ window.Pulse = {};
   // Not James's own device: nothing stays on it once the tab is closed.
   var box = page.mine === "1" ? localStorage : sessionStorage;
   var TIMEOUT = 8000, RETRY = [1000, 2000, 5000, 10000], RETRY_MAX = 30000, TYPING = 800;
+  // How often to ask for news, which is only ever what another device changed.
+  // Each time is a line in the site's log, which has a daily limit. A screen
+  // nobody has touched for IN_USE asks seldom: it asks at once when they're back.
+  var IN_USE = 60000, NEWS = 30000, NEWS_IDLE = 300000;
   var OPS_MOST = 200, CHARS_MOST = 300000, LEAVING_MOST = 60000, KEEP_CLOSED = 3600000;
 
   function read(key) { try { return JSON.parse(box.getItem(KEY + key)); } catch (e) { return null; } }
@@ -159,12 +163,12 @@ window.Pulse = {};
     return ops.filter(function (op, i) { size += JSON.stringify(op).length; return !i || i < OPS_MOST && size < CHARS_MOST; });
   }
 
-  var running = false, again = false, timer = 0, fails = 0, failedAt = 0, bad = 0, single = false, strikes = {}, used = Date.now();
+  var running = false, again = false, timer = 0, fails = 0, failedAt = 0, bad = 0, single = false, strikes = {}, used = Date.now(), asked = 0;
   async function cycle() {
     clearTimeout(timer);
     if (running) { again = true; return; }
     if (P.signedOut || P.behind) return;
-    running = true; again = false;
+    running = true; again = false; asked = Date.now();
     try { await navigator.locks.request("pulse-sync", run); } finally { running = false; }
     P.told();
     if (again) cycle(); else next();
@@ -235,7 +239,7 @@ window.Pulse = {};
     if (fails) ms = Math.max(0, failedAt + (RETRY[fails - 1] || RETRY_MAX) - Date.now());      // from the failure, or typing on would keep putting it off
     else if (ready().length) ms = 0;
     else if (mine.length) ms = TYPING;
-    else ms = Date.now() - used < 120000 ? 5000 : 15000;
+    else ms = Date.now() - used < IN_USE ? NEWS : NEWS_IDLE;
     if (document.hidden && !mine.length) return;       // nothing to send and nobody looking
     timer = setTimeout(cycle, ms);
   }
@@ -307,8 +311,11 @@ window.Pulse = {};
   };
 
   /* ---------------------------------------------------------------- when to look */
-  function wake() { if (!document.hidden) { used = Date.now(); cycle(); } }
-  function touched() { var idle = Date.now() - used; used = Date.now(); if (idle > 15000) cycle(); }
+  function wake() {                             // coming back to the page is two or three events at once: ask only once
+    if (document.hidden) return;
+    used = Date.now(); if (fails || used - asked > 1000) cycle(); else next();
+  }
+  function touched() { var idle = Date.now() - used; used = Date.now(); if (idle >= IN_USE) cycle(); }
   /* Leaving: what's still waiting goes out with a request that outlives the
      page. The answer goes nowhere, so it's all sent again on the next visit,
      and the server skips what it already has. */
