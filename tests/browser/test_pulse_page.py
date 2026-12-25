@@ -447,6 +447,22 @@ def answers_again(w):
     w.js('Pulse.sync()')
 
 
+def test_an_answer_before_every_script_has_loaded(pulse):
+    seed(*SOME)
+    w, held = pulse(), []
+    w.context.route('**/pulse/settings.js*', held.append)
+    w.js("localStorage.removeItem('pulse:base')")
+    w.page.reload(wait_until='commit')
+    w.until("window.Pulse && Pulse.book")
+    w.js("dispatchEvent(new Event('focus'))")
+    w.until("Pulse.base().rev > 0")
+    w.js("dispatchEvent(new StorageEvent('storage', {key: 'pulse:base', newValue: '{}', storageArea: localStorage}))")
+    w.page.wait_for_timeout(100)
+    held[0].continue_()
+    w.page.wait_for_selector('#root .panel')
+    assert w.line('water the plants').count() == 1      # and pulse() looks for errors on the page
+
+
 def test_without_signal_everything_waits(pulse):
     seed(*SOME)
     w = pulse()
@@ -609,6 +625,70 @@ def test_typing_goes_on_where_it_was_when_the_other_version_wins(pulse):
     phone.saved()
     pc.caught_up(STORE.head().rev)
     assert 'water the plants at night' in texts() and pulse_ops.OTHER + 'water the plants at noon or so' in texts()
+    assert dump(pc) == dump(phone) == server()
+
+
+def test_undo_leaves_words_alone_that_came_in_while_typing(pulse):
+    """The answer to the save is lost, so the page can't tell which words are
+    its own when the line comes back with the other device's added."""
+    seed(*SOME)
+    w, phone = pulse(), pulse(size=PHONE)
+    w.context.route(CALLS, lambda route: (route.fetch(), route.abort()))
+    w.edit('a third thing')
+    w.type(' one')
+    phone.until("Pulse.sync(), Object.values(Pulse.base().lines).some(r => r.text === 'a third thing one')")
+    phone.edit('a third thing one')
+    phone.type(' two')
+    phone.key('Escape')
+    phone.saved()
+    answers_again(w)
+    w.caught_up(STORE.head().rev)
+    assert w.js("document.querySelector('.ln.ed .tx').textContent") == 'a third thing one two'
+    w.key('Escape', 'Control+z')
+    assert 'stays as it is' in w.page.inner_text('#toast')
+    w.saved()
+    assert 'a third thing one two' in texts()
+    w.edit('a third thing one two')             # what's typed after that can be taken back
+    w.type(' three')
+    w.key('Escape', 'Control+z')
+    w.saved()
+    assert 'a third thing one two' in texts()
+
+
+@pytest.mark.parametrize('then', ['undo', 'split', 'empty'])
+def test_the_other_version_keeps_the_line_whatever_comes_next(pulse, then):
+    """The words typed here lost the line and went under it. The page still
+    shows them in it until the caret leaves, so the next thing done to the line
+    must not write over the other device's words."""
+    seed(*SOME)
+    pc, phone = pulse(), pulse()
+    no_answer(phone)
+    phone.edit('water the plants')
+    phone.type(' at noon')
+    phone.page.wait_for_timeout(50)
+    pc.edit('water the plants')
+    pc.type(' at night')
+    pc.key('Escape')
+    pc.saved()
+    answers_again(phone)
+    phone.until("!Pulse.waiting().length && Pulse.status()[0] === 'ok'")
+    if then == 'undo':
+        phone.key('Escape')
+        assert phone.line('water the plants at night').count() == 1
+        phone.key('Control+z')
+        assert 'stays as it is' in phone.page.inner_text('#toast')
+    elif then == 'split':
+        phone.key(*['ArrowLeft'] * 5, 'Enter', 'Escape')
+    else:
+        phone.key('Control+a', 'Delete', 'Escape')
+    phone.saved()
+    found = texts()
+    assert 'water the plants at night' in found
+    if then == 'undo':
+        assert pulse_ops.OTHER + 'water the plants at noon' in found
+    elif then == 'split':
+        assert pulse_ops.OTHER + 'water the plants at' in found and 'noon' in found
+    pc.caught_up(STORE.head().rev)
     assert dump(pc) == dump(phone) == server()
 
 
@@ -907,8 +987,9 @@ class Hands:
         return f'{self.name}{self.n:04}'
 
     def there(self):
-        """Every word in this window's list, checked off and deleted lines too."""
-        return set(re.findall(r'\b(?:pc|ph)\d{4}\b', self.w.js(
+        """Every word in this window's list, checked off and deleted lines too.
+        One can be typed right up against another, with no space."""
+        return set(re.findall(r'(?:pc|ph)\d{4}', self.w.js(
             "JSON.stringify([Object.values(Pulse.book().rows).map(r => r.text), Pulse.book().notes.text])")))
 
     def click(self, css, what='', **how):
@@ -966,9 +1047,7 @@ class Hands:
             w.key('Escape')
             self.click('.ln:not(.done) ', '.grip')
         elif kind == 'backlog':
-            b = w.page.locator('.tob')
-            if b.count():
-                b.first.click()
+            self.click('.tob')
         elif kind == 'leave':
             w.key('Escape')
         elif kind == 'repeat':
@@ -1051,6 +1130,8 @@ def test_500_edits_in_two_windows_on_a_bad_line_and_a_restart(pulse, live_server
         kept = ' '.join(row[0] for row in cursor.fetchall()) + ' ' + want[1]
         cursor.execute(f"SELECT COUNT(*) FROM {STORE.changes}")
         changes = cursor.fetchone()[0]
-    missing = {word for h in hands for word in h.typed - h.taken_back if word not in kept}
-    assert missing == set()
+        missing = {word for h in hands for word in h.typed - h.taken_back if word not in kept}
+        cursor.execute(f"SELECT id, device, kind, target, was, became FROM {STORE.changes} ORDER BY id")
+        story = [row for row in cursor.fetchall() if any(word in str(row) for word in missing)]
+    assert missing == set(), 'what was done to them:\n' + '\n'.join(map(str, story))
     assert changes > 300 and len(hands[0].typed | hands[1].typed) > 200

@@ -32,7 +32,7 @@
   function op(o) {
     var row = S.rows[o.line], back = null;
     if (o.kind === "add") back = { kind: "remove", line: o.line };
-    if (o.kind === "text") { back = { kind: "text", line: o.line, text: row.text, from: o.text }; Object.assign(o, P.over(o.line)); }
+    if (o.kind === "text") { back = { kind: "text", line: o.line, text: row.text, from: o.text }; if (!("over" in o)) Object.assign(o, P.over(o.line)); }
     if (o.kind === "move") { back = P.where(S, row); back.kind = "move"; back.line = o.line; }
     if (back && row && untouched(row)) back.own = 0;
     if (o.kind === "rule") back = unrule(o);
@@ -329,7 +329,6 @@
     $("strip").childNodes.forEach(function (b) { b.classList.toggle("at", b.dataset.key === on); });
   }
   function sync() { var s = P.status(), x = $("sync"); x.className = "sync " + s[0]; x.lastElementChild.textContent = s[1]; }
-  P.told = sync;
   function jump(day) { if (shut[day]) { delete shut[day]; keepFolds(); draw(); } $("d" + day).scrollIntoView(); }
   function show(what) { endEdit(); endNotes(); pickNone(); view = what; if (what === "set") P.openSettings(); draw(); }
   P.show = show;
@@ -385,7 +384,9 @@
   }
 
   /* ---------------------------------------------------------------- typing, like a Google Doc */
-  // {id, was: its words before, over and on: what they're typed over, pos: the caret,
+  // {id, was: its words before, typed: the last ones typed here, or null,
+  //  over and on: what they're typed over, pos: the caret, aside: what's typed
+  //  goes into a line under it, since another device's words won this one,
   //  draft: a new line's add, kept back until there is something in it, added: it's new}
   var edit = null, pressed = false;
   function editor() { return root.querySelector(".ln.ed .tx"); }
@@ -393,7 +394,7 @@
     if (edit && edit.id !== id) endEdit();
     if (noting) { noting = null; P.settle(); }
     pickNone(); var o = P.over(id);
-    if (!edit) edit = { id: id, was: draft ? "" : S.rows[id].text, over: o.over, on: o.on, draft: draft || null, added: false, made: untouched(S.rows[id]) };
+    if (!edit) edit = { id: id, was: draft ? "" : S.rows[id].text, typed: null, over: o.over, on: o.on, draft: draft || null, added: false, made: untouched(S.rows[id]) };
     edit.pos = pos; edit.place = true; draw();
   }
   function newLine(to, after) {
@@ -402,23 +403,26 @@
     P.apply(S, o); startEdit(o.line, 0, o);
   }
   function setText(text) {
-    S.rows[edit.id].text = text; S.rows[edit.id].own = 1;
+    S.rows[edit.id].text = edit.typed = text; S.rows[edit.id].own = 1;
     if (!edit.draft) { edit.on = P.type({ kind: "text", line: edit.id, text: text, over: edit.over, on: edit.on }).id; return; }
     edit.draft.text = text; if (!text.trim()) return;
     edit.on = P.push(edit.draft, true).id; edit.draft = null; edit.added = true;
     if (edit.rule) P.push({ kind: "rule", line: edit.id, set: edit.rule });
   }
+  /* Undo for what was typed. `from` is what was typed here, not the line's
+     words now: those can be another device's, and Undo leaves them alone. */
+  function untype(e, from) { var o = { kind: "text", line: e.id, text: e.was, from: from }; if (e.made) o.own = 0; return o; }
+  function rememberTyped(e) { if (e.typed !== null && e.typed !== e.was) remember([untype(e, e.typed)]); }
   /* Keep what was typed. A line left empty goes away. */
   function endEdit() {
-    if (!edit) return; var e = edit, row = S.rows[e.id]; edit = null; P.settle(); if (e.held) refresh();
+    if (!edit) return; var e = edit; edit = null; P.settle(); if (e.held || e.aside) refresh();      // it showed something else than the list has
     if (e.draft) { delete S.rows[e.id]; delete S.rules[e.id]; return; }
-    if (!row) return;
-    var words = { kind: "text", line: e.id, text: e.was, from: row.text }; if (e.made) words.own = 0;
+    var row = S.rows[e.id]; if (!row) return;
     if (!row.text.trim() && !kids(e.id).length) {
       var o = P.push({ kind: "remove", line: e.id }); P.apply(S, o);
-      if (!e.added) remember([{ kind: "restore", undoes: o.id, closed: o.closed || [] }, words]);
+      if (!e.added) remember([{ kind: "restore", undoes: o.id, closed: o.closed || [] }, untype(e, row.text)]);
     } else if (e.added) remember((e.rule ? [{ kind: "rule", line: e.id, set: P.newRule() }] : []).concat({ kind: "remove", line: e.id }));
-    else if (row.text !== e.was) remember([words]);
+    else rememberTyped(e);
   }
   function stopEdit() { if (edit) { endEdit(); draw(); } }
   function focusEdit() {
@@ -488,8 +492,8 @@
     var head = text.slice(0, pos).trim(), rest = text.slice(pos).trim(), after = id;
     if (kids(id).length && !isFolded(id)) { to = { place: "sub", parent: id }; after = null; }
     if (!rest) { if (head !== text) rewrite(head, pos); newLine(to, after); return; }
-    endEdit(); var line = P.newId();
-    act(function () { op({ kind: "text", line: id, text: head }); op({ kind: "add", line: line, text: rest, to: to, after: after }); });
+    var line = P.newId(), over = edit.over, on = edit.on; endEdit(); S.rows[id].text = text;      // these words, wherever they went, are the ones to split
+    act(function () { op({ kind: "text", line: id, text: head, over: over, on: on }); op({ kind: "add", line: line, text: rest, to: to, after: after }); });
     startEdit(line, 0);
   }
   function editKey(e, t) {
@@ -716,7 +720,7 @@
   function copy(text, b) { navigator.clipboard.writeText(text).then(function () { b.textContent = "Copied"; }, function () { toast("The browser didn't allow copying"); }); }
 
   /* ---------------------------------------------------------------- the list moved on: a save, another device, another tab */
-  P.changed = function () {
+  function changed() {
     var typedIn = edit && editor(), notes = noting && $("notes");
     refresh();
     if (P.erased) { edit = noting = null; }
@@ -726,7 +730,7 @@
       if (!row || row.state !== "open" && !isStruck(edit.id)) { edit = null; P.settle(); }
       else if (!edit.draft && !waits && !edit.aside && typedIn) {
         // Nothing typed here is on its way, so the line's words are the server's.
-        if (row.text !== typedIn.textContent) { edit.pos = slide(typedIn.textContent, row.text, caret(typedIn)); if (!edit.added && edit.on === null) edit.was = row.text; typedIn.textContent = row.text; setCaret(typedIn, edit.pos); }
+        if (row.text !== typedIn.textContent) { edit.pos = slide(typedIn.textContent, row.text, caret(typedIn)); if (!edit.added) { rememberTyped(edit); edit.was = row.text; edit.typed = null; } typedIn.textContent = row.text; setCaret(typedIn, edit.pos); }
         edit.over = row.text_rev; edit.on = null;
       } else if (typedIn) row.text = typedIn.textContent;
     }
@@ -738,7 +742,7 @@
       } else S.notes.text = notes.value;
     }
     draw({ hold: true });
-  };
+  }
   /* Where the caret belongs once `was` has become `now`. */
   function slide(was, now, pos) {
     var a = 0, most = Math.min(was.length, now.length); while (a < most && was[a] === now[a]) a++;
@@ -869,5 +873,7 @@
   setInterval(function () { var day = P.today(); if (day !== today && !small.matches && !edit && root.querySelector(".days")) root.querySelector(".days").scrollTop = 0; if (day !== today) refresh(); draw({ hold: day === today }); }, 30000);
 
   P.book = function () { return S; };           // for the tests
-  P.begin = function () { readFolds(); refresh(); draw(); P.start(); };
+  /* Called once every script is here. An answer can come before that: it's kept,
+     and drawn now. */
+  P.begin = function () { P.changed = changed; P.told = sync; readFolds(); refresh(); draw(); P.start(); };
 })(window.Pulse);
