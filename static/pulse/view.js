@@ -628,6 +628,8 @@
       removeEventListener("pointermove", move); removeEventListener("pointerup", drop); removeEventListener("pointercancel", drop);
       document.body.classList.remove("dragging"); ghost.remove(); bar.remove(); dragging = false; refresh();
       row = S.rows[id]; var by = to && to.line && S.rows[to.line];
+      // Another device may have put that line under this one during the drag: then nothing moves.
+      for (var up = by; up; up = up.parent && S.rows[up.parent]) if (up === row) to = null;
       if (to && row && (by || !to.line)) act(function () {
         var place = by ? P.placeOf(by) : to.day === "backlog" ? { place: "backlog" } : { place: "day", day: to.day, part: to.part };
         if (place.day) place.day = P.shownOn(place.day);

@@ -189,7 +189,9 @@ class Store:
 
     def everything(self):
         """The whole list as one file: Settings, Download everything."""
-        with db_cursor() as (_conn, cursor):
+        # One transaction, so every read is of the same moment: a restore saved
+        # part way through can't put half of each list in the file.
+        with db_cursor() as (conn, cursor), transaction(conn, cursor):
             head = self._read_head(cursor)
             cursor.execute(f"SELECT {', '.join(COLUMNS)} FROM {self.lines} WHERE state IN ('open', 'miss', 'done') "
                            "OR state = 'gone' AND series_day >= %s ORDER BY pos, id", (head.day or '9999-12-31',))

@@ -32,8 +32,12 @@ window.Pulse = window.Pulse || {};
   // "Sign out everywhere" was used since this device last had the list: it
   // forgets its copy. What it hadn't sent yet stays, and goes out after the
   // next sign-in here.
-  var was = +(localStorage.getItem("pulse:out") || 0);
-  if (+document.documentElement.dataset.out > was) localStorage.removeItem("pulse:base");
-  document.documentElement.dataset.theme = (localStorage.getItem("pulse:theme") || "").replace(/"/g, "") || "dark";
+  var theme = "";
+  try {                         // a browser that lets nothing be kept throws here, and the form still has to show
+    var was = +(localStorage.getItem("pulse:out") || 0);
+    if (+document.documentElement.dataset.out > was) localStorage.removeItem("pulse:base");
+    theme = (localStorage.getItem("pulse:theme") || "").replace(/"/g, "");
+  } catch (e) {}
+  document.documentElement.dataset.theme = theme || "dark";
   P.signInForm(form, false, true);
 })(window.Pulse);

@@ -370,8 +370,9 @@ def test_a_repeating_one_takes_over_from_the_one_that_was_missed(google):
 
 
 def test_one_event_on_two_calendars_shows_once(google):
+    # Two copies needn't share the event's own id, only its iCalUID.
     google.events['home-id'] = [timed('x', 'dinner out', iCalUID='u1')]
-    google.events['shared-id'] = [timed('x', 'dinner out', iCalUID='u1')]
+    google.events['shared-id'] = [timed('y', 'dinner out', iCalUID='u1')]
     google.read()
     assert shown() == [('e', '1815-1930 - dinner out')] and rows()['1815-1930 - dinner out']['cal'] == 'Home'
     # While one of the two can't be read, it's still that line, and still checked off.
@@ -381,6 +382,18 @@ def test_one_event_on_two_calendars_shows_once(google):
     del google.answers['home-id']
     google.read()
     assert rows() == {} and len(STORE.everything()['lines']) == 1
+
+
+def test_a_repeating_one_on_two_calendars_is_one_line_a_time(google):
+    first, second = (timed('', '', n=n)['start'] for n in (0, 1))
+    utc = {'dateTime': datetime.fromisoformat(first['dateTime']).astimezone(timezone.utc).isoformat()}
+    # The first one was moved to the second's day and time: they are still two.
+    google.events['home-id'] = [timed(f'a_{n}', 'swim', n=1, iCalUID='u2', recurringEventId='a', originalStartTime=due)
+                                for n, due in enumerate((first, second))]
+    google.events['shared-id'] = [timed('b_0', 'swim', n=1, iCalUID='u2', recurringEventId='b', originalStartTime=utc)]
+    google.read()
+    lines = STORE.everything()['lines']
+    assert [r['cal'] for r in lines] == ['Home', 'Home'] and len({r['series'] for r in lines}) == 1
 
 
 def test_a_holiday_is_a_label_and_not_a_line(google):

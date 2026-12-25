@@ -140,7 +140,10 @@ def headers(response):
     who = g.get('pulse')
     if who:     # what the page says next to Saved, '' when all is well
         response.headers['X-Pulse-Cal'] = pulse_calendar.trouble(store())
-    if who and who['mine'] and who['age'] > RENEW_SECONDS:
+    # Renewed only by a call the page makes holding the lock that signing out
+    # takes. Any other answer could land after it and sign the device back in.
+    if (who and who['mine'] and who['age'] > RENEW_SECONDS
+            and request.endpoint in ('pulse.state', 'pulse.ops') and 'X-Pulse-Leaving' not in request.headers):
         _set_cookie(response, True, who['out'])
     return response
 

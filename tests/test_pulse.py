@@ -575,7 +575,14 @@ def test_a_sign_in_is_renewed_once_a_day(signed, monkeypatch):
     assert 'Set-Cookie' not in get(client, '/pulse/state').headers
     import routes.pulse as rt
     monkeypatch.setattr(rt, 'RENEW_SECONDS', -1)
-    assert 'pulse_in=' in get(client, '/pulse/state').headers['Set-Cookie']
+
+    def renews(answer):
+        return any(cookie.startswith('pulse_in=') for cookie in answer.headers.getlist('Set-Cookie'))
+    # Answers that can land after a sign-out mustn't renew: a page load, what a
+    # closing page sends, anything else not asked for under the page's lock.
+    assert not renews(get(client, '/pulse')) and not renews(get(client, '/pulse/download'))
+    assert not renews(post(client, '/pulse/ops', headers={'X-Pulse-Leaving': '1'}, ops=[], since=0, list=''))
+    assert renews(post(client, '/pulse/ops', ops=[], since=0, list='')) and renews(get(client, '/pulse/state'))
 
 
 def test_sign_out_everywhere_ends_the_other_devices_too(signed, flask_app):

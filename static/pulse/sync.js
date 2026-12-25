@@ -303,18 +303,22 @@ window.Pulse = {};
     cycle(); return "";
   };
   P.useServers = async function () {            // the server's list is older, and it's the one James wants
-    var answer = await call("/pulse/state?since=0&list=");
-    if (answer.status !== 200 && answer.status !== 204) return "The server didn't answer. Try again.";
-    await navigator.locks.request("pulse-sync", function () {
-      P.behind = null; take(answer.json || { whole: true, rev: 0, list: "", lines: [] }, []);
+    var why = await navigator.locks.request("pulse-sync", async function () {     // locked, like every call that renews the sign-in
+      var answer = await call("/pulse/state?since=0&list=");
+      if (answer.status !== 200 && answer.status !== 204) return "The server didn't answer. Try again.";
+      P.behind = null; take(answer.json || { whole: true, rev: 0, list: "", lines: [] }, []); return "";
     });
-    cycle(); return "";
+    if (!why) cycle(); return why;
   };
-  P.ownCopy = function () {                     // the device's copy, as a file Restore can read
-    var lines = Object.keys(base.lines).map(function (id) { return base.lines[id]; }).filter(function (r) {
+  /* The device's copy, as a file Restore can read. asShown: with the changes
+     still waiting, as James sees it. Not for a restore from here: they're sent
+     after it, and the server would refuse to add a line it already has. */
+  P.ownCopy = function (asShown) {
+    var book = asShown ? P.replay() : { rows: base.lines, rules: base.rules, notes: base.notes, hidden: base.hidden };
+    var lines = Object.keys(book.rows).map(function (id) { return book.rows[id]; }).filter(function (r) {
       return r.state === "open" || r.state === "miss" || r.series && r.series_day >= base.day && /^(done|gone)$/.test(r.state);
     }), there = {}; lines.forEach(function (r) { there[r.id] = 1; });
-    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: base.notes.text, hidden: base.hidden || {}, rules: Object.keys(base.rules).filter(function (id) { return there[id]; }).map(function (id) { return base.rules[id]; }),
+    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: book.notes.text, hidden: book.hidden || {}, rules: Object.keys(book.rules).filter(function (id) { return there[id]; }).map(function (id) { return book.rules[id]; }),
       lines: lines.map(function (r) { r = Object.assign({}, r); delete r.t; delete r.text_rev; return r; }) };
   };
 
@@ -334,7 +338,8 @@ window.Pulse = {};
     while (ops.length && new Blob([body = JSON.stringify({ since: base.rev, list: base.list, ops: ops })]).size > LEAVING_MOST) ops.pop();
     if (!ops.length) return;
     ops.forEach(function (op) { op.tried = 1; }); keep();
-    fetch("/pulse/ops", { method: "POST", keepalive: true, body: body, headers: { "Content-Type": "application/json", "X-Pulse": "1" } }).catch(function () {});
+    // Leaving: this one holds no lock, so its answer mustn't renew the sign-in.
+    fetch("/pulse/ops", { method: "POST", keepalive: true, body: body, headers: { "Content-Type": "application/json", "X-Pulse": "1", "X-Pulse-Leaving": "1" } }).catch(function () {});
   }
   addEventListener("focus", wake); addEventListener("online", wake); addEventListener("pageshow", wake);
   addEventListener("offline", function () { cycle(); });

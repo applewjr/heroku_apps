@@ -13,7 +13,7 @@ import pytest
 
 import config
 from functions import pulse_calendar, pulse_days, pulse_ops, pulse_store
-from pulse_fakes import BACKLOG, NOW, TODAY, Device, day, random_op
+from pulse_fakes import BACKLOG, NOW, TODAY, Device, day, random_op, under
 from pulse_page import BIG, PC, PHONE, STORE, cut_off, dump, paste, repeats, seed, server, texts
 from test_pulse_calendar import Calendars, all_day, timed
 
@@ -192,6 +192,28 @@ def test_dragging_a_line_to_another_day(pulse):
     assert w.lines(day(2)['day']) == [[0, 'friday one'], [0, 'call the office'], [1, 'ask about the form'], [1, 'and the fee'], [0, 'friday two']]
     w.key('Control+z')
     assert w.lines('today')[1] == [0, 'call the office']
+
+
+def test_a_line_put_under_the_dragged_one_meanwhile_takes_no_drop(pulse):
+    seed(*SOME)
+    w, moves = pulse(), []
+    ids = {line['text']: line['id'] for line in STORE.everything()['lines']}
+    row, to = w.line('water the plants'), w.line('a third thing').bounding_box()
+    row.hover()
+    grip = row.locator('.grip').first.bounding_box()
+    w.page.mouse.move(grip['x'] + 4, grip['y'] + 8)
+    w.page.mouse.down()
+    w.page.mouse.move(to['x'] + 60, to['y'] + 3, steps=5)
+    # Another device puts the line it's over under the dragged one, mid-drag.
+    head = STORE.head()
+    STORE.save([Device('phone').op('move', ids['a third thing'], to=under(ids['water the plants']), after=None)],
+               head.rev, head.list_id, NOW)
+    w.caught_up(STORE.head().rev)
+    w.page.on('request', lambda r: moves.append(r.post_data) if '"kind":"move"' in (r.post_data or '') else None)
+    w.page.mouse.up()
+    w.saved()
+    assert moves == [] and w.lines('today')[:2] == [[0, 'water the plants'], [1, 'a third thing']]
+    assert dump(w) == server()
 
 
 def test_an_empty_line_goes_away_when_it_is_dragged_or_gets_a_menu(pulse):
@@ -771,6 +793,18 @@ def test_a_sign_in_that_ran_out_keeps_what_was_typed(pulse):
     assert 'typed signed out' in texts()
 
 
+def test_the_sign_in_shows_where_nothing_can_be_kept(pulse):
+    w = pulse()
+    context = w.context.browser.new_context()
+    context.add_init_script("Object.defineProperty(window, 'localStorage', "
+                            "{ get() { throw new DOMException('no', 'SecurityError'); } })")
+    page = context.new_page()
+    page.goto(w.url + '/pulse')
+    page.wait_for_selector('#signin [name=username]')
+    assert page.get_attribute('html', 'data-theme') == 'dark'
+    context.close()
+
+
 def test_sign_out_everywhere_clears_the_other_device(pulse):
     seed(*SOME)
     pc, phone = pulse(), pulse(size=PHONE)
@@ -860,6 +894,32 @@ def test_download_everything_and_put_it_back(pulse, tmp_path):
     assert dump(w) == server() == before
     w.page.reload()
     assert w.js('document.documentElement.dataset.size') == 'large'
+
+
+def test_the_server_s_list_is_taken_and_this_device_s_is_downloaded_whole(pulse):
+    seed(*SOME, notes='old notes')
+    w = pulse()
+    w.context.route('**/pulse/ops', lambda route: route.abort())
+    w.page.fill('#add', 'typed offline')
+    w.key('Enter')
+    w.page.click('.nv')
+    w.key('Control+a')
+    w.type('noted offline')
+    w.key('Escape')
+    # As if the server's database had been put back to before what this device has.
+    w.js("""() => { const base = JSON.parse(localStorage.getItem('pulse:base')); base.rev += 100;
+                    localStorage.setItem('pulse:base', JSON.stringify(base)); }""")
+    w.context.unroute('**/pulse/ops')
+    w.js('Pulse.sync()')
+    w.page.wait_for_selector('#over:has-text("Which list")')
+    with w.page.expect_download() as got:
+        w.page.click('#over button:has-text("The server")')
+    with open(got.value.path(), encoding='utf-8') as f:
+        kept = json.load(f)
+    assert 'typed offline' in {line['text'] for line in kept['lines']} and kept['notes'] == 'noted offline'
+    w.page.wait_for_selector('#over', state='detached')
+    w.saved()
+    assert 'typed offline' in texts() and server()[1] == 'noted offline' and dump(w) == server()
 
 
 def pick_file(w, *lines):

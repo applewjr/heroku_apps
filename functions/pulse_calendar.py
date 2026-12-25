@@ -8,10 +8,10 @@ only asked for permission to read events, and an answer that doesn't say
 An event is an ordinary line with `cal` set to the calendar's short name: it's
 checked off, moved, typed under and saved like the others. Its words are
 Google's. `cal_day` is the day Google gave, or None once Google no longer has
-it. A line's id is made from the event's two ids, which are the same on every
-calendar it's on, so it's never added twice. A repeating event, and one that
-lasts several days, has a `series`: a missed day folds into the next, like a
-repeat.
+it. A line's id is made from the event's iCalUID, and for a repeating one the
+time it was first due, which are the same on every calendar it's on, so it's
+never added twice. A repeating event, and one that lasts several days, has a
+`series`: a missed day folds into the next, like a repeat.
 
 A read is started by a page asking for news (poke()) and by the morning email.
 It runs beside the site, never inside a request.
@@ -40,7 +40,7 @@ SCOPE = 'https://www.googleapis.com/auth/calendar.events.readonly'
 EVENTS = 'https://www.googleapis.com/calendar/v3/calendars/{}/events'
 TIMEOUT = (3, 8)        # seconds: to connect, then to answer
 FIELDS = ('accessRole,nextPageToken,items(id,iCalUID,status,summary,visibility,eventType,recurringEventId,'
-          'start,end,attendees(self,responseStatus))')
+          'originalStartTime,start,end,attendees(self,responseStatus))')
 EVERY = 300             # seconds between two reads
 STALE = 3600            # seconds of failed reads before the page says so
 DAYS_AHEAD = 14         # with today, like the repeats
@@ -141,6 +141,16 @@ def line_id(*parts):
     return 'g' + hashlib.sha256('\n'.join(parts).encode()).hexdigest()[:23]
 
 
+def _due(event):
+    """Which time of a repeating event this is: when it was first due, which
+    stays when that one is moved. In UTC, as two calendars can say it with
+    different offsets."""
+    first = event.get('originalStartTime') or event['start']
+    if 'date' in first:
+        return first['date']
+    return datetime.fromisoformat(first['dateTime']).astimezone(timezone.utc).isoformat()
+
+
 def _days_in(event, start, end):
     """(which day of the event, the day) for each of its days from `start` up
     to `end`."""
@@ -154,26 +164,23 @@ def _days_in(event, start, end):
 def lines_of(answers, hidden, start, end):
     """{line id: what Google says it is} for the days from `start` up to `end`.
     answers: [(calendar's name, its id, its events)]. hidden: what James hid."""
-    found, seen = {}, set()
+    found = {}
     for order, (name, calendar_id, some) in enumerate(answers):
         for event in filter(shown, some):
             first, last = days_of(event)
-            # Not the calendar's id: with one of two calendars failing, the same
-            # event from the other must still be the same line.
-            whose = event.get('iCalUID') or calendar_id
-            one = line_id(whose, event['id'])
             repeats = event.get('recurringEventId')
-            series = line_id(whose, repeats) if repeats else one if last > first else None
+            # iCalUID is what an event's copies share. The calendar's id, or the
+            # event's own, can give each copy a line of its own.
+            whose = event.get('iCalUID') or line_id(calendar_id, repeats or event['id'])
+            one = line_id(whose, _due(event)) if repeats else line_id(whose)
+            series = line_id(whose) if repeats else one if last > first else None
             if (series or one) in hidden:
                 continue
             for n, day in _days_in(event, start, end):
-                text, at = words(event, n, first == last)
-                twin = (event.get('iCalUID') or one, day, at)   # one event on two of the calendars
-                if twin in seen:
-                    continue
-                seen.add(twin)
-                id = line_id(whose, event['id'], str(n)) if n else one
-                found[id] = {'text': text, 'time': at, 'day': day, 'series': series, 'cal': name, 'order': order}
+                id = line_id(one, str(n)) if n else one
+                if id not in found:         # not already in from another calendar
+                    text, at = words(event, n, first == last)
+                    found[id] = {'text': text, 'time': at, 'day': day, 'series': series, 'cal': name, 'order': order}
     return found
 
 

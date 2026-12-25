@@ -355,7 +355,7 @@
     b.append(el("b", "", "Which list do you want to keep?"), el("span", "", "The server's list is older than the one on this device, as if a backup was put back. This device has " + n + " lines, the server " + P.behind.open + "."));
     function pick(name, fn) { var x = el("button", "btn", name); x.type = "button"; x.onclick = fn; return x; }
     b.append(row(pick("This device's list", async function () { var why = await P.restore(P.ownCopy()); if (why) P.toast(why); }),
-      pick("The server's list", async function () { save("pulse-this-device.json", P.ownCopy()); var why = await P.useServers(); if (why) P.toast(why); })),
+      pick("The server's list", async function () { save("pulse-this-device.json", P.ownCopy(true)); var why = await P.useServers(); if (why) P.toast(why); })),
       el("span", "", "If you pick the server's, this device's list is downloaded as a file first."));
   };
   P.begin();
