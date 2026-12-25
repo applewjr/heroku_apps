@@ -8,7 +8,8 @@
    a restart.
 
    In storage, each key starting with "pulse:":
-     base          {rev, list, lines, notes}; written only under the sync lock
+     base          {rev, list, day, lines, rules, notes}; written only under the
+                   sync lock. day: the one the server last filled in for
      wait:<tab>    one waiting list per open tab, so two tabs never overwrite
                    each other's. A closed tab's list is taken over by another
      refused       what the server wouldn't take, until James closes it
@@ -53,8 +54,10 @@ window.Pulse = {};
   P.now = function () { return Date.now() + skew; };
 
   /* ---------------------------------------------------------------- the two copies */
-  var tab = newId(), mine = [], others = {}, lastKey = 0, base = read("base") || blank(), refused = read("refused") || [];
-  function blank() { return { rev: 0, list: "", lines: {}, notes: { text: "", rev: 0 } }; }
+  var V = 2, tab = newId(), mine = [], others = {}, lastKey = 0, base = readBase() || blank(), refused = read("refused") || [];
+  function blank() { return { v: V, rev: 0, list: "", day: "", lines: {}, rules: {}, notes: { text: "", rev: 0 } }; }
+  /* A copy kept by an older Pulse is shown, and then asked for whole. */
+  function readBase() { var b = read("base"); if (b && b.v !== V) { b.v = V; b.rev = 0; b.rules = {}; b.day = ""; } return b; }
   function keep() { if (mine.length) write("wait:" + tab, mine); else drop("wait:" + tab); }
   function otherTabs() {
     var ids = [];
@@ -71,9 +74,11 @@ window.Pulse = {};
 
   /* The list as James sees it. */
   P.replay = function () {
-    var book = { rows: {}, notes: { text: base.notes.text, rev: base.notes.rev } };
+    var book = { rows: {}, rules: Object.assign({}, base.rules), notes: { text: base.notes.text, rev: base.notes.rev } };
     Object.keys(base.lines).forEach(function (id) { book.rows[id] = Object.assign({}, base.lines[id]); });
+    if (P.today() > base.day) P.tidy(book, true);             // the server hasn't had this day yet
     waiting().forEach(function (op) { P.apply(book, op); });
+    P.tidy(book);
     return book;
   };
 
@@ -159,7 +164,7 @@ window.Pulse = {};
   async function run() {
     await adopt();
     var ops = ready(), answer;
-    base = read("base") || base;                // another tab may have moved it on
+    base = readBase() || base;                  // another tab may have moved it on
     if (ops.length) {
       ops.forEach(function (op) { op.tried = 1; }); keep();
       answer = await call("/pulse/ops", { since: base.rev, list: base.list, ops: ops });
@@ -188,24 +193,26 @@ window.Pulse = {};
     var whole = json.whole || json.list !== base.list, results = json.results || [], now = Date.now();
     if (sent.length && !results.length && !whole) return false;
     var was = base;
-    base = whole ? blank() : { rev: base.rev, list: base.list, lines: Object.assign({}, base.lines), notes: base.notes };
-    json.lines.forEach(function (row) { if (row.state !== "open") row.t = now; base.lines[row.id] = row; });
+    base = whole ? blank() : Object.assign({}, base, { lines: Object.assign({}, base.lines), rules: Object.assign({}, base.rules) });
+    json.lines.forEach(function (row) { if (row.state !== "open" && row.state !== "miss") row.t = now; base.lines[row.id] = row; });
+    (json.rules || []).forEach(function (rule) { base.rules[rule.id] = rule; });
     if (json.notes) base.notes = json.notes;
-    base.rev = json.rev; base.list = json.list;
-    // Checked off lines stay a while, so Undo shows them at once.
-    Object.keys(base.lines).forEach(function (id) { var t = base.lines[id].t; if (t && now - t > KEEP_CLOSED) delete base.lines[id]; });
+    base.rev = json.rev; base.list = json.list; base.day = json.day || "";
+    // Checked off lines stay a while, so Undo shows them at once. A repeat's
+    // stay until their day is over: ownCopy() needs them.
+    Object.keys(base.lines).forEach(function (id) { var r = base.lines[id]; if (r.t && now - r.t > KEEP_CLOSED && !(r.series && r.series_day >= base.day)) delete base.lines[id]; });
     write("base", base);
     results.forEach(function (r) { if (!r.ok) refuse(sent.filter(function (op) { return op.id === r.id; })[0], r.why); });
     done(results.map(function (r) { return r.id; }));
     P.aside = results.filter(function (r) { return r.aside; }).map(function (r) { return r.id; });
-    if (whole || json.lines.length || json.notes || results.length || was.rev !== base.rev) P.changed();
+    if (whole || json.lines.length || json.notes || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
     return true;
   }
   function done(ids) { mine = mine.filter(function (op) { return ids.indexOf(op.id) < 0; }); keep(); }
   /* Nothing typed is thrown away: words the server won't take stay on the page. */
   function refuse(op, why) {
     if (!op || typeof op.text !== "string" || !op.text.trim()) return;
-    refused = refused.filter(function (x) { return x.id !== op.on; });       // he typed on from that one: this has it all
+    refused = refused.filter(function (x) { return x.id !== op.on; });       // typed on from that one: this has it all
     refused.push({ id: op.id, line: op.line, text: op.text, why: why }); write("refused", refused);
   }
 
@@ -217,6 +224,7 @@ window.Pulse = {};
     if (fails) ms = Math.max(0, failedAt + (RETRY[fails - 1] || RETRY_MAX) - Date.now());      // from the failure, or typing on would keep putting it off
     else if (ready().length) ms = 0;
     else if (mine.length) ms = TYPING;
+    else if (waiting().length) ms = 1000;       // another tab's. If that one was just closed, adopt() can have them in a moment
     else ms = Date.now() - used < 120000 ? 5000 : 15000;
     if (document.hidden && !mine.length) return;       // nothing to send and nobody looking
     timer = setTimeout(cycle, ms);
@@ -273,9 +281,11 @@ window.Pulse = {};
     cycle(); return "";
   };
   P.ownCopy = function () {                     // the device's copy, as a file Restore can read
-    return { pulse: 1, saved_at: new Date(P.now()).toISOString(), notes: base.notes.text,
-      lines: Object.keys(base.lines).map(function (id) { return base.lines[id]; }).filter(function (r) { return r.state === "open"; })
-        .map(function (r) { return { id: r.id, parent: r.parent, place: r.place, day: r.day, part: r.part, pos: r.pos, text: r.text, state: r.state }; }) };
+    var lines = Object.keys(base.lines).map(function (id) { return base.lines[id]; }).filter(function (r) {
+      return r.state === "open" || r.state === "miss" || r.series && r.series_day >= base.day && /^(done|gone)$/.test(r.state);
+    }), there = {}; lines.forEach(function (r) { there[r.id] = 1; });
+    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: base.notes.text, rules: Object.keys(base.rules).filter(function (id) { return there[id]; }).map(function (id) { return base.rules[id]; }),
+      lines: lines.map(function (r) { r = Object.assign({}, r); delete r.t; delete r.text_rev; return r; }) };
   };
 
   /* ---------------------------------------------------------------- when to look */
@@ -300,7 +310,7 @@ window.Pulse = {};
   ["pointerdown", "pointermove", "keydown"].forEach(function (k) { addEventListener(k, touched, { passive: true, capture: true }); });
   addEventListener("storage", function (e) {   // another tab on this device
     if (e.storageArea !== box || !e.key) return;
-    if (e.key === KEY + "base" && e.newValue) base = read("base") || base;
+    if (e.key === KEY + "base" && e.newValue) base = readBase() || base;
     else if (e.key.indexOf(KEY + "wait:") === 0) lookAround();
     else if (e.key === KEY + "refused") refused = read("refused") || [];
     else return;

@@ -7,16 +7,22 @@ is still being saved, and never hear of 11.
 A change and its number are saved in one transaction. A device that never got
 the answer sends the change again under the same id, and the id is found in
 the changes table: already done, skip it.
+
+The first request of a new day, and any change to a repeat, also fills in the
+days ahead (functions/pulse_repeats.py). Everything James typed is saved
+before that, so if it ever breaks it costs none of it.
 """
 
 import json
 import threading
 import time
+import traceback
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
 from extensions import db_cursor, named_lock, real_site, transaction
-from functions import pulse_days, pulse_ops
+from functions import pulse_days, pulse_ops, pulse_repeats
+from monitoring import alerts
 
 LOCK_SECONDS = 5
 # How long the list's version number is trusted from memory. There is one web
@@ -24,13 +30,18 @@ LOCK_SECONDS = 5
 # during a deploy).
 HEAD_SECONDS = 60
 ROWS_A_WRITE = 100
+KEEP_DAYS = 90
 RESTORE_LINES_MAX = 20000
 
 COLUMNS = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'done_at', 'text_rev', 'rev', 'own',
            'series', 'series_day', 'slot', 'once', 'cal', 'cal_day')
 DAYS = ('day', 'series_day', 'cal_day')
 # What a device gets: the rest is only for the server.
-SENT = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'text_rev')
+SENT = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'text_rev', 'own', 'series', 'series_day',
+        'slot', 'once')
+# When a repeat is due. Its words are a line, so this table's own columns for
+# them stay empty.
+RULES = ('id', *pulse_ops.RULE)
 
 
 def utc_now():
@@ -45,12 +56,21 @@ def _marks(n):
     return ', '.join(['%s'] * n)
 
 
+def alert(check, e):
+    """Without the error's message: a database error can quote a line's text."""
+    frames = traceback.extract_tb(e.__traceback__)[-5:]
+    alerts.alert_throttled(check, exc=type(e).__name__, errno=getattr(e, 'errno', None),
+                           at=' < '.join(f'{f.name}:{f.lineno}' for f in reversed(frames)))
+
+
 class Head:
     """Which list this is and how far it has got: its id, its newest change's
-    number, and how often "Sign out everywhere" was used."""
+    number, how often "Sign out everywhere" was used, and the day it was last
+    filled in for."""
 
-    def __init__(self, rev, list_id, out):
-        self.rev, self.list_id, self.out = rev, list_id, out
+    def __init__(self, rev, list_id, out, day, oldest=0):
+        self.rev, self.list_id, self.out, self.day = rev, list_id, out, day
+        self.oldest = oldest            # the first change that isn't cleared away yet
 
 
 class Store:
@@ -68,11 +88,11 @@ class Store:
     # ---- the version number
 
     def _read_head(self, cursor):
-        cursor.execute(f"SELECT MAX(id) FROM {self.changes}")
-        rev = cursor.fetchone()[0] or 0
-        cursor.execute(f"SELECT k, v FROM {self.kv} WHERE k IN ('list', 'out')")
+        cursor.execute(f"SELECT MIN(id), MAX(id) FROM {self.changes}")
+        oldest, rev = (id or 0 for id in cursor.fetchone())
+        cursor.execute(f"SELECT k, v FROM {self.kv} WHERE k IN ('list', 'out', 'day')")
         kv = dict(cursor.fetchall())
-        return Head(rev, kv.get('list', ''), int(kv.get('out', 0)))
+        return Head(rev, kv.get('list', ''), int(kv.get('out', 0)), kv.get('day', ''), oldest)
 
     def _remember(self, head, writes=None):
         """Keep it in memory. A read (writes: the count when it started) is
@@ -96,10 +116,14 @@ class Store:
 
     # ---- reading
 
-    def state(self, since, list_id):
+    def state(self, since, list_id, now):
         """What a device needs to catch up from change `since`, or None when
         nothing is newer. That answer comes from memory."""
         head = self.head()
+        if head.day != pulse_days.today_at(now).isoformat():
+            with self._changing() as cursor:
+                head = self._turn_day(cursor, self._read_head(cursor), now)
+            self._remember(head)
         if since == head.rev and list_id == head.list_id:
             return None
         with db_cursor() as (_conn, cursor):
@@ -109,22 +133,37 @@ class Store:
         # The number first, then the lines: a change saved in between is sent
         # now and once more next time, never missed.
         head = self._read_head(cursor)
-        whole = since <= 0 or list_id != head.list_id
-        found = {'rev': head.rev, 'list': head.list_id}
+        # A device that was away for months may have missed lines that have
+        # been cleared away since (forget_old()).
+        whole = since <= 0 or list_id != head.list_id or since < head.oldest - 1
+        found = {'rev': head.rev, 'list': head.list_id, 'day': head.day}
         if not whole and since > head.rev:
             cursor.execute(f"SELECT COUNT(*) FROM {self.lines} WHERE state = 'open'")
             return {**found, 'behind': True, 'open': cursor.fetchone()[0]}
-        where, args = ("state = 'open'", ()) if whole else ("rev > %s", (since,))
+        # Whole, it has the copies that were checked off or removed ahead of
+        # time too: put back from a device, the list mustn't make them again.
+        where, args = ("state IN ('open', 'miss') OR series_day >= %s AND state IN ('done', 'gone')",
+                       (head.day or '9999-12-31',)) if whole else ("rev > %s", (since,))
         cursor.execute(f"SELECT {', '.join(SENT)} FROM {self.lines} WHERE {where}", args)
-        found['lines'] = [dict(zip(SENT, row)) for row in cursor.fetchall()]
-        for line in found['lines']:
-            line['day'] = line['day'].isoformat() if line['day'] else None
+        found['lines'] = [self._plain(dict(zip(SENT, row))) for row in cursor.fetchall()]
+        found['rules'] = self._rules(cursor, "1 = 1" if whole else "rev > %s", () if whole else (since,))
         text, rev = self._notes(cursor)
         if whole or rev > since:
             found['notes'] = {'text': text, 'rev': rev}
         if whole:
             found['whole'] = True
         return found
+
+    @staticmethod
+    def _plain(line):
+        """A line as JSON can have it."""
+        return {name: value.isoformat() if isinstance(value, date) else value for name, value in line.items()}
+
+    def _rules(self, cursor, where="1 = 1", args=()):
+        """[{id, ...}], as JSON can have them, like a device sends them."""
+        cursor.execute(f"SELECT {', '.join(RULES)} FROM {self.rules} WHERE {where} ORDER BY id", args)
+        rules = [self._plain(dict(zip(RULES, row))) for row in cursor.fetchall()]
+        return [{**rule, 'slots': json.loads(rule['slots'])} for rule in rules]
 
     def _notes(self, cursor):
         cursor.execute(f"SELECT v, rev FROM {self.kv} WHERE k = 'notes'")
@@ -134,14 +173,28 @@ class Store:
         """The whole list as one file: Settings, Download everything."""
         with db_cursor() as (_conn, cursor):
             head = self._read_head(cursor)
-            cursor.execute(f"SELECT {', '.join(COLUMNS)} FROM {self.lines} WHERE state <> 'gone' ORDER BY pos, id")
-            lines = [dict(zip(COLUMNS, row)) for row in cursor.fetchall()]
-            notes = self._notes(cursor)[0]
-        for line in lines:
-            for name in (*DAYS, 'done_at'):
-                line[name] = line[name].isoformat() if line[name] else None
-        return {'pulse': 1, 'saved_at': utc_now().isoformat(timespec='seconds') + 'Z', 'rev': head.rev,
-                'list': head.list_id, 'notes': notes, 'lines': lines}
+            cursor.execute(f"SELECT {', '.join(COLUMNS)} FROM {self.lines} WHERE state IN ('open', 'miss', 'done') "
+                           "OR state = 'gone' AND series_day >= %s ORDER BY pos, id", (head.day or '9999-12-31',))
+            lines = [self._plain(dict(zip(COLUMNS, row))) for row in cursor.fetchall()]
+            there = {line['id'] for line in lines}
+            rules, notes = [r for r in self._rules(cursor) if r['id'] in there], self._notes(cursor)[0]
+        return {'pulse': 2, 'saved_at': utc_now().isoformat(timespec='seconds') + 'Z', 'rev': head.rev,
+                'list': head.list_id, 'notes': notes, 'rules': rules, 'lines': lines}
+
+    def checked_off(self, most=60):
+        """The lines checked off last, newest first, with what a device needs to put one back."""
+        with db_cursor() as (_conn, cursor):
+            cursor.execute(
+                f"SELECT c.op_id, c.at, c.became, l.id, l.text, up.text FROM {self.changes} c "
+                f"INNER JOIN {self.lines} l ON l.id = c.target LEFT JOIN {self.lines} up ON up.id = l.parent "
+                "WHERE c.kind = 'check' AND l.state = 'done' ORDER BY c.id DESC LIMIT %s", (most,))
+            found = {}
+            for op_id, at, became, id, text, under in cursor.fetchall():
+                closed = _loads(became).get('closed', [])
+                if closed:                      # not the second of two checks, which did nothing
+                    found.setdefault(id, {'op': op_id, 'at': at.isoformat(timespec='seconds') + 'Z', 'text': text,
+                                          'under': under, 'closed': closed})
+        return list(found.values())
 
     # ---- writing
 
@@ -161,6 +214,7 @@ class Store:
                 # The list was restored, or the database went back in time:
                 # the device has to catch up before its changes make sense.
                 return {**self._since(cursor, since, list_id), 'results': []}
+            head = self._turn_day(cursor, head, now)
             book, seen = self._open_book(cursor, ops, now)
             results = []
             for op in ops:
@@ -177,12 +231,57 @@ class Store:
                 book.finish(op, rev, at, became)
                 seen.add(op['id'])
                 results.append({'id': op['id'], 'ok': True, **({'aside': True} if 'aside' in (became or {}) else {})})
-            self._write_lines(cursor, [book.rows[id] for id in sorted(book.changed)])
+            self._write_book(cursor, book)
             if book.notes_changed:
                 self._set_kv(cursor, 'notes', *book.notes)
+            with self._may_fail(cursor, 'pulse_repeats_failed'):
+                if book.dirty:
+                    pulse_repeats.refill(book, book.dirty)
+                book.tidy()
+                self._write_made(cursor, book, stamp)
             answer = {**self._since(cursor, since, list_id), 'results': results}
-        self._remember(Head(answer['rev'], head.list_id, head.out))
+        self._remember(Head(answer['rev'], head.list_id, head.out, head.day))
         return answer
+
+    @contextmanager
+    def _may_fail(self, cursor, check):
+        """Work the list can do without for now: if it breaks, only that is
+        taken back, and an alert says so."""
+        cursor.execute("SAVEPOINT before_this")
+        try:
+            yield
+        except Exception as e:
+            cursor.execute("ROLLBACK TO SAVEPOINT before_this")
+            alert(check, e)
+
+    def _turn_day(self, cursor, head, now):
+        """The first request of a new day lets go of what doesn't carry over,
+        folds the repeats that weren't done, and fills in one more day.
+        Returns the head as it is after that."""
+        today = pulse_days.today_at(now)
+        if head.day == today.isoformat():
+            return head
+        with self._may_fail(cursor, 'pulse_new_day_failed'):
+            book, _seen = self._open_book(cursor, [], now)
+            pulse_repeats.refill(book)
+            book.tidy(new_day=True)
+            self._write_made(cursor, book, now.astimezone(timezone.utc).replace(tzinfo=None))
+            head = self._read_head(cursor)
+            self._set_kv(cursor, 'day', today.isoformat(), head.rev)
+        # Also when it failed: it's tried again within a minute, not on every request.
+        return Head(head.rev, head.list_id, head.out, today.isoformat())
+
+    def _write_book(self, cursor, book):
+        self._write_lines(cursor, [book.rows[id] for id in sorted(book.changed)])
+        for id in sorted(book.rules_changed):
+            self._write_rule(cursor, book.rules[id])
+        book.changed, book.rules_changed = set(), set()
+
+    def _write_made(self, cursor, book, at):
+        """What the server did by itself is one change of its own."""
+        if book.touched():
+            book.stamp(self._log(cursor, 'repeats', at))
+            self._write_book(cursor, book)
 
     def _open_book(self, cursor, ops, now):
         """(the Book for this batch, the ids of the changes already done)."""
@@ -210,9 +309,16 @@ class Store:
             row = cursor.fetchone()
             return dict(zip(COLUMNS, row)) if row else None
 
-        cursor.execute(f"SELECT {', '.join(COLUMNS)} FROM {self.lines} WHERE state = 'open'")
-        rows = [dict(zip(COLUMNS, row)) for row in cursor.fetchall()]
-        return pulse_ops.Book(rows, pulse_days.today_at(now), self._notes(cursor), fetch, change), seen
+        def lines(where, args=()):
+            cursor.execute(f"SELECT {', '.join(COLUMNS)} FROM {self.lines} WHERE {where}", args)
+            return [dict(zip(COLUMNS, row)) for row in cursor.fetchall()]
+
+        today = pulse_days.today_at(now)
+        rules = {rule['id']: {**pulse_ops.read_rule(rule), 'id': rule['id'], 'rev': 0} for rule in self._rules(cursor)}
+        return pulse_ops.Book(
+            lines("state IN ('open', 'miss')"), today, self._notes(cursor), fetch, change, rules,
+            copies=lambda: lines("series_day >= %s AND state IN ('done', 'gone', 'off')", (today,)),
+            off=lambda id: lines("parent = %s AND state = 'off'", (id,))), seen
 
     @staticmethod
     def _time(ms, otherwise):
@@ -240,9 +346,51 @@ class Store:
                 + f" AS new ON DUPLICATE KEY UPDATE {keep}",
                 tuple(row[name] for row in some for name in COLUMNS))
 
+    def _write_rule(self, cursor, rule):
+        names = (*RULES, 'rev', 'pos', 'text')
+        row = {**rule, 'slots': json.dumps(rule['slots']), 'pos': 0, 'text': ''}
+        cursor.execute(
+            f"INSERT INTO {self.rules} ({', '.join(names)}) VALUES ({_marks(len(names))}) AS new "
+            f"ON DUPLICATE KEY UPDATE {', '.join(f'{name} = new.{name}' for name in names[1:])}",
+            tuple(row[name] for name in names))
+
     def _set_kv(self, cursor, key, value, rev):
         cursor.execute(f"INSERT INTO {self.kv} (k, v, rev) VALUES (%s, %s, %s) AS new "
                        "ON DUPLICATE KEY UPDATE v = new.v, rev = new.rev", (key, value, rev))
+
+    # ---- the morning email (scheduled_tasks_pulse/pulse_email.py)
+
+    def new_day(self, now):
+        """Fill in the day, if nobody opened Pulse since it started."""
+        with self._changing() as cursor:
+            head = self._turn_day(cursor, self._read_head(cursor), now)
+        self._remember(head)
+
+    def emailed(self, now):
+        """The email went out. datasets/health_checks.yaml alerts when this gets old."""
+        with self._changing() as cursor:
+            self._set_kv(cursor, 'emailed', now.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
+                         self._read_head(cursor).rev)
+
+    def forget_old(self, now, days=KEEP_DAYS):
+        """Clear away what was closed more than 90 days ago, and the changes
+        from before that. Returns how many lines that was."""
+        today = pulse_days.today_at(now)
+        with self._changing() as cursor:
+            cursor.execute(f"SELECT MAX(id) FROM {self.changes} WHERE at < %s",
+                           (now.astimezone(timezone.utc).replace(tzinfo=None) - timedelta(days),))
+            last = cursor.fetchone()[0]
+            # The newest change always stays: its number is the list's version.
+            last = min(last or 0, self._read_head(cursor).rev - 1)
+            if last <= 0:
+                return 0
+            cursor.execute(f"DELETE FROM {self.lines} WHERE state IN ('done', 'gone', 'off') AND rev <= %s "
+                           "AND (series_day IS NULL OR series_day < %s)", (last, today))
+            lines = cursor.rowcount
+            cursor.execute(f"DELETE FROM {self.rules} WHERE id NOT IN (SELECT id FROM {self.lines})")
+            cursor.execute(f"DELETE FROM {self.changes} WHERE id <= %s", (last,))
+        self.forget()
+        return lines
 
     def sign_out_everywhere(self):
         """Every sign-in so far stops working. Returns the new count."""
@@ -254,28 +402,34 @@ class Store:
         self._remember(head)
         return head.out
 
-    def restore(self, file):
+    def restore(self, file, now):
         """Make the list what a downloaded file (or a device's own copy) says.
         The lines there now become 'gone', not deleted. The list gets a new
         id, so every device takes it whole. Raises Refused for a file that
         isn't one, before anything is changed."""
-        lines, notes = self._read_file(file)
+        lines, rules, notes = self._read_file(file)
         with self._changing() as cursor:
             rev = self._log(cursor, 'restored', utc_now(), became={'lines': len(lines)})
-            cursor.execute(f"UPDATE {self.lines} SET state = 'gone', rev = %s WHERE state = 'open'", (rev,))
+            cursor.execute(f"UPDATE {self.lines} SET state = 'gone', rev = %s WHERE state IN ('open', 'miss')", (rev,))
+            # The repeats' lines there now no longer count: the file says what was done.
+            cursor.execute(f"UPDATE {self.lines} SET series = NULL, series_day = NULL, slot = NULL WHERE series IS NOT NULL")
             self._write_lines(cursor, [{**line, 'rev': rev, 'text_rev': rev} for line in lines])
+            for rule in rules:
+                self._write_rule(cursor, {**rule, 'rev': rev})
             self._set_kv(cursor, 'notes', notes, rev)
             self._set_kv(cursor, 'list', pulse_ops.new_id(), rev)
-            head = self._read_head(cursor)
+            self._set_kv(cursor, 'day', '', rev)
+            head = self._turn_day(cursor, self._read_head(cursor), now)
             answer = self._since(cursor, 0, '')
         self._remember(head)
         return answer
 
     @staticmethod
     def _read_file(file):
-        lines = file.get('lines') if isinstance(file, dict) else None
-        notes = file.get('notes', '') if isinstance(file, dict) else None
-        if not isinstance(lines, list) or not isinstance(notes, str) or len(lines) > RESTORE_LINES_MAX:
+        file = file if isinstance(file, dict) else {}
+        lines, rules, notes = file.get('lines'), file.get('rules', []), file.get('notes', '')
+        if not (isinstance(lines, list) and isinstance(rules, list) and isinstance(notes, str)
+                and len(lines) <= RESTORE_LINES_MAX):
             raise pulse_ops.Refused("That isn't a file from Pulse.")
         blank = {name: None for name in COLUMNS} | {'own': 1, 'once': 0, 'state': 'open'}
         out = {}
@@ -285,24 +439,32 @@ class Store:
                 for name in DAYS:
                     row[name] = date.fromisoformat(row[name]) if row[name] else None
                 row['done_at'] = datetime.fromisoformat(row['done_at']) if row['done_at'] else None
+                row['own'], row['once'] = int(row['own']), int(row['once'])
                 good = (pulse_ops.ID.fullmatch(row['id']) and isinstance(row['text'], str)
-                        and type(row['pos']) is int and row['state'] in ('open', 'done')
+                        and type(row['pos']) is int and row['state'] in ('open', 'miss', 'done', 'gone')
+                        and (row['state'] != 'gone' if row['series'] is None
+                             else pulse_ops.ID.fullmatch(row['series']) and row['series_day'] is not None)
                         and (row['place'] == 'day' and row['day'] is not None and row['part'] in pulse_days.PARTS
-                             or row['place'] == 'backlog' or row['place'] == 'sub' and pulse_ops.ID.fullmatch(row['parent'])))
+                             or row['place'] in ('backlog', 'rule')
+                             or row['place'] == 'sub' and pulse_ops.ID.fullmatch(row['parent'])))
             except (KeyError, TypeError, ValueError):
                 good = False
             if not good or row['id'] in out:
                 raise pulse_ops.Refused(f"Line {n:,} of that file can't be read, so nothing was changed.")
             out[row['id']] = row
-        for row in out.values():
+        for row in [r for r in out.values() if r['state'] in pulse_ops.LIVE]:
             # Every line has to be reachable from the top.
             seen, up = set(), row
             while up['place'] == 'sub':
                 seen.add(up['id'])
                 up = out.get(up['parent'])
-                if up is None or up['id'] in seen or row['state'] == 'open' != up['state']:
+                if up is None or up['id'] in seen or up['state'] not in pulse_ops.LIVE:
                     raise pulse_ops.Refused("A line in that file sits under one that isn't there, so nothing was changed.")
-        return list(out.values()), notes
+        try:
+            rules = [{**pulse_ops.read_rule(rule), 'id': rule['id']} for rule in rules if out[rule['id']]['place'] == 'rule']
+        except (KeyError, TypeError, AttributeError, pulse_ops.Refused):
+            raise pulse_ops.Refused("A repeat in that file can't be read, so nothing was changed.") from None
+        return list(out.values()), rules, notes
 
 
 REAL = Store('pulse_', 'jj:pulse')

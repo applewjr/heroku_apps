@@ -1,5 +1,5 @@
 """Pulse, James's own task list (routes/pulse.py): what must never go wrong is
-losing something he typed. So: every kind of change, two devices at once, an
+losing something James typed. So: every kind of change, two devices at once, an
 answer that got lost, an error halfway, a restore; and that nobody gets in
 without its sign-in. Made-up lines only, the repo is public.
 
@@ -186,6 +186,18 @@ def test_typing_on_after_losing_goes_on_in_the_same_sub_line(abc):
     assert abc.shape()[0] == ['theirs', [pulse_ops.OTHER + 'mine too']]
 
 
+def test_typing_on_after_theirs_had_all_of_mine_keeps_theirs(abc):
+    """The older words were all in theirs, so nothing was put aside. This
+    device still doesn't show theirs when the typing goes on."""
+    seen = abc.book.rows[A]['text_rev']
+    first = abc.do(abc.pc.op('text', A, text='milk', over=seen), at=EARLIER)
+    abc.do(abc.phone.op('text', A, text='theirs milk', over=abc.book.rows[A]['text_rev']))
+    second = abc.do(abc.pc.op('text', A, text='milk', over=seen, on=first['id']), at=EARLIER)
+    third = abc.do(abc.pc.op('text', A, text='mil', over=seen, on=second['id']), at=EARLIER)
+    abc.do(abc.pc.op('text', A, text='milk and eggs', over=seen, on=third['id']), at=LATER)
+    assert abc.shape()[0] == ['milk and eggs', [pulse_ops.OTHER + 'theirs milk']]
+
+
 def test_typing_on_is_no_conflict_with_oneself(abc):
     seen = abc.book.rows[A]['text_rev']
     first = abc.do(abc.pc.op('text', A, text='m', over=seen))
@@ -211,6 +223,9 @@ def test_notes_typed_on_both_devices_keep_both():
     assert notes_after(('phone', 'theirs', NOW), ('pc', 'mine', LATER), ('pc', 'mine 2', LATER)) == 'mine 2' + S + 'theirs'
     assert notes_after(('phone', 'theirs', NOW), ('pc', 'mi', EARLIER), ('pc', 'mine', EARLIER)) == 'theirs' + S + 'mine'
     assert notes_after(('phone', 'both', NOW), ('pc', 'both', EARLIER)) == 'both'
+    # What both have is there once.
+    assert notes_after(('phone', 'a\nb\ntheirs', NOW), ('pc', 'mine\na\n\nb', LATER)) == 'mine\na\n\nb' + S + 'theirs'
+    assert notes_after(('phone', 'a\nb\ntheirs', NOW), ('pc', 'mine\na\nb', EARLIER)) == 'a\nb\ntheirs' + S + 'mine'
 
 
 def test_what_cannot_be_done_changes_nothing(abc):
@@ -278,7 +293,7 @@ def save(ops, since=0, list_id='', store=TRY):
 
 def whole(store=TRY):
     # A list nobody has written to has nothing new for anyone.
-    return store.state(0, '') or {'lines': [], 'notes': {'text': '', 'rev': 0}}
+    return store.state(0, '', NOW) or {'lines': [], 'notes': {'text': '', 'rev': 0}}
 
 
 def test_the_same_change_twice_is_done_once(db):
@@ -290,7 +305,7 @@ def test_the_same_change_twice_is_done_once(db):
     assert [r['ok'] for r in again['results']] == [True] * 3
     assert shape(whole()['lines'], day()) == ['changed', 'b']
     assert [line['id'] for line in again['lines']] == [B]       # only what's new since then
-    assert TRY.state(again['rev'], '') is None
+    assert TRY.state(again['rev'], '', NOW) is None
 
 
 def test_words_come_back_as_they_were_typed(db):
@@ -349,7 +364,7 @@ def test_a_device_catches_up_on_what_the_other_did(db):
     pc, phone = Device('pc'), Device('phone')
     rev = save([pc.op('add', A, text='a', to=day(), after=None), pc.op('add', B, text='b', to=under(A), after=None)])['rev']
     save([phone.op('check', A), phone.op('notes', text='n', over=0)], since=rev)
-    news = TRY.state(rev, '')
+    news = TRY.state(rev, '', NOW)
     assert {line['id']: line['state'] for line in news['lines']} == {A: 'done', B: 'done'}
     assert news['notes']['text'] == 'n' and 'whole' not in news
 
@@ -358,18 +373,18 @@ def test_a_change_from_another_process_is_seen_within_a_minute(db, monkeypatch):
     rev = save([Device('pc').op('add', A, text='a', to=day(), after=None)])['rev']
     other = pulse_store.Store('pulse_try_', 'jj:pulse_try')     # the old dyno during a deploy
     other.save([Device('phone').op('add', B, text='b', to=day(), after=None)], rev, '', NOW)
-    assert TRY.state(rev, '') is None
+    assert TRY.state(rev, '', NOW) is None
     clock = pulse_store.time.monotonic
     monkeypatch.setattr(pulse_store.time, 'monotonic', lambda: clock() + 61)
-    assert [line['id'] for line in TRY.state(rev, '')['lines']] == [B]
+    assert [line['id'] for line in TRY.state(rev, '', NOW)['lines']] == [B]
     # And a device ahead of what this process remembers is not told it's behind.
-    assert 'behind' not in (pulse_store.Store('pulse_try_', 'x').state(rev + 1, '') or {})
+    assert 'behind' not in (pulse_store.Store('pulse_try_', 'x').state(rev + 1, '', NOW) or {})
 
 
 def test_a_database_that_went_back_in_time_is_noticed(db):
     save([Device('pc').op('add', A, text='a', to=day(), after=None)])
     TRY.forget()
-    answer = TRY.state(500, '')
+    answer = TRY.state(500, '', NOW)
     assert answer['behind'] and answer['open'] == 1
     late = save([Device('pc').op('add', B, text='b', to=day(), after=None)], since=500)
     assert late['behind'] and late['results'] == [] and len(whole()['lines']) == 1
@@ -382,7 +397,7 @@ def test_a_download_can_be_put_back(db):
     file = json.loads(json.dumps(TRY.everything()))
     rev = save([pc.op('remove', A), pc.op('text', C, text='spoiled', over=99), pc.op('notes', text='spoiled', over=99),
                 pc.op('add', D, text='d', to=day(), after=None)])['rev']
-    answer = TRY.restore(file)
+    answer = TRY.restore(file, NOW)
     for got in (answer, whole()):
         assert shape(got['lines'], day()) == [['a', ['b']]] and shape(got['lines'], BACKLOG) == ['c']
         assert got['notes']['text'] == 'keep'
@@ -401,7 +416,7 @@ def test_a_file_that_makes_no_sense_changes_nothing(lite):
                  {'lines': [{**line, 'place': 'sub', 'parent': C}]}, {'lines': [{**line, 'pos': '1'}]},
                  {'lines': [line], 'notes': 5}, {'lines': [{**line, 'state': 'gone'}]}]:
         with pytest.raises(pulse_ops.Refused):
-            TRY.restore(file)
+            TRY.restore(file, NOW)
     assert shape(whole()['lines'], day()) == ['a']
 
 
@@ -446,7 +461,7 @@ def test_nothing_opens_without_the_sign_in(client, lite, monkeypatch):
     page = get(client, '/pulse', headers=admin)         # the admin login alone doesn't open it either
     assert page.status_code == 200 and 'id="signin"' in page.get_data(as_text=True)
     assert 'view.js' not in page.get_data(as_text=True)
-    for path in ('/pulse/state', '/pulse/download'):
+    for path in ('/pulse/state', '/pulse/download', '/pulse/checked'):
         assert get(client, path, headers=admin).status_code == 401
     for path in ('/pulse/ops', '/pulse/restore', '/pulse/signout'):
         assert post(client, path, headers=admin, ops=[], since=0, list='').status_code == 401
@@ -550,6 +565,7 @@ def test_a_failure_says_try_again_and_never_logs_the_words(signed, monkeypatch, 
         raise RuntimeError('secret words near line 1')
 
     monkeypatch.setattr(pulse_store.PRACTICE, 'save', broken)
+    monkeypatch.setattr(pulse_store.alerts, '_last_emit', {})           # it's sent once in a while only
     answer = post(client, '/pulse/ops', ops=[Device('pc').op('add', A, text='secret words')], since=0, list='')
     assert answer.status_code == 503
     logged = capsys.readouterr().out

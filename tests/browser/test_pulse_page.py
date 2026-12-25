@@ -3,7 +3,6 @@ what James does all day, then saving when things go wrong. The server's own
 side is tests/test_pulse.py. Made-up lines only, the repo is public.
 """
 
-import datetime as dt
 import json
 import os
 import random
@@ -14,97 +13,8 @@ import pytest
 
 import config
 from functions import pulse_days, pulse_ops, pulse_store
-from pulse_fakes import BACKLOG, NOW, TODAY, Device, Lite, day, random_op, under
-from pulse_page import BIG, PC, PHONE, Window, cut_off, dump
-from support import _admin_headers
-
-STORE = pulse_store.PRACTICE
-
-
-class Clock:
-    """The server's time: noon on TODAY when the test starts. When a test moves
-    it on, the page follows: it sets its clock by the server's answers."""
-
-    def __init__(self):
-        self.ahead = NOW.timestamp() - time.time()
-
-    def time(self):
-        return time.time() + self.ahead
-
-    def now(self, tz=None):
-        return dt.datetime.fromtimestamp(self.time(), tz or dt.timezone.utc)
-
-    def days_on(self, n, hour=12):
-        self.ahead += n * 86400 + (hour - 12) * 3600
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    import routes.pulse as rt
-    clock = Clock()
-    monkeypatch.setattr(rt, 'time', clock)
-    monkeypatch.setattr(rt, 'datetime', clock)
-    # Cookies are dated by the real clock, months before this one.
-    monkeypatch.setattr(rt, 'GUEST_SECONDS', 10 ** 10)
-    return clock
-
-
-@pytest.fixture
-def pulse(browser, live_server, tmp_path, monkeypatch, clock):
-    """pulse(size=PC, mine=True) -> a signed-in Window."""
-    base = Lite(tmp_path)
-    monkeypatch.setattr(pulse_store, 'db_cursor', base.cursor)
-    STORE.forget()
-    _admin_headers(monkeypatch)
-    live_server.accepting = True
-    opened = []
-
-    def go(**how):
-        opened.append(Window(browser, live_server.url, ahead=clock.ahead, **how))
-        return opened[-1]
-
-    yield go
-    problems = [p for w in opened for p in w.problems]
-    for w in opened:
-        w.close()
-    live_server.wait_idle()
-    live_server.accepting = False
-    live_server.wait_idle()
-    assert problems == []
-
-
-def seed(*lines, notes=None):
-    """Put lines in the list: (text, place, [the ones under it])."""
-    device, ops, last = Device('seed'), [], {}
-
-    def add(text, to, kids=()):
-        op = device.op('add', f'seedline{len(ops):04}', text=text, to=to, after=last.get(str(to)))
-        last[str(to)] = op['line']
-        ops.append(op)
-        for kid in kids:
-            words, below = (kid, ()) if isinstance(kid, str) else kid
-            add(words, under(op['line']), below)
-
-    for text, to, *kids in lines:
-        add(text, to, *kids)
-    if notes is not None:
-        ops.append(device.op('notes', text=notes, over=0))
-    head = STORE.head()
-    answer = STORE.save(ops, head.rev, head.list_id, NOW)
-    assert all(r['ok'] for r in answer['results']), answer['results']
-
-
-def server():
-    """The server's open lines and Notes, as pulse_page.dump() has them."""
-    found = STORE.everything()
-    rows = sorted([r['id'], r['place'], r['day'], r['part'], r['parent'], r['pos'], r['text']]
-                  for r in found['lines'] if r['state'] == 'open')
-    return rows, found['notes']
-
-
-def texts():
-    return [r[-1] for r in server()[0]]
-
+from pulse_fakes import BACKLOG, NOW, TODAY, Device, day, random_op
+from pulse_page import BIG, PC, PHONE, STORE, cut_off, dump, paste, repeats, seed, server, texts
 
 SOME = [('water the plants', day(0, 'd')), ('call the office', day(0, 'd'), ['ask about the form', 'and the fee']),
         ('a third thing', day(0, 'd'))]
@@ -229,13 +139,6 @@ def test_quick_add_lands_where_it_belongs(pulse):
     assert w.page.locator('#root img').count() == 0
     assert w.page.locator("#root a[href='https://example.com/a/b?c=1']").count() == 1
     assert [r['part'] for r in STORE.everything()['lines'] if 'img' in r['text']] in ([], ['a'])
-
-
-def paste(w, html, plain='x'):
-    w.js("""([html, plain]) => {
-        const d = new DataTransfer(); if (html) d.setData('text/html', html); d.setData('text/plain', plain);
-        document.querySelector('.ln.ed .tx').dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true}));
-    }""", [html, plain])
 
 
 def test_pasting_a_list_from_a_google_doc(pulse):
@@ -406,7 +309,7 @@ def test_on_the_phone(pulse):
     assert w.js('Pulse.book().notes.text') == '\tbuy milk' and w.js('document.activeElement.id') == 'notes'
     page.tap('#keys [aria-label=Done]')
     w.line('call the office').locator('.tx').tap()
-    page.tap('#keys [aria-label=Move]')
+    page.tap('#keys [aria-label="Move or repeat"]')
     page.tap('#menu .mv button:has-text("Backlog")')
     assert [0, 'call the office'] in w.lines('backlog')
     w.saved()
@@ -728,7 +631,7 @@ def test_download_everything_and_put_it_back(pulse, tmp_path):
     with w.page.expect_download() as safety:            # the list as it is now, first
         w.page.click('[data-act=restore]')
     assert safety.value.suggested_filename == 'pulse-before-restore.json'
-    w.page.wait_for_selector('#toast')
+    w.page.wait_for_selector('#toast:has-text("The list is back")')
     w.page.click('#brand')
     assert dump(w) == server() == before
     w.page.reload()
@@ -755,7 +658,7 @@ def test_a_new_version_loads_itself_when_nothing_is_going_on(pulse, monkeypatch)
     w.type(' s')
     w.saved()
     w.page.wait_for_timeout(3200)
-    assert w.page.locator('.ln.ed').count() == 1        # not while he's in a line
+    assert w.page.locator('.ln.ed').count() == 1        # not while the caret is in a line
     w.key('Escape')
     w.until("document.documentElement.dataset.version === 'newer'")
 
@@ -765,7 +668,7 @@ def test_a_new_version_loads_itself_when_nothing_is_going_on(pulse, monkeypatch)
 class Hands:
     """Someone at one window, doing anything at all, with the real mouse and
     keyboard. Every word typed is one of a kind, so none can go missing
-    unnoticed. A word he takes back himself with Undo is let go."""
+    unnoticed. A word taken back with Undo is let go."""
 
     def __init__(self, window, rng, name):
         self.w, self.rng, self.name, self.n = window, rng, name, 0
@@ -793,12 +696,14 @@ class Hands:
         return box
 
     def line(self):
-        return self.click('.ln:not(.done):not(.ed)', '.tx') and self.w.page.locator('.ln.ed').count()
+        """Click in any line. The list can move just before the click lands,
+        and then the caret isn't in one."""
+        return self.click('.ln:not(.done):not(.ed)', '.tx') and self.w.js("document.activeElement.matches('.ln.ed .tx')")
 
     def act(self):
         w, rng = self.w, self.rng
-        kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave'],
-                           [5, 10, 6, 8, 2, 2, 1, 4, 3, 2, 3])[0]
+        kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave', 'repeat'],
+                           [5, 10, 6, 8, 2, 2, 1, 4, 3, 2, 3, 2])[0]
         if kind == 'add':
             w.page.select_option('#where', index=rng.choice([0, 0, 0, 1, 3, 7]))
             w.page.focus('#add')
@@ -827,7 +732,7 @@ class Hands:
             w.key('Escape')
             if self.click('.ln:not(.done):not(.ed)', '.tx', button='left') and w.page.locator('.ln.ed').count():
                 w.key('Shift+ArrowDown', 'Delete')
-        elif kind == 'notes' and self.click('.nv'):
+        elif kind == 'notes' and self.click('.nv') and w.js("document.activeElement.id === 'notes'"):
             w.key(rng.choice(['Control+Home', 'Control+End', 'End']))
             w.type(f' {self.word()} ')
         elif kind == 'drag':
@@ -839,6 +744,13 @@ class Hands:
                 b.first.click()
         elif kind == 'leave':
             w.key('Escape')
+        elif kind == 'repeat':
+            w.key('Escape')
+            if self.click('.ln:not(.done):not(.sub)', '[data-act=menu]'):
+                self.click('#menu > button')            # any of them: add a line under it, delete, how often, stop, Settings
+            if w.page.locator('.set').count():
+                self.click('.cell button')
+                w.page.click('#setb')
 
 
 def bad_line(w, rng, how):
@@ -863,6 +775,8 @@ def bad_line(w, rng, how):
 # PULSE_RUNS=12 does it that many times, each with other random edits.
 @pytest.mark.parametrize('seed_no', range(1, 1 + int(os.environ.get('PULSE_RUNS', 1))))
 def test_500_edits_in_two_windows_on_a_bad_line_and_a_restart(pulse, live_server, monkeypatch, seed_no):
+    repeats(('feed the cat', {'slots': [['m', '', [0, 1, 2, 3, 4, 5, 6]]]}, 'wet food'),
+            ('1700 - stretch', {'slots': [['e', '', [0, 1, 2, 3, 4]], ['m', '0800', [5, 6]]]}, '1700 - long walk'))
     seed(*SOME, ('old one', day(-4, 'd')), *((f'line {n}', day(n % 7, 'amde'[n % 4]), ['under it']) for n in range(8)),
          ('someday', BACKLOG), notes='notes')
     rng, how = random.Random(seed_no), {'bad': True, 'calls': 0}

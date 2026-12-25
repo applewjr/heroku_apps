@@ -220,6 +220,25 @@ blossom_errors_today:
           AND submit_time >= DATE(CONVERT_TZ(NOW(), 'UTC', 'America/Los_Angeles'));
 
 
+##### Pulse #####
+
+# Hours since Pulse's last morning email (Scheduler, 11:00 UTC: 3am PST, 4am
+# PDT), the daily backup of the list. By 5am it's either an hour or two, or more
+# than a day. A job that ran and failed alerts by itself; this is for one that
+# never ran. 0 until the first email ever went out. Two hours a day, so it
+# can't send an email every hour while it's broken.
+pulse_email:
+    sev: warn
+    description: "Pulse's morning email, scheduler 11:00 UTC"
+    compare: "<="
+    threshold: 20
+    only_between_pst: [5, 6]
+    sql: |
+        SELECT COALESCE(TIMESTAMPDIFF(HOUR, MAX(CAST(v AS DATETIME)), UTC_TIMESTAMP()), 0)
+        FROM pulse_kv
+        WHERE k = 'emailed';
+
+
 ##### JawsDB capacity #####
 
 # Leopard Shared meters exactly two things: 1 GB of storage and 15 concurrent

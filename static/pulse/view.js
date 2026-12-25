@@ -22,17 +22,33 @@
 
   /* ---------------------------------------------------------------- changes, and taking them back */
   var group = null;
-  function refresh() { S = P.replay(); if (edit && edit.draft) P.apply(S, edit.draft); }
+  function refresh() {
+    S = P.replay(); if (!edit) return;
+    if (edit.draft) { P.apply(S, edit.draft); if (edit.rule) P.apply(S, { kind: "rule", line: edit.id, set: edit.rule }); return; }
+    // Closed on another device, or a day its repeat isn't due anymore. It stays
+    // while the caret is in it, and typing in it brings it back.
+    var row = S.rows[edit.id]; if (row && row.state !== "open" && !isStruck(edit.id)) { P.reopen(S, row); edit.held = true; }
+  }
   function op(o) {
     var row = S.rows[o.line], back = null;
     if (o.kind === "add") back = { kind: "remove", line: o.line };
     if (o.kind === "text") { back = { kind: "text", line: o.line, text: row.text, from: o.text }; Object.assign(o, P.over(o.line)); }
     if (o.kind === "move") { back = P.where(S, row); back.kind = "move"; back.line = o.line; }
-    P.push(o); P.apply(S, o);
+    if (back && row && untouched(row)) back.own = 0;
+    if (o.kind === "rule") back = unrule(o);
+    P.push(o); P.apply(S, o); if (o.kind !== "add") P.tidy(S);
     if (o.kind === "check") back = { kind: "uncheck", undoes: o.id, closed: o.closed || [] };
     if (o.kind === "remove") back = { kind: "restore", undoes: o.id, closed: o.closed || [] };
     if (group && back) group.unshift(back);
     return o;
+  }
+  function untouched(row) { return !!row.series && !row.own; }         // a repeat's line that was never changed by hand
+  function unrule(o) {
+    var old = S.rules[o.line] || P.newRule(), back = { kind: "rule", line: o.line, set: {} };
+    for (var name in old) if (name !== "id") back.set[name] = old[name];
+    if (o.first) back.apart = [o.first].concat(Object.keys(o.subs));
+    if (o.apart) { back.subs = {}; o.apart.forEach(function (id) { var r = S.rows[id]; if (r.series === o.line) back.first = id; else back.subs[id] = r.series; }); }
+    return back;
   }
   function remember(back) { if (back.length) { hist.push(back); if (hist.length > 80) hist.shift(); } }
   /* Everything inside is one step for Undo. */
@@ -49,6 +65,8 @@
 
   function kids(id) { return P.linesIn(S, { place: "sub", parent: id }); }
   function siblings(row) { return P.linesIn(S, P.placeOf(row)); }
+  /* The repeat a line comes from, while it still repeats. */
+  function repeatOf(row) { var like = row.series && S.rows[row.series]; return like && like.state === "open" && like.place === "rule" ? like : null; }
   /* A new or moved line with a time goes after the last one that's earlier;
      any other goes on top. */
   function spot(to, text, not) {
@@ -87,7 +105,7 @@
   var struck = {}, sweeper = 0;                 // the check's id -> the lines it closed, still shown
   function isStruck(id) { for (var k in struck) if (struck[k].indexOf(id) >= 0) return k; return ""; }
   function check(ids) {
-    endEdit();
+    endEdit(); if (view === "set") { draw(); return; }        // a repeat isn't done, only its lines are
     var by = ids.length === 1 && isStruck(ids[0]);
     act(function () {
       if (by) { op({ kind: "uncheck", undoes: by, closed: struck[by] }); delete struck[by]; }
@@ -111,7 +129,10 @@
   function foldKey() { return "folds-" + (small.matches ? "phone" : "pc"); }
   function readFolds() { var f = P.read(foldKey()) || [{}, {}]; fold = f[0]; shut = f[1]; }
   function keepFolds() { P.write(foldKey(), [fold, shut]); }
-  function unfold(id) { if (fold[id]) { delete fold[id]; keepFolds(); } }
+  var unfolded = {};                            // in Settings it's the other way around: folded until opened
+  function isRepeat(id) { return !!S.rows[id] && S.rows[id].place === "rule"; }
+  function isFolded(id) { return isRepeat(id) ? !unfolded[id] : !!fold[id]; }
+  function setFold(id, on) { if (isRepeat(id)) unfolded[id] = !on; else if (on !== !!fold[id]) { if (on) fold[id] = 1; else delete fold[id]; keepFolds(); } }
 
   /* ---------------------------------------------------------------- drawing */
   /* Words to nodes: links, bold, a leading time and commands. Never as HTML. */
@@ -119,7 +140,7 @@
     if (/^(& )?([A-Z]:\\|\.venv\\)/.test(raw)) { to.append(el("span", "cmd", raw), btn("cp", "copy", "copy", "Copy the whole command")); return; }
     var time = /^(\**)((?:[01]\d|2[0-3])[0-5]\d(?:-\d{4})?)(?= ?- )/.exec(raw), rest = raw;
     if (time) { to.append(el("span", "tm" + (day === today && time[2].slice(0, 4) < P.clock() ? " late" : ""), time[2])); rest = time[1] + raw.slice(time[0].length); }
-    var re = /\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:[^)\s]+)\)|(https?:\/\/[^\s]+)/g, at = 0, m;
+    var re = /\*\*(.+?)\*\*(?!\*)|\[([^\]]+)\]\((https?:[^)\s]+)\)|(https?:\/\/[^\s]+)/g, at = 0, m;
     while ((m = re.exec(rest))) {
       if (m.index > at) to.append(rest.slice(at, m.index));
       if (m[1]) { var b = el("b"); format(b, m[1]); to.append(b); } else to.append(link(m[3] || m[4], m[2] || m[4]));
@@ -128,21 +149,37 @@
     if (at < rest.length) to.append(rest.slice(at));
   }
   function link(url, text) { var a = el("a", "", text); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.title = url; return a; }
+  P.format = format;
   function ago(day) { return P.gap(day, today) < 7 ? "from " + DAYS[P.dow(day)] : "since " + md(day); }
+  /* What a line on today's list says about the days before. The missed ones of
+     a repeat are folded under the newest. */
+  function tagOf(l) {
+    var missed = {}, late = l.day < today;
+    (function look(id) { (L.miss[id] || []).forEach(function (r) { missed[r.series_day] = 1; look(r.id); }); })(l.id);
+    var days = Object.keys(missed).sort(), last = days[days.length - 1];
+    if (!untouched(l) || !days.length) return late && l.series_day !== today ? ago(l.day) : "";
+    var n = days.length + (late && l.series_day < today ? 1 : 0), gap = P.gap(last, today);
+    return n > 1 ? "missed " + n + " in a row" : gap === 1 ? "not done yesterday" : gap <= 7 ? "not done last " + DAYS[P.dow(last)] : "not done on " + md(last);
+  }
 
   /* Every line that shows, by where it shows. */
   function sorted() {
-    var out = { sub: {}, days: {}, backlog: [], later: [] }, last = P.plus(today, 6);
+    var out = { sub: {}, days: {}, backlog: [], later: [], rule: [], miss: {} }, last = P.plus(today, 6);
     week().forEach(function (d) { out.days[d] = { a: [], m: [], d: [], e: [] }; });
     for (var id in S.rows) {
-      var r = S.rows[id]; if (r.state !== "open" && !isStruck(id)) continue;
+      var r = S.rows[id];
+      if (r.place === "day" && r.parent) { if (r.state === "miss") (out.miss[r.parent] = out.miss[r.parent] || []).push(r); continue; }
+      if (r.state !== "open" && !isStruck(id)) continue;
       if (r.place === "sub") (out.sub[r.parent] = out.sub[r.parent] || []).push(r);
-      else if (r.place === "backlog") out.backlog.push(r);
+      else if (r.place === "backlog" || r.place === "rule") out[r.place].push(r);
       else { var d = P.shownOn(r.day); if (d > last) out.later.push(r); else out.days[d][r.part].push(r); }
     }
     for (var p in out.sub) out.sub[p].sort(P.inOrder);
     for (var day in out.days) P.PARTS.forEach(function (part) { out.days[day][part].sort(P.inOrder); });
-    out.backlog.sort(P.inOrder);
+    out.backlog.sort(P.inOrder); out.rule.sort(P.inOrder);
+    // Repeats are filled in for two weeks. Past the seventh day they only show when something was done to them.
+    function touched(r) { return !untouched(r) || (out.sub[r.id] || []).some(touched); }
+    out.later = out.later.filter(function (r) { return touched(r) || r.day !== r.series_day; });
     out.later.sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : P.PARTS.indexOf(a.part) - P.PARTS.indexOf(b.part) || P.inOrder(a, b); });
     return out;
   }
@@ -158,21 +195,21 @@
     to.append(head); return closed;
   }
   function drawLine(to, l, d, day) {
-    var more = subs(l), open = !fold[l.id], editing = edit && edit.id === l.id, late = d === 0 && l.place === "day" && l.day < today;
+    var more = subs(l), open = !isFolded(l.id), editing = edit && edit.id === l.id, late = d === 0 && l.place === "day" && l.day < today, set = day === "rule";
     var row = key(el("div", "ln" + (d ? " sub" : "") + (l.state === "done" ? " done" : "") + (editing ? " ed" : "") + (sel.ids.indexOf(l.id) >= 0 ? " sel" : "")), "l:" + l.id);
     row.style.setProperty("--d", d); row.dataset.id = l.id;
     var gut = el("div", "gut"), body = el("div", "body"), tx = el("span", "tx"), grip = btn("grip", "\u283F", "", "Drag to move");
-    gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
+    gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), set ? el("span", "box none") : btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
     if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = false; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day);
     body.append(tx);
     if (day === "later" && d === 0) body.append(el("span", "tag", nice(l.day) + ", " + md(l.day)));
-    if (late) body.append(el("span", "tag", ago(l.day)));
+    var tag = d === 0 && day === today && tagOf(l); if (tag) body.append(el("span", "tag", tag));
     if (more.length && !open) body.append(el("span", "kids", "+" + count(l)));
-    if (late && P.gap(l.day, today) >= 3) body.append(btn("tob", "to Backlog", "tobacklog", "It has been moving along for " + P.gap(l.day, today) + " days"));
-    if (d === 0) {
+    if (late && P.gap(l.day, today) >= 3 && (l.own || !repeatOf(l))) body.append(btn("tob", "to Backlog", "tobacklog", "It has been moving along for " + P.gap(l.day, today) + " days"));
+    if (d === 0 && !set) {
       var tools = el("span", "tools"), next = day === "backlog" || day === "later" ? today : P.plus(day, 1);
       if (week().indexOf(next) >= 0) { var b = btn("", "\u2192", "send", "Move to " + (next === today ? "today" : DAYS[P.dow(next)])); b.dataset.to = next; tools.append(b); }
-      tools.append(btn("", "\u22EF", "menu", "Move")); body.append(tools);
+      tools.append(btn("", "\u22EF", "menu", "Move or repeat")); body.append(tools);
     }
     row.append(gut, body); to.append(row);
     if (open) more.forEach(function (x) { drawLine(to, x, d + 1, day); });
@@ -190,6 +227,7 @@
     });
     return to;
   }
+  P.drawRepeat = function (to, l) { drawLine(to, l, 0, "rule"); };      // for Settings
   function drawBox(k, name, lines, note, button) {        // Backlog, Later
     var b = key(el("div", "panel"), k); b.dataset.day = k; b.id = k;
     if (!drawHead(b, k, name, lines, [el("span", "ct", lines.length + note), button])) lines.forEach(function (l) { drawLine(b, l, 0, k); });
@@ -217,21 +255,25 @@
       if (!small.matches) wrap.append(left, right);
       fresh.append(wrap);
     }
-    var hold = how.hold ? holdStill() : null;
+    var hold = how.hold ? holdStill() : null, on = document.activeElement, inRule = on.closest("[data-rule]");
     if (root.dataset.layout !== layout) {
       root.querySelectorAll("[data-key]").forEach(function (x) { if (x.scrollTop) scrolls[root.dataset.layout + x.dataset.key] = x.scrollTop; });
       root.replaceChildren(fresh); root.dataset.layout = layout;
       root.querySelectorAll("[data-key]").forEach(function (x) { var y = scrolls[layout + x.dataset.key]; if (y) x.scrollTop = y; });
     } else patch(root, fresh);
     if (hold) hold();
+    if (inRule && !on.isConnected) {            // the button or list just used was built anew
+      var same = root.querySelector('[data-rule="' + inRule.dataset.rule + '"] [aria-label="' + on.getAttribute("aria-label") + '"]'); if (same) same.focus({ preventScroll: true });
+    }
     drawAround(); drawing = false;
     if (edit) focusEdit();
   }
   P.draw = draw;
+  P.using = null;                               // settings.js: the box in a repeat's row being typed in
   /* Only what differs changes in the page. The line being typed in is never
      moved or rebuilt: the ones around it are. */
   function patch(old, fresh) {
-    var have = {}, at = old.firstChild, typed = old.querySelector(":scope > .ln.ed, :scope > .nt");
+    var have = {}, at = old.firstChild, box = P.using || document.activeElement, typed = old.querySelector(":scope > .ln.ed, :scope > .nt");
     old.childNodes.forEach(function (c) { have[c.dataset.key] = c; });
     Array.from(fresh.childNodes).forEach(function (n) {
       var was = have[n.dataset.key];
@@ -240,12 +282,12 @@
       if (was !== at && was === typed) while (at && at !== was) { var gone = at; at = at.nextSibling; gone.remove(); }
       if (was === at) at = at.nextSibling; else old.insertBefore(was, at);
       if (was.className === "nt" && n.className === "nt") return;
-      if (/^(wrap|col|panel)\b/.test(n.className)) {
+      if (/^(wrap|col|panel|set|others|rules|rule|what)\b/.test(n.className)) {
         if (was.className !== n.className) was.className = n.className;
         patch(was, n);
       } else if (was === typed && n.classList.contains("ed")) {
         was.className = n.className; was.style.cssText = n.style.cssText; was.firstChild.replaceWith(n.firstChild);
-      } else if (!was.isEqualNode(n)) was.replaceWith(n);
+      } else if (!was.isEqualNode(n) && !(box.tagName === "INPUT" && box.closest(".rule") && was.contains(box))) was.replaceWith(n);      // a date being typed keeps its place
     });
     for (var k in have) have[k].remove();
   }
@@ -284,7 +326,7 @@
   function sync() { var s = P.status(), x = $("sync"); x.className = "sync " + s[0]; x.lastElementChild.textContent = s[1]; }
   P.told = sync;
   function jump(day) { if (shut[day]) { delete shut[day]; keepFolds(); draw(); } $("d" + day).scrollIntoView(); }
-  function show(what) { endEdit(); endNotes(); pickNone(); view = what; draw(); }
+  function show(what) { endEdit(); endNotes(); pickNone(); view = what; if (what === "set") P.openSettings(); draw(); }
   P.show = show;
 
   /* ---------------------------------------------------------------- Notes: free text. Tab, bullets and Enter work as in a Word doc */
@@ -346,34 +388,36 @@
     if (edit && edit.id !== id) endEdit();
     if (noting) { noting = null; P.settle(); }
     pickNone(); var o = P.over(id);
-    if (!edit) edit = { id: id, was: draft ? "" : S.rows[id].text, over: o.over, on: o.on, draft: draft || null, added: false };
+    if (!edit) edit = { id: id, was: draft ? "" : S.rows[id].text, over: o.over, on: o.on, draft: draft || null, added: false, made: untouched(S.rows[id]) };
     edit.pos = pos; edit.place = true; draw();
   }
   function newLine(to, after) {
     endEdit(); var o = { kind: "add", line: P.newId(), text: "", to: to, after: after };
-    if (to.place === "sub") unfold(to.parent);
+    if (to.place === "sub") setFold(to.parent, false);
     P.apply(S, o); startEdit(o.line, 0, o);
   }
   function setText(text) {
-    S.rows[edit.id].text = text;
+    S.rows[edit.id].text = text; S.rows[edit.id].own = 1;
     if (!edit.draft) { edit.on = P.type({ kind: "text", line: edit.id, text: text, over: edit.over, on: edit.on }).id; return; }
     edit.draft.text = text; if (!text.trim()) return;
     edit.on = P.push(edit.draft, true).id; edit.draft = null; edit.added = true;
+    if (edit.rule) P.push({ kind: "rule", line: edit.id, set: edit.rule });
   }
   /* Keep what was typed. A line left empty goes away. */
   function endEdit() {
-    if (!edit) return; var e = edit, row = S.rows[e.id]; edit = null; P.settle();
-    if (e.draft) { delete S.rows[e.id]; return; }
+    if (!edit) return; var e = edit, row = S.rows[e.id]; edit = null; P.settle(); if (e.held) refresh();
+    if (e.draft) { delete S.rows[e.id]; delete S.rules[e.id]; return; }
     if (!row) return;
+    var words = { kind: "text", line: e.id, text: e.was, from: row.text }; if (e.made) words.own = 0;
     if (!row.text.trim() && !kids(e.id).length) {
       var o = P.push({ kind: "remove", line: e.id }); P.apply(S, o);
-      if (!e.added) remember([{ kind: "restore", undoes: o.id, closed: o.closed || [] }, { kind: "text", line: e.id, text: e.was, from: row.text }]);
-    } else if (e.added) remember([{ kind: "remove", line: e.id }]);
-    else if (row.text !== e.was) remember([{ kind: "text", line: e.id, text: e.was, from: row.text }]);
+      if (!e.added) remember([{ kind: "restore", undoes: o.id, closed: o.closed || [] }, words]);
+    } else if (e.added) remember((e.rule ? [{ kind: "rule", line: e.id, set: P.newRule() }] : []).concat({ kind: "remove", line: e.id }));
+    else if (row.text !== e.was) remember([words]);
   }
   function stopEdit() { if (edit) { endEdit(); draw(); } }
   function focusEdit() {
-    var t = editor(); if (!t || document.activeElement === t && !edit.place) return;
+    var t = editor(), on = document.activeElement; if (!t || !edit.place && on !== document.body) return;      // it has the caret, or it was just left for another box
     if (document.activeElement !== t) t.focus({ preventScroll: true });
     setCaret(t, edit.pos); edit.place = false; t.closest(".ln").scrollIntoView({ block: "nearest" });
   }
@@ -397,7 +441,7 @@
         if (out) { if (row.place !== "sub") return; var up = S.rows[row.parent]; move.to = P.placeOf(up); if (move.to.day) move.to.day = P.shownOn(up.day); move.after = up.id; }
         else {
           var all = siblings(row), over = all[all.indexOf(row) - 1]; if (!over) return;
-          var under = kids(over.id); move.to = { place: "sub", parent: over.id }; move.after = under.length ? under[under.length - 1].id : null; unfold(over.id);
+          var under = kids(over.id); move.to = { place: "sub", parent: over.id }; move.after = under.length ? under[under.length - 1].id : null; setFold(over.id, false);
         }
         any = true; op(move);
       });
@@ -426,7 +470,7 @@
       try { fn([id]); } finally { P.push = push; } hist.length = Math.min(hist.length, before);
       var now = P.where(S, row); draft.to = now.to; if (draft.to.day) draft.to.day = P.shownOn(draft.to.day); draft.after = now.after;
     } else {
-      if (!S.rows[id].text.trim()) return;      // emptied: it goes away when he leaves it
+      if (!S.rows[id].text.trim()) return;      // emptied: it goes away when the caret leaves it
       endEdit(); fn([id]);
     }
     startEdit(id, pos, draft);
@@ -437,7 +481,7 @@
     if (!text.trim()) { if (row.place === "sub") onEdit(function (ids) { indent(ids, true); }); else stopEdit(); return; }
     if (!pos) { var where = P.where(S, row); newLine(to, where.after); return; }       // at the start: a new line above
     var head = text.slice(0, pos).trim(), rest = text.slice(pos).trim(), after = id;
-    if (kids(id).length && !fold[id]) { to = { place: "sub", parent: id }; after = null; }
+    if (kids(id).length && !isFolded(id)) { to = { place: "sub", parent: id }; after = null; }
     if (!rest) { if (head !== text) rewrite(head, pos); newLine(to, after); return; }
     endEdit(); var line = P.newId();
     act(function () { op({ kind: "text", line: id, text: head }); op({ kind: "add", line: line, text: rest, to: to, after: after }); });
@@ -452,7 +496,7 @@
     else if (e.key === "Enter") { take(); enter(t, pos); }
     else if (e.key === "Tab") { take(); onEdit(function (ids) { indent(ids, e.shiftKey); }); }
     else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { take(); onEdit(function (ids) { shift(ids, e.key === "ArrowUp" ? -1 : 1); }); }
-    else if (e.shiftKey && (e.key === "ArrowUp" && atEdge(t, -1) || e.key === "ArrowDown" && atEdge(t, 1)) && !edit.draft) { take(); endEdit(); pick(id, id); pickMore(e.key === "ArrowUp" ? -1 : 1); }
+    else if (e.shiftKey && (e.key === "ArrowUp" && atEdge(t, -1) || e.key === "ArrowDown" && atEdge(t, 1)) && !edit.draft && view !== "set") { take(); endEdit(); pick(id, id); pickMore(e.key === "ArrowUp" ? -1 : 1); }
     else if (e.key === "ArrowUp" && !e.shiftKey && atEdge(t, -1)) { take(); hop(-1); }
     else if (e.key === "ArrowDown" && !e.shiftKey && atEdge(t, 1)) { take(); hop(1); }
     else if (e.key === "Backspace" && !pos && getSelection().isCollapsed && !kids(id).length) {
@@ -498,6 +542,7 @@
     rows.forEach(function (r) { while (stack.length && stack[stack.length - 1][0] >= r[0]) stack.pop(); var x = [r[1], []]; (stack.length ? stack[stack.length - 1][1] : top).push(x); stack.push([r[0], x[1]]); });
     return top;
   }
+  P.pasted = pasted;
   function inline(node, bold) {
     var out = "";
     node.childNodes.forEach(function (c) {
@@ -577,6 +622,65 @@
     addEventListener("pointermove", move); addEventListener("pointerup", drop); addEventListener("pointercancel", drop);
   }
 
+  /* ---------------------------------------------------------------- repeats: from Settings, and from the menu of a line */
+  P.setRule = function (id, set) {
+    if (edit && edit.id === id && edit.draft) {           // picked before the line was typed: it goes along with the first word
+      edit.rule = Object.assign(edit.rule || {}, set); P.apply(S, { kind: "rule", line: id, set: set }); edit.place = true; draw(); return;
+    }
+    endEdit(); if (S.rows[id]) act(function () { op({ kind: "rule", line: id, set: set }); }); draw();
+  };
+  P.newRepeat = function () { var all = P.linesIn(S, { place: "rule" }); newLine({ place: "rule" }, all.length ? all[all.length - 1].id : null); };
+  P.removeRepeat = function (id) {
+    if (edit && edit.id === id && edit.draft) { stopEdit(); return; }
+    endEdit(); if (S.rows[id]) act(function () { op({ kind: "remove", line: id }); }); draw(); toast("It doesn't repeat anymore. What's on today stays", true);
+  };
+  /* A new repeat, with the lines under it as {text, id, subs}. */
+  function addRepeat(text, subs) {
+    var all = P.linesIn(S, { place: "rule" }), made = { text: text, id: P.newId() };
+    op({ kind: "add", line: made.id, text: text, to: { place: "rule" }, after: all.length ? all[all.length - 1].id : null });
+    (function below(from, into) {
+      var after = null;
+      into.subs = from.map(function (x) { after = op({ kind: "add", line: P.newId(), text: x[0], to: { place: "sub", parent: into.id }, after: after }).line; var one = { text: x[0], id: after }; below(x[1], one); return one; });
+    })(subs, made);
+    return made;
+  }
+  P.addRepeat = addRepeat;
+  P.treeOf = function (id) { return [S.rows[id].text, kids(id).map(function (k) { return P.treeOf(k.id); })]; };
+  /* Change when a line repeats, or make it: the line itself becomes the first one. */
+  function repeat(id, set) {
+    endEdit(); var row = S.rows[id], like = row && repeatOf(row); if (!row) return;
+    act(function () {
+      if (like) { op({ kind: "rule", line: like.id, set: set }); return; }
+      if (row.place !== "day") { var to = landing(today, row.text); op({ kind: "move", line: id, to: to, after: spot(to, row.text, id) }); }
+      var made = addRepeat(row.text, P.treeOf(id)[1]), subs = {};
+      (function pair(from, like) { kids(from).forEach(function (k, i) { subs[k.id] = like.subs[i].id; pair(k.id, like.subs[i]); }); })(id, made);
+      op({ kind: "rule", line: made.id, set: set, first: id, subs: subs });
+    });
+    draw(); toast("It repeats now. The coming days are filled in", true);
+  }
+  function stopRepeating(id) {                  // from a line: that one stays
+    endEdit(); var row = S.rows[id], like = row && repeatOf(row); if (!like) return;
+    var with_ = [id].concat(P.under(S, id)).filter(function (k) { return untouched(S.rows[k]) && S.rows[k].state === "open"; });
+    act(function () { if (with_.length) op({ kind: "rule", line: like.id, set: {}, apart: with_ }); op({ kind: "remove", line: like.id }); });
+    draw(); toast("It stops repeating. This one stays", true);
+  }
+  function repeatMenu(m, id, day) {
+    var row = S.rows[id], on = day === "backlog" ? today : day === "later" ? row.day : day, like = repeatOf(row), w = P.dow(on), d = +on.slice(8, 10), nth = Math.ceil(d / 7), part = /^[mde]$/.test(row.part) ? row.part : "m";
+    function to(name, set) {
+      var b = el("button", "", name); b.type = "button"; m.append(b);
+      b.onclick = function () { closeMenu(); repeat(id, Object.assign({ how: "week", starts: null, month_part: part, slots: [[part, "", [w]]] }, set)); };
+    }
+    m.append(el("b", "", like ? "It repeats. Change to" : "Repeat"));
+    to("Every day", { slots: [[part, "", [0, 1, 2, 3, 4, 5, 6]]] }); to("Weekdays", { slots: [[part, "", [0, 1, 2, 3, 4]]] }); to("Every " + DAYS[w], {});
+    to("Every other " + DAYS[w] + ", starting " + md(on), { how: "week2", starts: on }); to("Monthly, on day " + d, { how: "day", month_day: d });
+    to("Monthly, " + (nth > 4 ? "last" : ["1st", "2nd", "3rd", "4th"][nth - 1]) + " " + DAYS[w], { how: "nth", month_nth: nth > 4 ? -1 : nth, month_wd: w });
+    if (P.plus(on, 1).slice(8) === "01") to("Monthly, last day", { how: "last" });
+    if (!like) return;
+    var stop = el("button", "", "Stop repeating"), more = el("button", "", "Open in Settings"); stop.type = more.type = "button"; m.append(stop, more);
+    stop.onclick = function () { closeMenu(); stopRepeating(id); };
+    more.onclick = function () { closeMenu(); show("set"); var x = root.querySelector('[data-rule="' + like.id + '"]'); if (x) { x.classList.add("here"); x.scrollIntoView({ block: "center" }); } };
+  }
+
   /* ---------------------------------------------------------------- the menu, and the message at the bottom */
   function menu(at, ids, day) {
     closeMenu(); stopEdit(); var m = el("div", "menu"), row = el("div", "mv"), date = el("input"), other = el("label", "", "Another day ");
@@ -589,7 +693,7 @@
     if (ids.length === 1) {
       var under = el("button", "", "Add a line under it"), del = el("button", "", "Delete"); under.type = del.type = "button";
       under.onclick = function () { closeMenu(); var k = kids(ids[0]); newLine({ place: "sub", parent: ids[0] }, k.length ? k[k.length - 1].id : null); };
-      del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del);
+      del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del); repeatMenu(m, ids[0], day);
     }
     document.body.append(m); m.style.left = Math.max(4, Math.min(at.left, innerWidth - m.offsetWidth - 8)) + "px"; m.style.top = Math.max(4, Math.min(at.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px";
   }
@@ -610,11 +714,11 @@
     refresh();
     if (P.erased) { edit = noting = null; }
     if (edit) {
-      if (P.aside && P.aside.indexOf(edit.on) >= 0) edit.aside = true;     // what he's typing went into a line of its own; it stays here until he's done
+      if (P.aside && P.aside.indexOf(edit.on) >= 0) edit.aside = true;     // what's being typed went into a line of its own; it stays here until that's done
       var row = S.rows[edit.id], waits = P.waiting().some(function (o) { return o.line === edit.id && (o.kind === "text" || o.kind === "add"); });
       if (!row || row.state !== "open" && !isStruck(edit.id)) { edit = null; P.settle(); }
       else if (!edit.draft && !waits && !edit.aside && typedIn) {
-        // Nothing of his is on its way, so the line's words are the server's.
+        // Nothing typed here is on its way, so the line's words are the server's.
         if (row.text !== typedIn.textContent) { edit.pos = slide(typedIn.textContent, row.text, caret(typedIn)); if (!edit.added && edit.on === null) edit.was = row.text; typedIn.textContent = row.text; setCaret(typedIn, edit.pos); }
         edit.over = row.text_rev; edit.on = null;
       } else if (typedIn) row.text = typedIn.textContent;
@@ -640,7 +744,7 @@
   /* ---------------------------------------------------------------- clicks and keys */
   var acts = {
     check: function (b, id) { check([id]); },
-    fold: function (b, id) { if (fold[id]) delete fold[id]; else fold[id] = 1; keepFolds(); draw(); },
+    fold: function (b, id) { setFold(id, !isFolded(id)); draw(); },
     shut: function (b) { var k = b.closest(".panel").dataset.key.replace(/^d:/, ""); if (shut[k]) delete shut[k]; else shut[k] = 1; keepFolds(); draw(); },
     foldall: function (b) {
       var p = b.closest(".panel"), all = Array.from(p.querySelectorAll(".ln:not(.sub)")).filter(function (x) { return x.querySelector("button.fold"); }), open = all.some(function (x) { return !fold[x.dataset.id]; });
@@ -658,7 +762,8 @@
     refusedcopy: function (b) { var id = b.parentNode.dataset.id; copy(P.refused().filter(function (x) { return x.id === id; })[0].text, b); },
     refusedclose: function (b) { P.closeRefused(b.parentNode.dataset.id); draw(); }
   };
-  P.acts = acts;
+  P.acts = acts; P.op = op; P.act = act; P.endEdit = endEdit; P.kids = kids;
+  P.lines = function () { return L; };
   function clicked(e) {
     var b = e.target.closest("[data-act]"), ln = e.target.closest(".ln[data-id]"), id = ln && ln.dataset.id;
     if (b) { if (acts[b.dataset.act]) acts[b.dataset.act](b, id, e); return; }
@@ -667,7 +772,7 @@
     if (ln && ln.classList.contains("ed")) return;
     if (sel.ids.length && !e.shiftKey) { pickNone(); draw(); }
     if (!ln || !e.target.closest(".body")) return;
-    if (e.shiftKey) { pick(sel.from || id, id); return; }
+    if (e.shiftKey && view !== "set") { pick(sel.from || id, id); return; }
     if (ln.classList.contains("done")) return;
     var text = S.rows[id].text, tx = ln.querySelector(".tx"), pos = text.length, r = document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY);
     if (r && tx.contains(r.startContainer) && tx.textContent === text) { var pre = document.createRange(); pre.selectNodeContents(tx); pre.setEnd(r.startContainer, r.startOffset); pos = pre.toString().length; }
@@ -696,7 +801,7 @@
   root.addEventListener("focusout", function (e) {
     var t = e.target; if (drawing) return;
     function left() {
-      if (t.id === "notes") { if (noting && document.activeElement !== t && document.hasFocus()) endNotes(); }
+      if (t.id === "notes") { if (noting && document.activeElement.id !== "notes" && document.hasFocus()) endNotes(); }
       else if (edit && t.closest(".ln") && t.closest(".ln").dataset.id === edit.id && document.activeElement !== editor()) stopEdit();
     }
     if (!t.matches("#notes, .ln .tx")) return;
@@ -732,7 +837,7 @@
     ["\u21E5", "Indent", function () { if (noting) shiftNotes($("notes"), false, true); else onEdit(function (ids) { indent(ids, false); }); }],
     ["\u2191", "Up", function () { onEdit(function (ids) { shift(ids, -1); }); }], ["\u2193", "Down", function () { onEdit(function (ids) { shift(ids, 1); }); }],
     ["\u2713", "Check off", function () { if (edit.draft) stopEdit(); else check([edit.id]); }],
-    ["\u22EF", "Move", function (e) { var r = S.rows[edit.id]; if (edit.draft) { stopEdit(); return; } while (r.parent) r = S.rows[r.parent]; stopEdit(); menu(e.target.getBoundingClientRect(), [r.id], r.place === "day" ? P.shownOn(r.day) : r.place); }],
+    ["\u22EF", "Move or repeat", function (e) { var r = S.rows[edit.id]; if (edit.draft || view === "set") { stopEdit(); return; } while (r.parent) r = S.rows[r.parent]; stopEdit(); menu(e.target.getBoundingClientRect(), [r.id], r.place === "day" ? P.shownOn(r.day) : r.place); }],
     ["Done", "Done", function () { if (noting) endNotes(); else stopEdit(); }]
   ].forEach(function (k, i) {
     var b = el("button", i > 1 && i < 6 ? "line" : "", k[0]); b.type = "button"; b.title = k[1]; b.setAttribute("aria-label", k[1]);
@@ -754,7 +859,7 @@
   }
   /* The minute hand: a time that has passed turns red, and at 0300 the day
      moves on. */
-  setInterval(function () { var day = P.today(); if (day !== today && !small.matches && !edit && root.querySelector(".days")) root.querySelector(".days").scrollTop = 0; draw({ hold: day === today }); }, 30000);
+  setInterval(function () { var day = P.today(); if (day !== today && !small.matches && !edit && root.querySelector(".days")) root.querySelector(".days").scrollTop = 0; if (day !== today) refresh(); draw({ hold: day === today }); }, 30000);
 
   P.book = function () { return S; };           // for the tests
   P.begin = function () { readFolds(); refresh(); draw(); P.start(); };

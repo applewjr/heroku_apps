@@ -268,6 +268,7 @@ place:
 | youtube_trending_revamp_v3 | `job:youtube_trending_revamp_v3` | `youtube_grouped_today` |
 | redis_solves_daily | `job:redis_solves_daily` | none (a missed day only leaves that day's hash out) |
 | mtg_prices_bsky | its own `FAILED:` / `WARNING:` email, and `job:mtg_prices_bsky` | its daily email, which it still sends |
+| pulse_email | `job:pulse_email` | `pulse_email` |
 
 For the middle column to work a script has to **raise** when its work didn't
 get done. The espresso import and the Redis drain (both retired since) used to
@@ -289,6 +290,7 @@ as the command, so there is no flag-parsing ambiguity to protect against. (The
 | youtube_trending_revamp_v3 | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_youtube/youtube_trending_revamp_v3.py` |
 | redis_solves_daily | `timeout -s INT -k 60 300 python -m monitoring.run_job scheduled_tasks_redis/redis_solves_daily.py` (daily, 10:30 UTC) |
 | mtg_prices_bsky | `timeout -s INT -k 60 600 python -m monitoring.run_job scheduled_tasks_mtg/mtg_prices_bsky.py` |
+| pulse_email | `timeout -s INT -k 60 300 python -m monitoring.run_job scheduled_tasks_pulse/pulse_email.py` (daily, 11:00 UTC) |
 
 `mtg_prices.py` is deliberately absent - it is the Twitter-era predecessor of
 `mtg_prices_bsky.py`. Wrap it too if it is still scheduled.

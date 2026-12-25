@@ -1,9 +1,10 @@
 """Pulse's page in the browser tests: signed in, with a list of its own.
 
-pulse(...) opens a window. Its database is tests/pulse_fakes.py's SQLite one, and
-the lines are made up.
+The `pulse` fixture (conftest.py) opens a window. Its database is
+tests/pulse_fakes.py's SQLite one, and the lines are made up.
 """
 
+import datetime as dt
 import json
 import os
 import sys
@@ -17,8 +18,31 @@ except ImportError:          # not installed: conftest.py skips the tests
     Error = Exception
 
 import config  # noqa: E402
+from functions import pulse_days, pulse_store  # noqa: E402
+from pulse_fakes import NOW, RULE_PLACE, Device, under  # noqa: E402
 
+STORE = pulse_store.PRACTICE
 PC, BIG, PHONE = (1280, 800), (2560, 1300), (402, 874)
+
+
+class Clock:
+    """The server's time: noon on TODAY when the test starts. When a test moves
+    it on, the page follows: it sets its clock by the server's answers."""
+
+    def __init__(self):
+        self.ahead = NOW.timestamp() - time.time()
+
+    def time(self):
+        return time.time() + self.ahead
+
+    def now(self, tz=None):
+        return dt.datetime.fromtimestamp(self.time(), tz or dt.timezone.utc)
+
+    def days_on(self, n, hour=12):
+        self.ahead += n * 86400 + (hour - 12) * 3600
+
+    def day(self):
+        return pulse_days.today_at(self.now()).isoformat()
 
 
 class Window:
@@ -60,7 +84,7 @@ class Window:
         self.page.click('button[type=submit]')
         self.page.wait_for_selector('#root .panel')
         self.js('Pulse.grace = 700')        # how long a checked line stays, 6000 for James
-        self.saved()
+        self.caught_up(STORE.head().rev)
 
     def until(self, code, arg=None, seconds=8, page=None):
         """Wait until `code` is true on the page. Not Playwright's own
@@ -137,3 +161,61 @@ def dump(window):
     rows = sorted((r['id'], r['place'], r['day'], r['part'], r['parent'], r['pos'], r['text'])
                   for r in book['rows'].values() if r['state'] == 'open')
     return json.loads(json.dumps(rows)), book['notes']['text']
+
+
+def seed(*lines, notes=None):
+    """Put lines in the list: (text, place, [the ones under it])."""
+    device, ops, last = Device('seed'), [], {}
+
+    def add(text, to, kids=()):
+        op = device.op('add', f'seedline{len(ops):04}', text=text, to=to, after=last.get(str(to)))
+        last[str(to)] = op['line']
+        ops.append(op)
+        for kid in kids:
+            words, below = (kid, ()) if isinstance(kid, str) else kid
+            add(words, under(op['line']), below)
+
+    for text, to, *kids in lines:
+        add(text, to, *kids)
+    if notes is not None:
+        ops.append(device.op('notes', text=notes, over=0))
+    head = STORE.head()
+    answer = STORE.save(ops, head.rev, head.list_id, NOW)
+    assert all(r['ok'] for r in answer['results']), answer['results']
+
+
+def repeats(*some):
+    """Put repeats in Settings: (text, when it's due, the ones under it...)."""
+    device, ops, last = Device('repeats'), [], None
+
+    def add(text, to, after=None):
+        ops.append(device.op('add', f'repeat{len(ops):04}', text=text, to=to, after=after))
+        return ops[-1]['line']
+
+    for text, rule, *subs in some:
+        last, before = add(text, RULE_PLACE, last), None
+        for sub in subs:
+            before = add(sub, under(last), before)
+        ops.append(device.op('rule', last, set=rule))
+    head = STORE.head()
+    answer = STORE.save(ops, head.rev, head.list_id, NOW)
+    assert all(r['ok'] for r in answer['results']), answer['results']
+
+
+def server():
+    """The server's open lines and Notes, as pulse_page.dump() has them."""
+    found = STORE.everything()
+    rows = sorted([r['id'], r['place'], r['day'], r['part'], r['parent'], r['pos'], r['text']]
+                  for r in found['lines'] if r['state'] == 'open')
+    return rows, found['notes']
+
+
+def texts():
+    return [r[-1] for r in server()[0]]
+
+
+def paste(w, html, plain='x'):
+    w.js("""([html, plain]) => {
+        const d = new DataTransfer(); if (html) d.setData('text/html', html); d.setData('text/plain', plain);
+        document.querySelector('.ln.ed .tx').dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true}));
+    }""", [html, plain])

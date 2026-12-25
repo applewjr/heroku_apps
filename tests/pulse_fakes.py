@@ -49,26 +49,64 @@ def under(parent):
     return {'place': 'sub', 'parent': parent}
 
 
-BACKLOG = {'place': 'backlog'}
+BACKLOG, RULE_PLACE = {'place': 'backlog'}, {'place': 'rule'}
+
+# When a repeat is due, as (the rule, the first day to look, how many days, the
+# days it's due with the part unless that's the evening). The server and the
+# page both have to get these.
+THU, SUN = [['e', '', [3]]], [['e', '', [6]]]
+DUE = [
+    ({'slots': [['e', '1700', [0, 1, 2, 3, 4]], ['m', '0800', [5, 6]], ['d', '1700', [5, 6]]]}, '2027-01-08', 4,
+     '1/8, 1/9 m d, 1/10 m d, 1/11'),
+    ({'slots': [['e', '1700', [1]], ['e', '1900', [1, 2]]]}, '2027-01-05', 2, '1/5 e e2, 1/6 e2'),
+    ({'how': 'week2', 'starts': '2026-12-31', 'slots': THU}, '2026-12-20', 45, '12/31, 1/14, 1/28'),
+    ({'how': 'week2', 'starts': '2027-01-07', 'slots': THU}, '2026-12-20', 40, '1/7, 1/21'),
+    ({'how': 'week2', 'starts': '2027-01-05', 'slots': SUN}, '2026-12-20', 56, '1/10, 1/24, 2/7'),
+    ({'how': 'week2', 'starts': '2027-01-06', 'slots': [['e', '', [0, 1, 2, 3, 4]]]}, '2027-01-01', 25,
+     '1/6, 1/7, 1/8, 1/18, 1/19, 1/20, 1/21, 1/22'),
+    ({'how': 'week2', 'starts': '2027-03-04', 'slots': THU}, '2027-03-01', 60, '3/4, 3/18, 4/1, 4/15, 4/29'),     # past a clock change
+    ({'how': 'day', 'month_part': 'e', 'month_day': 31}, '2026-12-01', 120, '12/31, 1/31, 2/28'),
+    ({'how': 'day', 'month_part': 'e', 'month_day': 30}, '2028-02-01', 60, '2/29, 3/30'),
+    ({'how': 'nth', 'month_part': 'e', 'month_nth': 2, 'month_wd': 1}, '2027-01-01', 80, '1/12, 2/9, 3/9'),
+    ({'how': 'nth', 'month_part': 'e', 'month_nth': -1, 'month_wd': 4}, '2026-12-01', 90, '12/25, 1/29, 2/26'),
+    ({'how': 'nth', 'month_part': 'm', 'month_nth': 1, 'month_wd': 4}, '2027-01-01', 60, '1/1 m, 2/5 m'),
+    ({'how': 'last', 'month_part': 'd'}, '2027-01-15', 60, '1/31 d, 2/28 d'),
+    ({'slots': [['e', '', [0, 1, 2, 3, 4, 5, 6]]], 'ends': '2027-01-03'}, '2027-01-01', 9, '1/1, 1/2, 1/3'),
+]
 
 
-def random_op(rng, device, lines, known):
+def random_op(rng, device, lines, known, today=TODAY):
     """Any change a page could send, sensible or not, as if from a device that
     is behind: `known` is what it last saw of each line's text_rev."""
     line = rng.choice(lines)
-    to = rng.choice([day(rng.randint(-2, 8), rng.choice('amde')), BACKLOG, under(rng.choice(lines))])
+    to = rng.choice([{**day(part=rng.choice('amde')), 'day': (today + timedelta(rng.randint(-2, 8))).isoformat()},
+                     rng.choice([BACKLOG, RULE_PLACE]), under(rng.choice(lines))])
     kind = rng.choice(['add'] * 4 + ['text'] * 4 + ['move'] * 6 + ['check', 'remove', 'undo', 'undo'])
     if kind == 'add':
         line = f'{device.name[0]}line{len(lines):05}{rng.randint(100, 999)}'
         lines.append(line)
         return device.op('add', line, text='new ' + line, to=to, after=rng.choice([None, *lines]))
     if kind == 'text':
-        return device.op('text', line, text=f'words {rng.random()}', over=known.get(line, 0))
+        return device.op('text', line, text=f'words {rng.random()}', over=known.get(line, 0), **rng.choice([{}, {}, {'own': 0}]))
     if kind == 'move':
         return device.op('move', line, to=to, after=rng.choice([None, *lines]))
     if kind == 'undo':
         return device.op(rng.choice(['uncheck', 'restore']), undoes=f'{device.name}op{rng.randint(1, max(1, device.n)):06}')
     return device.op(kind, line)
+
+
+def random_rule(rng, device, repeats, lines):
+    """Any change to a repeat, sensible or not."""
+    line, some = rng.choice(repeats), lambda: sorted(rng.sample(range(7), rng.randint(0, 7)))
+    if rng.random() < .15:
+        return device.op('rule', line, set={}, first=rng.choice(lines), subs={rng.choice(lines): rng.choice(lines)})
+    if rng.random() < .15:
+        return device.op('rule', line, apart=rng.sample(lines, min(3, len(lines))))
+    return device.op('rule', line, set=rng.choice([
+        {'how': 'week', 'slots': [[part, rng.choice(['', '0700']), some()] for part in rng.sample('mde', 2)]},
+        {'how': 'week2', 'starts': day(rng.randint(-20, 9))['day'], 'slots': [['e', '', some()]]},
+        {'how': 'day', 'month_part': 'd', 'month_day': rng.randint(1, 31)}, {'if_missed': 'drop'}, {'if_missed': 'carry'},
+        {'how': 'last', 'month_part': 'm'}, {'slots': [['e', '', [0, 1, 2, 3, 4, 5, 6]]], 'how': 'week'}, {'how': 'nonsense'}]))
 
 
 def statements():
@@ -146,7 +184,7 @@ class _LiteCursor:
                      for a in args)
         done = self.db.execute(sql, args)
         self.names = [d[0] for d in done.description or ()]
-        self.rows, self.lastrowid = done.fetchall(), done.lastrowid
+        self.rows, self.lastrowid, self.rowcount = done.fetchall(), done.lastrowid, done.rowcount
 
     def _row(self, row):
         return tuple(value if value is None else date.fromisoformat(value) if name in self.base.DAYS

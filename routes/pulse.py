@@ -1,8 +1,9 @@
-"""Pulse (/pulse): James's own task list, on the PC and as an app on his
+"""Pulse (/pulse): James's own task list, on the PC and as an app on the
 phone. This file has the page, its sign-in and the calls its scripts make.
 
     functions/pulse_store.py   the list in MySQL
     functions/pulse_ops.py     what each change does to the list
+    functions/pulse_repeats.py fills the days from the repeats in Settings
     static/pulse/              the page itself: sync.js keeps every change on
                                the device until the server has it, list.js is
                                the list, view.js draws it
@@ -15,7 +16,6 @@ import functools
 import hashlib
 import mimetypes
 import time
-import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,9 +25,8 @@ from werkzeug.exceptions import HTTPException
 
 from extensions import from_another_site, limiter, login_mark, real_site, try_login
 from functions import pulse_ops
-from functions.pulse_store import store
+from functions.pulse_store import alert, store
 from helpers import PACIFIC
-from monitoring import alerts
 
 bp = Blueprint('pulse', __name__)
 
@@ -110,9 +109,7 @@ def _guarded(view):
         except HTTPException:
             raise
         except Exception as e:
-            frames = traceback.extract_tb(e.__traceback__)[-5:]
-            alerts.alert_throttled('pulse_failed', exc=type(e).__name__, errno=getattr(e, 'errno', None),
-                                   at=' < '.join(f'{f.name}:{f.lineno}' for f in reversed(frames)))
+            alert('pulse_failed', e)
             return jsonify(error='server'), 503
     return run
 
@@ -203,7 +200,7 @@ def sign_out():
 def state():
     """Anything new since change `since`? 204 when not, mostly from memory."""
     since = request.args.get('since', 0, type=int)
-    found = store().state(since, request.args.get('list', ''))
+    found = store().state(since, request.args.get('list', ''), datetime.now(timezone.utc))
     return ('', 204) if found is None else jsonify(found)
 
 
@@ -226,6 +223,14 @@ def _is_change(op):
             and all(isinstance(op.get(k), str) and pulse_ops.ID.fullmatch(op[k]) for k in ('id', 'by')))
 
 
+@bp.route('/pulse/checked')
+@limiter.limit(FILE_LIMITS)
+@_guarded
+def checked():
+    """Settings, Checked off lately."""
+    return jsonify(lines=store().checked_off())
+
+
 @bp.route('/pulse/download')
 @limiter.limit(FILE_LIMITS)
 @_guarded
@@ -242,6 +247,6 @@ def download():
 @_guarded
 def restore():
     try:
-        return jsonify(store().restore(_body(RESTORE_BYTES)))
+        return jsonify(store().restore(_body(RESTORE_BYTES), datetime.now(timezone.utc)))
     except pulse_ops.Refused as why:
         return jsonify(error=str(why)), 400

@@ -207,6 +207,7 @@ NOT_SMOKED = {
     "/pulse": "has a sign-in of its own; tests/test_pulse.py",
     "/pulse/state": "401 without Pulse's sign-in; tests/test_pulse.py",
     "/pulse/download": "401 without Pulse's sign-in; tests/test_pulse.py",
+    "/pulse/checked": "401 without Pulse's sign-in; tests/test_pulse.py",
 }
 
 # The live site, and the AdSense loader a page on it requests (tests/test_ads.py).

@@ -165,14 +165,55 @@ a:hover { text-decoration: underline; }
 .over .says { color: var(--late); }
 
 /* settings */
-.set { padding: 12px 16px calc(12px + var(--safe)); overflow: auto; flex: 1; min-height: 0; }
+.set { padding: 12px max(16px, calc((100% - 2000px) / 2 + 10px)) calc(12px + var(--safe)); overflow: auto; flex: 1; min-height: 0; }
 .set h2 { font-size: 16px; line-height: 22px; margin: 4px 0 2px; }
+.set p { margin: 0 0 8px; color: var(--muted); max-width: 900px; overflow-wrap: anywhere; }
+.set > .btn { margin: 8px 0 14px; }
+.set select, .rule input { background: var(--panel); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 3px; height: 23px; }
+/* a row for each repeat. The columns line up across the rows */
+.rules { display: grid; grid-template-columns: minmax(200px, 1fr) repeat(7, max-content) 232px max-content 76px max-content; max-width: 1700px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.rules.found { grid-template-columns: minmax(200px, 1fr) repeat(7, max-content); max-width: 1100px; }
+.rule { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; padding: 3px 8px 3px 4px; border-top: 1px solid var(--line); }
+.rule.here { background: var(--accent-soft); }
+.rule > * { margin: 0 5px; }
+.rule > .cell { margin: 0 3px; }
+.rule.head { position: sticky; top: -12px; z-index: 5; padding: 4px 8px 4px 4px; border: 0; border-radius: 8px 8px 0 0; background: var(--panel-2); color: var(--muted); font-size: 11px; line-height: 15px; }
+.rule.head .c { text-align: center; }
+.rule > .what { margin: 2px 0 0; min-width: 0; overflow-wrap: anywhere; }
+.found .what { padding-left: 8px; }
+.found .what > div { padding-left: calc(var(--d, 0) * var(--ind)); }
+.found .what > .sub { color: var(--sub); }
+.box.none { display: none; }
+.what .gut { width: 24px; }
+.cell { display: inline-flex; border: 1px solid var(--line-2); border-radius: 5px; overflow: hidden; }
+.cell.month { grid-column: span 7; justify-self: center; }
+.cell button { border: 0; background: none; width: 17px; padding: 0; font-size: 10.5px; line-height: 21px; color: var(--faint); }
+.cell button + button { border-left: 1px solid var(--line); }
+.cell button:hover:enabled { color: var(--ink); background: var(--hover); }
+.cell button.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.cell button:disabled { cursor: default; }
+.how { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; color: var(--muted); }
+.how select, .how input { color: var(--ink); }
+.set .lnk { border: 1px solid var(--line-2); background: none; border-radius: 5px; padding: 0 7px; font-size: 11px; line-height: 17px; color: var(--muted); }
+.set .lnk:hover { color: var(--ink); border-color: var(--accent); }
+.times { padding-left: 29px; color: var(--muted); font-size: 11.5px; }
+.times label { margin-right: 10px; }
+.times input { width: 46px; height: 20px; color: var(--time); font-variant-numeric: tabular-nums; }
+.found .times { padding-left: 0; }
+.next { color: var(--sub); padding-top: 3px; }
+.rule .x { border: 0; background: none; border-radius: 5px; width: 22px; height: 23px; padding: 0; margin: 0; color: var(--faint); }
+.rule .x:hover { color: var(--late); background: var(--hover); }
 .others { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px; margin-top: 8px; max-width: 1300px; }
 .others .panel { padding: 8px 12px; }
 .others b { display: block; }
 .sizes { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 4px; }
 .others input { display: block; margin: 6px 0 4px; max-width: 100%; }
+.others textarea { display: block; width: 100%; margin: 6px 0 4px; padding: 5px 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); resize: vertical; }
 .others span { color: var(--muted); }
+.checked .one { display: flex; align-items: flex-start; gap: 8px; padding: 2px 0; }
+.checked .words { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.checked .at { flex: none; width: 104px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.checked .btn { padding: 0 8px; font-size: 11.5px; }
 
 /* phone: one list, days along the top, add box under your thumb */
 .addbar, .keys { display: none; }
@@ -227,7 +268,35 @@ a:hover { text-decoration: underline; }
   .editing .keys, .noting .keys { display: flex; flex: none; padding-bottom: var(--safe) !important; height: calc(52px + var(--safe)); align-items: center; gap: 6px; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); }
   .keys button { flex: 1; height: 38px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); font-size: 16px; padding: 0; }
   .toast { bottom: calc(62px + var(--safe)); }
-  .set { padding: 10px; }
+  .set { padding: 10px; display: flex; flex-direction: column; align-items: flex-start; }
+  .set > * { flex: none; }
+  .set > .rules, .set > .others { width: 100%; }
+  .set > .others, .set > [data-key="h2"] { order: -1; }       /* above the repeats, which are long here */
+  .set select, .rule input, .others textarea { font-size: 16px; height: 32px; }
+  .others textarea { height: auto; }
+  .others { grid-template-columns: minmax(0, 1fr); }
+  /* a card for each repeat: the days across, morning over day over evening */
+  .rules, .rules.found { display: block; }
+  .rule { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px 4px; padding: 8px; }
+  .rule > *, .rule > .cell { margin: 0; }
+  .rule.head { display: none; }
+  .rule > .what { grid-column: 1 / 7; }
+  .found .what { grid-column: 1 / -1; }
+  .rule .x { grid-column: 7; grid-row: 1; justify-self: end; width: 34px; height: 30px; font-size: 16px; }
+  .rule .cell { flex-direction: column; text-align: center; }
+  .rule .cell::before { content: attr(data-l); font-size: 11px; line-height: 17px; color: var(--muted); }
+  .rule .cell button { width: 100%; font-size: 13px; line-height: 27px; }
+  .rule .cell button + button, .rule .cell button { border: 0; border-top: 1px solid var(--line); }
+  .rule .cell.month { flex-direction: row; justify-self: stretch; }
+  .rule .cell.month::before { content: none; }
+  .rule .how { grid-column: 1 / -1; }
+  .rule .miss { grid-column: 1 / 5; color: var(--muted); }
+  .rule .miss::before { content: "if missed "; }
+  .rule .next { grid-column: 5 / -1; padding-top: 6px; text-align: right; }
+  .rule .next::before { content: "next "; color: var(--muted); }
+  .set .lnk { padding: 0 11px; font-size: 13px; line-height: 28px; }
+  .times input { width: 62px; height: 30px; }
+  .set-open .keys [aria-label="Check off"], .set-open .keys [aria-label="Move or repeat"] { display: none; }
   .menu input { font-size: 16px; padding: 5px 8px; }
   .menu { left: 0 !important; right: 0; max-width: none; top: auto !important; bottom: 0; border-radius: 16px 16px 0 0; padding: 10px 10px calc(10px + var(--safe)); }
   .menu .mv { max-width: none; gap: 6px; }

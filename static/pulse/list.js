@@ -1,8 +1,10 @@
 "use strict";
-/* Pulse: the list itself. Dates, the order of the lines, and what each change
-   does. functions/pulse_ops.py and functions/pulse_days.py are the server's
-   side of this file. Change one and change the other: tests/browser/
-   test_pulse_page.py compares them. */
+/* Pulse: the list itself. Dates, the order of the lines, what each change does,
+   and what a new day does to the repeats. functions/pulse_ops.py and
+   functions/pulse_days.py are the server's side of this file. Change one and
+   change the other: tests/browser/test_pulse_page.py compares them. Only the
+   server makes the lines of a repeat (functions/pulse_repeats.py), two weeks
+   ahead. */
 (function (P) {
   var STEP = 1024, DAY = 864e5;
 
@@ -33,7 +35,46 @@
     var starts = P.dow(day) < 5 ? ["0600", "1500"] : ["1000", "1800"];
     return hhmm < starts[0] ? "m" : hhmm < starts[1] ? "d" : "e";
   };
-  P.timeOf = function (text) { var m = /^\**(([01]\d|2[0-3])[0-5]\d)(-\d{4})? ?- /.exec(text); return m ? m[1] : ""; };
+  var TIME = /^\**(([01]\d|2[0-3])[0-5]\d)(-\d{4})? ?- /;
+  P.timeOf = function (text) { var m = TIME.exec(text); return m ? m[1] : ""; };
+  P.plain = function (text) { return text.replace(TIME, ""); };
+
+  /* ---------------------------------------------------------------- repeats: when one is due */
+  P.newRule = function () { return { how: "week", slots: [], month_part: null, month_day: null, month_nth: null, month_wd: null, starts: null, ends: null, if_missed: "carry" }; };
+  P.isMonthly = function (rule) { return /^(day|nth|last)$/.test(rule.how); };
+  function inMonth(rule, day) {
+    var d = +day.slice(8, 10), last = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).getUTCDate();
+    if (rule.how === "last") return d === last;
+    if (rule.how === "day") return d === Math.min(rule.month_day, last);           // the 31st of a shorter month is its last day
+    if (P.dow(day) !== rule.month_wd) return false;
+    return rule.month_nth === -1 ? d + 7 > last : Math.ceil(d / 7) === rule.month_nth;
+  }
+  /* Every other week: the Monday of the first time it's due, on or after the start date. */
+  function firstWeek(rule) {
+    for (var n = 0; n < 7; n++) {
+      var day = P.plus(rule.starts, n), w = P.dow(day);
+      if (rule.slots.some(function (s) { return s[2].indexOf(w) >= 0; })) return P.plus(day, -w);
+    }
+    return P.plus(rule.starts, -P.dow(rule.starts));
+  }
+  /* Where a repeat lands on a day: [[slot, part, time], ...]. A slot's name is its part, and "e2" for a second one there. */
+  P.slotsOn = function (rule, day) {
+    if (rule.ends && day > rule.ends) return [];
+    if (P.isMonthly(rule)) return inMonth(rule, day) ? [[rule.month_part, rule.month_part, ""]] : [];
+    if (rule.how === "week2" && (day < rule.starts || Math.floor(P.gap(firstWeek(rule), day) / 7) % 2)) return [];
+    var found = [], seen = {}, w = P.dow(day);
+    rule.slots.forEach(function (s) {
+      seen[s[0]] = (seen[s[0]] || 0) + 1;
+      if (s[2].indexOf(w) >= 0) found.push([s[0] + (seen[s[0]] > 1 ? seen[s[0]] : ""), s[0], s[1]]);
+    });
+    return found;
+  };
+  /* The next days it's due, from today on. */
+  P.coming = function (rule, most) {
+    var out = [];
+    for (var n = 0; n < 400 && out.length < most; n++) { var day = P.plus(P.today(), n); if (P.slotsOn(rule, day).length) out.push(day); }
+    return out;
+  };
 
   /* ---------------------------------------------------------------- places and order */
   P.shownOn = function (day) { var t = P.today(); return day < t ? t : day; };      // unfinished lines show today
@@ -41,7 +82,7 @@
   function isIn(row, to) {
     if (row.place !== to.place) return false;
     if (to.place === "sub") return row.parent === to.parent;
-    return to.place !== "day" || row.part === to.part && P.shownOn(row.day) === P.shownOn(to.day);
+    return to.place !== "day" || !row.parent && row.part === to.part && P.shownOn(row.day) === P.shownOn(to.day);       // with a parent: a missed copy, folded
   }
   P.inOrder = function (a, b) { return a.pos - b.pos || (a.id < b.id ? -1 : 1); };
   /* The open lines in one place, in order. */
@@ -51,7 +92,7 @@
     return out.sort(P.inOrder);
   };
   P.placeOf = function (row) {
-    return row.place === "sub" ? { place: "sub", parent: row.parent } : row.place === "day" ? { place: "day", day: row.day, part: row.part } : { place: "backlog" };
+    return row.place === "sub" ? { place: "sub", parent: row.parent } : row.place === "day" ? { place: "day", day: row.day, part: row.part } : { place: row.place };
   };
   /* Where a line is now, as a change would say it: {to, after}. */
   P.where = function (book, row) {
@@ -76,12 +117,28 @@
     if (day && row.place === "day" && P.shownOn(row.day) === P.shownOn(day)) day = row.day;    // only its order changed: still from Tuesday
     row.place = to.place; row.day = day; row.part = to.place === "day" ? to.part : null; row.parent = to.place === "sub" ? to.parent : null; row.pos = pos;
   }
-  function open(book, row) { for (; row; row = row.parent && book.rows[row.parent]) row.state = "open"; }
-  P.under = function (book, id) {               // the open lines under a line, at any depth
+  /* Open a line, and whatever it sits in. */
+  function open(book, row) {
+    if (row.state === "off") allBack(book, row);
+    for (; row; row = row.parent && book.rows[row.parent]) {
+      row.state = "open"; if (row.place === "day") row.parent = null;              // a missed copy: a line of its own, until tidy() folds it again
+    }
+  }
+  P.reopen = open;
+  function allBack(book, row) { row.state = "open"; for (var id in book.rows) { var r = book.rows[id]; if (r.parent === row.id && r.state === "off") allBack(book, r); } }
+  function isLive(row) { return row.state === "open" || row.state === "miss"; }
+  /* The repeat in Settings that a line is, or is under. */
+  P.template = function (book, row) {
+    while (row && row.place === "sub") row = book.rows[row.parent];
+    return row && row.place === "rule" ? row : null;
+  };
+  /* Undo gives a copy its old words back, and says it's untouched again. */
+  function asMade(book, row, text) { var like = row.series && book.rows[row.series]; return !!like && P.plain(like.text) === P.plain(text); }
+  P.under = function (book, id) {               // the lines under a line that aren't closed, at any depth
     var found = [], layer = {}; layer[id] = 1;
     for (var more = true; more;) {
       more = false; var deeper = {};
-      for (var k in book.rows) { var r = book.rows[k]; if (r.state === "open" && r.parent && layer[r.parent]) { found.push(k); deeper[k] = 1; more = true; } }
+      for (var k in book.rows) { var r = book.rows[k]; if (isLive(r) && r.parent && layer[r.parent]) { found.push(k); deeper[k] = 1; more = true; } }
       layer = deeper;
     }
     return found;
@@ -92,26 +149,89 @@
     var row = book.rows[op.line], up;
     if (op.kind === "notes") { book.notes = { text: op.text, rev: book.notes.rev }; return; }
     if (op.kind === "uncheck" || op.kind === "restore") {
-      op.closed.forEach(function (id) { var r = book.rows[id]; if (r && r.state === (op.kind === "uncheck" ? "done" : "gone")) open(book, r); });
+      op.closed.forEach(function (id) {
+        var r = book.rows[id]; if (!r || r.state !== (op.kind === "uncheck" ? "done" : "gone")) return;
+        if (r.place === "day" && r.parent) r.state = "miss"; else open(book, r);   // it was folded, and so it is again
+      });
       return;
     }
     if (op.kind === "add") {
       if (row) return;
       if (op.to.place === "sub") { up = book.rows[op.to.parent]; if (!up) return; open(book, up); }
-      row = book.rows[op.line] = { id: op.line, parent: null, place: "", day: null, part: null, pos: 0, text: op.text, state: "open", text_rev: 0 };
+      row = book.rows[op.line] = { id: op.line, parent: null, place: "", day: null, part: null, pos: 0, text: op.text, state: "open", text_rev: 0, own: 1, series: null, series_day: null, slot: null, once: 0 };
       put(book, row, op.to, op.after); return;
     }
     if (!row) return;
-    if (op.kind === "text") { if (row.text !== op.text) { row.text = op.text; open(book, row); } }
+    if (op.kind === "text") {
+      if (row.text === op.text) return;
+      row.text = op.text; row.own = op.own === 0 && asMade(book, row, op.text) ? 0 : 1; open(book, row);
+    } else if (op.kind === "rule") applyRule(book, op, row);
     else if (op.kind === "move") {
+      var place = op.to.place, was = [row.place, row.parent];
+      if ((place === "rule" || row.place === "rule") && place !== row.place && place !== "sub" && row.place !== "sub") return;
       if (op.to.place === "sub") {
         up = book.rows[op.to.parent]; if (!up || up.state !== "open") return;
         for (; up; up = up.parent && book.rows[up.parent]) if (up === row) return;
       }
       put(book, row, op.to, op.after);
-    } else if (row.state === "open") {          // check, remove
+      if (row.state === "miss" || row.state === "off") open(book, row);
+      if (place === "sub") open(book, book.rows[op.to.parent]);
+      // A copy put in Backlog or under another line is James's from here on.
+      if (row.series && (was[0] !== place || place === "sub" && was[1] !== op.to.parent)) row.own = 1;
+      if (op.own === 0 && asMade(book, row, row.text)) row.own = 0;
+    } else if (isLive(row) && !(op.kind === "check" && P.template(book, row))) {       // check, remove
       op.closed = [op.line].concat(P.under(book, op.line));
       op.closed.forEach(function (id) { book.rows[id].state = op.kind === "check" ? "done" : "gone"; });
+    }
+  };
+
+  /* When a repeat is due (op.set). op.first: an ordinary line becomes its first
+     copy, op.subs the ones under it. op.apart: copies go back to being lines of
+     James's own. */
+  function applyRule(book, op, row) {
+    if (row.place !== "rule") return;
+    var rule = book.rules[op.line] = Object.assign(P.newRule(), book.rules[op.line], op.set, { id: op.line });
+    (op.apart || []).forEach(function (id) {
+      var r = book.rows[id]; if (!r || !r.series) return;
+      r.own = 1; r.series = r.series_day = r.slot = null; if (isLive(r)) open(book, r);
+    });
+    var top = op.first && book.rows[op.first]; if (!top || top.place !== "day" || top.state !== "open") return;
+    var day = P.shownOn(top.day), due = P.slotsOn(rule, day), at = due.filter(function (s) { return s[1] === top.part; })[0] || due[0], slot = at ? at[0] : "m";
+    makeLike(top, row, day, slot);
+    for (var id in op.subs || {}) { var line = book.rows[id], like = book.rows[op.subs[id]]; if (line && like && P.template(book, like) === row) makeLike(line, like, day, "-" + slot); }
+  }
+  function makeLike(line, like, day, slot) { line.own = P.plain(line.text) === P.plain(like.text) ? 0 : 1; line.series = like.id; line.series_day = day; line.slot = slot; }
+
+  /* ---------------------------------------------------------------- the copies of one repeat, as days go by */
+  /* The ones that weren't done fold under the newest that is due, and what was
+     typed in or under them moves over to it first. newDay: the ones set to be
+     let go when their day is over are, unless something was typed there. */
+  P.tidy = function (book, newDay) {
+    var today = P.today(), series = {}, kids = null, id, r;
+    function below(row) {
+      if (!kids) { kids = {}; for (var k in book.rows) { var x = book.rows[k]; if (x.state === "open" && x.parent) (kids[x.parent] = kids[x.parent] || []).push(x); } }
+      return (kids[row.id] || []).slice().sort(P.inOrder);
+    }
+    function typed(row) { return !!row.own || below(row).some(typed); }
+    function handOver(old, now) {
+      below(old).forEach(function (kid) {
+        if (!typed(kid)) return;
+        var there = below(now), twin = !kid.own && kid.series && there.filter(function (x) { return x.series === kid.series && !x.own; })[0];
+        if (twin) { handOver(kid, twin); return; }
+        kids[old.id] = kids[old.id].filter(function (x) { return x !== kid; }); (kids[now.id] = kids[now.id] || []).push(kid);
+        kid.pos = there.length ? there[there.length - 1].pos + STEP : 0; kid.parent = now.id; kid.own = 1;
+      });
+    }
+    for (id in book.rows) { r = book.rows[id]; if (r.state === "miss" && !(r.parent && book.rows[r.parent] && isLive(book.rows[r.parent]))) { r.state = "open"; r.parent = null; } }
+    Object.keys(book.rows).filter(function (k) { return book.rows[k].state === "open"; }).forEach(function (k) {
+      var row = book.rows[k]; if (row.place !== "day" || !row.series || row.own || row.day > today) return;
+      if (newDay && row.once && row.day < today && !typed(row)) { P.under(book, k).concat(k).forEach(function (x) { book.rows[x].state = "gone"; }); }
+      else if (row.series_day <= today) (series[row.series] = series[row.series] || []).push(row);
+    });
+    for (id in series) {
+      var copies = series[id].sort(function (a, b) { return a.series_day < b.series_day ? -1 : a.series_day > b.series_day ? 1 : P.PARTS.indexOf(a.part) - P.PARTS.indexOf(b.part) || P.inOrder(a, b); });
+      var newest = copies[copies.length - 1].series_day, first = copies.filter(function (x) { return x.series_day === newest; })[0];
+      copies.forEach(function (x) { if (x.series_day < newest) { handOver(x, first); x.state = "miss"; x.parent = first.id; } });
     }
   };
 })(window.Pulse);
