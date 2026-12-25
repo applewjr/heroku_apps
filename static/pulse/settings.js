@@ -242,6 +242,26 @@
     return b;
   }
 
+  /* ---------------------------------------------------------------- keyboard shortcuts */
+  /* What view.js does with each key: change one and change it here. */
+  var KEYS = [
+    ["Anywhere, when not typing", [["N", "Add a line"], ["/", "Search"], ["Ctrl+Z", "Undo"]]],
+    ["In a line", [["Enter", "New line below. At the start: above"], ["Ctrl+Enter", "Check off"], ["Tab, Shift+Tab", "Indent, outdent"],
+      ["Alt+Up, Alt+Down", "Move the line"], ["Up, Down", "The line above or below"], ["Shift+Up, Shift+Down", "Pick several lines"],
+      ["Backspace at the start", "Join the line above"], ["Ctrl+B", "Bold what's selected"], ["Esc", "Done typing"]]],
+    ["With lines picked (Shift+click)", [["Ctrl+Enter", "Check them off"], ["Delete", "Delete them"], ["Tab, Shift+Tab", "Indent, outdent"],
+      ["Alt+Up, Alt+Down", "Move them"], ["Ctrl+C", "Copy them"], ["Esc", "Pick none"]]],
+    ["In Notes", [["Tab, Shift+Tab", "Indent, outdent"], ["- then Space", "Start a bullet"], ["Esc", "Done typing"]]]
+  ];
+  function drawKeys() {
+    var b = key(el("div", "opt panel keyhelp"), "keyhelp"), all = el("div", "groups"); b.append(el("b", "", "Keyboard shortcuts"), all);
+    KEYS.forEach(function (group) {
+      var g = el("div"); g.append(el("i", "", group[0])); all.append(g);
+      group[1].forEach(function (k) { var one = el("div", "one"); one.append(el("kbd", "", k[0]), el("span", "", k[1])); g.append(one); });
+    });
+    return b;
+  }
+
   /* ---------------------------------------------------------------- the rest of the page */
 
   /* Each has a key of its own, so one that changes leaves the others as they
@@ -266,7 +286,8 @@
       box("Download everything", "One file with every line and Notes, which you can put back later.", row(btn("btn", "Download", "download"))),
       box("Put a list back", file ? "From " + when(file.saved_at) + ": " + file.lines.length + " lines. It takes the place of the list you have now, on every device. The list you have now is downloaded first." : "From a file you downloaded here, or the one in the morning email.", input || ask),
       box("Sign out", root.mine === "1" ? "This is your device: it stays signed in for 60 days after you last used it." : "This isn't marked as your device: nothing stays on it once this tab is closed.",
-        row(btn("btn", "Sign out here", "signout"), btn("btn" + (sure ? " on" : ""), sure ? "Yes, sign out every device" : "Sign out everywhere", "signoutall")), sure ? el("span", "", "Each device forgets its copy of the list the next time it has signal.") : null));
+        row(btn("btn", "Sign out here", "signout"), btn("btn" + (sure ? " on" : ""), sure ? "Yes, sign out every device" : "Sign out everywhere", "signoutall")), sure ? el("span", "", "Each device forgets its copy of the list the next time it has signal.") : null),
+      drawKeys());
     var google = drawCalendar(); if (google) all.insertBefore(google, all.children[2]);    // under Checked off
     set.append(key(el("h2", "", "Settings"), "h2"), all); return set;
   };

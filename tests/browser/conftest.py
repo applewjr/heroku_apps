@@ -87,10 +87,25 @@ class LiveServer:
                 with self._lock:
                     self._busy -= 1
 
-        self._server = make_server('127.0.0.1', 0, wsgi, threaded=True)
+        self._wsgi = wsgi
+        self._listen(0)
         self.url = 'http://127.0.0.1:%d' % self._server.server_port
+
+    def _listen(self, port):
+        self._server = make_server('127.0.0.1', port, self._wsgi, threaded=True)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
+
+    def down(self):
+        """No new connections, and a 503 on any the browser still holds."""
+        self.accepting = False
+        self._server.shutdown()
+        self._server.server_close()
+
+    def up(self):
+        """Back again, at the same address."""
+        self._listen(int(self.url.rsplit(':', 1)[1]))
+        self.accepting = True
 
     def wait_idle(self, timeout=10):
         """Until no request is being handled, so a test's fakes are still in
@@ -207,8 +222,8 @@ def pulse(browser, live_server, tmp_path, monkeypatch, clock):
     live_server.accepting = True
     opened = []
 
-    def go(**how):
-        opened.append(pulse_page.Window(browser, live_server.url, ahead=clock.ahead, **how))
+    def go(url=None, **how):
+        opened.append(pulse_page.Window(browser, url or live_server.url, ahead=clock.ahead, **how))
         return opened[-1]
 
     yield go

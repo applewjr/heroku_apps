@@ -8,6 +8,7 @@ tests/browser/test_pulse_page.py covers the page.
 
 import json
 import random
+import re
 import threading
 from datetime import date, datetime, timedelta, timezone
 
@@ -644,6 +645,26 @@ def test_a_failure_says_try_again_and_never_logs_the_words(signed, monkeypatch, 
     assert answer.status_code == 503
     logged = capsys.readouterr().out
     assert 'check=pulse_failed' in logged and 'exc=RuntimeError' in logged and 'secret' not in logged
+
+
+def test_the_service_worker_may_cover_pulse_and_names_every_file_the_page_loads(client, signed):
+    # Open to anyone: it holds file names only, and a signed-out device has to
+    # be able to get the version that takes it away.
+    worker = get(client, '/pulse/sw.js')
+    assert worker.status_code == 200 and worker.mimetype == 'text/javascript'
+    assert worker.headers['Service-Worker-Allowed'] == '/pulse' and 'Set-Cookie' not in worker.headers
+    page = get(signed(), '/pulse').get_data(as_text=True)
+    loaded = set(re.findall(r'"(/static/pulse/[^"]+)"', page))
+    kept = set(json.loads(re.search(r'FILES = (\[.*?\]);', worker.get_data(as_text=True))[1]))
+    assert loaded and loaded <= kept
+    for address in kept:
+        assert get(client, address).status_code == 200, address
+
+
+def test_only_his_own_device_s_page_is_marked_to_be_kept(client, signed, flask_app):
+    assert 'X-Pulse-Page' not in get(client, '/pulse').headers                      # the sign-in form
+    assert get(signed(), '/pulse').headers['X-Pulse-Page'] == '1'
+    assert 'X-Pulse-Page' not in get(signed(mine=False, using=flask_app.test_client()), '/pulse').headers
 
 
 def test_the_page_still_opens_while_the_database_is_down(signed, monkeypatch):

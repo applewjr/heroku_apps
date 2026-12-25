@@ -5,5 +5,7 @@
 <link rel="manifest" href="/static/pulse/manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="Pulse">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+{# Not black-translucent: on iOS 26 that blurs the top of the page under the
+   clock, and leaves the app short of the bottom of the screen. #}
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#1e1e1e">

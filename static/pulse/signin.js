@@ -35,7 +35,11 @@ window.Pulse = window.Pulse || {};
   var theme = "";
   try {                         // a browser that lets nothing be kept throws here, and the form still has to show
     var was = +(localStorage.getItem("pulse:out") || 0);
-    if (+document.documentElement.dataset.out > was) localStorage.removeItem("pulse:base");
+    if (+document.documentElement.dataset.out > was) {
+      localStorage.removeItem("pulse:base");
+      // And the page sw.js kept, which would still open without signal.
+      if (window.caches) caches.keys().then(function (names) { names.forEach(function (n) { if (n.indexOf("pulse-") === 0) caches.delete(n); }); }).catch(function () {});
+    }
     theme = (localStorage.getItem("pulse:theme") || "").replace(/"/g, "");
   } catch (e) {}
   document.documentElement.dataset.theme = theme || "dark";

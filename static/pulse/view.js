@@ -7,6 +7,7 @@
    what differs into the real one, so the line being typed in is never touched. */
 (function (P) {
   var DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], NAMES = { m: "MORNING", d: "DAY", e: "EVENING" };
+  var MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], calm = matchMedia("(prefers-reduced-motion: reduce)");
   var small = matchMedia("(max-width: 700px)"), $ = function (id) { return document.getElementById(id); }, root = $("root");
   var S = { rows: {}, notes: { text: "", rev: 0 } };     // the list as shown: P.replay(), and a new line not typed in yet
   var view = "week", hist = [], today = P.today();
@@ -17,7 +18,8 @@
   function key(x, k) { x.dataset.key = k; return x; }
   function nice(day) { return DAYS[P.dow(day)] + " " + +day.slice(8, 10); }
   function md(day) { return +day.slice(5, 7) + "/" + +day.slice(8, 10); }
-  function week() { return [0, 1, 2, 3, 4, 5, 6].map(function (n) { return P.plus(today, n); }); }
+  /* The days that show: today and the seven after it, so next week's same day is in view. */
+  function week() { return [0, 1, 2, 3, 4, 5, 6, 7].map(function (n) { return P.plus(today, n); }); }
   P.el = el; P.btn = btn;
 
   /* ---------------------------------------------------------------- changes, and taking them back */
@@ -172,7 +174,7 @@
 
   /* Every line that shows, by where it shows. */
   function sorted() {
-    var out = { sub: {}, days: {}, backlog: [], later: [], rule: [], miss: {} }, last = P.plus(today, 6);
+    var out = { sub: {}, days: {}, backlog: [], later: [], rule: [], miss: {} }, last = week()[7];
     week().forEach(function (d) { out.days[d] = { a: [], m: [], d: [], e: [] }; });
     for (var id in S.rows) {
       var r = S.rows[id];
@@ -185,7 +187,7 @@
     for (var p in out.sub) out.sub[p].sort(P.inOrder);
     for (var day in out.days) P.PARTS.forEach(function (part) { out.days[day][part].sort(P.inOrder); });
     out.backlog.sort(P.inOrder); out.rule.sort(P.inOrder);
-    // Repeats and the calendar are filled in for two weeks. Past the seventh day their lines only show when something was done to them.
+    // Repeats and the calendar are filled in for two weeks. Past the last day shown their lines only show when something was done to them.
     function touched(r) { return !(r.series || r.cal) || r.own || (out.sub[r.id] || []).some(touched); }
     out.later = out.later.filter(function (r) { return touched(r) || r.day !== (r.cal ? r.cal_day : r.series_day); });
     out.later.sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : P.PARTS.indexOf(a.part) - P.PARTS.indexOf(b.part) || P.inOrder(a, b); });
@@ -204,7 +206,7 @@
   }
   function drawLine(to, l, d, day) {
     var more = subs(l), open = !isFolded(l.id), editing = edit && edit.id === l.id, late = d === 0 && l.place === "day" && l.day < today, set = day === "rule";
-    var row = key(el("div", "ln" + (d ? " sub" : "") + (l.state === "done" ? " done" : "") + (editing ? " ed" : "") + (sel.ids.indexOf(l.id) >= 0 ? " sel" : "")), "l:" + l.id);
+    var row = key(el("div", "ln" + (d ? " sub" : "") + (l.state === "done" ? " done" : "") + (editing ? " ed" : "") + (sel.ids.indexOf(l.id) >= 0 ? " sel" : "") + (flash === l.id ? " hit" : "")), "l:" + l.id);
     row.style.setProperty("--d", d); row.dataset.id = l.id;
     var gut = el("div", "gut"), body = el("div", "body"), tx = el("span", "tx"), grip = btn("grip", "\u283F", "", "Drag to move");
     gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), set ? el("span", "box none") : btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
@@ -317,7 +319,10 @@
   function drawAround() {
     document.body.classList.toggle("editing", !!edit); document.body.classList.toggle("noting", !!noting); document.body.classList.toggle("set-open", view === "set");
     var strip = document.createDocumentFragment();
-    week().forEach(function (day) { var b = key(btn(day === today ? "on" : "", DAYS[P.dow(day)], "jump", "Go to " + nice(day)), day); b.append(el("b", "", String(+day.slice(8, 10)))); strip.append(b); });
+    week().forEach(function (day, i) {
+      if (!i || day.slice(8) === "01") strip.append(key(el("span", "mo", MONTHS[+day.slice(5, 7) - 1]), "mo:" + day));
+      var b = key(btn(day === today ? "on" : "", DAYS[P.dow(day)], "jump", "Go to " + nice(day)), day); b.append(el("b", "", String(+day.slice(8, 10)))); strip.append(b);
+    });
     var at = $("strip").querySelector(".at"); if (at) strip.childNodes.forEach(function (b) { if (b.dataset.key === at.dataset.key) b.classList.add("at"); });
     patch($("strip"), strip); mark();
     ["where", "where2"].forEach(function (id) {
@@ -329,14 +334,26 @@
     $("setb").classList.toggle("on", view === "set");
     sync(); drawPicked(); P.drawOver();
   }
+  var pinned = "";                              // the day just asked for: the line goes straight to it
   function mark() {                             // the day at the top of the list, in the strip
-    var c = root.querySelector(small.matches ? ".wrap" : ".col.days"), on = ""; if (!c) return;
+    var c = root.querySelector(small.matches ? ".wrap" : ".col.days"), on = "", at = null;
+    if (!c) { underline($("strip").querySelector(".at")); return; }      // Settings: it stays under its day
     var top = c.getBoundingClientRect().top + 40;
     week().forEach(function (day) { var x = $("d" + day); if (x && x.getBoundingClientRect().top <= top) on = day; });
-    $("strip").childNodes.forEach(function (b) { b.classList.toggle("at", b.dataset.key === on); });
+    if (week().indexOf(pinned) < 0) pinned = "";          // a new day can leave it behind
+    if (pinned) on = pinned;
+    $("strip").childNodes.forEach(function (b) { var is = b.dataset.key === on; b.classList.toggle("at", is); if (is) at = b; });
+    underline(at);
+  }
+  /* One line for the whole strip (pulse.css), so it can slide from day to day. */
+  function underline(b) {
+    var s = $("strip"); s.classList.toggle("nowhere", !b); if (!b || !b.offsetWidth) return;
+    s.style.setProperty("--at-x", b.offsetLeft + "px"); s.style.setProperty("--at-w", b.offsetWidth + "px");
+    if (!s.classList.contains("slides")) { void s.offsetWidth; s.classList.add("slides"); }       // the first time it's just there
   }
   function sync() { var s = P.status(), x = $("sync"); x.className = "sync " + s[0]; x.lastElementChild.textContent = s[1]; }
-  function jump(day) { if (shut[day]) { delete shut[day]; keepFolds(); draw(); } $("d" + day).scrollIntoView(); }
+  function glide(x, block) { x.scrollIntoView({ block: block, behavior: calm.matches ? "auto" : "smooth" }); }
+  function jump(day) { if (shut[day]) { delete shut[day]; keepFolds(); draw(); } pinned = day; mark(); glide($("d" + day), "start"); }
   function show(what) { endEdit(); endNotes(); pickNone(); view = what; if (what === "set") P.openSettings(); draw(); }
   P.show = show;
 
@@ -732,6 +749,82 @@
   P.toast = toast;
   function copy(text, b) { navigator.clipboard.writeText(text).then(function () { b.textContent = "Copied"; }, function () { toast("The browser didn't allow copying"); }); }
 
+  /* ---------------------------------------------------------------- search: the open lines, wherever they are */
+  var hits = [], hitAt = 0, flash = "", flashT = 0, MOST = 30;
+  function plain(text) { return text.replace(/\*\*/g, "").replace(/\[([^\]]+)\]\(https?:[^)\s]+\)/g, "$1"); }
+  /* In the order they're on the page, then the ones past the days shown. Of a
+     repeat, only the next one: the same line is on many days. */
+  function search(query) {
+    var words = query.toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return [];
+    var l = sorted(), out = [], seen = {}, listed = {};
+    function walk(row, at, over) {
+      var text = row.text.toLowerCase().replace(/\*\*/g, ""), again = untouched(row) && seen[row.series];
+      listed[row.id] = 1;
+      // One just checked off stays on the page a few seconds: not one to find,
+      // nor to stand for its repeat.
+      if (row.state === "open" && !again && words.every(function (w) { return text.indexOf(w) >= 0; })) {
+        if (untouched(row)) seen[row.series] = 1;
+        out.push({ id: row.id, panel: at.panel, where: at.where, words: plain(row.text), under: over ? plain(over.text) : "" });
+      }
+      (l.sub[row.id] || []).forEach(function (x) { walk(x, at, row); });
+    }
+    week().forEach(function (day) { P.PARTS.forEach(function (part) { l.days[day][part].forEach(function (row) { walk(row, { panel: day, where: day === today ? "Today" : nice(day) }); }); }); });
+    l.later.forEach(function (row) { walk(row, { panel: "later", where: nice(row.day) + ", " + md(row.day) }); });
+    l.backlog.forEach(function (row) { walk(row, { panel: "backlog", where: "Backlog" }); });
+    Object.keys(S.rows).map(function (id) { return S.rows[id]; })
+      .filter(function (r) { return r.place === "day" && !r.parent && r.state === "open" && !listed[r.id]; })
+      .sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : P.inOrder(a, b); })
+      .forEach(function (row) { walk(row, { panel: "", where: nice(row.day) + ", " + md(row.day) }); });
+    return out;
+  }
+  function drawHits() {
+    var box = $("hits"), query = $("find").value.trim();
+    box.textContent = ""; box.hidden = !query; hits = search(query); if (!query) return;
+    hitAt = Math.max(0, Math.min(hitAt, Math.min(hits.length, MOST) - 1));
+    if (!hits.length) box.append(el("div", "none", "No open line says that"));
+    hits.slice(0, MOST).forEach(function (h, i) {
+      var b = el("button", i === hitAt ? "on" : ""), words = el("span", "words", h.words); b.type = "button";
+      if (h.under) words.append(el("span", "up", "under " + h.under));
+      b.append(words, el("span", "where", h.where)); b.onclick = function () { found(h); }; box.append(b);
+    });
+    if (hits.length > MOST) box.append(el("div", "none", hits.length - MOST + " more. Type a little more"));
+  }
+  function closeHits() { $("find").value = ""; drawHits(); }
+  /* To the line: open what it's folded into, scroll there, and light it up. */
+  function found(h) {
+    closeHits(); $("find").blur();
+    if (!here(h.id)) return;
+    if (!h.panel) { toast("That one is on " + h.where + ", past the days shown"); return; }
+    if (view !== "week") show("week"); else { endEdit(); endNotes(); pickNone(); }
+    var row = S.rows[h.id]; if (!row) return;
+    if (shut[h.panel]) delete shut[h.panel];
+    for (var up = row.parent && S.rows[row.parent]; up; up = up.parent && S.rows[up.parent]) delete fold[up.id];
+    keepFolds(); flash = h.id; pinned = /^\d/.test(h.panel) ? h.panel : ""; draw();
+    var x = root.querySelector('.ln[data-id="' + h.id + '"]'); if (x) glide(x, "center");
+    clearTimeout(flashT); flashT = setTimeout(function () { flash = ""; draw(); }, 1800);
+  }
+  $("find").addEventListener("input", function () { hitAt = 0; drawHits(); });
+  $("find").addEventListener("focus", drawHits);
+  $("find").addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { e.preventDefault(); closeHits(); e.target.blur(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); hitAt += e.key === "ArrowDown" ? 1 : -1; drawHits(); var on = $("hits").querySelector(".on"); if (on) on.scrollIntoView({ block: "nearest" }); }
+    else if (e.key === "Enter") { e.preventDefault(); if (hits[hitAt]) found(hits[hitAt]); }
+  });
+  $("hits").addEventListener("pointerdown", function (e) { e.preventDefault(); });       // the caret stays in the box
+  $("find").addEventListener("blur", function () { $("hits").hidden = true; });
+
+  /* The add box, on the PC: N opens it, Esc or clicking away closes it. Words
+     typed in it and not added are never thrown away: clicking away leaves it
+     open, and after Esc they're there the next time. */
+  function quickAdd() {
+    if (view !== "week") show("week");
+    if (small.matches) { $("add2").focus(); return; }
+    $("qa").hidden = false; $("add").focus();
+  }
+  P.quickAdd = quickAdd;
+  $("qa").addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); $("qa").hidden = true; document.activeElement.blur(); } });
+  $("qa").addEventListener("focusout", function () { setTimeout(function () { if (!$("qa").contains(document.activeElement) && !$("add").value && document.hasFocus()) $("qa").hidden = true; }, 30); });
+
   /* ---------------------------------------------------------------- the list moved on: a save, another device, another tab */
   function changed() {
     var typedIn = edit && editor(), notes = noting && $("notes");
@@ -763,7 +856,7 @@
     var z = 0; while (z < most - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
     return was.length - pos <= z ? now.length - (was.length - pos) : now.length - z;
   }
-  P.busy = function () { return !!(edit || noting || dragging || $("menu") || $("toast") || sel.ids.length || $("add").value || $("add2").value || Object.keys(struck).length || view === "set"); };
+  P.busy = function () { return !!(edit || noting || dragging || $("menu") || $("toast") || sel.ids.length || $("add").value || $("add2").value || document.activeElement === $("find") || Object.keys(struck).length || view === "set"); };
 
   /* ---------------------------------------------------------------- clicks and keys */
   var acts = {
@@ -823,6 +916,8 @@
   });
   root.addEventListener("paste", function (e) { if (e.target.closest(".ln.ed .tx")) paste(e); });
   root.addEventListener("scroll", mark, { capture: true, passive: true });
+  ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (k) { root.addEventListener(k, function () { pinned = ""; }, { capture: true, passive: true }); });
+  addEventListener("resize", mark);
   /* Leaving a line: a click that's on its way lands first. */
   addEventListener("pointerdown", function (e) { pressed = true; if (!e.target.closest("#menu, .tools, #keys, #picked")) closeMenu(); }, true);
   ["pointerup", "pointercancel"].forEach(function (k) { addEventListener(k, function () { pressed = false; }, true); });
@@ -840,9 +935,11 @@
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || edit;
     if (e.key === "Escape") closeMenu();
     if (typing || e.defaultPrevented) return;
+    var plainKey = !e.ctrlKey && !e.metaKey && !e.altKey;
     if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); undo(); }
+    else if (e.key === "/" && plainKey && !small.matches) { e.preventDefault(); $("find").focus(); }
     else if (sel.ids.length) pickKey(e);
-    else if (e.key === "n" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (view !== "week") show("week"); $(small.matches ? "add2" : "add").focus(); }
+    else if (e.key === "n" && plainKey) { e.preventDefault(); quickAdd(); }
   });
   $("picked").addEventListener("click", function (e) {
     var b = e.target.closest("button"), ids = tops(); if (!b) return;
