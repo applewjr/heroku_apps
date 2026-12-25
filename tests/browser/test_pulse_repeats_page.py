@@ -18,6 +18,7 @@ ALL, WEEK = [0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4]
 CAT = ('feed the cat', {'slots': [['m', '', ALL]]}, 'wet food', 'clean the bowl')
 WALK = ('1700 - stretch', {'slots': [['e', '', WEEK], ['m', '0800', [5, 6]]]}, '1700 - long walk')
 PLANTS = ('water the plants', {'slots': [['e', '', [0, 3]]]})
+ANSWERED = "!/Loading/.test(document.querySelector('.checked').textContent)"        # what Settings asks the server for is there
 
 
 def on(n):
@@ -33,7 +34,7 @@ def tags(w):
 def settings(w):
     w.page.click('#setb')
     w.page.wait_for_selector('.set')
-    w.until("!/Loading/.test(document.querySelector('.checked').textContent)")
+    w.until(ANSWERED)
 
 
 def row(w, text):
@@ -313,6 +314,7 @@ def test_making_a_line_repeat_from_its_menu(pulse):
     w.saved()
     assert w.lines('backlog') == [] and [0, 'someday'] in w.lines('today') and [0, 'someday'] in w.lines(on(5))
     pick(w, 'someday', 'Open in Settings')
+    w.until(ANSWERED)                                                    # that draws the page again: the row stays marked
     assert row(w, 'someday').is_visible() and 'here' in row(w, 'someday').get_attribute('class')
 
 
@@ -537,7 +539,7 @@ def test_the_boxes_in_settings_stay_while_checked_off_lately_loads(pulse):
     w.until("document.activeElement.id === 'template'")
     assert held and 'Loading' in w.page.inner_text('.checked')
     held[0].continue_()
-    w.until("!/Loading/.test(document.querySelector('.checked').textContent)")
+    w.until(ANSWERED)
     assert w.js('document.activeElement.id') == 'template'
     for text in ('not a list', 'not a list'):       # the same file twice: it says so both times
         w.js("document.querySelector('#toast')?.remove()")

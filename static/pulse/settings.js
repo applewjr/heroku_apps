@@ -29,6 +29,7 @@
     var days = P.coming(rule, rule.how === "week" ? 1 : 3).map(function (d) { return DAYS[P.dow(d)] + "\u00A0" + md(d); });
     return days.join(", ") || (rule.ends && rule.ends < P.today() ? "ended " + md(rule.ends) : "no day picked");
   }
+  var marked = "";                              // the repeat Settings was opened for, from a line's menu
   var ending = {};                              // repeats whose "until" box was asked for and is still empty
   function howOften(id, rule) {
     var c = key(el("div", "how"), "how"), days = [], n;
@@ -58,7 +59,7 @@
     return c;
   }
   function drawRule(to, id, rule, what) {       // the same for a repeat and for one that's only being checked
-    var r = key(el("div", "rule"), "r:" + id); if (id) r.dataset.rule = id; r.append(what);
+    var r = key(el("div", id && id === marked ? "rule here" : "rule"), "r:" + id); if (id) r.dataset.rule = id; r.append(what);
     if (P.isMonthly(rule)) { var on = {}; on[rule.month_part] = true; var one = cell("month", "day", on); one.classList.add("month"); r.append(one); }
     else DAYS.forEach(function (name, w) {
       var on = {}; rule.slots.forEach(function (s) { if (s[2].indexOf(w) >= 0) on[s[0]] = true; }); r.append(cell(String(w), name, on));
@@ -206,8 +207,8 @@
 
   /* ---------------------------------------------------------------- checked off lately */
   var checked = null, most = 12;                // null: not here yet, "": no answer
-  P.openSettings = async function () {
-    checked = found = calendar = null; most = 12; sure = false; ending = {};
+  P.openSettings = async function (rule) {
+    checked = found = calendar = null; most = 12; sure = false; ending = {}; marked = rule || "";
     P.call("/pulse/calendar").then(function (a) { calendar = a.status === 200 ? a.json : ""; P.draw(); });
     var answer = await P.call("/pulse/checked"); checked = answer.status === 200 ? answer.json.lines : ""; P.draw();
   };

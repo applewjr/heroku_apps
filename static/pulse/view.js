@@ -354,7 +354,7 @@
   function sync() { var s = P.status(), x = $("sync"); x.className = "sync " + s[0]; x.lastElementChild.textContent = s[1]; }
   function glide(x, block) { x.scrollIntoView({ block: block, behavior: calm.matches ? "auto" : "smooth" }); }
   function jump(day) { if (shut[day]) { delete shut[day]; keepFolds(); draw(); } pinned = day; mark(); glide($("d" + day), "start"); }
-  function show(what) { endEdit(); endNotes(); pickNone(); view = what; if (what === "set") P.openSettings(); draw(); }
+  function show(what, rule) { endEdit(); endNotes(); pickNone(); view = what; if (what === "set") P.openSettings(rule); draw(); }      // rule: the repeat to mark there
   P.show = show;
 
   /* ---------------------------------------------------------------- Notes: free text. Tab, bullets and Enter work as in a Word doc */
@@ -714,7 +714,7 @@
     if (!like) return;
     var stop = el("button", "", "Stop repeating"), more = el("button", "", "Open in Settings"); stop.type = more.type = "button"; m.append(stop, more);
     stop.onclick = function () { closeMenu(); stopRepeating(id); };
-    more.onclick = function () { closeMenu(); show("set"); var x = root.querySelector('[data-rule="' + like.id + '"]'); if (x) { x.classList.add("here"); x.scrollIntoView({ block: "center" }); } };
+    more.onclick = function () { closeMenu(); show("set", like.id); var x = root.querySelector('[data-rule="' + like.id + '"]'); if (x) x.scrollIntoView({ block: "center" }); };
   }
 
   /* ---------------------------------------------------------------- the menu, and the message at the bottom */
