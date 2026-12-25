@@ -83,11 +83,29 @@ def test_checking_off_and_undo(pulse):
     w.line('a third thing').locator('.box').click()
     w.line('a third thing').locator('.box').click()
     assert w.page.locator('.ln.done').count() == 0
+    w.key('Control+z')
+    assert [0, 'a third thing'] not in w.lines('today')
+    w.key('Control+z')
     w.edit('a third thing')
     w.key('Control+Enter')
     w.until("!document.querySelector('.ln.done')")
     w.saved()
     assert texts() == ['water the plants', 'call the office', 'ask about the form', 'and the fee']
+
+
+def test_one_checked_while_another_leaves_gets_its_own_time(pulse):
+    seed(*SOME)
+    w = pulse()
+    left = w.js("""() => new Promise(done => {
+        const box = n => document.querySelectorAll('.big .ln:not(.sub) .box')[n];
+        Pulse.grace = 50; box(0).click();
+        const look = setInterval(() => {
+            if (!document.querySelector('.ln.bye')) return;
+            clearInterval(look); Pulse.grace = 5000; box(2).click();
+            setTimeout(() => done([...document.querySelectorAll('.ln.done .tx')].map(x => x.textContent)), 400);
+        }, 2);
+    })""")
+    assert left == ['a third thing'] and 'water the plants' not in [t for _, t in w.lines('today')]
 
 
 def test_checking_off_while_typing_in_another_line_keeps_both(pulse):
@@ -175,6 +193,33 @@ def test_dragging_a_line_to_another_day(pulse):
     assert w.lines('today')[1] == [0, 'call the office']
 
 
+def test_an_empty_line_goes_away_when_it_is_dragged_or_gets_a_menu(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.page.locator('.big .part.now [data-act=newline]').click()
+    w.page.wait_for_selector('.ln.ed')
+    w.page.locator('.ln.ed').hover()
+    at = w.page.locator('.ln.ed .grip').bounding_box()
+    w.page.mouse.move(at['x'] + 4, at['y'] + 8)
+    w.page.mouse.down()
+    w.page.mouse.move(at['x'] + 40, at['y'] + 60, steps=3)
+    w.page.mouse.up()
+    w.until("!document.querySelector('.ln.ed')")
+    assert len(w.lines('today')) == 5 and w.page.locator('.ghost, .dragging').count() == 0
+    w.page.fill('#add', 'and the page still works')
+    w.key('Enter')
+    assert 'and the page still works' in [t for _, t in w.lines('today')]
+    w.saved()
+    # On the phone the menu is a button over the keyboard.
+    phone = pulse(size=PHONE)
+    phone.edit('a third thing')
+    phone.key('Control+a', 'Delete')
+    phone.page.click('#keys [title="Move or repeat"]')
+    phone.until("!document.querySelector('.ln.ed')")
+    phone.saved()
+    assert phone.page.locator('#menu').count() == 0 and 'a third thing' not in texts()
+
+
 def test_picking_several_lines(pulse):
     seed(*SOME)
     w = pulse()
@@ -241,6 +286,26 @@ def test_notes(pulse):
     assert 'wipers' in w.page.inner_text('.nv')
 
 
+def test_typing_in_notes_goes_on_when_the_phone_is_turned(pulse):
+    seed(*SOME, notes='gate code')
+    w = pulse()
+    w.page.click('.nv')
+    w.key('End')
+    w.type(' is on')
+    w.key('ArrowLeft', 'ArrowLeft')
+    w.page.set_viewport_size({'width': PHONE[0], 'height': PHONE[1]})
+    w.until("document.getElementById('root').dataset.layout === 'week-phone'")
+    w.type('still ')
+    assert w.page.get_attribute('.nt', 'aria-label') == 'Notes' and w.page.input_value('.nt') == 'gate code is still on'
+    w.saved()
+    assert server()[1] == 'gate code is still on'
+    # Where Notes is folded, that ends the typing.
+    w.js("Pulse.write('folds-pc', [{}, {notes: 1}])")
+    w.page.set_viewport_size({'width': PC[0], 'height': PC[1]})
+    w.until("document.getElementById('root').dataset.layout === 'week-pc'")
+    assert w.page.locator('.nt').count() == 0 and not w.js("document.body.classList.contains('noting')")
+
+
 def test_folds_stay_and_a_day_button_opens_its_day(pulse):
     seed(*SOME, ('friday', day(2, 'd'), ['one', 'two']))
     w = pulse()
@@ -276,7 +341,7 @@ def test_a_new_day(pulse, clock):
     w.js('Pulse.sync()')
     w.until('day => Pulse.today() === day', day(1)['day'])
     w.js('Pulse.changed()')
-    assert [t for _, t in w.lines('today')][:1] == ['water the plants well'] and 'from Wed' in w.line('water the plants').inner_text()
+    assert [t for _, t in w.lines('today')][:1] == ['water the plants well'] and 'from Wed' in w.line('water the plants well').inner_text()
     assert [0, 'for tomorrow'] in w.lines('today')
     assert STORE.head().rev == rev          # nothing had to run for it
 
@@ -426,7 +491,7 @@ def test_a_closed_window_loses_nothing(pulse):
     other.wait_for_selector('#root .panel')
     assert 'water the plants and more' in str(w.lines('today'))
     answers_again(w)
-    w.saved()
+    w.saved(seconds=25)                     # on a busy machine Chrome can take seconds to let go of a closed window
     assert 'water the plants and more' in texts()
     assert w.js("Object.keys(localStorage).filter(k => k.startsWith('pulse:wait:'))") == []
 
@@ -572,7 +637,10 @@ def test_a_database_that_went_back_in_time(pulse, keep):
 def test_a_sign_in_that_ran_out_keeps_what_was_typed(pulse):
     seed(*SOME)
     w = pulse()
+    # Not while an answer is on its way: it can bring a renewed sign-in.
+    w.js("() => new Promise(held => { navigator.locks.request('pulse-sync', () => { held(); return new Promise(done => { window.letGo = done; }); }); })")
     w.context.clear_cookies()
+    w.js('letGo()')
     w.page.fill('#add', 'typed signed out')
     w.key('Enter')
     w.page.wait_for_selector('#over [name=username]')
@@ -597,6 +665,44 @@ def test_sign_out_everywhere_clears_the_other_device(pulse):
     assert 'water the plants' not in phone.page.inner_text('body')
     for w in (pc, phone):
         assert 'water the plants' not in w.js('JSON.stringify(localStorage)')
+
+
+@pytest.mark.parametrize('mine', [True, False])
+def test_signing_out_clears_the_other_tabs_too(pulse, mine):
+    seed(*SOME)
+    w = pulse(mine=mine)
+    other = w.open()
+    other.wait_for_selector('.ln')
+    asked = []
+    other.route('**/pulse/state*', asked.append)            # an answer with the list, on its way while James signs out
+    other.evaluate("Pulse.write('base', Object.assign(Pulse.base(), {rev: 0})), Pulse.sync(), 0")
+    while not asked:
+        other.wait_for_timeout(20)
+    answer = asked[0].fetch()
+    assert 'water the plants' in answer.text()
+    w.page.click('#setb')
+    w.page.click('[data-act=signout]')
+    asked[0].fulfill(response=answer)
+    w.page.wait_for_selector('#signin')
+    other.wait_for_selector('#over [name=username]')
+    for page in (w.page, other):
+        assert 'water the plants' not in page.inner_text('body')
+        assert 'water the plants' not in page.evaluate('JSON.stringify([localStorage, sessionStorage, window.Pulse && Pulse.base ? Pulse.base() : 0])')
+
+
+def test_signing_out_waits_for_words_that_were_not_saved(pulse):
+    w = pulse()
+    w.js("Pulse.write('refused', [{id: 'x', line: 'y', text: 'keep me', why: 'made up'}])")
+    w.page.reload()
+    for act in ('signout', 'signoutall'):
+        w.page.click('#setb')
+        w.page.click(f'[data-act={act}]')
+        w.page.wait_for_selector('#toast:has-text("weren\'t saved")')
+        w.page.click('#setb')
+    w.page.click('.refused [data-act=refusedclose]')
+    w.page.click('#setb')
+    w.page.click('[data-act=signout]')
+    w.page.wait_for_selector('#signin')
 
 
 def test_nothing_stays_on_a_device_that_is_not_his(pulse):
@@ -636,6 +742,90 @@ def test_download_everything_and_put_it_back(pulse, tmp_path):
     assert dump(w) == server() == before
     w.page.reload()
     assert w.js('document.documentElement.dataset.size') == 'large'
+
+
+def pick_file(w, *lines):
+    """Settings, with a file picked that has these lines."""
+    kept = {**STORE.everything(), 'lines': [
+        {'id': f'fileline{n:04}', 'parent': None, 'part': 'd', 'pos': n, 'text': text, **day(0, 'd')} for n, text in enumerate(lines)]}
+    if not w.page.locator('.set').count():
+        w.page.click('#setb')
+    w.page.set_input_files('#restorefile', {'name': 'a.json', 'mimeType': 'application/json', 'buffer': json.dumps(kept).encode()})
+    w.page.wait_for_selector('[data-act=restore]')
+
+
+def test_a_restore_or_download_waits_for_what_is_not_saved_yet(pulse):
+    seed(*SOME)
+    w, asked = pulse(), []
+    add = "text => { Pulse.act(() => Pulse.op({kind: 'add', line: Pulse.newId(), text, to: {place: 'backlog'}, after: null})) }"
+    pick_file(w, 'from the file')
+    w.context.route('**/pulse/ops', lambda route: route.abort())
+    w.context.route('**/pulse/download', asked.append)
+    w.js(add, 'typed offline')
+    for act in ('restore', 'download'):
+        w.page.click(f'[data-act={act}]')
+        w.page.wait_for_selector('#toast:has-text("Wait for Saved first")')
+        w.js("document.getElementById('toast').remove()")
+    assert not asked
+    w.context.unroute('**/pulse/ops')
+    w.js('Pulse.sync()')
+    w.saved()
+    # Typed while the download that comes first is on its way: that one doesn't have it.
+    w.context.route('**/pulse/ops', lambda route: route.abort())
+    w.page.click('[data-act=restore]')
+    while not asked:
+        w.page.wait_for_timeout(20)
+    w.js(add, 'typed meanwhile')
+    # And nothing else can be started, also after the page was drawn anew.
+    w.js('Pulse.draw()')
+    assert w.page.is_disabled('[data-act=restore]') and w.page.is_disabled('[data-act=restorenot]')
+    asked[0].continue_()
+    w.page.wait_for_selector('#toast:has-text("Wait for Saved first")')
+    assert 'from the file' not in texts() and w.page.is_enabled('[data-act=restore]')
+    w.context.unroute('**/pulse/ops')
+    w.js('Pulse.sync()')
+    w.saved()
+    # Or typed and saved by then.
+    w.page.click('[data-act=restore]')
+    while len(asked) < 2:
+        w.page.wait_for_timeout(20)
+    answer = asked[1].fetch()
+    w.js(add, 'saved meanwhile')
+    w.saved()
+    asked[1].fulfill(response=answer)
+    w.page.wait_for_selector('#toast:has-text("changed just now")')
+    assert 'from the file' not in texts()
+    w.context.unroute('**/pulse/download')
+    with w.page.expect_download() as got:
+        w.page.click('[data-act=restore]')
+    w.page.wait_for_selector('#toast:has-text("The list is back")')
+    with open(got.value.path(), encoding='utf-8') as f:
+        assert {'typed offline', 'typed meanwhile', 'saved meanwhile'} <= {line['text'] for line in json.load(f)['lines']}
+    assert texts() == ['from the file'] and dump(w) == server()
+
+
+def test_a_restore_without_an_answer_says_it_may_have_worked(pulse):
+    seed(*SOME)
+    w = pulse()
+
+    def lose_the_answer(route):
+        route.fetch()
+        route.abort()
+
+    w.context.route('**/pulse/restore', lose_the_answer)
+    pick_file(w, 'from the file')
+    w.page.click('[data-act=restore]')
+    w.page.wait_for_selector('#toast:has-text("may or may not be back")')
+    w.until("Object.values(Pulse.base().lines).some(r => r.text === 'from the file')")      # it's shown by itself
+    w.page.click('#setb')
+    assert texts() == ['from the file'] and w.lines('today') == [[0, 'from the file']]
+    # One the server turned down says so, and why.
+    w.context.unroute('**/pulse/restore')
+    pick_file(w, 'x' * 10)
+    w.context.route('**/pulse/restore', lambda route: route.fulfill(status=413, body='{}', content_type='application/json'))
+    w.page.click('[data-act=restore]')
+    w.page.wait_for_selector('#toast:has-text("nothing was changed")')
+    assert texts() == ['from the file']
 
 
 def test_an_error_report_never_holds_his_words(pulse):

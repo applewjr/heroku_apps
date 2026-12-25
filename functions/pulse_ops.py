@@ -103,6 +103,9 @@ def read_rule(fields):
     def whole(value, most, least=0):
         return type(value) is int and least <= value <= most
 
+    def which(value):
+        return whole(value, 4, -1) and value != 0
+
     def a_slot(slot):
         return (isinstance(slot, list) and len(slot) == 3 and slot[0] in ('m', 'd', 'e')
                 and isinstance(slot[1], str) and re.fullmatch(r'(([01]\d|2[0-3])[0-5]\d)?', slot[1])
@@ -117,8 +120,8 @@ def read_rule(fields):
                 and rule['month_part'] in (None, 'm', 'd', 'e') and (rule['how'] in WEEKLY or rule['month_part'])
                 and (rule['how'] != 'week2' or rule['starts'] is not None)
                 and (whole(rule['month_day'], 31, 1) or rule['month_day'] is None and rule['how'] != 'day')
-                and (rule['month_nth'] in (1, 2, 3, 4, -1) and whole(rule['month_wd'], 6)
-                     or rule['how'] != 'nth' and rule['month_nth'] in (None, 1, 2, 3, 4, -1)
+                and (which(rule['month_nth']) and whole(rule['month_wd'], 6)
+                     or rule['how'] != 'nth' and (rule['month_nth'] is None or which(rule['month_nth']))
                      and (rule['month_wd'] is None or whole(rule['month_wd'], 6))))
     except (TypeError, ValueError):
         good = False
@@ -369,15 +372,22 @@ class Book:
     def _add(self, op, at):
         id = _id(op.get('line'), 'line')
         text = _text(op.get('text'), LINE_MAX, 'A line')
-        if self.get(id) is not None:
-            raise Refused("that line is already there")
-        to = op.get('to')
+        row, to = self.get(id), op.get('to')
+        if row is not None:
+            if self._did(op['id']) is None:
+                raise Refused("that line is already there")
+            if row['state'] != 'gone':      # added before a list was put back (Store.save()), and that list has it
+                return id, None, None
         if isinstance(to, dict) and to.get('place') == 'sub':
             parent = self.get(_id(to.get('parent'), 'line to go under'))
             if parent is None:
                 raise Refused("the line it goes under isn't on the server")
             self._open(parent)      # typed under a line that was checked off elsewhere: show both
-        self._put(self.new(id, text), to, op.get('after'))
+        if row is None:
+            row = self.new(id, text)
+        else:
+            self.set(row, words=True, text=text, state='open', own=1)
+        self._put(row, to, op.get('after'))
         return id, None, None
 
     def _words(self, op, at):

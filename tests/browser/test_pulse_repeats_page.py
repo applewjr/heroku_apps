@@ -387,7 +387,7 @@ def test_a_new_day_without_signal(pulse, clock):
     w.type(' today')
     w.key('Escape')
     pick(w, 'water the plants', 'Every day')
-    w.line('stretch').locator('.box').first.click()
+    w.line('1700 - stretch').locator('.box').first.click()
     w.until("!document.querySelector('.ln.done')")
     shown = w.lines(on(1))
     w.context.unroute('**/pulse/**')
@@ -568,6 +568,16 @@ def test_checked_off_lately(pulse, clock):
     w.page.click('#setb')
     lines = w.lines('today')
     assert [0, 'call the office'] in lines and [1, 'ask about the form'] in lines and [0, 'later on'] not in lines
+    # Undo of that checks it off again.
+    settings(w)
+    w.page.locator('.checked .one button').first.click()
+    w.page.click('#toast button')
+    w.page.click('#setb')
+    w.saved()
+    assert [0, 'later on'] not in w.lines('today') and dump(w)[0] == json.loads(json.dumps(server()[0]))
+    w.key('Control+z')
+    w.saved()
+    assert [0, 'call the office'] not in w.lines('today') and 'call the office' not in [r[-1] for r in server()[0]]
 
 
 # ---- phone, and nothing cut off
@@ -603,19 +613,25 @@ def test_no_words_are_cut_off_in_settings(pulse, clock, size):
     long = 'a long line about the bins, the glass and the paper, and which of them goes out on which day of the month'
     repeats(CAT, WALK, (long, {'how': 'week2', 'starts': on(1), 'slots': [['e', '', [3]]]}, long),
             ('pay the rent', {'how': 'day', 'month_day': 31, 'month_part': 'm', 'ends': '2027-12-31'}),
-            ('book club', {'how': 'nth', 'month_nth': -1, 'month_wd': 1, 'month_part': 'e'}), ('nothing', {'slots': []}))
-    seed((long, day(0, 'd'), [long]), ('https://example.com/' + 'x' * 90, day(0, 'd')))
+            ('book club', {'how': 'nth', 'month_nth': -1, 'month_wd': 1, 'month_part': 'e'}), ('nothing', {'slots': []}),
+            ('the longest dates', {'how': 'week2', 'starts': '2027-12-15', 'slots': [['e', '', [2]]]}))
+    link = 'https://example.com/' + 'x' * 90
+    seed((long, day(0, 'd'), [long]), (link, day(0, 'd')))
     w = pulse(size=size)
-    for text in (long, 'https://example.com/'):
+    for text in (long, link):
         w.line(text).locator('.box').first.click()
     w.until("!document.querySelector('.ln.done')")
     w.saved()
     settings(w)
     w.page.locator('.checked .one').first.wait_for()
     w.js("document.querySelectorAll('.rule button.fold').forEach(b => b.click())")
-    assert cut_off(w.page) == []
-    for part in ('small', 'large'):
+    assert 'Wed\xa012/29' in w.page.locator('.rule .next').all_inner_texts()[-1]
+    for part in ('normal', 'small', 'large'):
         w.page.click(f'.others button:text-is("{part}")')
-        assert cut_off(w.page) == []
+        # Verdana is about as wide as a font gets: Linux and an iPhone have others than Windows.
+        for font in ('', 'Verdana'):
+            w.js('font => { document.body.style.fontFamily = font; }', font)
+            assert cut_off(w.page) == [], (part, font)
+    w.js("document.body.style.fontFamily = ''")
     give(w, TEMPLATE)
     assert cut_off(w.page) == [] and w.page.locator('.found').count() == 1

@@ -39,7 +39,7 @@ window.Pulse = {};
   P.read = read; P.write = write; P.newId = newId;
   P.full = false;          // the browser has no room left
   P.signedOut = false;
-  P.erased = false;        // signed out everywhere: this device let go of its copy
+  P.erased = false;        // signed out by James, here or everywhere: this device let go of its copy
   P.behind = null;         // the server's list is older than ours: James has to choose
   P.changed = function () {};   // view.js: the list moved on, from outside this page or by a save
   P.told = function () {};      // view.js: the word next to the dot may have changed
@@ -64,7 +64,17 @@ window.Pulse = {};
     for (var i = 0; i < box.length; i++) if (box.key(i).indexOf(KEY + "wait:") === 0) ids.push(box.key(i).slice(KEY.length + 5));
     return ids.filter(function (id) { return id !== tab; });
   }
-  function lookAround() { others = {}; otherTabs().forEach(function (id) { others[id] = read("wait:" + id) || []; }); }
+  /* What this device's other tabs have waiting. Each holds a lock while it's
+     open (adopt()), so asking for that lock tells us the moment it's closed. */
+  var watched = {};
+  function lookAround() {
+    others = {};
+    otherTabs().forEach(function (id) {
+      others[id] = read("wait:" + id) || [];
+      if (watched[id]) return; watched[id] = 1;
+      navigator.locks.request("pulse-tab-" + id, function () { delete watched[id]; }).then(function () { cycle(); });
+    });
+  }
   function byTime(a, b) { return a.at - b.at; }
   function waiting() { return Object.keys(others).reduce(function (all, id) { return all.concat(others[id]); }, []).concat(mine).sort(byTime); }
   P.waiting = waiting;
@@ -189,6 +199,7 @@ window.Pulse = {};
 
   /* The server's answer. False when it isn't one we can use. */
   function take(json, sent) {
+    if (P.erased) return true;                  // it was on its way when James signed out
     if (json.behind) { P.behind = json; P.changed(); return true; }
     var whole = json.whole || json.list !== base.list, results = json.results || [], now = Date.now();
     if (sent.length && !results.length && !whole) return false;
@@ -224,7 +235,6 @@ window.Pulse = {};
     if (fails) ms = Math.max(0, failedAt + (RETRY[fails - 1] || RETRY_MAX) - Date.now());      // from the failure, or typing on would keep putting it off
     else if (ready().length) ms = 0;
     else if (mine.length) ms = TYPING;
-    else if (waiting().length) ms = 1000;       // another tab's. If that one was just closed, adopt() can have them in a moment
     else ms = Date.now() - used < 120000 ? 5000 : 15000;
     if (document.hidden && !mine.length) return;       // nothing to send and nobody looking
     timer = setTimeout(cycle, ms);
@@ -241,12 +251,13 @@ window.Pulse = {};
   };
 
   /* ---------------------------------------------------------------- signing in and out */
+  /* James signed out, so this device forgets the list, in every open tab. What
+     it hadn't sent yet stays, and goes out after the next sign-in here. */
+  var tabs = new BroadcastChannel("pulse"); tabs.onmessage = letGo;
+  function letGo() { P.signedOut = P.erased = true; base = blank(); drop("base"); others = {}; P.changed(); }
   function signedOut(json) {
-    P.signedOut = true;
-    if (json && json.out > +page.out) {         // "Sign out everywhere": this device forgets the list
-      P.erased = true; base = blank(); drop("base"); others = {};
-    }
-    P.changed();
+    if (json && json.out > +page.out) { tabs.postMessage("out"); letGo(); return; }      // "Sign out everywhere"
+    P.signedOut = true; P.changed();            // it only ran out: the list stays
   }
   P.signIn = async function (username, password, own) {
     var answer = await call("/pulse/signin", { username: username, password: password, mine: own });
@@ -255,16 +266,23 @@ window.Pulse = {};
     page.out = answer.json.out; write("out", +page.out);
     P.signedOut = false; fails = 0; cycle(); return "";
   };
-  P.signOut = async function (everywhere) {
-    var answer = await call("/pulse/signout", { everywhere: everywhere });
-    if (answer.status !== 200) return false;
-    drop("base"); location.reload(); return true;
+  /* Under the lock, so no tab has an answer on its way then: it could bring the
+     list back, or a renewed sign-in. */
+  P.signOut = function (everywhere) {
+    return navigator.locks.request("pulse-sync", async function () {
+      var answer = await call("/pulse/signout", { everywhere: everywhere });
+      if (answer.status !== 200) return false;
+      tabs.postMessage("out"); letGo(); location.reload(); return true;
+    });
   };
 
   /* ---------------------------------------------------------------- putting a list back */
   P.restore = async function (file) {
     var answer = await call("/pulse/restore", file);
-    if (answer.status !== 200) return answer.json && answer.json.error || "The server didn't answer. Nothing was changed.";
+    if (answer.status !== 200) {
+      if (answer.status && answer.status < 500) return answer.status === 400 && answer.json && answer.json.error || "The server didn't take it, so nothing was changed.";
+      cycle(); return "The server didn't answer, so the list may or may not be back. Look at it before you try again.";
+    }
     await navigator.locks.request("pulse-sync", function () {
       // What's still waiting was typed over the lines just put back.
       mine.forEach(function (op) { if ("over" in op) op.over = answer.json.rev; });

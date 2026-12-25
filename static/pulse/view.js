@@ -39,6 +39,7 @@
     P.push(o); P.apply(S, o); if (o.kind !== "add") P.tidy(S);
     if (o.kind === "check") back = { kind: "uncheck", undoes: o.id, closed: o.closed || [] };
     if (o.kind === "remove") back = { kind: "restore", undoes: o.id, closed: o.closed || [] };
+    if (o.kind === "uncheck" && o.closed.length) back = { kind: "check", line: o.closed[0] };
     if (group && back) group.unshift(back);
     return o;
   }
@@ -58,13 +59,15 @@
     // Another device added to these words since: undoing would drop those too.
     var moved = back.some(function (o) { var first = o.kind === "text" && !looked[o.line], row = S.rows[o.line]; looked[o.line] = 1; return first && row && row.text !== o.from; });
     if (moved) { draw(); toast("That line has changed since, so it stays as it is"); return; }
-    back.forEach(function (o) { if (o.line && !S.rows[o.line]) return; delete o.from; op(o); if (o.kind === "uncheck") delete struck[o.undoes]; });
+    back.forEach(function (o) { if (o.line && !S.rows[o.line] && o.kind !== "check") return; delete o.from; op(o); if (o.kind === "uncheck") delete struck[o.undoes]; });
     hideToast(); draw();
   }
   P.undo = undo;
 
   function kids(id) { return P.linesIn(S, { place: "sub", parent: id }); }
   function siblings(row) { return P.linesIn(S, P.placeOf(row)); }
+  /* Is it still there? A line left empty goes away when typing in it ends. */
+  function here(id) { return !!S.rows[id] && S.rows[id].state !== "gone"; }
   /* The repeat a line comes from, while it still repeats. */
   function repeatOf(row) { var like = row.series && S.rows[row.series]; return like && like.state === "open" && like.place === "rule" ? like : null; }
   /* A new or moved line with a time goes after the last one that's earlier;
@@ -117,10 +120,10 @@
     clearTimeout(sweeper); sweeper = setTimeout(sweep, P.grace);
   }
   function sweep() {
-    clearTimeout(sweeper); if (!Object.keys(struck).length) return;
-    var todays = Object.keys(struck).some(function (k) { var r = S.rows[struck[k][0]]; return r && r.place === "day" && P.shownOn(r.day) === today; });
+    clearTimeout(sweeper); var going = Object.keys(struck); if (!going.length) return;
+    var todays = going.some(function (k) { var r = S.rows[struck[k][0]]; return r && r.place === "day" && P.shownOn(r.day) === today; });
     document.querySelectorAll(".ln.done").forEach(function (x) { x.classList.add("bye"); });
-    setTimeout(function () { struck = {}; draw({ hold: true }); if (todays && !openToday()) P.gem.win(); }, 170);
+    setTimeout(function () { going.forEach(function (k) { delete struck[k]; }); draw({ hold: true }); if (todays && !openToday()) P.gem.win(); }, 170);
   }
   function openToday() { var n = 0; for (var id in S.rows) { var r = S.rows[id]; if (r.state === "open" && r.place === "day" && P.shownOn(r.day) === today) n++; } return n; }
 
@@ -221,7 +224,7 @@
     d.a.forEach(function (l) { drawLine(to, l, 0, day); });
     ["m", "d", "e"].forEach(function (p) {
       if (!d[p].length && !(now && "mde".indexOf(p) >= "mde".indexOf(now))) return;
-      var h = key(el("div", "part" + (now === p ? " now" : ""), p === "d" && P.dow(day) < 5 ? "WORK 0600-1500" : NAMES[p]), "p:" + p); h.dataset.day = day; h.dataset.p = p;
+      var h = key(el("div", "part" + (now === p ? " now" : ""), p === "d" && P.dow(day) < 5 ? "WORK" : NAMES[p]), "p:" + p); h.dataset.day = day; h.dataset.p = p;
       h.append(btn("", "+", "newline", "Add a line here")); to.append(h);
       d[p].forEach(function (l) { drawLine(to, l, 0, day); });
     });
@@ -258,8 +261,10 @@
     var hold = how.hold ? holdStill() : null, on = document.activeElement, inRule = on.closest("[data-rule]");
     if (root.dataset.layout !== layout) {
       root.querySelectorAll("[data-key]").forEach(function (x) { if (x.scrollTop) scrolls[root.dataset.layout + x.dataset.key] = x.scrollTop; });
+      var pen = $("notes"), from = pen && pen.selectionStart, till = pen && pen.selectionEnd;
       root.replaceChildren(fresh); root.dataset.layout = layout;
       root.querySelectorAll("[data-key]").forEach(function (x) { var y = scrolls[layout + x.dataset.key]; if (y) x.scrollTop = y; });
+      if (noting && $("notes")) penAt(from, till); else if (noting) { noting = null; P.settle(); }       // turned the phone while typing. Notes may be folded there
     } else patch(root, fresh);
     if (hold) hold();
     if (inRule && !on.isConnected) {            // the button or list just used was built anew
@@ -334,7 +339,7 @@
   function drawNotes() {
     var a = key(el("div", "panel notes"), "notes"); a.id = "notesbox";
     if (drawHead(a, "notes", "Notes", [], [])) return a;
-    if (noting) { a.append(key(el("textarea", "nt"), "t")); return a; }
+    if (noting) { var t = key(el("textarea", "nt"), "t"); t.id = "notes"; t.value = S.notes.text; t.setAttribute("aria-label", "Notes"); a.append(t); return a; }
     var v = key(el("div", "nv"), "t"), at = 0; v.tabIndex = 0; v.setAttribute("role", "textbox"); v.setAttribute("aria-label", "Notes");
     if (!S.notes.text) v.append(el("span", "ph", small.matches ? "Stray notes" : "Stray notes. Tab indents, - and a space starts a bullet"));
     else S.notes.text.split("\n").forEach(function (raw) {
@@ -348,9 +353,9 @@
   function startNotes(e) {
     var pos = S.notes.text.length, r = e && document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY), row = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement : r.startContainer).closest("[data-at]");
     if (row) { var pre = document.createRange(); pre.selectNodeContents(row); pre.setEnd(r.startContainer, r.startOffset); pos = +row.dataset.at + pre.toString().length; }
-    endEdit(); pickNone(); noting = P.over(""); draw();
-    var t = root.querySelector(".nt"); t.id = "notes"; t.value = noting.text = S.notes.text; t.setAttribute("aria-label", "Notes"); grow(t); t.focus({ preventScroll: true }); t.setSelectionRange(pos, pos);
+    endEdit(); pickNone(); noting = P.over(""); noting.text = S.notes.text; draw(); penAt(pos, pos);
   }
+  function penAt(from, till) { var t = $("notes"); grow(t); t.focus({ preventScroll: true }); t.setSelectionRange(from, till); }
   function endNotes() { if (noting) { noting = null; P.settle(); draw(); } }
   function typedNotes(t) {
     grow(t); noting.text = t.value; S.notes.text = t.value;
@@ -598,7 +603,8 @@
 
   /* ---------------------------------------------------------------- dragging, by the dots before a line */
   function drag(id) {
-    endEdit(); draw(); dragging = true; document.body.classList.add("dragging");
+    endEdit(); draw(); if (!here(id)) return;
+    dragging = true; document.body.classList.add("dragging");
     var row = S.rows[id], ghost = el("div", "ghost", row.text.replace(/\*\*/g, "")), bar = el("div", "drop"), to = null, inside = [id].concat(P.under(S, id)); document.body.append(ghost, bar); bar.hidden = true;
     function line(x, y, w) { bar.hidden = false; bar.style.left = x + "px"; bar.style.top = y + "px"; bar.style.width = w + "px"; }
     function move(e) {
@@ -683,7 +689,8 @@
 
   /* ---------------------------------------------------------------- the menu, and the message at the bottom */
   function menu(at, ids, day) {
-    closeMenu(); stopEdit(); var m = el("div", "menu"), row = el("div", "mv"), date = el("input"), other = el("label", "", "Another day ");
+    closeMenu(); stopEdit(); ids = ids.filter(here); if (!ids.length) return;
+    var m = el("div", "menu"), row = el("div", "mv"), date = el("input"), other = el("label", "", "Another day ");
     m.id = "menu"; m.append(el("b", "", (ids.length === 1 ? S.rows[ids[0]].text.replace(/\*\*/g, "") : ids.length + " lines") + ": move to"));
     function to(name, day) { var b = el("button", "", name); b.type = "button"; b.onclick = function () { closeMenu(); sendTo(ids, day); }; row.append(b); }
     week().forEach(function (d) { if (d !== day) to(d === today ? "Today" : nice(d), d); }); if (day !== "backlog") to("Backlog", "backlog");
@@ -702,7 +709,7 @@
   function toast(text, canUndo) {
     hideToast(); var t = el("div", "toast"); t.id = "toast"; t.setAttribute("role", "status"); t.append(text);
     if (canUndo) { var b = el("button", "", "Undo"); b.type = "button"; b.title = "Undo (Ctrl+Z)"; b.onclick = undo; t.append(b); }
-    document.body.append(t); toastT = setTimeout(hideToast, canUndo ? P.grace : 2500);
+    document.body.append(t); toastT = setTimeout(hideToast, canUndo ? P.grace : Math.max(2500, text.length * 60));
   }
   function hideToast() { clearTimeout(toastT); var t = $("toast"); if (t) t.remove(); }
   P.toast = toast;

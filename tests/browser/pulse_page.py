@@ -7,6 +7,7 @@ tests/pulse_fakes.py's SQLite one, and the lines are made up.
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 
@@ -118,8 +119,10 @@ class Window:
         self.page.keyboard.type(text)
 
     def line(self, text):
-        """The row with exactly these words."""
-        return self.page.locator('.ln').filter(has=self.page.locator('.tx', has_text=text)).first
+        """The row with exactly these words. A repeat's are on every day: the
+        first of them is the one that's due next."""
+        words = self.page.locator('.tx', has_text=re.compile(f'^{re.escape(text)}$'))
+        return self.page.locator('.ln').filter(has=words).first
 
     def edit(self, text):
         """Put the caret at the end of a line."""

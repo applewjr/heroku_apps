@@ -409,6 +409,71 @@ def test_a_download_can_be_put_back(db):
     assert shape(whole()['lines'], day()) == [['a', ['b']], 'e']
 
 
+def test_a_saved_change_whose_answer_was_lost_is_not_lost_in_a_restore(db):
+    # The device still has all of these waiting: it can't know they were saved.
+    pc = Device('pc')
+    save([pc.op('add', A, text='a', to=day(), after=None), pc.op('add', B, text='b', to=day(), after=A)])
+    file = json.loads(json.dumps(TRY.everything()))
+    waiting = [pc.op('add', C, text='c', to=day(), after=B), pc.op('add', D, text='d', to=under(C), after=None),
+               pc.op('text', A, text='a, changed', over=1), pc.op('check', B)]
+    waiting.append(pc.op('text', D, text='d, typed on', over=0, on=waiting[1]['id']))
+    save(waiting)
+    answer = TRY.restore(file, NOW)
+    assert shape(answer['lines'], day()) == ['a', 'b']
+    late = save(waiting, since=answer['rev'], list_id=answer['list'])
+    assert all(r['ok'] for r in late['results'])
+    for _ in range(2):      # sent once more, they do nothing
+        assert shape(whole()['lines'], day()) == ['a, changed', ['c', ['d, typed on']]]
+        assert save(waiting, since=late['rev'], list_id=answer['list'])['rev'] == late['rev']
+    check = waiting[3]
+    assert [(x['op'], x['closed']) for x in TRY.checked_off()] == [(check['id'], [B])]
+    save([pc.op('uncheck', undoes=check['id'])], since=late['rev'], list_id=answer['list'])
+    assert shape(whole()['lines'], day()) == ['a, changed', 'b', ['c', ['d, typed on']]]
+
+
+def test_a_restored_list_that_has_the_change_already_keeps_it_as_it_is(db):
+    pc = Device('pc')
+    waiting = [pc.op('add', A, text='a', to=day(), after=None), pc.op('add', B, text='b', to=day(), after=A),
+               pc.op('check', B)]
+    save(waiting)
+    save([Device('phone').op('text', A, text='a, newer', over=1)])
+    answer = TRY.restore(json.loads(json.dumps(TRY.everything())), NOW)
+    results = save(waiting, since=answer['rev'], list_id=answer['list'])['results']
+    assert [r['ok'] for r in results] == [True] * 3 and shape(whole()['lines'], day()) == ['a, newer']
+    checked = TRY.checked_off()[0]
+    save([pc.op('uncheck', undoes=checked['op'])], since=answer['rev'], list_id=answer['list'])
+    assert shape(whole()['lines'], day()) == ['a, newer', 'b']
+    # A line that's there under the same id, from another change, is still refused.
+    again = save([pc.op('add', A, text='x', to=day(), after=None)], since=answer['rev'], list_id=answer['list'])
+    assert not again['results'][0]['ok']
+
+
+def test_an_answer_that_gets_to_memory_late_does_not_replace_a_newer_one(lite, monkeypatch):
+    # Two requests at once: the first to save can be the last to remember it.
+    pc, late, real = Device('pc'), [], TRY._remember
+    monkeypatch.setattr(TRY, '_remember', lambda head, writes=None: late.append(head) if writes is None else real(head, writes))
+    save([pc.op('add', A, text='a', to=day(), after=None)])
+    monkeypatch.setattr(TRY, '_remember', real)
+    TRY.sign_out_everywhere()
+    rev = save([pc.op('add', B, text='b', to=day(), after=A)])['rev']
+    for head in late:
+        TRY._remember(head)
+    assert (TRY.head().rev, TRY.head().out) == (rev, 1) and TRY.state(rev, '', NOW) is None
+
+
+def test_clearing_away_stops_at_the_first_change_that_is_not_old(db):
+    # Made on a phone that was offline for months, or whose clock was wrong.
+    pc, old = Device('pc'), NOW - timedelta(200)
+    save([pc.op('add', A, text='a', at=old, to=day(), after=None), pc.op('check', A, at=old)])
+    kept = [pc.op('add', id, text=id[0], to=day(), after=None) for id in (B, C)] + [pc.op('check', B)]
+    rev = save(kept)['rev']
+    save([pc.op('text', C, text='c, typed long ago', over=rev, at=old), pc.op('add', D, text='d', to=day(), after=C)])
+    assert TRY.forget_old(NOW) == 1
+    assert [x['text'] for x in TRY.checked_off()] == ['b']
+    assert 'whole' not in TRY.state(rev, '', NOW)       # it can still be told what's new since
+    assert save(kept)['rev'] == rev + 2                 # and what was sent twice is still known
+
+
 def test_a_file_that_makes_no_sense_changes_nothing(lite):
     save([Device('pc').op('add', A, text='a', to=day(), after=None)])
     line = {'id': B, 'place': 'day', 'day': '2027-03-10', 'part': 'e', 'pos': 1, 'text': 'b'}

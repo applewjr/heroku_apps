@@ -68,9 +68,10 @@ class Head:
     number, how often "Sign out everywhere" was used, and the day it was last
     filled in for."""
 
-    def __init__(self, rev, list_id, out, day, oldest=0):
+    def __init__(self, rev, list_id, out, day, oldest=0, restored=0):
         self.rev, self.list_id, self.out, self.day = rev, list_id, out, day
         self.oldest = oldest            # the first change that isn't cleared away yet
+        self.restored = restored        # the change that last put a list back
 
 
 class Store:
@@ -90,16 +91,20 @@ class Store:
     def _read_head(self, cursor):
         cursor.execute(f"SELECT MIN(id), MAX(id) FROM {self.changes}")
         oldest, rev = (id or 0 for id in cursor.fetchone())
-        cursor.execute(f"SELECT k, v FROM {self.kv} WHERE k IN ('list', 'out', 'day')")
-        kv = dict(cursor.fetchall())
-        return Head(rev, kv.get('list', ''), int(kv.get('out', 0)), kv.get('day', ''), oldest)
+        cursor.execute(f"SELECT k, v, rev FROM {self.kv} WHERE k IN ('list', 'out', 'day')")
+        kv = {k: (v, at) for k, v, at in cursor.fetchall()}
+        list_id, restored = kv.get('list', ('', 0))
+        return Head(rev, list_id, int(kv.get('out', (0,))[0]), kv.get('day', ('',))[0], oldest, restored)
 
     def _remember(self, head, writes=None):
         """Keep it in memory. A read (writes: the count when it started) is
-        dropped if something was saved meanwhile: it may be older."""
+        dropped if something was saved meanwhile: it may be older. So is a
+        save that gets here after a newer one."""
         with self._guard:
             if writes is None:
                 self._writes += 1
+                if self._head and (head.rev, head.day) < (self._head.rev, self._head.day):
+                    return
             elif writes != self._writes:
                 return
             self._head, self._head_at = head, time.monotonic()
@@ -214,11 +219,13 @@ class Store:
                 # The list was restored, or the database went back in time:
                 # the device has to catch up before its changes make sense.
                 return {**self._since(cursor, since, list_id), 'results': []}
+            restored = head.restored
             head = self._turn_day(cursor, head, now)
-            book, seen = self._open_book(cursor, ops, now)
+            book, done = self._open_book(cursor, ops, now)
             results = []
             for op in ops:
-                if op['id'] in seen:
+                # One from before a list was put back is done again: that list may not have it.
+                if done.get(op['id'], 0) > restored:
                     results.append({'id': op['id'], 'ok': True})
                     continue
                 at = min(self._time(op.get('at'), stamp), stamp)
@@ -227,9 +234,14 @@ class Store:
                 except pulse_ops.Refused as why:
                     results.append({'id': op['id'], 'ok': False, 'why': str(why)})
                     continue
+                if op['id'] in done:
+                    if became == {'closed': []}:        # closed in that list too: the first time counts, for Undo
+                        results.append({'id': op['id'], 'ok': True})
+                        continue
+                    cursor.execute(f"UPDATE {self.changes} SET op_id = NULL WHERE op_id = %s", (op['id'],))
                 rev = self._log(cursor, op['kind'], at, op['id'], op.get('by'), target, was, became)
                 book.finish(op, rev, at, became)
-                seen.add(op['id'])
+                done[op['id']] = rev
                 results.append({'id': op['id'], 'ok': True, **({'aside': True} if 'aside' in (became or {}) else {})})
             self._write_book(cursor, book)
             if book.notes_changed:
@@ -262,7 +274,7 @@ class Store:
         if head.day == today.isoformat():
             return head
         with self._may_fail(cursor, 'pulse_new_day_failed'):
-            book, _seen = self._open_book(cursor, [], now)
+            book, _done = self._open_book(cursor, [], now)
             pulse_repeats.refill(book)
             book.tidy(new_day=True)
             self._write_made(cursor, book, now.astimezone(timezone.utc).replace(tzinfo=None))
@@ -284,7 +296,7 @@ class Store:
             self._write_book(cursor, book)
 
     def _open_book(self, cursor, ops, now):
-        """(the Book for this batch, the ids of the changes already done)."""
+        """(the Book for this batch, {a change already done: its number})."""
         named = {id for op in ops for id in (op['id'], op.get('on'), op.get('undoes'))
                  if isinstance(id, str) and pulse_ops.ID.fullmatch(id)}
         changes = {}
@@ -297,7 +309,7 @@ class Store:
 
         if named:
             read_changes(f"op_id IN ({_marks(len(named))})", tuple(sorted(named)))
-        seen = {op['id'] for op in ops if op['id'] in changes}
+        done = {op['id']: changes[op['id']]['rev'] for op in ops if op['id'] in changes}
 
         def change(key):
             if key not in changes and type(key) is int:
@@ -318,7 +330,7 @@ class Store:
         return pulse_ops.Book(
             lines("state IN ('open', 'miss')"), today, self._notes(cursor), fetch, change, rules,
             copies=lambda: lines("series_day >= %s AND state IN ('done', 'gone', 'off')", (today,)),
-            off=lambda id: lines("parent = %s AND state = 'off'", (id,))), seen
+            off=lambda id: lines("parent = %s AND state = 'off'", (id,))), done
 
     @staticmethod
     def _time(ms, otherwise):
@@ -377,11 +389,13 @@ class Store:
         from before that. Returns how many lines that was."""
         today = pulse_days.today_at(now)
         with self._changing() as cursor:
-            cursor.execute(f"SELECT MAX(id) FROM {self.changes} WHERE at < %s",
+            # Up to the first one that isn't that old. `at` is the device's time,
+            # so one made offline long ago can have a high number.
+            cursor.execute(f"SELECT id FROM {self.changes} WHERE at >= %s ORDER BY id LIMIT 1",
                            (now.astimezone(timezone.utc).replace(tzinfo=None) - timedelta(days),))
-            last = cursor.fetchone()[0]
+            recent, newest = cursor.fetchone(), self._read_head(cursor).rev
             # The newest change always stays: its number is the list's version.
-            last = min(last or 0, self._read_head(cursor).rev - 1)
+            last = min(recent[0] if recent else newest, newest) - 1
             if last <= 0:
                 return 0
             cursor.execute(f"DELETE FROM {self.lines} WHERE state IN ('done', 'gone', 'off') AND rev <= %s "
@@ -414,6 +428,9 @@ class Store:
             # The repeats' lines there now no longer count: the file says what was done.
             cursor.execute(f"UPDATE {self.lines} SET series = NULL, series_day = NULL, slot = NULL WHERE series IS NOT NULL")
             self._write_lines(cursor, [{**line, 'rev': rev, 'text_rev': rev} for line in lines])
+            # Only the file says when its repeats are due. The ones it doesn't have keep theirs, for Undo.
+            cursor.execute(f"DELETE FROM {self.rules} WHERE id IN "
+                           f"(SELECT id FROM {self.lines} WHERE place = 'rule' AND state = 'open')")
             for rule in rules:
                 self._write_rule(cursor, {**rule, 'rev': rev})
             self._set_kv(cursor, 'notes', notes, rev)

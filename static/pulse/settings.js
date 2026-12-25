@@ -4,7 +4,7 @@
    also starts the page. */
 (function (P) {
   var DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], NAMES = { m: "morning", d: "day", e: "evening" }, FIRST = "2020-01-01", LAST = "2099-12-31";
-  var el = P.el, btn = P.btn, file = null, sure = false, over = null;
+  var el = P.el, btn = P.btn, file = null, putting = false, sure = false, over = null;
   function key(x, k) { x.dataset.key = k; return x; }
   function md(day) { return +day.slice(5, 7) + "/" + +day.slice(8, 10); }
 
@@ -236,7 +236,7 @@
     if (found) { drawFound(set); return set; }
     drawRepeats(set);
     paper.id = "template"; paper.rows = 2; paper.placeholder = "Paste here"; paper.setAttribute("aria-label", "Paste my template");
-    if (file) ask = row(btn("btn", "Put this list back", "restore"), btn("btn", "Cancel", "restorenot"));
+    if (file) { ask = row(btn("btn", "Put this list back", "restore"), btn("btn", "Cancel", "restorenot")); ask.childNodes.forEach(function (b) { b.disabled = putting; }); }
     else { input = el("input"); input.type = "file"; input.accept = ".json,application/json"; input.id = "restorefile"; input.setAttribute("aria-label", "A file from Download everything"); }
     all.append(
       box("Paste my template", "Copy the 7 days in the Google Doc and paste them here. The same line on several days becomes one repeat. You check them before anything is saved.", paper),
@@ -256,6 +256,14 @@
     document.body.append(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
   }
   function download() { var a = el("a"); a.href = "/pulse/download"; a.download = ""; document.body.append(a); a.click(); a.remove(); }
+  /* What isn't on the server yet wouldn't be in a download, and would be done
+     again on a list that was put back. */
+  function unsaved() { P.settle(); var some = P.waiting().length > 0; if (some) P.toast("Some changes aren't saved yet. Wait for Saved first."); return some; }
+  function mayLeave() {
+    if (unsaved()) return false;
+    if (P.refused().length) { P.toast("Some words weren't saved. Copy or close them first, under Not saved on the list."); return false; }
+    return true;
+  }
   function stuck(b, ok) { if (!ok) { b.disabled = false; P.toast("The server didn't answer. Try again."); } }
 
   Object.assign(P.acts, {
@@ -274,25 +282,31 @@
     morechecked: function () { most = 1000; P.draw(); },
     putback: function (b) {
       var x = checked.filter(function (c) { return c.op === b.value; })[0]; checked = checked.filter(function (c) { return c !== x; });
-      P.act(function () { P.op({ kind: "uncheck", undoes: x.op, closed: x.closed }); }); P.draw(); P.toast("It's back on the list");
+      P.act(function () { P.op({ kind: "uncheck", undoes: x.op, closed: x.closed }); }); P.draw(); P.toast("It's back on the list", true);
     },
     size: function (b) { document.documentElement.dataset.size = b.value; P.write("size", b.value); P.draw(); },
     theme: function (b) { P.setTheme(b.value); P.draw(); },
-    download: function () { P.settle(); download(); },
+    download: function () { if (!unsaved()) download(); },
     signout: function (b) {
-      if (P.waiting().length) { P.toast("Some changes aren't saved yet. Wait for Saved first."); return; }
+      if (!mayLeave()) return;
       b.disabled = true; P.signOut(false).then(function (ok) { stuck(b, ok); });
     },
     signoutall: function (b) {
-      if (P.waiting().length) { P.toast("Some changes aren't saved yet. Wait for Saved first."); return; }
+      if (!mayLeave()) return;
       if (!sure) { sure = true; P.draw(); return; }
       b.disabled = true; P.signOut(true).then(function (ok) { stuck(b, ok); });
     },
-    restore: async function (b) {
-      b.disabled = true; var now = await P.call("/pulse/download");
-      if (now.status !== 200) { stuck(b, false); return; }
-      save("pulse-before-restore.json", now.json);
-      var why = await P.restore(file); file = null; P.draw(); P.toast(why || "The list is back");
+    restore: async function () {
+      if (putting || unsaved()) return;
+      var picked = file; putting = true; P.draw();
+      try {
+        var now = await P.call("/pulse/download");
+        if (now.status !== 200) { P.toast("The server didn't answer. Try again."); return; }
+        if (unsaved()) return;                  // typed since, so that download may not have it
+        if (P.base().rev > now.json.rev) { P.toast("The list changed just now. Try again."); return; }
+        save("pulse-before-restore.json", now.json);
+        var why = await P.restore(picked); file = null; P.toast(why || "The list is back");
+      } finally { putting = false; P.draw(); }
     },
     restorenot: function () { file = null; P.draw(); }
   });
@@ -311,7 +325,7 @@
     var old = document.getElementById("over"); if (old) old.remove(); over = want; if (!want) return;
     var o = el("div", "over"), b = el("form", "panel"); o.id = "over"; o.append(b); document.body.append(o);
     if (want === "signin") {
-      b.append(el("b", "", "Sign in again"), el("span", "", P.erased ? "Pulse was signed out on every device." : "Your list is still here, and so is what you typed."));
+      b.append(el("b", "", "Sign in again"), el("span", "", P.erased ? "Pulse was signed out on this device." : "Your list is still here, and so is what you typed."));
       P.signInForm(b, document.documentElement.dataset.mine === "1");
       return;
     }

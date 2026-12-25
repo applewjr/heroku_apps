@@ -178,6 +178,8 @@ class _Refill:
             text = self._words(sub, repeat, time)
             row = self.subs.get((sub['id'], day, slot))
             if row is not None and row['state'] != 'off' and (row['own'] or row['state'] != 'open'):
+                if row['state'] == 'open' and row['parent'] == into['id']:
+                    before = row
                 continue                    # James's words, or checked off
             if row is None:
                 row = self.subs[sub['id'], day, slot] = self.book.new(
@@ -209,8 +211,9 @@ class _Refill:
         book, order = self.book, []
         for id in self.repeats:
             rule = book.rules.get(id)
-            slots = {slot for slot, at, _time in slots_on(rule, day) if at == part} if rule else ()
-            order += sorted((r for r in self.copies[id, day] if r['slot'] in slots and r['state'] == 'open'), key=lambda r: r['slot'])
+            slots = [slot for slot, at, _time in slots_on(rule, day) if at == part] if rule else []
+            order += sorted((r for r in self.copies[id, day] if r['slot'] in slots and r['state'] == 'open'),
+                            key=lambda r: slots.index(r['slot']))
         def time(row):
             return time_of(row['text'])
 

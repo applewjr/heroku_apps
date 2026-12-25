@@ -35,7 +35,9 @@ def test_the_days_a_repeat_is_due(fields, start, days, expected):
     {'how': 'nth', 'month_part': 'e', 'month_nth': 5, 'month_wd': 1}, {'how': 'nth', 'month_part': 'e', 'month_nth': 1},
     {'slots': [['a', '', [1]]]}, {'slots': [['e', '25', [1]]]}, {'slots': [['e', '', [7]]]}, {'slots': [['e', '', ['1']]]},
     {'slots': 'x'}, {'slots': [[]]}, {'slots': [['e', '', []]] * 13}, {'if_missed': 'x'}, {'starts': 'soon', 'how': 'week2'},
-    {'ends': 5}, {'how': ['week']}, {'month_day': True}, {'slots': [[['e'], '', [1]]]}])
+    {'ends': 5}, {'how': ['week']}, {'month_day': True}, {'slots': [[['e'], '', [1]]]}, {'month_nth': True}, {'month_nth': 0},
+    {'how': 'nth', 'month_part': 'e', 'month_nth': True, 'month_wd': 1},
+    {'how': 'nth', 'month_part': 'e', 'month_nth': 1.0, 'month_wd': 1}])
 def test_what_is_no_way_to_repeat_is_refused(fields):
     with pytest.raises(pulse_ops.Refused):
         pulse_ops.read_rule(fields)
@@ -226,6 +228,25 @@ def test_changing_a_repeat_changes_the_days_ahead(todo):
     todo.do('rule', it, set={'slots': [['e', '', ALL]]})
     assert [n for n in range(14) if not todo.tree(n)] == [1, 2, 5]
     assert all(len(todo.tree(n)) <= 1 for n in range(14) if n != 6) and len(todo.tree(6)) == 2
+
+
+def test_many_times_a_day_keep_the_order_of_settings(todo):
+    todo.repeat('drink', [['e', '', ALL] for _ in range(11)])
+    added = [r for r in todo.rows().values() if r['place'] == 'day' and r['day'] == (todo.today + timedelta(1)).isoformat()]
+    assert [r['slot'] for r in sorted(added, key=lambda r: r['pos'])] == ['e'] + [f'e{n}' for n in range(2, 12)]
+
+
+def test_a_new_sub_line_goes_after_the_one_with_words_typed_in(todo):
+    it = todo.repeat('sweep', subs=['hall', 'stairs'])
+    todo.do('text', todo.find('stairs', 2), text='stairs, both', over=0)
+    todo.do('check', todo.find('stairs', 3))
+    todo.do('text', todo.find('stairs', 4), text='stairs, later', over=0)
+    todo.do('move', todo.find('stairs, later', 4), to=BACKLOG, after=None)
+    stairs = next(r['id'] for r in todo.rows().values() if r['text'] == 'stairs' and r['parent'] == it)
+    todo.new('attic', under(it), after=stairs)
+    assert todo.tree(1) == [['sweep', ['hall', 'stairs', 'attic']]]
+    assert todo.tree(2) == [['sweep', ['hall', 'stairs, both', 'attic']]]
+    assert todo.tree(3) == todo.tree(4) == [['sweep', ['hall', 'attic']]]
 
 
 def test_a_stopped_repeat_leaves_today_alone(todo):
@@ -564,6 +585,19 @@ def test_a_done_line_whose_parent_was_removed_does_not_spoil_the_file(todo):
     todo.new('other', day())
     STORE.restore(json.loads(json.dumps(STORE.everything())), todo.now)
     assert todo.tree() == ['other']
+
+
+def test_only_the_file_says_when_its_repeats_are_due(db):
+    todo = List()
+    todo.repeat('sweep')
+    file = json.loads(json.dumps(STORE.everything())) | {'rules': []}
+    gone = todo.do('remove', todo.repeat('mop'))
+    answer = STORE.restore(file, todo.now)
+    assert [r['id'] for r in answer['rules']] == [gone['line']] and STORE.everything()['rules'] == []
+    assert todo.go(1).tree(13) == [] != todo.tree(12)       # what the file has in the days stays, and no more is made
+    # Undo of a repeat that was removed before still brings its days along.
+    todo.do('restore', undoes=gone['id'])
+    assert todo.tree(13) == ['mop']
 
 
 def test_a_file_from_before_there_were_repeats(todo):

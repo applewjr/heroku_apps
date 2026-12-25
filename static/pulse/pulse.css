@@ -171,7 +171,7 @@ a:hover { text-decoration: underline; }
 .set > .btn { margin: 8px 0 14px; }
 .set select, .rule input { background: var(--panel); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 3px; height: 23px; }
 /* a row for each repeat. The columns line up across the rows */
-.rules { display: grid; grid-template-columns: minmax(200px, 1fr) repeat(7, max-content) 232px max-content 76px max-content; max-width: 1700px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.rules { display: grid; grid-template-columns: minmax(200px, 1fr) repeat(7, max-content) 232px max-content min-content max-content; max-width: 1700px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 .rules.found { grid-template-columns: minmax(200px, 1fr) repeat(7, max-content); max-width: 1100px; }
 .rule { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; padding: 3px 8px 3px 4px; border-top: 1px solid var(--line); }
 .rule.here { background: var(--accent-soft); }
