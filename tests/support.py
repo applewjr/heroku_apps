@@ -209,6 +209,7 @@ NOT_SMOKED = {
     "/pulse/download": "401 without Pulse's sign-in; tests/test_pulse.py",
     "/pulse/checked": "401 without Pulse's sign-in; tests/test_pulse.py",
     "/pulse/calendar": "401 without Pulse's sign-in; tests/test_pulse.py",
+    "/pulse/notes": "401 without Pulse's sign-in; tests/test_pulse.py",
     "/pulse/sw.js": "Pulse's service worker; tests/test_pulse.py",
 }
 

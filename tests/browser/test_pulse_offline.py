@@ -13,6 +13,7 @@ SOME = [('water the plants', day(0, 'd')), ('call the office', day(0, 'd'))]
 
 # The page is kept, and the worker that serves it is in charge.
 KEPT = "navigator.serviceWorker.controller && caches.match('/pulse', {ignoreVary: true}).then(Boolean)"
+SHOWN = "document.documentElement.dataset.version"
 NOTHING_KEPT = "caches.match('/pulse', {ignoreVary: true}).then(page => !page)"
 
 
@@ -72,9 +73,9 @@ def test_the_kept_page_serves_when_the_site_is_down_or_slow(app, server, monkeyp
 
     monkeypatch.setattr(rt, 'render_template', slow)
     began = time.monotonic()
-    w.page.reload()
+    w.page.reload()                         # nobody waits for the server
     w.page.wait_for_selector('#root .panel')
-    assert 2.5 < time.monotonic() - began < 7 and w.line('water the plants').count() == 1
+    assert time.monotonic() - began < 2 and w.line('water the plants').count() == 1
     server.wait_idle()
 
 
@@ -83,13 +84,58 @@ def test_a_new_version_replaces_the_kept_one_whole(app, monkeypatch):
     w = app()
     w.until(KEPT)
     import routes.pulse as rt
+    old = rt.VERSION
     monkeypatch.setattr(rt, 'VERSION', 'newer')
-    w.page.reload()                         # with signal, the next open is the new one
+    w.page.reload()                         # the kept one first, and then it loads itself again
     w.page.wait_for_selector('#root .panel')
-    assert w.js('document.documentElement.dataset.version') == 'newer'
+    assert w.js(SHOWN) == old
+    w.until(SHOWN + " === 'newer'")
     w.until("caches.keys().then(names => names.join() === 'pulse-newer')", seconds=20)
     w.until("caches.open('pulse-newer').then(c => c.keys()).then(all => all.filter(r => r.url.endsWith('v=newer')).length === 7"
             " && all.some(r => r.url.endsWith('/pulse')))")
+
+
+def test_one_old_file_and_the_new_version_is_not_kept(app, flask_app, monkeypatch):
+    """During a deploy the old version can still answer for one of the files."""
+    seed(*SOME)
+    w = app()
+    w.until(KEPT)
+    import routes.pulse as rt
+    old, real, asked = rt.VERSION, rt.say_which_version, []
+
+    def mixed(response):
+        response = real(response)
+        if rt.request.path == '/static/pulse/list.js' and rt.request.args.get('v') == 'newer':
+            asked.append(1)
+            response.headers['X-Pulse-Version'] = old
+        return response
+
+    after = flask_app.after_request_funcs[None]
+    monkeypatch.setitem(flask_app.after_request_funcs, None, [mixed if f is real else f for f in after])
+    monkeypatch.setattr(rt, 'VERSION', 'newer')
+    w.js('navigator.serviceWorker.getRegistration().then(r => r.update()).catch(() => {})')
+    w.until("navigator.serviceWorker.getRegistration().then(r => !r.installing && !r.waiting)")
+    assert asked and w.js("caches.match('/pulse', {cacheName: 'pulse-newer', ignoreVary: true}).then(page => !page)")
+    w.page.reload()                         # the whole one from before still opens
+    w.page.wait_for_selector('#root .panel')
+    assert w.js(SHOWN) == old and w.line('water the plants').count() == 1
+    # Once the deploy is over the new one is kept.
+    monkeypatch.setitem(flask_app.after_request_funcs, None, after)
+    w.until(SHOWN + " === 'newer'", seconds=15)
+    w.js('navigator.serviceWorker.getRegistration().then(r => r.update()).catch(() => {})')
+    w.until("caches.match('/pulse', {cacheName: 'pulse-newer', ignoreVary: true}).then(Boolean)", seconds=20)
+
+
+def test_a_new_version_that_can_not_be_had_leaves_the_kept_page(app, server, monkeypatch):
+    seed(*SOME)
+    w = app()
+    w.until(KEPT)
+    w.js("caches.keys().then(names => Promise.all(names.map(n => caches.open(n).then(c => c.put('/pulse/newest', new Response(''))))))")
+    server.accepting = False                # it asked for the newest page, and just then the site is down
+    w.page.reload()
+    w.page.wait_for_selector('#root .panel')
+    assert w.line('water the plants').count() == 1 and w.js(KEPT)
+    server.accepting = True
 
 
 def test_only_pulse_s_own_page_is_kept_and_only_for_it(app, server):
@@ -146,9 +192,12 @@ def test_sign_out_everywhere_takes_the_kept_page_too(app, pulse):
     there.page.click('text=Sign out everywhere')
     there.page.click('text=Yes, sign out every device')
     there.page.wait_for_selector('#signin')
+    w.page.reload()                         # the kept page, until the server's first answer
+    w.page.wait_for_selector('#over')
+    w.until(NOTHING_KEPT)
+    assert w.page.locator('.ln').count() == 0 and w.js("localStorage.getItem('pulse:base')") is None
     w.page.reload()
     w.page.wait_for_selector('#signin')
-    w.until(NOTHING_KEPT)
     assert STORE.head().out == 1
 
 

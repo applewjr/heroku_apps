@@ -230,6 +230,8 @@ def test_how_often(pulse):
     plants.locator('[data-act=until]').click()
     w.type('03092027')
     assert coming() == 'ended 3/9'
+    plants.locator('[aria-label="Until"]').fill('2027-03-10')
+    assert coming() == 'ends 3/10, before its next day (3/11)'
     plants.locator('[data-act=noend]').click()
     assert coming() == 'Thu 3/11'
     click(w, 'water the plants', 'Mon evening', 'Thu evening')
@@ -318,6 +320,20 @@ def test_making_a_line_repeat_from_its_menu(pulse):
     assert row(w, 'someday').is_visible() and 'here' in row(w, 'someday').get_attribute('class')
 
 
+def test_a_weekend_line_made_to_repeat_on_weekdays_stays(pulse, clock):
+    clock.days_on(3)                                                     # a Saturday
+    seed(('call', day(3, 'm'), ['number']))
+    w = pulse()
+    before = dump(w)
+    pick(w, 'call', 'Weekdays')
+    w.saved()
+    call = [[0, 'call'], [1, 'number']]
+    assert [w.lines('today'), w.lines(on(4)), w.lines(on(5))] == [call, [], call] and dump(w)[0] == json.loads(json.dumps(server()[0]))
+    w.key('Control+z')
+    w.saved()
+    assert dump(w) == before and server()[0] == [list(r) for r in before[0]]
+
+
 @pytest.mark.parametrize('name, coming', [
     ('Every Wed', 'Wed 3/10'), ('Monthly, on day 10', 'Wed 3/10, Sat 4/10, Mon 5/10'), ('Monthly, 2nd Wed', 'Wed 3/10, Wed 4/14, Wed 5/12')])
 def test_what_the_menu_sets(pulse, name, coming):
@@ -330,6 +346,17 @@ def test_what_the_menu_sets(pulse, name, coming):
 
 
 # ---- as days go by
+
+def test_folding_a_repeat_folds_it_every_day(pulse, clock):
+    repeats(CAT)
+    w = pulse()
+    w.line('feed the cat').locator('.fold').first.click()
+    assert w.lines('today') == w.lines(on(1)) == [[0, 'feed the cat']]
+    later(w, clock, 1)
+    assert w.lines('today') == [[0, 'feed the cat']]
+    w.page.locator('.big .ln .fold').first.click()
+    assert w.lines(on(2)) == [[0, 'feed the cat'], [1, 'wet food'], [1, 'clean the bowl']]
+
 
 def test_what_a_missed_one_says(pulse, clock):
     repeats(CAT, PLANTS, ('free thing', {'slots': [['e', '', ALL]], 'if_missed': 'drop'}))
@@ -610,7 +637,7 @@ def test_repeats_on_the_phone(pulse):
     assert w.lines(on(3))[0] == [0, 'call the office back']
 
 
-@pytest.mark.parametrize('size', [PC, BIG, PHONE])
+@pytest.mark.parametrize('size', [PC, (1024, 1280), BIG, PHONE])          # 1024: half of a 2048 screen
 def test_no_words_are_cut_off_in_settings(pulse, clock, size):
     long = 'a long line about the bins, the glass and the paper, and which of them goes out on which day of the month'
     repeats(CAT, WALK, (long, {'how': 'week2', 'starts': on(1), 'slots': [['e', '', [3]]]}, long),

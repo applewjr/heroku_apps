@@ -190,8 +190,9 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .set p { margin: 0 0 8px; color: var(--muted); max-width: 900px; overflow-wrap: anywhere; }
 .set > .btn { margin: 8px 0 14px; }
 .set select, .rule input { background: var(--panel); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 3px; height: 23px; }
-/* a row for each repeat. The columns line up across the rows */
-.rules { display: grid; grid-template-columns: minmax(200px, 1fr) repeat(7, max-content) 232px max-content min-content max-content; max-width: 1700px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+/* a row for each repeat. The columns line up across the rows. On half a screen
+   "+ until" goes under "every week" when it doesn't fit next to it */
+.rules { display: grid; grid-template-columns: minmax(140px, 1fr) repeat(7, max-content) minmax(min-content, 232px) max-content min-content max-content; max-width: 1700px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 .rules.found { grid-template-columns: minmax(200px, 1fr) repeat(7, max-content); max-width: 1100px; }
 .rule { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; padding: 3px 8px 3px 4px; border-top: 1px solid var(--line); }
 .rule.here { background: var(--accent-soft); }
@@ -235,6 +236,8 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .checked .words, .calendar .words { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
 .checked .at { flex: none; width: 104px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .checked .btn, .calendar .btn { flex: none; padding: 0 8px; font-size: 11.5px; }
+.versions .btn { font-size: 11.5px; }
+.versions .old { max-height: 300px; overflow: auto; margin: 2px 0 4px; padding: 5px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 26px; user-select: text; }
 .calendar > span { display: block; }
 .calendar .bad { color: var(--late); }
 .keyhelp { grid-column: 1 / -1; }
@@ -246,7 +249,15 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 
 /* phone: one list, days along the top, add box under your thumb */
 .addbar, .keys { display: none; }
-@media (max-width: 1040px) { .strip { display: none; } }
+/* half a screen: the days closer together, and only cut when a long "Offline" needs the room */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .strip { min-width: 0; overflow: hidden; }
+  .strip button { padding: 3px 4px 5px; }
+  .find { flex-shrink: 1000; }
+  .rule > * { margin: 0 3px; }
+  .rule > .cell { margin: 0 2px; }
+}
+@media (max-width: 899px) { .strip { display: none; } }
 @media (max-width: 700px) {
   :root { --fs: 15px; --lh: 19px; --ind: 15px; --rowpad: 2.5px; --gut: 40px; }
   :root[data-size="small"] { --fs: 13px; --lh: 16px; --rowpad: 1.5px; --ind: 14px; }

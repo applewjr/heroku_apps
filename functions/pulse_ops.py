@@ -8,9 +8,10 @@ since. The kinds:
     add      line, text, to, after
     text     line, text, over, on      new words for a line
     move     line, to, after
-    check    line                      it and what's under it
+    check    line, seen                it and what's under it. seen: the lines the
+                                       screen showed there (_unseen())
     uncheck  undoes                    the id of the check it takes back
-    remove   line
+    remove   line, seen
     restore  undoes                    the id of the remove it takes back
     notes    text, over, on            the whole Notes box
     rule     line, set, first, subs, apart     when a repeat is due (_rule())
@@ -73,6 +74,11 @@ class Refused(Exception):
 
 def new_id():
     return 's' + secrets.token_hex(11)
+
+
+def _has(text, words):
+    """Does `text` say all of `words`? Whole words: "not sure" doesn't say "no"."""
+    return re.search(r'(?<!\w)' + re.escape(words.strip()) + r'(?!\w)', text) is not None
 
 
 def _only_in(text, other):
@@ -430,7 +436,7 @@ class Book:
                 kept, lost = text, was
             else:
                 kept, lost = was, text
-            if lost.strip() and lost not in kept:
+            if lost.strip() and not _has(kept, lost):
                 sub = self.new(new_id(), OTHER + lost)
                 self._put(sub, {'place': 'sub', 'parent': row['id']}, None)
                 if lost is text:
@@ -494,9 +500,29 @@ class Book:
         if state == 'done' and self.template(row) is not None:
             raise Refused("a repeat isn't done, only the lines it makes are")
         closing = [row] + self.under(row) if row['state'] in LIVE else []
+        stays = self._unseen(op, row, closing)
+        closing = [r for r in closing if r['id'] not in stays]
         for r in closing:
             self.set(r, state=state, done_at=done_at)
-        return row['id'], None, {'closed': [r['id'] for r in closing]}
+        return closing[0]['id'] if closing else row['id'], None, {'closed': [r['id'] for r in closing]}
+
+    def _unseen(self, op, row, closing):
+        """What stays open of the lines a check or remove would close: the ones
+        James put under it on another device, when the screen he did this on
+        didn't have them yet, and what those are under. Not for a repeat:
+        stopping one is about all of it."""
+        seen, stays = op.get('seen'), set()
+        if not isinstance(seen, list) or self.template(row) is not None:
+            return stays
+        seen = {id for id in seen if isinstance(id, str)}
+        for r in closing[1:]:
+            if r['id'] in seen or not (r['own'] or r['cal']):       # a repeat's own lines, and missed copies: not his
+                continue
+            while r['id'] not in stays:
+                stays.add(r['id'])
+                if r is not row:
+                    r = self.get(r['parent'])
+        return stays
 
     def _uncheck(self, op, at):
         return self._reopen(op, 'check', 'done')
@@ -523,7 +549,8 @@ class Book:
         """When a repeat is due. `set` has what changes.
         first, subs   an ordinary line James made a repeat of becomes its
                       first copy, and the ones under it the copy's: {a line:
-                      the repeat's line it's like}
+                      the repeat's line it's like}. Only when it's due that
+                      day: a copy of a day it isn't due is taken off the list
         apart         copies that go back to being James's own lines"""
         row = self._need(op)
         if row['place'] != 'rule':
@@ -542,15 +569,16 @@ class Book:
             line = self.get(_id(id, 'line'))
             if line is not None and line['series']:
                 self.set(line, own=1, series=None, series_day=None, slot=None)
-                if line['state'] in LIVE:
+                if line['state'] in (*LIVE, 'off'):
                     self._open(line)
         top = self.get(_id(first, 'line')) if first else None
         if top is not None and not top['cal'] and top['place'] == 'day' and top['state'] == 'open':
             day = self.shown_on(top['day'])
             due = slots_on(rule, day)
-            slot = next((name for name, part, _time in due if part == top['part']), due[0][0] if due else 'm')
-            self._make_like(top, row, day, slot)
-            for id, like in subs.items():
+            slot = next((name for name, part, _time in due if part == top['part']), due[0][0] if due else None)
+            if slot:
+                self._make_like(top, row, day, slot)
+            for id, like in subs.items() if slot else ():
                 line, like = self.get(_id(id, 'line')), self.get(_id(like, 'line'))
                 if line is not None and like is not None and self.template(like) is row:
                     self._make_like(line, like, day, '-' + slot)
@@ -576,15 +604,17 @@ class Book:
         if rev > over and now not in (text, ''):
             above = below = ''
             if last is None or last['at'] <= at:
-                below = '' if now in text else _only_in(now, text)
+                below = '' if _has(text, now) else _only_in(now, text)
             else:
                 above = now
-        more = below if not above else '' if text in above else _only_in(text, above)
+        more = below if not above else '' if _has(above, text) else _only_in(text, above)
         self.notes = ((above or text) + (NOTES_OTHER + more if more else ''), rev)
         kept = {name: words for name, words in (('above', above), ('below', below)) if words}
         # Typed a moment ago on the same page: the old text is kept once per
-        # stretch of typing, not once a second.
-        going_on = last is not None and last['device'] == op.get('by') and at - last['at'] < NOTES_STRETCH
+        # stretch of typing, not once a second. It's also kept when most of it
+        # goes at once, which can be a mistake. Settings lists them, as Earlier Notes.
+        going_on = (last is not None and last['device'] == op.get('by') and at - last['at'] < NOTES_STRETCH
+                    and len(text) * 2 > len(now))
         return None, None if going_on else {'notes': now}, kept or None
 
     def _cal_hide(self, op, at):

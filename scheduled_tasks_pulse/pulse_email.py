@@ -1,5 +1,5 @@
 """Pulse's morning email: today's list, the coming week, Backlog and Notes as
-text, and a file with everything. Settings in Pulse can put the whole list back
+text, and a zipped file with everything. Settings in Pulse can put the whole list back
 from that file ("Put a list back"), so each email is a backup too.
 
 It also fills in the new day's repeats when nobody opened Pulse since 0300,
@@ -13,11 +13,13 @@ alerts. Neither the log nor an alert may hold a line's words, so what's raised
 here says only what kind of error it was and where.
 """
 
+import io
 import json
 import re
 import smtplib
 import ssl
 import traceback
+import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -27,6 +29,7 @@ from functions import pulse_calendar, pulse_days, pulse_store
 
 PAGE = 'https://www.jamesapplewhite.com/pulse'
 STORE = pulse_store.REAL
+SHOWN = 8               # days, like the page: today and the seven after it
 DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 
@@ -65,7 +68,7 @@ def as_text(found, today):
 
     out = [PAGE, '']
     holidays = found.get('holidays', {})
-    for n in range(7):
+    for n in range(SHOWN):
         day = today + timedelta(n)
         holiday = holidays.get(day.isoformat())
         out.append(name(day) + (', today' if not n else '') + (f' ({holiday})' if holiday else ''))
@@ -73,7 +76,7 @@ def as_text(found, today):
             if days[day][part]:
                 out += ([title] if title else []) + list(tree(days[day][part]))
         out.append('')
-    later = [(day, line) for day in sorted(days) if day > today + timedelta(6)
+    later = [(day, line) for day in sorted(days) if day >= today + timedelta(SHOWN)
              for part in 'amde' for line in days[day][part] if touched(line)]
     if later:
         out += ['Later'] + [f'{name(day)}: {text}' if text.startswith('- ') else text
@@ -89,8 +92,10 @@ def message(found, today):
     mail['Subject'] = f'Pulse: {name(today)}, {count} open'
     mail['From'], mail['To'] = config.GMAIL_SENDER_EMAIL, config.GMAIL_RECEIVER_EMAIL
     mail.set_content(text)
-    mail.add_attachment(json.dumps(found, ensure_ascii=False).encode(), maintype='application', subtype='json',
-                        filename=f'pulse-{today.isoformat()}.json')
+    file, inside = f'pulse-{today.isoformat()}', io.BytesIO()
+    with zipfile.ZipFile(inside, 'w', zipfile.ZIP_DEFLATED) as zipped:      # settings.js reads it back
+        zipped.writestr(f'{file}.json', json.dumps(found, ensure_ascii=False))
+    mail.add_attachment(inside.getvalue(), maintype='application', subtype='zip', filename=f'{file}.zip')
     return mail
 
 
@@ -111,6 +116,7 @@ def main():
     send(message(found, pulse_days.today_at(now)))
     STORE.emailed(now)
     cleared = STORE.forget_old(now)
+    pulse_store.PRACTICE.forget_old(now)    # staging's list has no email of its own
     print(f"pulse_email: sent, {len(found['lines'])} lines in the file, {cleared} old ones cleared")
 
 

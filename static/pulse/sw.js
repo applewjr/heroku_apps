@@ -4,25 +4,36 @@
    that, as it always has. routes/pulse.py serves this file at /pulse/sw.js
    with VERSION and FILES set above it.
 
+   Opening shows the kept page at once and gets the newest one behind it, for
+   the next time. The page asks the server about the list, the sign-in and the
+   version itself, so an old one doesn't stay long.
+
    Each version has a store of its own, filled with everything or nothing, so a
    kept page never gets another version's scripts. */
 var STORE = "pulse-" + VERSION, PAGE = "/pulse";
-var WAIT = 3000;        // how long opening waits for the server before it takes the kept page
+var NEWEST = "/pulse/newest";   // in a store: the page asked for the newest page (newest() in sync.js)
+var WAIT = 3000;                // how long the server has for that, before it's the kept page after all
 
+function isOurs(answer) { return answer.ok && answer.headers.get("X-Pulse-Version") === VERSION; }
 /* The page as this version of it, for James's own device. Anything else
    (the sign-in form, another network's sign-in page) is never kept. */
-function ours(answer) { return answer.ok && answer.headers.get("X-Pulse-Page") === "1" && answer.headers.get("X-Pulse-Version") === VERSION; }
+function isPage(answer) { return isOurs(answer) && answer.headers.get("X-Pulse-Page") === "1"; }
+/* A script or style of this version. During a deploy the old one can still
+   answer for some of them. The icons have no version in their address: any will do. */
+function isFile(url, answer) { return url.indexOf("?v=") < 0 ? answer.ok : isOurs(answer); }
 function kept() { return caches.match(PAGE, { cacheName: STORE, ignoreVary: true }); }
 
 self.addEventListener("install", function (e) {
+  // Without its page and every file this version isn't whole: the one before stays.
+  function get(store, url, good) {
+    return fetch(url, { cache: "reload" }).then(function (answer) {
+      if (!good(answer)) throw new Error("not this version's");
+      return store.put(url, answer);
+    });
+  }
   e.waitUntil(caches.open(STORE).then(function (store) {
-    return store.addAll(FILES.map(function (url) { return new Request(url, { cache: "reload" }); }))
-      .then(function () { return fetch(PAGE, { cache: "reload" }); })
-      .then(function (answer) {
-        // Without its page this version isn't whole: the one before stays.
-        if (!ours(answer)) throw new Error("no page to keep");
-        return store.put(PAGE, answer);
-      });
+    return Promise.all(FILES.map(function (url) { return get(store, url, function (answer) { return isFile(url, answer); }); }))
+      .then(function () { return get(store, PAGE, isPage); });
   }).then(function () { return self.skipWaiting(); }));
 });
 
@@ -32,7 +43,7 @@ self.addEventListener("activate", function (e) {
   }).then(function () { return self.clients.claim(); }));
 });
 
-/* Opening: the server first, so with signal it's always the newest page.
+/* Opening: the kept page, and the server's for the next time.
 
    The store is opened before the request goes out, here as in install and
    file(). Signing out deletes it, so an answer that was still on its way then
@@ -41,10 +52,18 @@ self.addEventListener("activate", function (e) {
 function open(e) {
   var store = caches.open(STORE), server = fetch(e.request);
   e.waitUntil(server.then(function (answer) {
-    if (!ours(answer)) return null;
+    if (!isPage(answer)) return null;
     var copy = answer.clone();
     return store.then(function (s) { return s.put(PAGE, copy); });
   }).catch(function () {}));
+  return store.then(function (s) { return s.delete(NEWEST); }).then(function (newest) {
+    return newest ? newestOf(server) : kept().then(function (page) { return page || server; });
+  });
+}
+
+/* There's a new version, so the kept page is the old one: the server's, unless
+   it's down or slow. */
+function newestOf(server) {
   return new Promise(function (resolve, reject) {
     var slow = setTimeout(function () { kept().then(function (page) { if (page) resolve(page); }); }, WAIT);
     server.then(function (answer) {
@@ -64,7 +83,7 @@ function file(request) {
   return caches.open(STORE).then(function (store) {
     return store.match(request, { ignoreVary: true }).then(function (have) {
       return have || fetch(request).then(function (answer) {
-        if (answer.ok) store.put(request, answer.clone());
+        if (isFile(request.url, answer)) store.put(request, answer.clone());
         return answer;
       });
     });

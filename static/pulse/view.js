@@ -38,6 +38,8 @@
     if (o.kind === "move") { back = P.where(S, row); back.kind = "move"; back.line = o.line; }
     if (back && row && untouched(row)) back.own = 0;
     if (o.kind === "rule") back = unrule(o);
+    if (o.kind === "notes") { back = { kind: "notes", text: S.notes.text, from: o.text }; Object.assign(o, P.over("")); }
+    if (o.kind === "check" || o.kind === "remove") o.seen = seenAt(o.line);
     P.push(o); P.apply(S, o); if (o.kind !== "add") P.tidy(S);
     if (o.kind === "check") back = { kind: "uncheck", undoes: o.id, closed: o.closed || [] };
     if (o.kind === "remove") back = { kind: "restore", undoes: o.id, closed: o.closed || [] };
@@ -46,6 +48,8 @@
     if (group && back) group.unshift(back);
     return o;
   }
+  /* The lines a check or remove is about, as this screen has them now. */
+  function seenAt(id) { return [id].concat(P.under(S, id)); }
   function untouched(row) { return !!row.series && !row.own; }         // a repeat's line that was never changed by hand
   function unrule(o) {
     var old = S.rules[o.line] || P.newRule(), back = { kind: "rule", line: o.line, set: {} };
@@ -62,6 +66,7 @@
     // Another device added to these words since: undoing would drop those too.
     var moved = back.some(function (o) { var first = o.kind === "text" && !looked[o.line], row = S.rows[o.line]; looked[o.line] = 1; return first && row && row.text !== o.from; });
     if (moved) { draw(); toast("That line has changed since, so it stays as it is"); return; }
+    if (back[0].kind === "notes" && S.notes.text !== back[0].from) { draw(); toast("Notes have changed since, so they stay as they are"); return; }
     back.forEach(function (o) { if (o.line && !S.rows[o.line] && o.kind !== "check") return; delete o.from; op(o); if (o.kind === "uncheck") delete struck[o.undoes]; });
     hideToast(); draw();
   }
@@ -76,8 +81,8 @@
   /* A new or moved line with a time goes after the last one that's earlier;
      any other goes on top. */
   function spot(to, text, not) {
-    var time = P.timeOf(text), after = null;
-    if (time) P.linesIn(S, to).forEach(function (r) { var t = P.timeOf(r.text); if (r.id !== not && t && t <= time) after = r.id; });
+    var time = P.late(P.timeOf(text)), after = null;
+    if (time) P.linesIn(S, to).forEach(function (r) { var t = P.late(P.timeOf(r.text)); if (r.id !== not && t && t <= time) after = r.id; });
     return after;
   }
   function landing(day, text) {
@@ -87,9 +92,11 @@
   }
   function add(text, day) {
     text = text.trim(); if (!text) return;
+    // 0030 on Thursday is Wednesday night, and Wednesday is what's on the page then.
+    var night = day > today && day !== "backlog" && P.late(P.timeOf(text)) >= "2400"; if (night) day = P.plus(day, -1);
     endEdit(); var to = landing(day, text);
     act(function () { op({ kind: "add", line: P.newId(), text: text, to: to, after: to.place === "day" ? spot(to, text) : null }); });
-    draw();
+    draw(); if (night) toast("Added at the end of " + nice(day) + ", which lasts until 0300", true);
   }
   function sendTo(ids, day) {
     endEdit();
@@ -106,10 +113,16 @@
     endEdit(); act(function () { op({ kind: "cal_hide", line: id }); });
     pickNone(); draw(); toast("Hidden from Pulse", true);
   }
-  function remove(ids) {
+  /* stay: how many picked lines are from the calendar. Those are never deleted:
+     Google wouldn't bring one back, and an appointment would be missed. */
+  function remove(ids, stay) {
     endEdit(); act(function () { ids.forEach(function (id) { op({ kind: "remove", line: id }); }); });
-    pickNone(); draw(); toast(ids.length === 1 ? "Deleted" : ids.length + " deleted", true);
+    pickNone(); draw();
+    if (!stay) toast(ids.length === 1 ? "Deleted" : ids.length + " deleted", true);
+    else if (ids.length) toast(ids.length + " deleted. " + stay + " from your calendar stay" + (stay === 1 ? "s" : ""), true);
+    else toast("Nothing deleted. A line from your calendar can only be hidden, with \u22EF");
   }
+  function removePicked() { remove(tops(true), sel.ids.filter(function (id) { return S.rows[id] && S.rows[id].cal; }).length); }
 
   /* ---------------------------------------------------------------- checking off: nothing leaves until 6 s after the last check */
   var struck = {}, sweeper = 0;                 // the check's id -> the lines it closed, still shown
@@ -121,16 +134,16 @@
       if (by) { op({ kind: "uncheck", undoes: by, closed: struck[by] }); delete struck[by]; }
       else ids.forEach(function (id) { if (S.rows[id] && S.rows[id].state === "open") { var o = op({ kind: "check", line: id }); struck[o.id] = o.closed; } });
     });
-    pickNone(); draw(); P.gem.flick(.35);
+    pickNone(); draw(); P.gem.glow();
     var n = Object.keys(struck).length;
-    if (n) toast(n === 1 ? "Checked off" : n + " checked off", true); else hideToast();
+    if (n) toast(n === 1 ? "Checked off" : n + " checked off", true); else if (by) hideToast();
     clearTimeout(sweeper); sweeper = setTimeout(sweep, P.grace);
   }
   function sweep() {
     clearTimeout(sweeper); var going = Object.keys(struck); if (!going.length) return;
     var todays = going.some(function (k) { var r = S.rows[struck[k][0]]; return r && r.place === "day" && P.shownOn(r.day) === today; });
     document.querySelectorAll(".ln.done").forEach(function (x) { x.classList.add("bye"); });
-    setTimeout(function () { going.forEach(function (k) { delete struck[k]; }); draw({ hold: true }); if (todays && !openToday()) P.gem.win(); }, 170);
+    setTimeout(function () { going.forEach(function (k) { delete struck[k]; }); draw({ hold: true }); if (todays && !openToday()) toast("That's everything for today"); }, 170);
   }
   function openToday() { var n = 0; for (var id in S.rows) { var r = S.rows[id]; if (r.state === "open" && r.place === "day" && P.shownOn(r.day) === today) n++; } return n; }
 
@@ -141,19 +154,33 @@
   function keepFolds() { P.write(foldKey(), [fold, shut]); }
   var unfolded = {};                            // in Settings it's the other way around: folded until opened
   function isRepeat(id) { return !!S.rows[id] && S.rows[id].place === "rule"; }
-  function isFolded(id) { return isRepeat(id) ? !unfolded[id] : !!fold[id]; }
-  function setFold(id, on) { if (isRepeat(id)) unfolded[id] = !on; else if (on !== !!fold[id]) { if (on) fold[id] = 1; else delete fold[id]; keepFolds(); } }
+  /* What a line's fold is kept under. A repeat's lines share one, so folding it
+     today folds it every day. */
+  function foldOf(id) { var r = S.rows[id]; return r && r.series || id; }
+  function isFolded(id) { return isRepeat(id) ? !unfolded[id] : !!fold[foldOf(id)]; }
+  function setFold(id, on) { var k = foldOf(id); if (isRepeat(id)) unfolded[id] = !on; else if (on !== !!fold[k]) { if (on) fold[k] = 1; else delete fold[k]; keepFolds(); } }
 
   /* ---------------------------------------------------------------- drawing */
-  /* Words to nodes: links, bold, a leading time and commands. Never as HTML. */
-  function format(to, raw, day) {
-    if (/^(& )?([A-Z]:\\|\.venv\\)/.test(raw)) { to.append(el("span", "cmd", raw), btn("cp", "copy", "copy", "Copy the whole command")); return; }
+  /* Where an address in the words ends: before the full stop, comma or bracket
+     that follows it. A bracket opened in the address itself is part of it. */
+  function address(url) {
+    while (/[.,;:!?"'>]$/.test(url) || /\)$/.test(url) && url.split(")").length > url.split("(").length) url = url.slice(0, -1);
+    return url;
+  }
+  var NAMED = "\\[([^\\]]+)\\]\\((https?:(?:\\([^()\\s]*\\)|[^)\\s])+)\\)";           // [words](address)
+  /* Words to nodes: links, bold, a leading time and commands. Never as HTML.
+     theirs: a calendar title, which anyone who sends an invitation can write.
+     Only a full address is a link there, so it always shows where it goes. */
+  function format(to, raw, day, theirs) {
+    if (!theirs && /^(& )?([A-Z]:\\|\.venv\\)/.test(raw)) { to.append(el("span", "cmd", raw), btn("cp", "copy", "copy", "Copy the whole command")); return; }
     var time = /^(\**)((?:[01]\d|2[0-3])[0-5]\d(?:-\d{4})?)(?= ?- )/.exec(raw), rest = raw;
-    if (time) { to.append(el("span", "tm" + (day === today && time[2].slice(0, 4) < P.clock() ? " late" : ""), time[2])); rest = time[1] + raw.slice(time[0].length); }
-    var re = /\*\*(.+?)\*\*(?!\*)|\[([^\]]+)\]\((https?:[^)\s]+)\)|(https?:\/\/[^\s]+)/g, at = 0, m;
+    if (time) { to.append(el("span", "tm" + (day === today && P.late(time[2].slice(0, 4)) < P.clock() ? " late" : ""), time[2])); rest = time[1] + raw.slice(time[0].length); }
+    var re = theirs ? /()()()(https?:\/\/[^\s]+)/g : new RegExp("\\*\\*(.+?)\\*\\*(?!\\*)|" + NAMED + "|(https?:\\/\\/[^\\s]+)", "g"), at = 0, m;
     while ((m = re.exec(rest))) {
       if (m.index > at) to.append(rest.slice(at, m.index));
-      if (m[1]) { var b = el("b"); format(b, m[1]); to.append(b); } else to.append(link(m[3] || m[4], m[2] || m[4]));
+      if (m[1]) { var b = el("b"); format(b, m[1]); to.append(b); }
+      else if (m[3]) to.append(link(m[3], m[2]));
+      else { var url = address(m[4]); to.append(link(url, url)); re.lastIndex = m.index + url.length; }
       at = re.lastIndex;
     }
     if (at < rest.length) to.append(rest.slice(at));
@@ -170,6 +197,13 @@
     if (!untouched(l) || !days.length) return late && l.series_day !== today ? ago(l.day) : "";
     var n = days.length + (late && l.series_day < today ? 1 : 0), gap = P.gap(last, today);
     return n > 1 ? "missed " + n + " in a row" : gap === 1 ? "not done yesterday" : gap <= 7 ? "not done last " + DAYS[P.dow(last)] : "not done on " + md(last);
+  }
+
+  /* A calendar line that isn't on the day Google has it, in Backlog too. */
+  function googles(l) {
+    var top = l; while (top && top.place === "sub") top = S.rows[top.parent];
+    if (!l.cal || !l.cal_day || !top || l.cal_day === top.day || top.day && l.cal_day === P.shownOn(top.day)) return "";
+    return "Google: " + DAYS[P.dow(l.cal_day)] + " " + md(l.cal_day);
   }
 
   /* Every line that shows, by where it shows. */
@@ -198,7 +232,7 @@
   function count(l) { return subs(l).reduce(function (s, x) { return s + 1 + count(x); }, 0); }
   function arrow(open, what, act) { return btn("fold" + (open ? " open" : ""), "", act, (open ? "Fold " : "Open ") + what); }
   function drawHead(to, k, name, lines, extra) {
-    var closed = !!shut[k], head = key(el("div", "dayh"), "h"), more = lines.filter(function (l) { return subs(l).length; }), open = more.some(function (l) { return !fold[l.id]; });
+    var closed = !!shut[k], head = key(el("div", "dayh"), "h"), more = lines.filter(function (l) { return subs(l).length; }), open = more.some(function (l) { return !isFolded(l.id); });
     head.append(arrow(!closed, name, "shut"), btn("nm", name, "shut", (closed ? "Open " : "Fold ") + name));
     extra.forEach(function (x) { if (x) head.append(x); });
     if (!closed && more.length) head.append(btn("lnk", open ? "fold lines" : "open lines", "foldall", open ? "Fold every line here" : "Open every line here"));
@@ -210,11 +244,11 @@
     row.style.setProperty("--d", d); row.dataset.id = l.id;
     var gut = el("div", "gut"), body = el("div", "body"), tx = el("span", "tx"), grip = btn("grip", "\u283F", "", "Drag to move");
     gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), set ? el("span", "box none") : btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
-    if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = false; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day);
+    if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = false; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day, l.cal);
     body.append(tx);
     if (l.cal) { body.classList.add("cal"); body.title = "From Google Calendar (" + l.cal + ")"; }
     if (day === "later" && d === 0) body.append(el("span", "tag", nice(l.day) + ", " + md(l.day)));
-    var tag = d === 0 && day === today && tagOf(l); if (tag) body.append(el("span", "tag", tag));
+    [d === 0 && day === today && tagOf(l), googles(l)].forEach(function (tag) { if (tag) body.append(el("span", "tag", tag)); });
     if (more.length && !open) body.append(el("span", "kids", "+" + count(l)));
     if (late && P.gap(l.day, today) >= 3 && (l.own || !repeatOf(l)) && !(l.cal && l.series)) body.append(btn("tob", "to Backlog", "tobacklog", "It has been moving along for " + P.gap(l.day, today) + " days"));
     if (d === 0 && !set) {
@@ -253,10 +287,10 @@
     });
     return b;
   }
-  var drawing = false, dragging = false, stale = false, scrolls = {};
+  var drawing = false, dragging = false, scrolls = {};
   function draw(how) {
-    if (dragging) { stale = true; return; }
-    how = how || {}; today = P.today(); L = sorted(); drawing = true; stale = false;
+    if (dragging) return;
+    how = how || {}; today = P.today(); L = sorted(); drawing = true;
     var layout = view + (small.matches ? "-phone" : "-pc") + (P.erased ? "-erased" : ""), fresh = document.createDocumentFragment();
     if (P.erased) { /* nothing: this device let go of the list */ } else if (view === "set") fresh.append(P.drawSettings()); else {
       var wrap = key(el("div", "wrap"), "wrap"), left = small.matches ? wrap : key(el("div", "col days"), "days"), right = small.matches ? wrap : key(el("div", "col side"), "side");
@@ -273,7 +307,7 @@
       var pen = $("notes"), from = pen && pen.selectionStart, till = pen && pen.selectionEnd;
       root.replaceChildren(fresh); root.dataset.layout = layout;
       root.querySelectorAll("[data-key]").forEach(function (x) { var y = scrolls[layout + x.dataset.key]; if (y) x.scrollTop = y; });
-      if (noting && $("notes")) penAt(from, till); else if (noting) { noting = null; P.settle(); }       // turned the phone while typing. Notes may be folded there
+      if (noting && $("notes")) penAt(from, till); else leaveNotes();       // turned the phone while typing. Notes may be folded there
     } else patch(root, fresh);
     if (hold) hold();
     if (inRule && !on.isConnected) {            // the button or list just used was built anew
@@ -358,7 +392,7 @@
   P.show = show;
 
   /* ---------------------------------------------------------------- Notes: free text. Tab, bullets and Enter work as in a Word doc */
-  var noting = null;                            // while typing: {over, on, was}
+  var noting = null;                            // while typing: {over, on, text, was: what they said before}
   function drawNotes() {
     var a = key(el("div", "panel notes"), "notes"); a.id = "notesbox";
     if (drawHead(a, "notes", "Notes", [], [])) return a;
@@ -368,7 +402,7 @@
     else S.notes.text.split("\n").forEach(function (raw) {
       var tabs = /^\t*/.exec(raw)[0].length, bullet = raw.slice(tabs, tabs + 2) === "\u2022 ", row = el("div"), re = /https?:\/\/[^\s]+/g, from = tabs, m;
       row.style.paddingLeft = tabs * 26 + (bullet ? 10 : 0) + "px"; if (bullet) row.style.textIndent = "-10px"; row.dataset.at = at + tabs;
-      while ((m = re.exec(raw))) { row.append(raw.slice(from, m.index), link(m[0], m[0])); from = re.lastIndex; }
+      while ((m = re.exec(raw))) { var url = address(m[0]); row.append(raw.slice(from, m.index), link(url, url)); from = re.lastIndex = m.index + url.length; }
       row.append(raw.slice(from)); v.append(row); at += raw.length + 1;
     });
     a.append(v); return a;
@@ -376,10 +410,15 @@
   function startNotes(e) {
     var pos = S.notes.text.length, r = e && document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY), row = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement : r.startContainer).closest("[data-at]");
     if (row) { var pre = document.createRange(); pre.selectNodeContents(row); pre.setEnd(r.startContainer, r.startOffset); pos = +row.dataset.at + pre.toString().length; }
-    endEdit(); pickNone(); noting = P.over(""); noting.text = S.notes.text; draw(); penAt(pos, pos);
+    endEdit(); pickNone(); noting = P.over(""); noting.text = noting.was = S.notes.text; draw(); penAt(pos, pos);
   }
   function penAt(from, till) { var t = $("notes"); grow(t); t.focus({ preventScroll: true }); t.setSelectionRange(from, till); }
-  function endNotes() { if (noting) { noting = null; P.settle(); draw(); } }
+  /* Done typing there. All of it is one step for Undo. */
+  function leaveNotes() {
+    if (!noting) return; var n = noting; noting = null; P.settle();
+    if (n.aside) refresh(); else if (S.notes.text !== n.was) remember([{ kind: "notes", text: n.was, from: S.notes.text }]);
+  }
+  function endNotes() { if (noting) { leaveNotes(); draw(); } }
   function typedNotes(t) {
     grow(t); noting.text = t.value; S.notes.text = t.value;
     noting.on = P.type({ kind: "notes", text: t.value, over: noting.over, on: noting.on }).id;
@@ -416,8 +455,7 @@
   function editor() { return root.querySelector(".ln.ed .tx"); }
   function startEdit(id, pos, draft) {
     if (edit && edit.id !== id) endEdit();
-    if (noting) { noting = null; P.settle(); }
-    pickNone(); var o = P.over(id);
+    leaveNotes(); pickNone(); var o = P.over(id);
     if (!edit) edit = { id: id, was: draft ? "" : S.rows[id].text, typed: null, over: o.over, on: o.on, draft: draft || null, added: false, made: untouched(S.rows[id]) };
     edit.pos = pos; edit.place = true; draw();
   }
@@ -443,8 +481,10 @@
     if (e.draft) { delete S.rows[e.id]; delete S.rules[e.id]; return; }
     var row = S.rows[e.id]; if (!row) return;
     if (!row.text.trim() && !kids(e.id).length) {
-      var o = P.push({ kind: "remove", line: e.id }); P.apply(S, o);
-      if (!e.added) remember([{ kind: "restore", undoes: o.id, closed: o.closed || [] }, untype(e, row.text)]);
+      // It gets its words back first, so that Undo and Settings have them too.
+      if (!e.added && e.typed !== null) { var words = { kind: "text", line: e.id, text: e.was, over: e.over, on: e.on }; if (e.made) words.own = 0; P.push(words); P.apply(S, words); }
+      var o = P.push({ kind: "remove", line: e.id, seen: seenAt(e.id) }); P.apply(S, o);
+      if (!e.added) { remember([{ kind: "restore", undoes: o.id, closed: o.closed || [] }]); toast("Deleted", true); }
     } else if (e.added) remember((e.rule ? [{ kind: "rule", line: e.id, set: P.newRule() }] : []).concat({ kind: "remove", line: e.id }));
     else rememberTyped(e);
   }
@@ -462,6 +502,7 @@
   function caret(t) { var s = getSelection(); if (!s.rangeCount) return 0; var r = document.createRange(); r.selectNodeContents(t); r.setEnd(s.getRangeAt(0).endContainer, s.getRangeAt(0).endOffset); return r.toString().length; }
   function atEdge(t, dir) { var s = getSelection(); if (!s.rangeCount) return true; var c = s.getRangeAt(0).getClientRects()[0], b = t.getBoundingClientRect(); return !c || (dir < 0 ? c.top - b.top < 9 : b.bottom - c.bottom < 9); }
   function rewrite(text, pos) { var t = editor(); t.textContent = text; setText(text); edit.pos = pos; setCaret(t, pos); }
+  function panelOf(id) { var x = root.querySelector('.ln[data-id="' + id + '"]'); return x && x.closest(".panel"); }
   function shown() { return Array.from(root.querySelectorAll(".ln[data-id]:not(.done)")).map(function (x) { return x.dataset.id; }); }
   function hop(dir) { var all = shown(), i = all.indexOf(edit.id) + dir; while (all[i] && S.rows[all[i]].cal) i += dir; if (all[i]) startEdit(all[i], dir < 0 ? 1e6 : 0); }
 
@@ -535,7 +576,7 @@
     else if (e.key === "Backspace" && !pos && getSelection().isCollapsed && !kids(id).length) {
       var all = shown(), before = all[all.indexOf(id) - 1];
       if (!text) { take(); endEdit(); if (before && !S.rows[before].cal) startEdit(before, 1e6); else draw(); return; }
-      if (!before || S.rows[before].cal) return;
+      if (!before || S.rows[before].cal || panelOf(before) !== panelOf(id)) return;      // not into another day or list
       take(); var had = S.rows[before].text; endEdit();                    // at the start: join the line above
       act(function () { op({ kind: "text", line: before, text: had + " " + text }); op({ kind: "remove", line: id }); });
       startEdit(before, had.length + 1);
@@ -600,8 +641,12 @@
   }
   function pickMore(dir) { var all = shown(), to = all[all.indexOf(sel.to) + dir]; if (to) { pick(sel.from, to); root.querySelector('[data-id="' + to + '"]').scrollIntoView({ block: "nearest" }); } }
   function pickNone() { if (sel.ids.length) sel = { ids: [], from: sel.from, to: null }; }
-  /* The picked lines that aren't under another picked one. */
-  function tops() { return sel.ids.filter(function (id) { for (var up = S.rows[id]; up && up.parent; up = S.rows[up.parent]) if (sel.ids.indexOf(up.parent) >= 0) return false; return !!S.rows[id]; }); }
+  /* The picked lines that aren't under another picked one. mine: as if the
+     calendar's weren't picked. */
+  function tops(mine) {
+    function counts(id) { return sel.ids.indexOf(id) >= 0 && !!S.rows[id] && !(mine && S.rows[id].cal); }
+    return sel.ids.filter(function (id) { for (var up = S.rows[id]; up && up.parent; up = S.rows[up.parent]) if (counts(up.parent)) return false; return counts(id); });
+  }
   function drawPicked() {
     sel.ids = sel.ids.filter(function (id) { return S.rows[id] && S.rows[id].state === "open"; });
     var bar = $("picked"); bar.hidden = !sel.ids.length; bar.firstElementChild.textContent = sel.ids.length + (sel.ids.length === 1 ? " line" : " lines");
@@ -611,7 +656,7 @@
     function again(fn) { var from = sel.from, to = sel.to; fn(); draw(); pick(from, to); }
     if (e.key === "Escape") { pickNone(); draw(); }
     else if (e.key === "Enter" && mod) check(ids);
-    else if (e.key === "Delete" || e.key === "Backspace") remove(ids);
+    else if (e.key === "Delete" || e.key === "Backspace") removePicked();
     else if (e.key === "Tab") again(function () { indent(ids, e.shiftKey); });
     else if (e.altKey && (up || down)) again(function () { shift(ids, up ? -1 : 1); });
     else if (e.shiftKey && (up || down)) pickMore(up ? -1 : 1);
@@ -621,7 +666,7 @@
   function picked() {                           // as text and as a list, so a Google Doc, or Pulse itself, gets the levels too
     var plain = [], html = "";
     function depth(id) { var n = 0; for (var r = S.rows[id]; r.parent && sel.ids.indexOf(r.parent) >= 0; r = S.rows[r.parent]) n++; return n; }
-    sel.ids.forEach(function (id) { var d = depth(id), li = el("li"); li.setAttribute("aria-level", d + 1); format(li, S.rows[id].text); li.querySelectorAll("button").forEach(function (b) { b.remove(); }); plain.push("\t".repeat(d) + S.rows[id].text); html += "<ul>".repeat(d + 1) + li.outerHTML + "</ul>".repeat(d + 1); });
+    sel.ids.forEach(function (id) { var d = depth(id), li = el("li"); li.setAttribute("aria-level", d + 1); format(li, S.rows[id].text, "", S.rows[id].cal); li.querySelectorAll("button").forEach(function (b) { b.remove(); }); plain.push("\t".repeat(d) + S.rows[id].text); html += "<ul>".repeat(d + 1) + li.outerHTML + "</ul>".repeat(d + 1); });
     return { "text/plain": plain.join("\n"), "text/html": html };
   }
   function copyPicked(e) {
@@ -641,8 +686,10 @@
       if (ln && inside.indexOf(ln.dataset.id) < 0) { var b = ln.getBoundingClientRect(), after = e.clientY > b.top + b.height / 2; to = { line: ln.dataset.id, after: after }; line(b.left + 14, (after ? b.bottom : b.top) - 1, b.width - 14); }
       else if (part && part.dataset.day !== "later") { var q = part.getBoundingClientRect(); to = { day: part.dataset.day, part: part.dataset.p, end: part.classList.contains("panel") }; line(q.left, q.bottom, q.width); }
     }
-    function drop() {
-      removeEventListener("pointermove", move); removeEventListener("pointerup", drop); removeEventListener("pointercancel", drop);
+    function esc(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); drop(null); } }
+    function drop(e) {                          // on Esc, or when the browser broke it off, the line stays where it was
+      if (!e || e.type !== "pointerup") to = null;
+      removeEventListener("pointermove", move); removeEventListener("pointerup", drop); removeEventListener("pointercancel", drop); removeEventListener("keydown", esc, true);
       document.body.classList.remove("dragging"); ghost.remove(); bar.remove(); dragging = false; refresh();
       row = S.rows[id]; var by = to && to.line && S.rows[to.line];
       // Another device may have put that line under this one during the drag: then nothing moves.
@@ -655,7 +702,7 @@
       });
       draw();
     }
-    addEventListener("pointermove", move); addEventListener("pointerup", drop); addEventListener("pointercancel", drop);
+    addEventListener("pointermove", move); addEventListener("pointerup", drop); addEventListener("pointercancel", drop); addEventListener("keydown", esc, true);
   }
 
   /* ---------------------------------------------------------------- repeats: from Settings, and from the menu of a line */
@@ -747,11 +794,20 @@
   }
   function hideToast() { clearTimeout(toastT); var t = $("toast"); if (t) t.remove(); }
   P.toast = toast;
+  /* What the server wouldn't do is taken back on the page, so say why. */
+  P.lost = function (all) {
+    var kind = all[0].op.kind, some = all.filter(function (x) { return x.op.kind === kind; }), row = S.rows[some[0].op.line], words = row ? plain(row.text) : "A line";
+    if (words.length > 50) words = words.slice(0, 47) + "...";
+    var says = (some.length > 1 ? some.length + " lines" : words) + " couldn't be " + { move: "moved", check: "checked off", remove: "deleted" }[kind] + ": " + some[0].why;
+    if (document.hidden) document.addEventListener("visibilitychange", function () { toast(says); }, { once: true }); else toast(says);
+  };
   function copy(text, b) { navigator.clipboard.writeText(text).then(function () { b.textContent = "Copied"; }, function () { toast("The browser didn't allow copying"); }); }
+
+  P.copy = copy;
 
   /* ---------------------------------------------------------------- search: the open lines, wherever they are */
   var hits = [], hitAt = 0, flash = "", flashT = 0, MOST = 30;
-  function plain(text) { return text.replace(/\*\*/g, "").replace(/\[([^\]]+)\]\(https?:[^)\s]+\)/g, "$1"); }
+  function plain(text) { return text.replace(/\*\*/g, "").replace(new RegExp(NAMED, "g"), "$1"); }
   /* In the order they're on the page, then the ones past the days shown. Of a
      repeat, only the next one: the same line is on many days. */
   function search(query) {
@@ -798,7 +854,7 @@
     if (view !== "week") show("week"); else { endEdit(); endNotes(); pickNone(); }
     var row = S.rows[h.id]; if (!row) return;
     if (shut[h.panel]) delete shut[h.panel];
-    for (var up = row.parent && S.rows[row.parent]; up; up = up.parent && S.rows[up.parent]) delete fold[up.id];
+    for (var up = row.parent && S.rows[row.parent]; up; up = up.parent && S.rows[up.parent]) delete fold[foldOf(up.id)];
     keepFolds(); flash = h.id; pinned = /^\d/.test(h.panel) ? h.panel : ""; draw();
     var x = root.querySelector('.ln[data-id="' + h.id + '"]'); if (x) glide(x, "center");
     clearTimeout(flashT); flashT = setTimeout(function () { flash = ""; draw(); }, 1800);
@@ -825,6 +881,22 @@
   $("qa").addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); $("qa").hidden = true; document.activeElement.blur(); } });
   $("qa").addEventListener("focusout", function () { setTimeout(function () { if (!$("qa").contains(document.activeElement) && !$("add").value && document.hasFocus()) $("qa").hidden = true; }, 30); });
 
+  /* What's typed there is kept, so it's still there after a reload, or when the
+     phone let go of the app. Signing out waits until it's added or cleared. */
+  var ADD = [["add", "where"], ["add2", "where2"]];
+  P.draft = function () { return ($("add").value || $("add2").value).trim(); };
+  function keepDraft(f) { var text = $(f[0]).value; if (text.trim()) P.write("draft", { text: text, day: $(f[1]).value }); else P.drop("draft"); }
+  function readDraft() {
+    var d = P.read("draft"), f = ADD[small.matches ? 1 : 0]; if (!d) return;
+    $(f[0]).value = d.text; if (week().indexOf(d.day) > 0 || d.day === "backlog") $(f[1]).value = d.day;
+    if (!small.matches) $("qa").hidden = false;
+  }
+  ADD.forEach(function (f) { f.forEach(function (id) { $(id).addEventListener("input", function () { keepDraft(f); }); }); });
+  addEventListener("storage", function (e) {    // added in another tab: it isn't waiting here either
+    if (e.key !== "pulse:draft" || e.newValue || !e.oldValue) return;
+    ADD.forEach(function (f) { if ($(f[0]).value === JSON.parse(e.oldValue).text) $(f[0]).value = ""; });
+  });
+
   /* ---------------------------------------------------------------- the list moved on: a save, another device, another tab */
   function changed() {
     var typedIn = edit && editor(), notes = noting && $("notes");
@@ -843,7 +915,7 @@
     if (noting && notes) {
       if (P.aside && P.aside.indexOf(noting.on) >= 0) noting.aside = true;
       if (!P.waiting().some(function (o) { return o.kind === "notes"; }) && !noting.aside) {
-        if (S.notes.text !== notes.value) { var a = slide(notes.value, S.notes.text, notes.selectionStart), b = slide(notes.value, S.notes.text, notes.selectionEnd); notes.value = S.notes.text; notes.setSelectionRange(a, b); grow(notes); }
+        if (S.notes.text !== notes.value) { var a = slide(notes.value, S.notes.text, notes.selectionStart), b = slide(notes.value, S.notes.text, notes.selectionEnd); notes.value = noting.was = S.notes.text; notes.setSelectionRange(a, b); grow(notes); }
         noting.over = S.notes.rev; noting.on = null;
       } else S.notes.text = notes.value;
     }
@@ -856,7 +928,7 @@
     var z = 0; while (z < most - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
     return was.length - pos <= z ? now.length - (was.length - pos) : now.length - z;
   }
-  P.busy = function () { return !!(edit || noting || dragging || $("menu") || $("toast") || sel.ids.length || $("add").value || $("add2").value || document.activeElement === $("find") || Object.keys(struck).length || view === "set"); };
+  P.busy = function () { return !!(edit || noting || dragging || $("menu") || $("toast") || sel.ids.length || P.draft() && /^add2?$/.test(document.activeElement.id) || document.activeElement === $("find") || Object.keys(struck).length || view === "set"); };
 
   /* ---------------------------------------------------------------- clicks and keys */
   var acts = {
@@ -864,8 +936,8 @@
     fold: function (b, id) { setFold(id, !isFolded(id)); draw(); },
     shut: function (b) { var k = b.closest(".panel").dataset.key.replace(/^d:/, ""); if (shut[k]) delete shut[k]; else shut[k] = 1; keepFolds(); draw(); },
     foldall: function (b) {
-      var p = b.closest(".panel"), all = Array.from(p.querySelectorAll(".ln:not(.sub)")).filter(function (x) { return x.querySelector("button.fold"); }), open = all.some(function (x) { return !fold[x.dataset.id]; });
-      all.forEach(function (x) { if (open) fold[x.dataset.id] = 1; else delete fold[x.dataset.id]; }); keepFolds(); draw();
+      var p = b.closest(".panel"), all = Array.from(p.querySelectorAll(".ln:not(.sub)")).filter(function (x) { return x.querySelector("button.fold"); }), open = all.some(function (x) { return !isFolded(x.dataset.id); });
+      all.forEach(function (x) { setFold(x.dataset.id, open); }); draw();
     },
     copy: function (b, id) { copy(S.rows[id].text, b); },
     tobacklog: function (b, id) { sendTo([id], "backlog"); },
@@ -935,27 +1007,27 @@
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || edit;
     if (e.key === "Escape") closeMenu();
     if (typing || e.defaultPrevented) return;
-    var plainKey = !e.ctrlKey && !e.metaKey && !e.altKey;
-    if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); undo(); }
+    var plainKey = !e.ctrlKey && !e.metaKey && !e.altKey, key = e.key.toLowerCase();      // Caps Lock makes them capitals
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "z") { e.preventDefault(); undo(); }
     else if (e.key === "/" && plainKey && !small.matches) { e.preventDefault(); $("find").focus(); }
     else if (sel.ids.length) pickKey(e);
-    else if (e.key === "n" && plainKey) { e.preventDefault(); quickAdd(); }
+    else if (key === "n" && plainKey && !e.shiftKey) { e.preventDefault(); quickAdd(); }
   });
   $("picked").addEventListener("click", function (e) {
     var b = e.target.closest("button"), ids = tops(); if (!b) return;
-    if (b.value === "check") check(ids); else if (b.value === "delete") remove(ids);
+    if (b.value === "check") check(ids); else if (b.value === "delete") removePicked();
     else if (b.value === "copy") {
       var data = picked(); for (var type in data) data[type] = new Blob([data[type]], { type: type });
       navigator.clipboard.write([new ClipboardItem(data)]).then(function () { toast("Copied"); }, function () { toast("The browser didn't allow copying"); });
     } else if (b.value === "none") { pickNone(); draw(); }
     else menu(b.getBoundingClientRect(), ids, "");
   });
-  [["qa", "add", "where"], ["addbar", "add2", "where2"]].forEach(function (f) {
-    $(f[0]).onsubmit = function (e) { e.preventDefault(); if (view !== "week") show("week"); add($(f[1]).value, $(f[2]).value); $(f[1]).value = ""; $(f[2]).value = today; };
+  ADD.forEach(function (f) {
+    $(f[0]).form.onsubmit = function (e) { e.preventDefault(); if (view !== "week") show("week"); add($(f[0]).value, $(f[1]).value); $(f[0]).value = ""; $(f[1]).value = today; P.drop("draft"); };
   });
   $("setb").onclick = function () { show(view === "set" ? "week" : "set"); };
   /* The crystal and the name go back to the list, wherever James is. */
-  $("brand").onclick = function () { P.gem.flick(1); if (view !== "week") show("week"); else jump(today); };
+  $("brand").onclick = function () { if (view !== "week") show("week"); else jump(today); };
   P.setTheme = function (t) { document.documentElement.dataset.theme = t; P.write("theme", t); P.gem.paint(); };
   $("theme").onclick = function () { P.setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); };
   [["\u21E4", "Outdent", function () { if (noting) shiftNotes($("notes"), true); else onEdit(function (ids) { indent(ids, true); }); }],
@@ -989,5 +1061,5 @@
   P.book = function () { return S; };           // for the tests
   /* Called once every script is here. An answer can come before that: it's kept,
      and drawn now. */
-  P.begin = function () { P.changed = changed; P.told = sync; readFolds(); refresh(); draw(); P.start(); };
+  P.begin = function () { P.changed = changed; P.told = sync; readFolds(); refresh(); draw(); readDraft(); P.start(); };
 })(window.Pulse);

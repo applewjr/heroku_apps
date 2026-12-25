@@ -37,6 +37,24 @@ jobs:
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
 
+      # The tests of Pulse's SQL need a real MySQL with these settings, and skip
+      # without one (tests/pulse_fakes.py). A `services:` entry can't pass the
+      # settings. If it ever doesn't start, the run goes on, with a warning.
+      - name: Start MySQL
+        run: |
+          if docker run -d --name test-mysql --network host -e MYSQL_ALLOW_EMPTY_PASSWORD=yes mysql:8.4 \
+              --port=33999 --mysqlx=OFF --sql-mode=NO_ENGINE_SUBSTITUTION --default-time-zone=+00:00; then
+            for try in $(seq 45); do
+              if python -c "import sys; sys.path.insert(0, 'tests'); import pulse_fakes; sys.exit(not pulse_fakes.MySQL.running())"; then
+                echo "MySQL answers"
+                exit 0
+              fi
+              sleep 2
+            done
+            docker logs --tail 40 test-mysql
+          fi
+          echo "::warning::MySQL didn't start, so the tests that need it are skipped"
+
       - name: Run tests
         run: pytest
 

@@ -17,7 +17,7 @@ import pytest
 import config
 import extensions
 from functions import pulse_days, pulse_ops, pulse_store
-from pulse_fakes import BACKLOG, NOW, TODAY, Device, Lite, MySQL, day, random_op, under
+from pulse_fakes import BACKLOG, NOW, PARTS_OF, RULE_PLACE, TODAY, Device, Lite, MySQL, day, random_op, under
 from support import _admin_headers
 
 
@@ -36,6 +36,11 @@ from support import _admin_headers
 ])
 def test_a_new_day_starts_at_0300_pacific(utc, day):
     assert pulse_days.today_at(datetime.fromisoformat(utc + '+00:00')).isoformat() == day
+
+
+@pytest.mark.parametrize('d, time, part', PARTS_OF)
+def test_the_part_of_the_day_a_time_is_in(d, time, part):
+    assert pulse_days.part_at(date(2027, 1, d), time) == part
 
 
 # ---- the list, with no database
@@ -155,6 +160,27 @@ def test_undo_opens_exactly_what_the_check_closed(abc):
         abc.do(abc.pc.op('uncheck', undoes=gone['id']))
 
 
+@pytest.mark.parametrize('kind, undo', [('check', 'uncheck'), ('remove', 'restore')])
+def test_what_was_put_under_a_line_elsewhere_and_not_seen_yet_stays(abc, kind, undo):
+    """The phone, without signal, checks off b with what it shows: b and d."""
+    abc.add(D, to=under(B), text='d')
+    abc.do(abc.pc.op('add', 'eeeeeeee', text='e', to=under(D), after=None))
+    abc.do(abc.pc.op('add', 'ffffffff', text='f', to=under(D), after=None))
+    done = abc.do(abc.phone.op(kind, B, seen=[B, D, 'ffffffff']))
+    assert abc.shape() == ['a', ['b', [['d', ['e']]]], 'c']          # with what it's under
+    abc.do(abc.phone.op(undo, undoes=done['id']))
+    assert abc.shape() == ['a', ['b', [['d', ['f', 'e']]]], 'c']
+    abc.do(abc.phone.op(kind, B, seen=[B, D, 'eeeeeeee', 'ffffffff']))
+    assert abc.shape() == ['a', 'c']
+
+
+def test_a_stopped_repeat_stops_whatever_was_put_under_it_elsewhere(abc):
+    abc.add(D, to=RULE_PLACE, text='d')
+    abc.add('eeeeeeee', to=under(D), text='e')
+    abc.do(abc.phone.op('remove', D, seen=[D]))
+    assert abc.shape(RULE_PLACE) == []
+
+
 def test_typing_in_or_under_a_line_that_was_checked_off_elsewhere_brings_it_back(abc):
     abc.add(D, to=under(B), text='d')
     abc.do(abc.phone.op('check', B))
@@ -194,9 +220,18 @@ def test_typing_on_after_theirs_had_all_of_mine_keeps_theirs(abc):
     first = abc.do(abc.pc.op('text', A, text='milk', over=seen), at=EARLIER)
     abc.do(abc.phone.op('text', A, text='theirs milk', over=abc.book.rows[A]['text_rev']))
     second = abc.do(abc.pc.op('text', A, text='milk', over=seen, on=first['id']), at=EARLIER)
-    third = abc.do(abc.pc.op('text', A, text='mil', over=seen, on=second['id']), at=EARLIER)
-    abc.do(abc.pc.op('text', A, text='milk and eggs', over=seen, on=third['id']), at=LATER)
+    abc.do(abc.pc.op('text', A, text='milk and eggs', over=seen, on=second['id']), at=LATER)
     assert abc.shape()[0] == ['milk and eggs', [pulse_ops.OTHER + 'theirs milk']]
+
+
+@pytest.mark.parametrize('mine, theirs, kept', [
+    ('no', 'not sure, ask Sam', True), ('mil', 'theirs milk', True), ('milk', 'theirs milk', False),
+    ('call (today)', 'call (today), at 5', False), ('5 eggs', '15 eggs', True)])
+def test_only_whole_words_count_as_said_already(abc, mine, theirs, kept):
+    seen = abc.book.rows[A]['text_rev']
+    abc.do(abc.phone.op('text', A, text=mine, over=seen))
+    abc.do(abc.pc.op('text', A, text=theirs, over=seen), at=LATER)
+    assert abc.shape()[0] == ([theirs, [pulse_ops.OTHER + mine]] if kept else theirs)
 
 
 def test_typing_on_is_no_conflict_with_oneself(abc):
@@ -224,6 +259,9 @@ def test_notes_typed_on_both_devices_keep_both():
     assert notes_after(('phone', 'theirs', NOW), ('pc', 'mine', LATER), ('pc', 'mine 2', LATER)) == 'mine 2' + S + 'theirs'
     assert notes_after(('phone', 'theirs', NOW), ('pc', 'mi', EARLIER), ('pc', 'mine', EARLIER)) == 'theirs' + S + 'mine'
     assert notes_after(('phone', 'both', NOW), ('pc', 'both', EARLIER)) == 'both'
+    # The same letters inside another word aren't the same words.
+    assert notes_after(('phone', 'no', NOW), ('pc', 'not sure', LATER)) == 'not sure' + S + 'no'
+    assert notes_after(('phone', 'not sure', NOW), ('pc', 'no', EARLIER)) == 'not sure' + S + 'no'
     # What both have is there once.
     assert notes_after(('phone', 'a\nb\ntheirs', NOW), ('pc', 'mine\na\n\nb', LATER)) == 'mine\na\n\nb' + S + 'theirs'
     assert notes_after(('phone', 'a\nb\ntheirs', NOW), ('pc', 'mine\na\nb', EARLIER)) == 'a\nb\ntheirs' + S + 'mine'
@@ -410,6 +448,27 @@ def test_a_download_can_be_put_back(db):
     assert shape(whole()['lines'], day()) == [['a', ['b']], 'e']
 
 
+def test_earlier_notes_can_be_read_again(db):
+    pc, n = Device('pc'), 0
+
+    def write(text, minutes):
+        nonlocal n
+        n += minutes
+        return save([pc.op('notes', text=text, over=10 ** 6, at=NOW - timedelta(days=1) + timedelta(minutes=n))])['rev']
+
+    write('a', 0)
+    write('a list', 1)                      # the same stretch of typing
+    write('a list\nand more', 60)
+    write('', 1)                            # wiped by mistake, right after
+    write('new', 60)
+    file = {**json.loads(json.dumps(TRY.everything())), 'notes': 'from the file'}
+    TRY.restore(file, NOW)
+    found = TRY.earlier_notes()
+    assert [(v['lines'], v['at'][11:16]) for v in found] == [(1, '22:02'), (2, '21:01'), (1, '20:01')]
+    assert [TRY.notes_before(v['rev']) for v in found] == ['new', 'a list\nand more', 'a list']
+    assert TRY.notes_before(10 ** 6) == ''
+
+
 def test_a_saved_change_whose_answer_was_lost_is_not_lost_in_a_restore(db):
     # The device still has all of these waiting: it can't know they were saved.
     pc = Device('pc')
@@ -427,7 +486,7 @@ def test_a_saved_change_whose_answer_was_lost_is_not_lost_in_a_restore(db):
         assert shape(whole()['lines'], day()) == ['a, changed', ['c', ['d, typed on']]]
         assert save(waiting, since=late['rev'], list_id=answer['list'])['rev'] == late['rev']
     check = waiting[3]
-    assert [(x['op'], x['closed']) for x in TRY.checked_off()] == [(check['id'], [B])]
+    assert [(x['op'], x['closed']) for x in TRY.closed_lately()] == [(check['id'], [B])]
     save([pc.op('uncheck', undoes=check['id'])], since=late['rev'], list_id=answer['list'])
     assert shape(whole()['lines'], day()) == ['a, changed', 'b', ['c', ['d, typed on']]]
 
@@ -441,7 +500,7 @@ def test_a_restored_list_that_has_the_change_already_keeps_it_as_it_is(db):
     answer = TRY.restore(json.loads(json.dumps(TRY.everything())), NOW)
     results = save(waiting, since=answer['rev'], list_id=answer['list'])['results']
     assert [r['ok'] for r in results] == [True] * 3 and shape(whole()['lines'], day()) == ['a, newer']
-    checked = TRY.checked_off()[0]
+    checked = TRY.closed_lately()[0]
     save([pc.op('uncheck', undoes=checked['op'])], since=answer['rev'], list_id=answer['list'])
     assert shape(whole()['lines'], day()) == ['a, newer', 'b']
     # A line that's there under the same id, from another change, is still refused.
@@ -470,7 +529,7 @@ def test_clearing_away_stops_at_the_first_change_that_is_not_old(db):
     rev = save(kept)['rev']
     save([pc.op('text', C, text='c, typed long ago', over=rev, at=old), pc.op('add', D, text='d', to=day(), after=C)])
     assert TRY.forget_old(NOW) == 1
-    assert [x['text'] for x in TRY.checked_off()] == ['b']
+    assert [x['text'] for x in TRY.closed_lately()] == ['b']
     assert 'whole' not in TRY.state(rev, '', NOW)       # it can still be told what's new since
     assert save(kept)['rev'] == rev + 2                 # and what was sent twice is still known
 
@@ -527,7 +586,7 @@ def test_nothing_opens_without_the_sign_in(client, lite, monkeypatch):
     page = get(client, '/pulse', headers=admin)         # the admin login alone doesn't open it either
     assert page.status_code == 200 and 'id="signin"' in page.get_data(as_text=True)
     assert 'view.js' not in page.get_data(as_text=True)
-    for path in ('/pulse/state', '/pulse/download', '/pulse/checked', '/pulse/calendar'):
+    for path in ('/pulse/state', '/pulse/download', '/pulse/checked', '/pulse/calendar', '/pulse/notes'):
         assert get(client, path, headers=admin).status_code == 401
     for path in ('/pulse/ops', '/pulse/restore', '/pulse/signout'):
         assert post(client, path, headers=admin, ops=[], since=0, list='').status_code == 401
@@ -597,6 +656,104 @@ def test_sign_out_everywhere_ends_the_other_devices_too(signed, flask_app):
     assert get(signed(), '/pulse/state').status_code == 200     # by now it has one change, the signing out
 
 
+def test_a_copy_of_the_cookie_stops_working_when_that_device_signs_out(signed, flask_app, monkeypatch):
+    here, other, thief = signed(), signed(using=flask_app.test_client()), flask_app.test_client()
+    thief.set_cookie('pulse_in', here.get_cookie('pulse_in', path='/pulse').value, path='/pulse', domain='localhost', secure=True)
+    assert is_in(thief)
+    post(here, '/pulse/signout')
+    import routes.pulse as rt
+    monkeypatch.setattr(rt, 'RENEW_SECONDS', -1)
+    assert not is_in(thief) and 'id="signin"' in get(thief, '/pulse').get_data(as_text=True)
+    assert is_in(other)                     # and nobody else is signed out
+    TRY.forget()                            # a restart remembers it
+    assert not is_in(thief) and is_in(other)
+
+
+def test_a_sign_in_from_before_they_had_numbers_stays_and_gets_one(signed, client, flask_app, monkeypatch):
+    signed()
+    import routes.pulse as rt
+    with flask_app.test_request_context(base_url='https://localhost'):
+        old = rt._serializer().dumps({'login': rt.login_mark(), 'mine': True, 'out': 0})
+    client.set_cookie('pulse_in', old, path='/pulse', domain='localhost', secure=True)
+    assert is_in(client)
+    with monkeypatch.context() as later:
+        later.setattr(rt, 'RENEW_SECONDS', -1)
+        assert is_in(client) and client.get_cookie('pulse_in', path='/pulse').value != old
+    renewed = client.get_cookie('pulse_in', path='/pulse').value
+    first, second, other = flask_app.test_client(), flask_app.test_client(), signed(using=flask_app.test_client())
+    for thief, copy in ((first, old), (second, renewed)):
+        thief.set_cookie('pulse_in', copy, path='/pulse', domain='localhost', secure=True)
+    old_too = flask_app.test_client()       # another device from before
+    with flask_app.test_request_context(base_url='https://localhost'):
+        old_too.set_cookie('pulse_in', rt._serializer().dumps({'login': rt.login_mark(), 'mine': False, 'out': 0}),
+                           path='/pulse', domain='localhost', secure=True)
+    assert all(is_in(device) for device in (first, second, other, old_too))
+    post(client, '/pulse/signout')
+    for _ in range(2):
+        assert not is_in(client) and not is_in(first) and not is_in(second)
+        assert is_in(other) and is_in(old_too)
+        TRY.forget()                        # and after a restart
+    # The same signature can be spelled in four ways: that's no way around it.
+    letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    at = letters.index(old[-1])
+    for n in range(at - at % 4, at - at % 4 + 4):
+        first.set_cookie('pulse_in', old[:-1] + letters[n], path='/pulse', domain='localhost', secure=True)
+        assert not is_in(first)
+    # One that was never renewed can be signed out as well.
+    copy = old_too.get_cookie('pulse_in', path='/pulse').value
+    post(old_too, '/pulse/signout')
+    old_too.set_cookie('pulse_in', copy, path='/pulse', domain='localhost', secure=True)
+    assert not is_in(old_too) and is_in(other)
+
+
+def test_a_sign_in_right_after_signing_out_everywhere_counts(db, monkeypatch):
+    """Another device can sign in as soon as the new count is saved."""
+    TRY.forget()
+    old, new, real = TRY.sign_in(100), [], TRY._remember
+
+    def right_after(head, writes=None):
+        real(head, writes)
+        if head.out and not new:
+            new.append(TRY.sign_in(100))
+    monkeypatch.setattr(TRY, '_remember', right_after)
+    TRY.sign_out_everywhere()
+    for _ in range(2):
+        assert new[0] in TRY.sign_ins() and old not in TRY.sign_ins()
+        TRY.forget()
+
+
+def test_a_big_backup_can_still_be_put_back(signed):
+    client = signed()
+    lines = [{'id': f'line{n:08}', 'place': 'backlog', 'pos': n * 1024, 'text': f'{n} ' + 'é' * 3900} for n in range(900)]
+    file = {'pulse': 2, 'notes': '', 'rules': [], 'lines': lines}
+    assert len(json.dumps(file, ensure_ascii=False).encode()) > 6 * 1024 * 1024
+    answer = client.post('/pulse/restore', data=json.dumps(file, ensure_ascii=False).encode(), content_type='application/json',
+                         base_url='https://localhost', headers={'X-Pulse': '1'})
+    assert answer.status_code == 200 and len(answer.get_json()['lines']) == 900
+
+
+def test_a_sign_in_that_is_used_stays_and_one_that_is_not_is_forgotten(lite, monkeypatch):
+    used, idle = TRY.sign_in(100), TRY.sign_in(100)
+    late = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=60)
+    monkeypatch.setattr(pulse_store, 'utc_now', lambda: late)
+    assert TRY.sign_in(100, used) == used
+    monkeypatch.setattr(pulse_store, 'utc_now', lambda: late + timedelta(seconds=60))
+    TRY.sign_in(100)
+    assert used in TRY.sign_ins() and idle not in TRY.sign_ins()
+    TRY.sign_out(used, 100)
+    assert TRY.sign_in(100, used) is None and used not in TRY.sign_ins()        # renewing doesn't bring it back
+
+
+def test_calls_without_a_sign_in_are_limited(client, lite, monkeypatch):
+    monkeypatch.setattr(extensions.limiter, 'enabled', True)
+    extensions.limiter.reset()
+    try:
+        codes = [get(client, path).status_code for path in ['/pulse/state', '/pulse/checked'] * 20]
+        assert codes[:30] == [401] * 30 and codes[30:] == [429] * 10
+    finally:
+        extensions.limiter.reset()
+
+
 def test_a_new_password_ends_every_sign_in(signed, monkeypatch):
     client = signed()
     monkeypatch.setattr(config, 'ADMIN_PASSWORD', 'another one')
@@ -657,8 +814,13 @@ def test_the_service_worker_may_cover_pulse_and_names_every_file_the_page_loads(
     loaded = set(re.findall(r'"(/static/pulse/[^"]+)"', page))
     kept = set(json.loads(re.search(r'FILES = (\[.*?\]);', worker.get_data(as_text=True))[1]))
     assert loaded and loaded <= kept
+    version = page.split('data-version="')[1].split('"')[0]
     for address in kept:
-        assert get(client, address).status_code == 200, address
+        answer = get(client, address)
+        assert answer.status_code == 200 and answer.headers['X-Pulse-Version'] == version, address
+    # Asked for as another version's, during a deploy: nothing may keep it under that name.
+    other = get(client, '/static/pulse/view.js?v=another')
+    assert other.headers['X-Pulse-Version'] == version and other.headers['Cache-Control'] == 'no-store'
 
 
 def test_only_his_own_device_s_page_is_marked_to_be_kept(client, signed, flask_app):

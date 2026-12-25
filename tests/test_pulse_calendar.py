@@ -47,7 +47,7 @@ class Calendars:
 
     def get(self, url, params, timeout):
         calendar = unquote(url.split('/')[-2])
-        self.asked.append((calendar, params['timeMin'][:10], params['timeMax'][:10]))
+        self.asked.append((calendar, params['timeMin'][:13], params['timeMax'][:13]))
         status, body = self.answers.get(calendar) or (200, {'accessRole': 'reader', 'items': self.events[calendar]})
         if isinstance(body, Exception):
             raise body
@@ -169,7 +169,12 @@ def test_the_key_is_only_asked_for_reading(monkeypatch):
     # Over before the next day starts at 0300: still one day.
     ({'dateTime': '2030-01-07T23:00:00-08:00'}, {'dateTime': '2030-01-08T01:00:00-08:00'}, (7, 7)),
     ({'dateTime': '2030-01-07T23:00:00-08:00'}, {'dateTime': '2030-01-08T09:00:00-08:00'}, (7, 8)),
-    ({'dateTime': '2030-01-07T01:00:00-08:00'}, {'dateTime': '2030-01-07T02:00:00-08:00'}, (7, 7)),
+    ({'dateTime': '2030-01-07T23:00:00-08:00'}, {'dateTime': '2030-01-08T03:00:00-08:00'}, (7, 7)),
+    ({'dateTime': '2030-01-07T23:00:00-08:00'}, {'dateTime': '2030-01-08T03:00:00.500-08:00'}, (7, 8)),
+    # Before 0300 it's still the evening before.
+    ({'dateTime': '2030-01-07T01:00:00-08:00'}, {'dateTime': '2030-01-07T02:00:00-08:00'}, (6, 6)),
+    ({'dateTime': '2030-01-07T02:59:00-08:00'}, {'dateTime': '2030-01-07T09:00:00-08:00'}, (6, 7)),
+    ({'dateTime': '2030-01-07T03:00:00-08:00'}, {'dateTime': '2030-01-07T09:00:00-08:00'}, (7, 7)),
 ])
 def test_the_days_an_event_is_on(start, end, days):
     assert pulse_calendar.days_of({'start': start, 'end': end}) == tuple(date(2030, 1, d) for d in days)
@@ -195,8 +200,20 @@ def test_new_events_become_lines_where_they_belong(google):
                        ('e', '1815-1930 - class'), ('e', '2000 - call')]
     line = rows()['bins out']
     assert (line['cal'], line['cal_day'], line['own'], line['series']) == ('Home', TODAY.isoformat(), 0, None)
-    # From today on, two weeks.
-    assert {asked[1:] for asked in google.asked} == {(TODAY.isoformat(), (TODAY + timedelta(14)).isoformat())}
+    # From today on, two weeks, to the end of the last night.
+    assert {asked[1:] for asked in google.asked} == {(f'{TODAY}T00', f'{TODAY + timedelta(14)}T03')}
+
+
+def test_one_after_midnight_comes_last_on_the_day_before(google):
+    google.events['home-id'] = [timed('t1', 'night train', n=1, start='00:30', end='01:10'), timed('t2', 'show', start='22:00', end='23:00'),
+                                timed('t3', 'the last day read', n=14, start='02:00', end='02:30'),
+                                timed('t4', 'one too far', n=14, start='03:00', end='03:30')]
+    google.read()
+    assert shown() == [('e', '2200-2300 - show'), ('e', '0030-0110 - night train')] and shown(1) == []
+    assert shown(13) == [('e', '0200-0230 - the last day read')] and shown(14) == []
+    google.events['home-id'][1] = timed('t2', 'show', start='23:30', end='23:50')
+    google.read()
+    assert shown() == [('e', '2330-2350 - show'), ('e', '0030-0110 - night train')]
 
 
 def test_the_same_answer_again_writes_nothing(google):
