@@ -526,7 +526,7 @@ def test_nothing_opens_without_the_sign_in(client, lite, monkeypatch):
     page = get(client, '/pulse', headers=admin)         # the admin login alone doesn't open it either
     assert page.status_code == 200 and 'id="signin"' in page.get_data(as_text=True)
     assert 'view.js' not in page.get_data(as_text=True)
-    for path in ('/pulse/state', '/pulse/download', '/pulse/checked'):
+    for path in ('/pulse/state', '/pulse/download', '/pulse/checked', '/pulse/calendar'):
         assert get(client, path, headers=admin).status_code == 401
     for path in ('/pulse/ops', '/pulse/restore', '/pulse/signout'):
         assert post(client, path, headers=admin, ops=[], since=0, list='').status_code == 401
@@ -543,6 +543,8 @@ def test_signed_in_the_list_works_and_nothing_may_keep_or_frame_it(signed):
     assert saved.get_json()['results'] == [{'id': op['id'], 'ok': True}]
     state = get(client, '/pulse/state?since=0')
     assert state.get_json()['lines'][0]['text'] == 'a'
+    # No calendar set up: nothing to say beside Saved, and Settings has no box for it.
+    assert state.headers['X-Pulse-Cal'] == '' and get(client, '/pulse/calendar').get_json() == {'set_up': False}
     assert get(client, f"/pulse/state?since={state.get_json()['rev']}").status_code == 204
     assert get(client, '/pulse/download').headers['Content-Disposition'].startswith('attachment; filename="pulse-practice')
     for answer in (page, saved, state):

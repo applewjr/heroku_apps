@@ -11,6 +11,9 @@ the changes table: already done, skip it.
 The first request of a new day, and any change to a repeat, also fills in the
 days ahead (functions/pulse_repeats.py). Everything James typed is saved
 before that, so if it ever breaks it costs none of it.
+
+Lines from Google Calendar are put in by functions/pulse_calendar.py, through
+calendar() here.
 """
 
 import json
@@ -38,7 +41,7 @@ COLUMNS = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'done
 DAYS = ('day', 'series_day', 'cal_day')
 # What a device gets: the rest is only for the server.
 SENT = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'text_rev', 'own', 'series', 'series_day',
-        'slot', 'once')
+        'slot', 'once', 'cal', 'cal_day')
 # When a repeat is due. Its words are a line, so this table's own columns for
 # them stay empty.
 RULES = ('id', *pulse_ops.RULE)
@@ -155,6 +158,12 @@ class Store:
         text, rev = self._notes(cursor)
         if whole or rev > since:
             found['notes'] = {'text': text, 'rev': rev}
+        for name in ('holidays', 'hidden'):
+            value, rev = self._kv(cursor, name)
+            if whole or rev > since:
+                found[name] = _loads(value)
+        if 'hidden' in found:       # a device only needs the words, to list them
+            found['hidden'] = {key: entry['title'] for key, entry in found['hidden'].items()}
         if whole:
             found['whole'] = True
         return found
@@ -171,7 +180,11 @@ class Store:
         return [{**rule, 'slots': json.loads(rule['slots'])} for rule in rules]
 
     def _notes(self, cursor):
-        cursor.execute(f"SELECT v, rev FROM {self.kv} WHERE k = 'notes'")
+        return self._kv(cursor, 'notes')
+
+    def _kv(self, cursor, key):
+        """(value, the change that set it), or ('', 0)."""
+        cursor.execute(f"SELECT v, rev FROM {self.kv} WHERE k = %s", (key,))
         return cursor.fetchone() or ('', 0)
 
     def everything(self):
@@ -183,8 +196,10 @@ class Store:
             lines = [self._plain(dict(zip(COLUMNS, row))) for row in cursor.fetchall()]
             there = {line['id'] for line in lines}
             rules, notes = [r for r in self._rules(cursor) if r['id'] in there], self._notes(cursor)[0]
+            holidays, hidden = (_loads(self._kv(cursor, name)[0]) for name in ('holidays', 'hidden'))
         return {'pulse': 2, 'saved_at': utc_now().isoformat(timespec='seconds') + 'Z', 'rev': head.rev,
-                'list': head.list_id, 'notes': notes, 'rules': rules, 'lines': lines}
+                'list': head.list_id, 'notes': notes, 'rules': rules, 'lines': lines,
+                'holidays': holidays, 'hidden': hidden}
 
     def checked_off(self, most=60):
         """The lines checked off last, newest first, with what a device needs to put one back."""
@@ -287,7 +302,9 @@ class Store:
         self._write_lines(cursor, [book.rows[id] for id in sorted(book.changed)])
         for id in sorted(book.rules_changed):
             self._write_rule(cursor, book.rules[id])
-        book.changed, book.rules_changed = set(), set()
+        if book.hidden_rev:
+            self._set_kv(cursor, 'hidden', json.dumps(book.hidden), book.hidden_rev)
+        book.changed, book.rules_changed, book.hidden_rev = set(), set(), None
 
     def _write_made(self, cursor, book, at):
         """What the server did by itself is one change of its own."""
@@ -325,12 +342,17 @@ class Store:
             cursor.execute(f"SELECT {', '.join(COLUMNS)} FROM {self.lines} WHERE {where}", args)
             return [dict(zip(COLUMNS, row)) for row in cursor.fetchall()]
 
+        def many(ids):
+            return lines(f"id IN ({_marks(len(ids))})", tuple(ids)) if ids else []
+
         today = pulse_days.today_at(now)
         rules = {rule['id']: {**pulse_ops.read_rule(rule), 'id': rule['id'], 'rev': 0} for rule in self._rules(cursor)}
         return pulse_ops.Book(
             lines("state IN ('open', 'miss')"), today, self._notes(cursor), fetch, change, rules,
             copies=lambda: lines("series_day >= %s AND state IN ('done', 'gone', 'off')", (today,)),
-            off=lambda id: lines("parent = %s AND state = 'off'", (id,))), done
+            off=lambda id: lines("parent = %s AND state = 'off'", (id,)),
+            many=many, below=lambda id: lines("parent = %s", (id,)),
+            hidden=_loads(self._kv(cursor, 'hidden')[0])), done
 
     @staticmethod
     def _time(ms, otherwise):
@@ -421,10 +443,12 @@ class Store:
         The lines there now become 'gone', not deleted. The list gets a new
         id, so every device takes it whole. Raises Refused for a file that
         isn't one, before anything is changed."""
-        lines, rules, notes = self._read_file(file)
+        lines, rules, notes, hidden = self._read_file(file)
         with self._changing() as cursor:
             rev = self._log(cursor, 'restored', utc_now(), became={'lines': len(lines)})
-            cursor.execute(f"UPDATE {self.lines} SET state = 'gone', rev = %s WHERE state IN ('open', 'miss')", (rev,))
+            # Without its day, a calendar line the file doesn't have comes back at the next read.
+            cursor.execute(f"UPDATE {self.lines} SET state = 'gone', cal_day = NULL, rev = %s "
+                           "WHERE state IN ('open', 'miss')", (rev,))
             # The repeats' lines there now no longer count: the file says what was done.
             cursor.execute(f"UPDATE {self.lines} SET series = NULL, series_day = NULL, slot = NULL WHERE series IS NOT NULL")
             self._write_lines(cursor, [{**line, 'rev': rev, 'text_rev': rev} for line in lines])
@@ -434,6 +458,8 @@ class Store:
             for rule in rules:
                 self._write_rule(cursor, {**rule, 'rev': rev})
             self._set_kv(cursor, 'notes', notes, rev)
+            if hidden is not None:      # a file from before the calendar leaves it alone
+                self._set_kv(cursor, 'hidden', json.dumps(hidden), rev)
             self._set_kv(cursor, 'list', pulse_ops.new_id(), rev)
             self._set_kv(cursor, 'day', '', rev)
             head = self._turn_day(cursor, self._read_head(cursor), now)
@@ -458,6 +484,7 @@ class Store:
                 row['done_at'] = datetime.fromisoformat(row['done_at']) if row['done_at'] else None
                 row['own'], row['once'] = int(row['own']), int(row['once'])
                 good = (pulse_ops.ID.fullmatch(row['id']) and isinstance(row['text'], str)
+                        and (row['cal'] is None or isinstance(row['cal'], str) and len(row['cal']) <= 20)
                         and type(row['pos']) is int and row['state'] in ('open', 'miss', 'done', 'gone')
                         and (row['state'] != 'gone' if row['series'] is None
                              else pulse_ops.ID.fullmatch(row['series']) and row['series_day'] is not None)
@@ -481,7 +508,53 @@ class Store:
             rules = [{**pulse_ops.read_rule(rule), 'id': rule['id']} for rule in rules if out[rule['id']]['place'] == 'rule']
         except (KeyError, TypeError, AttributeError, pulse_ops.Refused):
             raise pulse_ops.Refused("A repeat in that file can't be read, so nothing was changed.") from None
-        return list(out.values()), rules, notes
+        hidden = file.get('hidden')
+        if isinstance(hidden, dict):    # {key: {'title', 'lines'}}, or just the words, from a device's copy
+            hidden = {key: entry if isinstance(entry, dict) else {'title': entry} for key, entry in hidden.items()}
+            hidden = {key: {'title': str(entry.get('title', '')),
+                            'lines': [id for id in entry.get('lines') or ()
+                                      if isinstance(id, str) and pulse_ops.ID.fullmatch(id)]}
+                      for key, entry in hidden.items() if pulse_ops.ID.fullmatch(key)}
+        else:
+            hidden = None
+        return list(out.values()), rules, notes, hidden
+
+    # ---- Google Calendar (functions/pulse_calendar.py)
+
+    def calendar_span(self):
+        """(the day of the last read where every calendar answered, the oldest
+        day Google gave a line that's still open), each None when there's none."""
+        with db_cursor() as (_conn, cursor):
+            read_last = self._kv(cursor, 'cal_read')[0]
+            cursor.execute(f"SELECT MIN(cal_day) AS cal_day FROM {self.lines} "
+                           "WHERE state IN ('open', 'miss') AND cal IS NOT NULL")
+            oldest = cursor.fetchone()[0]
+        return date.fromisoformat(read_last) if read_last else None, oldest
+
+    def calendar(self, now, put, holidays=None, good_day=None):
+        """One read of Google Calendar, as a change of the server's own.
+        put(book) puts the events in the list. Nothing is written when nothing
+        is different. holidays: {day: names}, or None to leave them. good_day:
+        today, when every calendar answered. Returns how many lines changed."""
+        stamp = now.astimezone(timezone.utc).replace(tzinfo=None)
+        with self._changing() as cursor:
+            head = self._turn_day(cursor, self._read_head(cursor), now)
+            book, _done = self._open_book(cursor, [], now)
+            put(book)
+            book.tidy()
+            news = holidays is not None and holidays != _loads(self._kv(cursor, 'holidays')[0])
+            rev, changed = head.rev, 0
+            if book.touched() or news:
+                rev = self._log(cursor, 'calendar', stamp)
+                book.stamp(rev)
+                changed = len(book.changed)
+                self._write_book(cursor, book)
+                if news:
+                    self._set_kv(cursor, 'holidays', json.dumps(holidays), rev)
+            if good_day and self._kv(cursor, 'cal_read')[0] != good_day:
+                self._set_kv(cursor, 'cal_read', good_day, rev)
+        self._remember(Head(rev, head.list_id, head.out, head.day))
+        return changed
 
 
 REAL = Store('pulse_', 'jj:pulse')

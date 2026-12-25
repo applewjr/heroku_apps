@@ -12,9 +12,10 @@ import time
 import pytest
 
 import config
-from functions import pulse_days, pulse_ops, pulse_store
+from functions import pulse_calendar, pulse_days, pulse_ops, pulse_store
 from pulse_fakes import BACKLOG, NOW, TODAY, Device, day, random_op
 from pulse_page import BIG, PC, PHONE, STORE, cut_off, dump, paste, repeats, seed, server, texts
+from test_pulse_calendar import Calendars, all_day, timed
 
 SOME = [('water the plants', day(0, 'd')), ('call the office', day(0, 'd'), ['ask about the form', 'and the fee']),
         ('a third thing', day(0, 'd'))]
@@ -1135,3 +1136,96 @@ def test_500_edits_in_two_windows_on_a_bad_line_and_a_restart(pulse, live_server
         story = [row for row in cursor.fetchall() if any(word in str(row) for word in missing)]
     assert missing == set(), 'what was done to them:\n' + '\n'.join(map(str, story))
     assert changes > 300 and len(hands[0].typed | hands[1].typed) > 200
+
+
+# ---- Google Calendar
+
+LONG = 'a long calendar title that has to wrap on a phone ' * 3
+
+
+@pytest.fixture
+def google(pulse, monkeypatch):
+    """Made-up events, read into the list before a window opens."""
+    fake = Calendars()
+    monkeypatch.setattr(config, 'GCAL_KEY_JSON', '{}')
+    monkeypatch.setattr(config, 'GCAL_CALENDARS', json.dumps(
+        [{'name': name, 'id': id, 'holidays': name == 'Holidays'} for id, name in Calendars.NAMES.items()]))
+    monkeypatch.setattr(pulse_calendar, 'session', lambda key: fake)
+    pulse_calendar.forget()
+    fake.events['home-id'] = [all_day('a1', 'bins out'), timed('t1', 'meeting', start='09:00', end='10:00'),
+                              all_day('r_0', 'standup', recurringEventId='r'),
+                              all_day('r_1', 'standup', n=1, recurringEventId='r'),
+                              all_day('a2', LONG.strip(), n=1)]
+    fake.events['hol#id'] = [all_day('h1', 'A Holiday')]
+    fake.read()
+    pulse_calendar._lists[STORE.lock].tried = time.monotonic()      # no read on the side here
+    return fake
+
+
+def menu(w, text):
+    w.line(text).hover()
+    w.line(text).locator('[title="Move or repeat"]').click()
+    return w.page.locator('#menu')
+
+
+def test_calendar_lines(pulse, google):
+    meeting = next(r[0] for r in server()[0] if r[-1] == '0900-1000 - meeting')
+    head = STORE.head()         # a line of James's own, under the meeting
+    STORE.save([Device('seed').op('add', 'ownthing0000', text='own thing', to=day(0, 'd'), after=meeting)],
+               head.rev, head.list_id, NOW)
+    w = pulse()
+    assert w.lines('today') == [[0, 'bins out'], [0, 'standup'], [0, '0900-1000 - meeting'], [0, 'own thing']]
+    assert w.page.locator(f'#d{TODAY.isoformat()} .dayh .hol').inner_text() == 'A Holiday'
+    # The words are Google's: a click doesn't open them, the keyboard passes them by,
+    # and Backspace never joins anything into them.
+    w.line('bins out').locator('.tx').click()
+    assert w.page.locator('.ln.ed').count() == 0
+    assert w.line('bins out').locator('.body').get_attribute('title') == 'From Google Calendar (Home)'
+    w.edit('own thing')
+    w.key('Home', 'Backspace', 'ArrowUp')
+    assert w.page.locator('.ln.ed .tx').inner_text() == 'own thing'
+    w.key('Escape')
+    assert w.lines('today')[2:] == [[0, '0900-1000 - meeting'], [0, 'own thing']]
+    # Its menu: move it, type under it, or hide it. Nothing that would change Google.
+    m = menu(w, 'bins out')
+    assert 'Your Google Calendar is not changed' in m.inner_text() and 'Delete' not in m.inner_text()
+    m.get_by_text('Add a line under it').click()
+    w.type('the blue one')
+    w.key('Escape')
+    assert w.lines('today')[:2] == [[0, 'bins out'], [1, 'the blue one']]
+    menu(w, 'bins out').get_by_role('button', name='Tue' if TODAY.weekday() == 0 else 'Thu 11').click()
+    w.saved()
+    assert dump(w)[0] == server()[0]
+    # Hidden, taken back, hidden again, and shown again from Settings.
+    menu(w, 'standup').get_by_text('Hide all of these from Pulse for good').click()
+    assert 'standup' not in str(w.lines('today'))
+    w.page.locator('#toast button').click()
+    assert [0, 'standup'] in w.lines('today')
+    menu(w, 'standup').get_by_text('Hide all of these from Pulse for good').click()
+    w.saved()
+    assert 'standup' not in texts() and dump(w)[0] == server()[0]
+    w.page.click('#setb')
+    box = w.page.locator('.opt.calendar')
+    box.get_by_text('Show again').click()
+    w.saved()
+    w.page.click('#setb')
+    assert [0, 'standup'] in w.lines('today') and dump(w)[0] == server()[0]
+
+
+def test_calendar_trouble_shows_next_to_saved(pulse, google):
+    w = pulse()
+    google.answers['home-id'] = (200, {'accessRole': 'writer', 'items': []})
+    google.read()
+    w.js('Pulse.sync()')
+    w.until("Pulse.status()[0] === 'warn'")
+    assert w.page.locator('#sync').inner_text() == "Saved. Calendar isn't view only"
+    assert [0, 'bins out'] in w.lines('today')
+
+
+def test_calendar_on_a_phone(pulse, google):
+    w = pulse(size=PHONE)
+    assert cut_off(w.page) == []
+    w.line('bins out').locator('.tx').tap()
+    w.page.wait_for_selector('#menu')
+    assert w.page.locator('.ln.ed').count() == 0
+    assert 'Hide this one from Pulse for good' in w.page.locator('#menu').inner_text()

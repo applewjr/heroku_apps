@@ -4,6 +4,7 @@ phone. This file has the page, its sign-in and the calls its scripts make.
     functions/pulse_store.py   the list in MySQL
     functions/pulse_ops.py     what each change does to the list
     functions/pulse_repeats.py fills the days from the repeats in Settings
+    functions/pulse_calendar.py reads Google Calendar into the list
     static/pulse/              the page itself: sync.js keeps every change on
                                the device until the server has it, list.js is
                                the list, view.js draws it
@@ -24,7 +25,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException
 
 from extensions import from_another_site, limiter, login_mark, real_site, try_login
-from functions import pulse_ops
+from functions import pulse_calendar, pulse_ops
 from functions.pulse_store import alert, store
 from helpers import PACIFIC
 
@@ -137,6 +138,8 @@ def headers(response):
     response.headers['X-Pulse-Version'] = VERSION
     response.headers['X-Pulse-Now'] = str(int(time.time() * 1000))
     who = g.get('pulse')
+    if who:     # what the page says next to Saved, '' when all is well
+        response.headers['X-Pulse-Cal'] = pulse_calendar.trouble(store())
     if who and who['mine'] and who['age'] > RENEW_SECONDS:
         _set_cookie(response, True, who['out'])
     return response
@@ -199,8 +202,10 @@ def sign_out():
 @_guarded
 def state():
     """Anything new since change `since`? 204 when not, mostly from memory."""
+    now = datetime.now(timezone.utc)
+    pulse_calendar.poke(store(), now)       # reads Google on the side, when that's due
     since = request.args.get('since', 0, type=int)
-    found = store().state(since, request.args.get('list', ''), datetime.now(timezone.utc))
+    found = store().state(since, request.args.get('list', ''), now)
     return ('', 204) if found is None else jsonify(found)
 
 
@@ -231,6 +236,14 @@ def checked():
     return jsonify(lines=store().checked_off())
 
 
+@bp.route('/pulse/calendar')
+@limiter.limit(FILE_LIMITS)
+@_guarded
+def calendar():
+    """Settings, Google Calendar."""
+    return jsonify(pulse_calendar.status(store()))
+
+
 @bp.route('/pulse/download')
 @limiter.limit(FILE_LIMITS)
 @_guarded
@@ -247,6 +260,8 @@ def download():
 @_guarded
 def restore():
     try:
-        return jsonify(store().restore(_body(RESTORE_BYTES), datetime.now(timezone.utc)))
+        answer = store().restore(_body(RESTORE_BYTES), datetime.now(timezone.utc))
+        pulse_calendar.again(store())
+        return jsonify(answer)
     except pulse_ops.Refused as why:
         return jsonify(error=str(why)), 400

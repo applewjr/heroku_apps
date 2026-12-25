@@ -5,7 +5,7 @@
   --bg: #f3f4f1; --panel: #ffffff; --panel-2: #f8f9f7; --ink: #1c2220; --sub: #46504b; --muted: #66706b; --faint: #98a19c;
   --line: #e3e6e2; --line-2: #c8cec8; --ring: #8d9892; --accent: #0f766e; --accent-ink: #fff; --accent-soft: #e0f0ec;
   --link: #0b63c5; --time: #b45309; --late: #b42318; --tag: #a0480b; --tag-bg: #fdf0df; --hover: #f1f4f0;
-  --ok: #05603a;
+  --ok: #05603a; --c-hol: #1c7a52;
   --glow: rgba(224, 112, 32, .45);
   --shadow: 0 1px 3px rgba(20, 30, 25, .08), 0 4px 12px rgba(20, 30, 25, .035);
   --shadow-lg: 0 12px 30px rgba(20, 30, 25, .18), 0 3px 8px rgba(20, 30, 25, .08);
@@ -17,7 +17,7 @@
   --bg: #181818; --panel: #1e1e1e; --panel-2: #252526; --ink: #dcdcdc; --sub: #b2b2b2; --muted: #9d9d9d; --faint: #757575;
   --line: #303339; --line-2: #484d55; --ring: #7b828c; --accent: #1558b0; --accent-ink: #fff; --accent-soft: #122b49;
   --link: #4daafc; --time: #f0a35e; --late: #f48771; --tag: #f0b070; --tag-bg: #35271a; --hover: #27292c;
-  --ok: #89d185;
+  --ok: #89d185; --c-hol: #4fbf8b;
   --shadow: 0 1px 3px rgba(0, 0, 0, .28), 0 4px 12px rgba(0, 0, 0, .12);
   --shadow-lg: 0 12px 30px rgba(0, 0, 0, .5), 0 3px 8px rgba(0, 0, 0, .26);
   color-scheme: dark;
@@ -57,6 +57,8 @@ button { cursor: pointer; }
 .sync.busy i { background: var(--time); }
 .sync.off i { background: var(--late); }
 .sync.off { color: var(--late); font-weight: 600; }
+.sync.warn i { background: var(--time); }
+.sync.warn { color: var(--time); }
 .btn { border: 1px solid var(--line-2); background: var(--panel); border-radius: 6px; padding: 4px 10px; white-space: nowrap; }
 .btn:hover { border-color: var(--accent); }
 .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -73,6 +75,7 @@ button { cursor: pointer; }
 .dayh .lnk { border: 1px solid var(--line-2); background: none; border-radius: 5px; padding: 0 7px; font-size: 11px; line-height: 16px; color: var(--muted); }
 .dayh .lnk:hover { color: var(--ink); border-color: var(--accent); }
 .dayh .ct { color: var(--faint); font-size: 11.5px; }
+.dayh .hol { color: var(--c-hol); font-size: 11.5px; }
 .big > .dayh button.nm { font-size: 17px; line-height: 22px; }
 .part { display: flex; align-items: center; gap: 6px; margin: 3px 0 0 8px; font-size: 10.5px; line-height: 15px; font-weight: 700; letter-spacing: .7px; color: var(--muted); }
 .part::after { content: ""; order: 2; flex: 1; border-top: 1px solid var(--line); }
@@ -96,6 +99,7 @@ button.fold:hover::before { border-color: var(--ink); }
 .box::before { content: ""; width: 10px; height: 10px; border: 1.4px solid var(--ring); border-radius: 50%; }
 .box:hover::before { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 35%, transparent); }
 .body { flex: 1; min-width: 0; padding-left: 5px; overflow-wrap: anywhere; cursor: text; }
+.body.cal { cursor: default; }
 .tx { outline: none; }
 .sub > .body > .tx { color: var(--sub); }
 .sub > .gut > .box::before { width: 8px; height: 8px; border-width: 1.2px; }
@@ -210,10 +214,12 @@ a:hover { text-decoration: underline; }
 .others input { display: block; margin: 6px 0 4px; max-width: 100%; }
 .others textarea { display: block; width: 100%; margin: 6px 0 4px; padding: 5px 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); resize: vertical; }
 .others span { color: var(--muted); }
-.checked .one { display: flex; align-items: flex-start; gap: 8px; padding: 2px 0; }
-.checked .words { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.checked .one, .calendar .one { display: flex; align-items: flex-start; gap: 8px; padding: 2px 0; }
+.checked .words, .calendar .words { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
 .checked .at { flex: none; width: 104px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.checked .btn { padding: 0 8px; font-size: 11.5px; }
+.checked .btn, .calendar .btn { flex: none; padding: 0 8px; font-size: 11.5px; }
+.calendar > span { display: block; }
+.calendar .bad { color: var(--late); }
 
 /* phone: one list, days along the top, add box under your thumb */
 .addbar, .keys { display: none; }
@@ -238,6 +244,8 @@ a:hover { text-decoration: underline; }
   .top:has(.practice) { margin-bottom: 16px; }
   .sync.off { left: 50%; top: calc(50px + var(--safe-top)); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--late); }
   .sync.off span { display: inline; }
+  .sync.warn { left: 50%; top: calc(50px + var(--safe-top)); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--time); }
+  .sync.warn span { display: inline; }
   .wrap { display: block; overflow: auto; overflow-anchor: none; padding: 0 0 45vh; }
   .panel { border-radius: 0; border-width: 0 0 1px; box-shadow: none; padding: 0 6px 5px 0; }
   .dayh { border-radius: 0; padding-left: 2px; }

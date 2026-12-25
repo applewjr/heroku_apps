@@ -2,8 +2,9 @@
 text, and a file with everything. Settings in Pulse can put the whole list back
 from that file ("Put a list back"), so each email is a backup too.
 
-It also fills in the new day's repeats when nobody opened Pulse since 0300, and
-clears away what was closed or changed more than 90 days ago.
+It also fills in the new day's repeats when nobody opened Pulse since 0300,
+reads Google Calendar, and clears away what was closed or changed more than 90
+days ago.
 
 Anything that goes wrong raises, which run_job turns into an alert, so run it
 through monitoring.run_job (monitoring/README.md has the Scheduler command).
@@ -22,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 
 import config
-from functions import pulse_days, pulse_store
+from functions import pulse_calendar, pulse_days, pulse_store
 
 PAGE = 'https://www.jamesapplewhite.com/pulse'
 STORE = pulse_store.REAL
@@ -59,12 +60,15 @@ def as_text(found, today):
             yield from tree(under[line['id']], depth + 1)
 
     def touched(line):          # not just a repeat that is filled in ahead
-        return line['own'] or not line['series'] or any(map(touched, under[line['id']]))
+        filled = line['series'] or line.get('cal')
+        return line['own'] or not filled or any(map(touched, under[line['id']]))
 
     out = [PAGE, '']
+    holidays = found.get('holidays', {})
     for n in range(7):
         day = today + timedelta(n)
-        out.append(name(day) + (', today' if not n else ''))
+        holiday = holidays.get(day.isoformat())
+        out.append(name(day) + (', today' if not n else '') + (f' ({holiday})' if holiday else ''))
         for part, title in (('a', ''), ('m', 'MORNING'), ('d', 'WORK' if day.weekday() < 5 else 'DAY'), ('e', 'EVENING')):
             if days[day][part]:
                 out += ([title] if title else []) + list(tree(days[day][part]))
@@ -102,6 +106,7 @@ def send(mail):
 def main():
     now = datetime.now(timezone.utc)
     STORE.new_day(now)
+    pulse_calendar.refresh(STORE, now)      # never raises: the email goes out either way
     found = STORE.everything()
     send(message(found, pulse_days.today_at(now)))
     STORE.emailed(now)

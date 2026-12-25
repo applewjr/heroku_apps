@@ -8,8 +8,9 @@
    a restart.
 
    In storage, each key starting with "pulse:":
-     base          {rev, list, day, lines, rules, notes}; written only under the
-                   sync lock. day: the one the server last filled in for
+     base          {rev, list, day, lines, rules, notes, holidays, hidden};
+                   written only under the sync lock. day: the one the server last
+                   filled in for. hidden: what James hid from the calendar
      wait:<tab>    one waiting list per open tab, so two tabs never overwrite
                    each other's. A closed tab's list is taken over by another
      refused       what the server wouldn't take, until James closes it
@@ -45,6 +46,7 @@ window.Pulse = {};
   P.signedOut = false;
   P.erased = false;        // signed out by James, here or everywhere: this device let go of its copy
   P.behind = null;         // the server's list is older than ours: James has to choose
+  P.calendar = "";         // what's wrong with Google Calendar, as the server last said
   P.changed = function () {};   // view.js: the list moved on, from outside this page or by a save
   P.told = function () {};      // view.js: the word next to the dot may have changed
   P.busy = function () { return true; };        // view.js: is James in the middle of something?
@@ -59,7 +61,7 @@ window.Pulse = {};
 
   /* ---------------------------------------------------------------- the two copies */
   var V = 2, tab = newId(), mine = [], others = {}, lastKey = 0, base = readBase() || blank(), refused = read("refused") || [];
-  function blank() { return { v: V, rev: 0, list: "", day: "", lines: {}, rules: {}, notes: { text: "", rev: 0 } }; }
+  function blank() { return { v: V, rev: 0, list: "", day: "", lines: {}, rules: {}, notes: { text: "", rev: 0 }, holidays: {}, hidden: {} }; }
   /* A copy kept by an older Pulse is shown, and then asked for whole. */
   function readBase() { var b = read("base"); if (b && b.v !== V) { b.v = V; b.rev = 0; b.rules = {}; b.day = ""; } return b; }
   function keep() { if (mine.length) write("wait:" + tab, mine); else drop("wait:" + tab); }
@@ -88,7 +90,7 @@ window.Pulse = {};
 
   /* The list as James sees it. */
   P.replay = function () {
-    var book = { rows: {}, rules: Object.assign({}, base.rules), notes: { text: base.notes.text, rev: base.notes.rev } };
+    var book = { rows: {}, rules: Object.assign({}, base.rules), notes: { text: base.notes.text, rev: base.notes.rev }, holidays: base.holidays || {}, hidden: Object.assign({}, base.hidden) };
     Object.keys(base.lines).forEach(function (id) { book.rows[id] = Object.assign({}, base.lines[id]); });
     if (P.today() > base.day) P.tidy(book, true);             // the server hasn't had this day yet
     waiting().forEach(function (op) { P.apply(book, op); });
@@ -133,6 +135,8 @@ window.Pulse = {};
       var clock = +answer.headers.get("X-Pulse-Now"), version = answer.headers.get("X-Pulse-Version");
       if (clock) { var off = clock - (from + Date.now()) / 2; skew = Math.abs(off) > 2000 ? Math.round(off) : 0; }
       if (version) P.newVersion = version !== page.version;
+      var calendar = answer.headers.get("X-Pulse-Cal");       // only there when signed in
+      if (calendar !== null) P.calendar = calendar;
       if (answer.status === 200 && !json) return { status: 0 };        // not Pulse's answer: a hotel's sign-in page, say
       return { status: answer.status, json: json };
     } catch (e) { return { status: 0 }; } finally { clearTimeout(timer); }
@@ -212,6 +216,8 @@ window.Pulse = {};
     json.lines.forEach(function (row) { if (row.state !== "open" && row.state !== "miss") row.t = now; base.lines[row.id] = row; });
     (json.rules || []).forEach(function (rule) { base.rules[rule.id] = rule; });
     if (json.notes) base.notes = json.notes;
+    if (json.holidays) base.holidays = json.holidays;
+    if (json.hidden) base.hidden = json.hidden;
     base.rev = json.rev; base.list = json.list; base.day = json.day || "";
     // Checked off lines stay a while, so Undo shows them at once. A repeat's
     // stay until their day is over: ownCopy() needs them.
@@ -220,7 +226,7 @@ window.Pulse = {};
     results.forEach(function (r) { if (!r.ok) refuse(sent.filter(function (op) { return op.id === r.id; })[0], r.why); });
     done(results.map(function (r) { return r.id; }));
     P.aside = results.filter(function (r) { return r.aside; }).map(function (r) { return r.id; });
-    if (whole || json.lines.length || json.notes || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
+    if (whole || json.lines.length || json.notes || json.holidays || json.hidden || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
     return true;
   }
   function done(ids) { mine = mine.filter(function (op) { return ids.indexOf(op.id) < 0; }); keep(); }
@@ -245,13 +251,15 @@ window.Pulse = {};
   }
 
   /* What the dot says: [look, words]. */
+  var CALENDAR = { setup: "Calendar isn't set up right", role: "Calendar isn't view only", old: "Calendar not read lately" };
   P.status = function () {
     var n = waiting().length, some = n ? ", " + n + " waiting" : "";
     if (P.full) return ["off", "This browser is out of room" + some];
     if (P.signedOut) return ["off", "Signed out" + some];
     if (P.behind) return ["off", "Which list?"];
     if (fails) return ["off", "Offline" + some];
-    return n ? ["busy", "Saving"] : ["ok", "Saved"];
+    if (n) return ["busy", "Saving"];
+    return P.calendar ? ["warn", "Saved. " + (CALENDAR[P.calendar] || "Calendar has a problem")] : ["ok", "Saved"];
   };
 
   /* ---------------------------------------------------------------- signing in and out */
@@ -306,7 +314,7 @@ window.Pulse = {};
     var lines = Object.keys(base.lines).map(function (id) { return base.lines[id]; }).filter(function (r) {
       return r.state === "open" || r.state === "miss" || r.series && r.series_day >= base.day && /^(done|gone)$/.test(r.state);
     }), there = {}; lines.forEach(function (r) { there[r.id] = 1; });
-    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: base.notes.text, rules: Object.keys(base.rules).filter(function (id) { return there[id]; }).map(function (id) { return base.rules[id]; }),
+    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: base.notes.text, hidden: base.hidden || {}, rules: Object.keys(base.rules).filter(function (id) { return there[id]; }).map(function (id) { return base.rules[id]; }),
       lines: lines.map(function (r) { r = Object.assign({}, r); delete r.t; delete r.text_rev; return r; }) };
   };
 

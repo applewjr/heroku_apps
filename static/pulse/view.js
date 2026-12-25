@@ -39,6 +39,7 @@
     P.push(o); P.apply(S, o); if (o.kind !== "add") P.tidy(S);
     if (o.kind === "check") back = { kind: "uncheck", undoes: o.id, closed: o.closed || [] };
     if (o.kind === "remove") back = { kind: "restore", undoes: o.id, closed: o.closed || [] };
+    if (o.kind === "cal_hide") back = { kind: "cal_show", key: row.series || row.id, every: true, closed: o.closed || [] };
     if (o.kind === "uncheck" && o.closed.length) back = { kind: "check", line: o.closed[0] };
     if (group && back) group.unshift(back);
     return o;
@@ -98,6 +99,10 @@
       });
     });
     pickNone(); draw(); toast("Moved to " + (day === "backlog" ? "Backlog" : day === today ? "today" : week().indexOf(day) < 0 ? nice(day) + ", " + md(day) + ". It waits under Later" : nice(day)), true);
+  }
+  function hide(id) {
+    endEdit(); act(function () { op({ kind: "cal_hide", line: id }); });
+    pickNone(); draw(); toast("Hidden from Pulse", true);
   }
   function remove(ids) {
     endEdit(); act(function () { ids.forEach(function (id) { op({ kind: "remove", line: id }); }); });
@@ -180,9 +185,9 @@
     for (var p in out.sub) out.sub[p].sort(P.inOrder);
     for (var day in out.days) P.PARTS.forEach(function (part) { out.days[day][part].sort(P.inOrder); });
     out.backlog.sort(P.inOrder); out.rule.sort(P.inOrder);
-    // Repeats are filled in for two weeks. Past the seventh day they only show when something was done to them.
-    function touched(r) { return !untouched(r) || (out.sub[r.id] || []).some(touched); }
-    out.later = out.later.filter(function (r) { return touched(r) || r.day !== r.series_day; });
+    // Repeats and the calendar are filled in for two weeks. Past the seventh day their lines only show when something was done to them.
+    function touched(r) { return !(r.series || r.cal) || r.own || (out.sub[r.id] || []).some(touched); }
+    out.later = out.later.filter(function (r) { return touched(r) || r.day !== (r.cal ? r.cal_day : r.series_day); });
     out.later.sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : P.PARTS.indexOf(a.part) - P.PARTS.indexOf(b.part) || P.inOrder(a, b); });
     return out;
   }
@@ -205,10 +210,11 @@
     gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), set ? el("span", "box none") : btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
     if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = false; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day);
     body.append(tx);
+    if (l.cal) { body.classList.add("cal"); body.title = "From Google Calendar (" + l.cal + ")"; }
     if (day === "later" && d === 0) body.append(el("span", "tag", nice(l.day) + ", " + md(l.day)));
     var tag = d === 0 && day === today && tagOf(l); if (tag) body.append(el("span", "tag", tag));
     if (more.length && !open) body.append(el("span", "kids", "+" + count(l)));
-    if (late && P.gap(l.day, today) >= 3 && (l.own || !repeatOf(l))) body.append(btn("tob", "to Backlog", "tobacklog", "It has been moving along for " + P.gap(l.day, today) + " days"));
+    if (late && P.gap(l.day, today) >= 3 && (l.own || !repeatOf(l)) && !(l.cal && l.series)) body.append(btn("tob", "to Backlog", "tobacklog", "It has been moving along for " + P.gap(l.day, today) + " days"));
     if (d === 0 && !set) {
       var tools = el("span", "tools"), next = day === "backlog" || day === "later" ? today : P.plus(day, 1);
       if (week().indexOf(next) >= 0) { var b = btn("", "\u2192", "send", "Move to " + (next === today ? "today" : DAYS[P.dow(next)])); b.dataset.to = next; tools.append(b); }
@@ -220,7 +226,8 @@
   function drawDay(day) {
     var to = key(el("div", "panel" + (day === today ? " big" : "")), "d:" + day), d = L.days[day], all = d.a.concat(d.m, d.d, d.e), now = day === today ? P.partAt(day, P.clock()) : "";
     to.dataset.day = day; to.dataset.p = "e"; to.id = "d" + day;
-    if (drawHead(to, day, nice(day) + (now ? "  Today" : ""), all, [el("span", "ct", all.filter(function (l) { return l.state === "open"; }).length + " open")])) return to;
+    var holiday = (S.holidays || {})[day];
+    if (drawHead(to, day, nice(day) + (now ? "  Today" : ""), all, [holiday ? el("span", "hol", holiday) : null, el("span", "ct", all.filter(function (l) { return l.state === "open"; }).length + " open")])) return to;
     d.a.forEach(function (l) { drawLine(to, l, 0, day); });
     ["m", "d", "e"].forEach(function (p) {
       if (!d[p].length && !(now && "mde".indexOf(p) >= "mde".indexOf(now))) return;
@@ -439,7 +446,7 @@
   function atEdge(t, dir) { var s = getSelection(); if (!s.rangeCount) return true; var c = s.getRangeAt(0).getClientRects()[0], b = t.getBoundingClientRect(); return !c || (dir < 0 ? c.top - b.top < 9 : b.bottom - c.bottom < 9); }
   function rewrite(text, pos) { var t = editor(); t.textContent = text; setText(text); edit.pos = pos; setCaret(t, pos); }
   function shown() { return Array.from(root.querySelectorAll(".ln[data-id]:not(.done)")).map(function (x) { return x.dataset.id; }); }
-  function hop(dir) { var all = shown(), to = all[all.indexOf(edit.id) + dir]; if (to) startEdit(to, dir < 0 ? 1e6 : 0); }
+  function hop(dir) { var all = shown(), i = all.indexOf(edit.id) + dir; while (all[i] && S.rows[all[i]].cal) i += dir; if (all[i]) startEdit(all[i], dir < 0 ? 1e6 : 0); }
 
   /* These work on the line being typed in, or on the lines picked. */
   function indent(ids, out) {
@@ -510,8 +517,8 @@
     else if (e.key === "ArrowDown" && !e.shiftKey && atEdge(t, 1)) { take(); hop(1); }
     else if (e.key === "Backspace" && !pos && getSelection().isCollapsed && !kids(id).length) {
       var all = shown(), before = all[all.indexOf(id) - 1];
-      if (!text) { take(); endEdit(); if (before) startEdit(before, 1e6); else draw(); return; }
-      if (!before) return;
+      if (!text) { take(); endEdit(); if (before && !S.rows[before].cal) startEdit(before, 1e6); else draw(); return; }
+      if (!before || S.rows[before].cal) return;
       take(); var had = S.rows[before].text; endEdit();                    // at the start: join the line above
       act(function () { op({ kind: "text", line: before, text: had + " " + text }); op({ kind: "remove", line: id }); });
       startEdit(before, had.length + 1);
@@ -704,7 +711,11 @@
     if (ids.length === 1) {
       var under = el("button", "", "Add a line under it"), del = el("button", "", "Delete"); under.type = del.type = "button";
       under.onclick = function () { closeMenu(); var k = kids(ids[0]); newLine({ place: "sub", parent: ids[0] }, k.length ? k[k.length - 1].id : null); };
-      del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del); repeatMenu(m, ids[0], day);
+      var line = S.rows[ids[0]];
+      if (line.cal) {
+        var away = el("button", "", line.series && line.series !== line.id ? "Hide all of these from Pulse for good" : "Hide this one from Pulse for good"); away.type = "button";
+        away.onclick = function () { closeMenu(); hide(line.id); }; m.append(under, el("b", "", "Your Google Calendar is not changed"), away);
+      } else { del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del); repeatMenu(m, ids[0], day); }
     }
     document.body.append(m); m.style.left = Math.max(4, Math.min(at.left, innerWidth - m.offsetWidth - 8)) + "px"; m.style.top = Math.max(4, Math.min(at.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px";
   }
@@ -785,6 +796,10 @@
     if (!ln || !e.target.closest(".body")) return;
     if (e.shiftKey && view !== "set") { pick(sel.from || id, id); return; }
     if (ln.classList.contains("done")) return;
+    if (S.rows[id].cal) {                       // on a phone, the menu: there's no other way to it
+      sel.from = id; if (small.matches) menu(ln.getBoundingClientRect(), [id], ln.closest(".panel").dataset.day);
+      return;
+    }
     var text = S.rows[id].text, tx = ln.querySelector(".tx"), pos = text.length, r = document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY);
     if (r && tx.contains(r.startContainer) && tx.textContent === text) { var pre = document.createRange(); pre.selectNodeContents(tx); pre.setEnd(r.startContainer, r.startOffset); pos = pre.toString().length; }
     sel.from = id; startEdit(id, pos);

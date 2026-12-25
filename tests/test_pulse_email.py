@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 import config
-from functions import pulse_days, pulse_store
+from functions import pulse_calendar, pulse_days, pulse_store
 from monitoring import run_job
 from pulse_fakes import RULE_PLACE, Device, Lite, MySQL, under
 
@@ -184,3 +184,30 @@ def test_a_failure_is_loud_and_holds_no_words(tmp_path, monkeypatch, run, refuse
     code, out = run(Mail())
     assert code == 1 and 'RuntimeError' in out
     STORE.forget()
+
+
+@pytest.mark.parametrize('answers', [True, False])
+def test_the_calendar_is_read_first_and_never_stops_the_email(db, run, monkeypatch, answers):
+    today = pulse_days.today_at(datetime.now(timezone.utc))
+    day = {n: (today + timedelta(n)).isoformat() for n in range(3)}
+
+    def get(url, params, timeout):
+        if not answers:
+            raise ConnectionError(url)
+        name, title = ('hol', 'A Holiday') if 'hol' in url else ('home', 'secret errand')
+        items = [{'id': name, 'summary': title, 'start': {'date': day[0]}, 'end': {'date': day[1]}}]
+        return type('Response', (), {'status_code': 200,
+                                     'json': lambda self: {'accessRole': 'reader', 'items': items}})()
+
+    monkeypatch.setattr(config, 'GCAL_KEY_JSON', '{}')
+    monkeypatch.setattr(config, 'GCAL_CALENDARS', json.dumps(
+        [{'name': 'Home', 'id': 'home-id'}, {'name': 'Holidays', 'id': 'hol-id', 'holidays': True}]))
+    monkeypatch.setattr(pulse_calendar, 'session', lambda key: type('Session', (), {'get': staticmethod(get)})())
+    pulse_calendar.forget()
+    fill()
+    mail = Mail()
+    code, out = run(mail)
+    assert code == 0 and len(mail.sent) == 1 and 'secret' not in out and 'home-id' not in out, out
+    text = mail.sent[0].get_body().get_content()
+    assert ('- secret errand\n' in text) is answers
+    assert (f'{today:%a} {today.month}/{today.day}, today (A Holiday)\n' in text) is answers

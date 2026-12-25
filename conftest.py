@@ -681,3 +681,13 @@ def client(flask_app):
     # 301-redirect every test request to https.
     c.environ_base["HTTP_X_FORWARDED_PROTO"] = "https"
     return c
+
+
+@pytest.fixture(autouse=True)
+def no_calendar(monkeypatch):
+    """Pulse has no Google Calendar in a test, whatever this machine's settings
+    say. A test that wants one sets it up itself."""
+    import config
+
+    monkeypatch.setattr(config, 'GCAL_KEY_JSON', None)
+    monkeypatch.setattr(config, 'GCAL_CALENDARS', None)

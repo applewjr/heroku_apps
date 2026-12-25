@@ -28,6 +28,12 @@ def today_at(now):
     return (wall - timedelta(hours=NEW_DAY_HOUR)).date()
 
 
+def part_at(day, hhmm):
+    """The part of the day a time falls in (P.partAt() in list.js)."""
+    second, third = ('0600', '1500') if day.weekday() < 5 else ('1000', '1800')
+    return 'm' if hhmm < second else 'd' if hhmm < third else 'e'
+
+
 def first_pos(day):
     """Where the first line of a day goes in the order. Every day has a
     million numbers of its own, so a line left over from an earlier day

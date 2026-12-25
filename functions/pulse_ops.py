@@ -14,6 +14,8 @@ since. The kinds:
     restore  undoes                    the id of the remove it takes back
     notes    text, over, on            the whole Notes box
     rule     line, set, first, subs, apart     when a repeat is due (_rule())
+    cal_hide line                      a calendar line, and every one like it, for good
+    cal_show key, every                takes a cal_hide back
 
 `to` is {place: 'day', day, part}, {place: 'backlog'}, {place: 'rule'} (the
 repeats in Settings) or {place: 'sub', parent}. `after` is the line it goes
@@ -35,6 +37,9 @@ James changes it. A line's state:
 static/pulse/list.js does the same on the device, so the page doesn't wait
 for the server. Change one and change the other: tests/browser/
 test_pulse_page.py compares them.
+
+A line from Google Calendar (functions/pulse_calendar.py) has `cal` set. Its
+words are Google's, so typing over them is refused.
 
 Always true after every change: an open line's parents are open, or folded.
 """
@@ -146,10 +151,12 @@ class Book:
     rules: {a repeat's line: when it's due}
     copies(): the lines from repeats that aren't open, today's and later.
     off(id): the ones right under a line that its repeat took away.
+    many(ids), below(id): those lines, and all the ones right under one, in any state.
+    hidden: {what James hid from the calendar: {'title', 'lines'}}
     """
 
     def __init__(self, rows, today, notes=('', 0), fetch=lambda id: None, change=lambda key: None, rules=None,
-                 copies=lambda: (), off=lambda id: ()):
+                 copies=lambda: (), off=lambda id: (), many=lambda ids: (), below=lambda id: (), hidden=None):
         self.rows, self._kids = {}, {}
         for row in rows:
             self._take(row)
@@ -157,6 +164,9 @@ class Book:
         self.notes = notes              # (text, rev)
         self.rules = rules or {}
         self._fetch, self._change, self._copies, self._off = fetch, change, copies, off
+        self._many, self._below = many, below
+        self.hidden = dict(hidden or {})
+        self.hidden_rev = None          # the change that last altered it, in this batch
         self._mine = {}                 # op id -> what it did, for this batch's own changes
         self._undo = []                 # to take back a change that turns out to be refused halfway
         self._now = {}                  # line id -> whether its words changed, in the change being done
@@ -193,6 +203,8 @@ class Book:
         if op['kind'] == 'notes':
             self.notes = (self.notes[0], rev)
             self.notes_changed = True
+        if op['kind'] in ('cal_hide', 'cal_show'):
+            self.hidden_rev = rev
         self._mine[op['id']] = self._mine[rev] = {
             'rev': rev, 'kind': op['kind'], 'device': op.get('by'), 'at': at, 'became': became or {}}
 
@@ -228,6 +240,12 @@ class Book:
 
     def load_copies(self):
         self._load(self._copies())
+
+    def load(self, ids):
+        self._load(self._many(sorted(id for id in ids if id not in self.rows)))
+
+    def load_below(self, id):
+        self._load(self._below(id))
 
     def _load(self, rows):
         for row in rows:
@@ -393,6 +411,8 @@ class Book:
     def _words(self, op, at):
         row = self._need(op)
         text = _text(op.get('text'), LINE_MAX + len(OTHER), 'A line')
+        if row['cal']:
+            raise Refused('its words come from Google Calendar')
         over = op.get('over') if type(op.get('over')) is int else 0
         did = self._did(op['on']) if isinstance(op.get('on'), str) else None
         if did is not None:
@@ -426,7 +446,10 @@ class Book:
     def _as_made(self, row, text):
         """Undo gives a copy its old words or its place back, and says it's
         untouched again (own: 0). Only when they are the repeat's words: a
-        copy that counts as untouched can be rewritten."""
+        copy that counts as untouched can be rewritten. A calendar line's
+        words are always Google's."""
+        if row['cal']:
+            return True
         like = self.get(row['series']) if row['series'] else None
         return like is not None and without_time(like['text']) == without_time(text)
 
@@ -522,7 +545,7 @@ class Book:
                 if line['state'] in LIVE:
                     self._open(line)
         top = self.get(_id(first, 'line')) if first else None
-        if top is not None and top['place'] == 'day' and top['state'] == 'open':
+        if top is not None and not top['cal'] and top['place'] == 'day' and top['state'] == 'open':
             day = self.shown_on(top['day'])
             due = slots_on(rule, day)
             slot = next((name for name, part, _time in due if part == top['part']), due[0][0] if due else 'm')
@@ -564,8 +587,53 @@ class Book:
         going_on = last is not None and last['device'] == op.get('by') and at - last['at'] < NOTES_STRETCH
         return None, None if going_on else {'notes': now}, kept or None
 
+    def _cal_hide(self, op, at):
+        """Take a calendar line off the list, and keep it off: one that repeats
+        or lasts several days, every time."""
+        row = self._need(op)
+        if not row['cal']:
+            raise Refused("that line isn't from the calendar")
+        key = row['series'] or row['id']
+        closing = [row] + self.under(row) if row['state'] in LIVE else []
+        for other in list(self.rows.values()):
+            if other['cal'] and other['state'] in LIVE and (other['series'] or other['id']) == key:
+                closing += [other] + self.under(other)
+        ids = list(dict.fromkeys(r['id'] for r in closing))
+        for id in ids:
+            self.set(self.rows[id], state='gone', done_at=None)
+        old = self.hidden.get(key)
+        self._undo.append(lambda: self.hidden.pop(key, None) if old is None else self.hidden.update({key: old}))
+        self.hidden[key] = {'title': without_time(row['text']),
+                            'lines': list(dict.fromkeys((old['lines'] if old else []) + ids))}
+        return row['id'], None, {'closed': ids}
+
+    def _cal_show(self, op, at):
+        """Stop hiding, and bring back what hiding closed. every: all of it
+        (Undo). Without: not the days that have gone by."""
+        key = op.get('key')
+        entry = self.hidden.pop(key, None) if isinstance(key, str) else None
+        if entry is None:
+            return None, None, None
+        self._undo.append(lambda: self.hidden.update({key: entry}))
+        self.load(entry['lines'])
+        for id in entry['lines']:           # a line comes before the ones under it
+            row = self.rows.get(id)
+            if row is None or row['state'] != 'gone':
+                continue
+            if row['cal']:
+                if not op.get('every') and (row['cal_day'] is None or row['cal_day'] < self.today):
+                    continue
+            elif not (row['parent'] and (self.get(row['parent']) or {}).get('state') in LIVE):
+                continue
+            if row['place'] == 'day' and row['parent']:     # it was folded, and so it is again
+                self.set(row, state='miss', done_at=None)
+            else:
+                self._open(row)
+        return None, None, None
+
     _KINDS = {'add': _add, 'text': _words, 'move': _move, 'notes': _notes, 'check': _check,
-              'uncheck': _uncheck, 'remove': _remove, 'restore': _restore, 'rule': _rule}
+              'uncheck': _uncheck, 'remove': _remove, 'restore': _restore, 'rule': _rule,
+              'cal_hide': _cal_hide, 'cal_show': _cal_show}
 
     # ---- the copies of one repeat, as days go by
 

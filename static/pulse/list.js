@@ -132,8 +132,9 @@
     while (row && row.place === "sub") row = book.rows[row.parent];
     return row && row.place === "rule" ? row : null;
   };
-  /* Undo gives a copy its old words back, and says it's untouched again. */
-  function asMade(book, row, text) { var like = row.series && book.rows[row.series]; return !!like && P.plain(like.text) === P.plain(text); }
+  /* Undo gives a copy its old words back, and says it's untouched again. A
+     calendar line's words are always Google's. */
+  function asMade(book, row, text) { if (row.cal) return true; var like = row.series && book.rows[row.series]; return !!like && P.plain(like.text) === P.plain(text); }
   P.under = function (book, id) {               // the lines under a line that aren't closed, at any depth
     var found = [], layer = {}; layer[id] = 1;
     for (var more = true; more;) {
@@ -144,28 +145,42 @@
     return found;
   };
 
+  /* A calendar line, and every one like it, comes off the list for good. */
+  function hide(book, op, row) {
+    if (!row.cal) return;
+    var key = row.series || row.id, ids = isLive(row) ? [row.id].concat(P.under(book, row.id)) : [];
+    for (var id in book.rows) { var r = book.rows[id]; if (r.cal && isLive(r) && (r.series || r.id) === key) ids = ids.concat(id, P.under(book, id)); }
+    op.closed = ids.filter(function (x, i) { return ids.indexOf(x) === i; });
+    op.closed.forEach(function (x) { book.rows[x].state = "gone"; });
+    book.hidden[key] = P.plain(row.text);
+  }
+  /* What a change closed, open again. */
+  function reopenAll(book, ids, was) {
+    ids.forEach(function (id) {
+      var r = book.rows[id]; if (!r || r.state !== was) return;
+      if (r.place === "day" && r.parent) r.state = "miss"; else open(book, r);     // it was folded, and so it is again
+    });
+  }
+
   /* ---------------------------------------------------------------- one change */
   P.apply = function (book, op) {
     var row = book.rows[op.line], up;
     if (op.kind === "notes") { book.notes = { text: op.text, rev: book.notes.rev }; return; }
-    if (op.kind === "uncheck" || op.kind === "restore") {
-      op.closed.forEach(function (id) {
-        var r = book.rows[id]; if (!r || r.state !== (op.kind === "uncheck" ? "done" : "gone")) return;
-        if (r.place === "day" && r.parent) r.state = "miss"; else open(book, r);   // it was folded, and so it is again
-      });
-      return;
-    }
+    if (op.kind === "uncheck" || op.kind === "restore") { reopenAll(book, op.closed, op.kind === "uncheck" ? "done" : "gone"); return; }
+    // Undo knows what hiding closed. From Settings only the server does.
+    if (op.kind === "cal_show") { delete book.hidden[op.key]; reopenAll(book, op.closed || [], "gone"); return; }
     if (op.kind === "add") {
       if (row) return;
       if (op.to.place === "sub") { up = book.rows[op.to.parent]; if (!up) return; open(book, up); }
-      row = book.rows[op.line] = { id: op.line, parent: null, place: "", day: null, part: null, pos: 0, text: op.text, state: "open", text_rev: 0, own: 1, series: null, series_day: null, slot: null, once: 0 };
+      row = book.rows[op.line] = { id: op.line, parent: null, place: "", day: null, part: null, pos: 0, text: op.text, state: "open", text_rev: 0, own: 1, series: null, series_day: null, slot: null, once: 0, cal: null, cal_day: null };
       put(book, row, op.to, op.after); return;
     }
     if (!row) return;
     if (op.kind === "text") {
-      if (row.text === op.text) return;
+      if (row.cal || row.text === op.text) return;
       row.text = op.text; row.own = op.own === 0 && asMade(book, row, op.text) ? 0 : 1; open(book, row);
     } else if (op.kind === "rule") applyRule(book, op, row);
+    else if (op.kind === "cal_hide") hide(book, op, row);
     else if (op.kind === "move") {
       var place = op.to.place, was = [row.place, row.parent];
       if ((place === "rule" || row.place === "rule") && place !== row.place && place !== "sub" && row.place !== "sub") return;
@@ -195,7 +210,7 @@
       var r = book.rows[id]; if (!r || !r.series) return;
       r.own = 1; r.series = r.series_day = r.slot = null; if (isLive(r)) open(book, r);
     });
-    var top = op.first && book.rows[op.first]; if (!top || top.place !== "day" || top.state !== "open") return;
+    var top = op.first && book.rows[op.first]; if (!top || top.cal || top.place !== "day" || top.state !== "open") return;
     var day = P.shownOn(top.day), due = P.slotsOn(rule, day), at = due.filter(function (s) { return s[1] === top.part; })[0] || due[0], slot = at ? at[0] : "m";
     makeLike(top, row, day, slot);
     for (var id in op.subs || {}) { var line = book.rows[id], like = book.rows[op.subs[id]]; if (line && like && P.template(book, like) === row) makeLike(line, like, day, "-" + slot); }

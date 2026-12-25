@@ -160,14 +160,14 @@
       var day = P.plus(P.today(), n);
       P.slotsOn(rule, day).forEach(function (s) {
         var text = words(row.text, row.text, s[2]), all = []; [s[1]].concat(P.PARTS).forEach(function (p) { all = all.concat(P.linesIn(P.book(), { place: "day", day: day, part: p })); });
-        var line = all.filter(function (l) { return !l.series && !used[l.id] && l.text === text; })[0]; if (line) { used[line.id] = 1; out.push([line.id, s[2]]); }
+        var line = all.filter(function (l) { return !l.series && !l.cal && !used[l.id] && l.text === text; })[0]; if (line) { used[line.id] = 1; out.push([line.id, s[2]]); }
       });
     }
     return out;
   }
   function pairs(line, subs, top, time, into) {
     var there = P.kids(line);
-    subs.forEach(function (sub) { var l = there.filter(function (x) { return !x.series && !into[x.id] && x.text === words(sub.text, top, time); })[0]; if (l) { into[l.id] = sub.id; pairs(l.id, sub.subs, top, time, into); } });
+    subs.forEach(function (sub) { var l = there.filter(function (x) { return !x.series && !x.cal && !into[x.id] && x.text === words(sub.text, top, time); })[0]; if (l) { into[l.id] = sub.id; pairs(l.id, sub.subs, top, time, into); } });
     return into;
   }
   function saveTemplate() {
@@ -207,7 +207,8 @@
   /* ---------------------------------------------------------------- checked off lately */
   var checked = null, most = 12;                // null: not here yet, "": no answer
   P.openSettings = async function () {
-    checked = found = null; most = 12; sure = false; ending = {};
+    checked = found = calendar = null; most = 12; sure = false; ending = {};
+    P.call("/pulse/calendar").then(function (a) { calendar = a.status === 200 ? a.json : ""; P.draw(); });
     var answer = await P.call("/pulse/checked"); checked = answer.status === 200 ? answer.json.lines : ""; P.draw();
   };
   function drawChecked() {
@@ -219,6 +220,25 @@
       one.append(el("span", "at", new Date(x.at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).replace(/,/g, "")), text, back); b.append(one);
     });
     if (checked.length > most) b.append(btn("lnk", "show " + (checked.length - most) + " more", "morechecked"));
+    return b;
+  }
+
+  /* ---------------------------------------------------------------- Google Calendar */
+  var calendar = null;                          // what /pulse/calendar said; null: not here yet, "": no answer
+  function drawCalendar() {
+    var hidden = P.book().hidden || {}, keys = Object.keys(hidden), set = calendar && calendar.set_up;
+    if (!set && !keys.length) return null;
+    var b = key(el("div", "opt panel calendar"), "calendar"); b.append(el("b", "", "Google Calendar"));
+    if (set) {
+      b.append(el("span", "", "View only. " + (calendar.read_at ? "Last read " + when(calendar.read_at) + "." : "Not read yet.")));
+      if (calendar.problem) b.append(el("span", "bad", calendar.problem));
+      calendar.calendars.forEach(function (c) { if (c.problem) b.append(el("span", "bad", c.name + ": " + c.problem)); });
+    }
+    if (keys.length) b.append(el("span", "", "Hidden from Pulse:"));
+    keys.sort(function (a, c) { return hidden[a].localeCompare(hidden[c]); }).forEach(function (k) {
+      var one = el("div", "one"), words = el("span", "words"), show = btn("btn", "Show again", "calshow");
+      P.format(words, hidden[k]); show.value = k; one.append(words, show); b.append(one);
+    });
     return b;
   }
 
@@ -247,6 +267,7 @@
       box("Put a list back", file ? "From " + when(file.saved_at) + ": " + file.lines.length + " lines. It takes the place of the list you have now, on every device. The list you have now is downloaded first." : "From a file you downloaded here, or the one in the morning email.", input || ask),
       box("Sign out", root.mine === "1" ? "This is your device: it stays signed in for 60 days after you last used it." : "This isn't marked as your device: nothing stays on it once this tab is closed.",
         row(btn("btn", "Sign out here", "signout"), btn("btn" + (sure ? " on" : ""), sure ? "Yes, sign out every device" : "Sign out everywhere", "signoutall")), sure ? el("span", "", "Each device forgets its copy of the list the next time it has signal.") : null));
+    var google = drawCalendar(); if (google) all.insertBefore(google, all.children[2]);    // under Checked off
     set.append(key(el("h2", "", "Settings"), "h2"), all); return set;
   };
   function when(iso) { var d = new Date(iso); return isNaN(d) ? "an unknown date" : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); }
@@ -284,6 +305,7 @@
       var x = checked.filter(function (c) { return c.op === b.value; })[0]; checked = checked.filter(function (c) { return c !== x; });
       P.act(function () { P.op({ kind: "uncheck", undoes: x.op, closed: x.closed }); }); P.draw(); P.toast("It's back on the list", true);
     },
+    calshow: function (b) { P.act(function () { P.op({ kind: "cal_show", key: b.value }); }); P.draw(); P.toast("Shown again"); },
     size: function (b) { document.documentElement.dataset.size = b.value; P.write("size", b.value); P.draw(); },
     theme: function (b) { P.setTheme(b.value); P.draw(); },
     download: function () { if (!unsaved()) download(); },
