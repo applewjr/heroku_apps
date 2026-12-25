@@ -1,0 +1,466 @@
+"""Pulse's Google Calendar (functions/pulse_calendar.py): it can only read, it
+never takes half an answer for a whole one, and nothing James typed is lost to
+what Google says. A fake Google and made-up events, the repo is public.
+"""
+
+import json
+import threading
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import unquote
+
+import pytest
+
+import config
+from functions import pulse_calendar, pulse_ops, pulse_store
+from helpers import PACIFIC
+from pulse_fakes import BACKLOG, NOW, TODAY, Device, Lite, MySQL, day, under
+
+STORE = pulse_store.PRACTICE
+
+
+class Google:
+    """A session that can only GET: anything else it is asked for isn't there.
+    Each call gets the next of `answers`, a (status, body) pair."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def get(self, url, params, timeout):
+        self.asked.append((url, dict(params), timeout))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        status, body = answer
+        return type('Response', (), {'status_code': status, 'json': lambda self: body})()
+
+
+class Calendars:
+    """James's calendars in Google, as far as Pulse can tell: two of his own
+    and the holidays. Change .events, then read()."""
+
+    NAMES = {'home-id': 'Home', 'shared-id': 'Shared', 'hol#id': 'Holidays'}
+
+    def __init__(self):
+        self.events = {id: [] for id in self.NAMES}
+        self.answers = {}           # id -> what it answers instead
+        self.asked = []
+
+    def get(self, url, params, timeout):
+        calendar = unquote(url.split('/')[-2])
+        self.asked.append((calendar, params['timeMin'][:10], params['timeMax'][:10]))
+        status, body = self.answers.get(calendar) or (200, {'accessRole': 'reader', 'items': self.events[calendar]})
+        if isinstance(body, Exception):
+            raise body
+        return type('Response', (), {'status_code': status, 'json': lambda self: body})()
+
+    def read(self, days=0, hour=12, store=STORE):
+        now = NOW + timedelta(days, hours=hour - 12)
+        pulse_calendar.refresh(store, now)
+        return pulse_calendar.trouble(store)
+
+
+def all_day(id, title, n=0, days=1, **more):
+    return {'id': id, 'summary': title, 'start': {'date': (TODAY + timedelta(n)).isoformat()},
+            'end': {'date': (TODAY + timedelta(n + days)).isoformat()}, **more}
+
+
+def timed(id, title, n=0, start='18:15', end='19:30', **more):
+    def at(clock):
+        wall = datetime.fromisoformat(f'{(TODAY + timedelta(n)).isoformat()}T{clock}')
+        return {'dateTime': PACIFIC.localize(wall).isoformat()}
+    return {'id': id, 'summary': title, 'start': at(start), 'end': at(end), **more}
+
+
+@pytest.fixture(params=['lite', 'mysql'])
+def db(request, tmp_path, monkeypatch):
+    if request.param == 'mysql' and not MySQL.running():
+        pytest.skip('no throwaway MySQL on 127.0.0.1:33999')
+    base = Lite(tmp_path) if request.param == 'lite' else MySQL()
+    monkeypatch.setattr(pulse_store, 'db_cursor', base.cursor)
+    STORE.forget()
+    yield base
+    base.drop()
+
+
+@pytest.fixture
+def google(db, monkeypatch):
+    fake = Calendars()
+    monkeypatch.setattr(config, 'GCAL_KEY_JSON', '{}')
+    monkeypatch.setattr(config, 'GCAL_CALENDARS', json.dumps(
+        [{'name': name, 'id': id, 'holidays': name == 'Holidays'} for id, name in Calendars.NAMES.items()]))
+    monkeypatch.setattr(pulse_calendar, 'session', lambda key: fake)
+    pulse_calendar.forget()
+    return fake
+
+
+PC = Device('pc')
+
+
+def send(*ops, days=0):
+    head = STORE.head()
+    answer = STORE.save(list(ops), head.rev, head.list_id, NOW + timedelta(days))
+    return answer
+
+
+def rows():
+    """{words: the line} of everything that isn't closed."""
+    return {line['text']: line for line in STORE.everything()['lines'] if line['state'] in ('open', 'miss')}
+
+
+def shown(n=0, today=0):
+    """[(part, words)] of the open lines day n has, as the page orders them."""
+    wanted = TODAY + timedelta(n)
+    lines = [r for r in STORE.everything()['lines'] if r['state'] == 'open' and r['place'] == 'day'
+             and max(date.fromisoformat(r['day']), TODAY + timedelta(today)) == wanted]
+    return [(r['part'], r['text']) for part in 'amde'
+            for r in sorted(lines, key=lambda r: r['pos']) if r['part'] == part]
+
+
+def under_it(words):
+    top = rows()[words]['id']
+    return [r['text'] for r in STORE.everything()['lines'] if r['parent'] == top]
+
+
+# ---- reading Google
+
+def two_weeks(client, calendar_id='made-up@example.com'):
+    start = PACIFIC.localize(datetime(2030, 1, 7))
+    return pulse_calendar.events(client, calendar_id, start, start + timedelta(days=14))
+
+
+def test_every_page_is_read():
+    google = Google((200, {'accessRole': 'reader', 'items': [{'summary': 'one'}], 'nextPageToken': 'p2'}),
+                    (200, {'accessRole': 'reader', 'items': [{'summary': 'two'}]}))
+    assert two_weeks(google, 'made#up@stand-in.example') == (
+        'reader', [{'summary': 'one'}, {'summary': 'two'}])
+    (url, first, timeout), (_, second, _) = google.asked
+    assert url.endswith('/calendars/made%23up%40stand-in.example/events')
+    assert first['singleEvents'] == 'true' and timeout
+    assert first['timeMin'] == '2030-01-07T00:00:00-08:00'
+    assert 'pageToken' not in first and second['pageToken'] == 'p2'
+
+
+@pytest.mark.parametrize('body, why', [
+    ({'error': {'message': 'Not Found', 'errors': [{'reason': 'notFound'}]}}, '404 notFound: Not Found'),
+    ({}, '404'),
+])
+def test_a_page_that_fails_is_not_half_an_answer(body, why):
+    google = Google((200, {'items': [{'summary': 'one'}], 'nextPageToken': 'p2'}), (404, body))
+    with pytest.raises(pulse_calendar.Refused) as refused:
+        two_weeks(google)
+    assert str(refused.value) == why
+
+
+def test_the_key_is_only_asked_for_reading(monkeypatch):
+    from google.oauth2 import service_account
+    asked = []
+    monkeypatch.setattr(service_account.Credentials, 'from_service_account_info',
+                        lambda key, scopes: asked.extend(scopes))
+    pulse_calendar.session({})
+    assert asked == ['https://www.googleapis.com/auth/calendar.events.readonly']
+
+
+@pytest.mark.parametrize('start, end, days', [
+    # All day: the end date is the day after.
+    ({'date': '2030-01-07'}, {'date': '2030-01-08'}, (7, 7)),
+    ({'date': '2030-01-07'}, {'date': '2030-01-10'}, (7, 9)),
+    # Timed, told in another zone: it's the Pacific day that counts.
+    ({'dateTime': '2030-01-08T03:00:00Z'}, {'dateTime': '2030-01-08T04:00:00Z'}, (7, 7)),
+    # Over before the next day starts at 0300: still one day.
+    ({'dateTime': '2030-01-07T23:00:00-08:00'}, {'dateTime': '2030-01-08T01:00:00-08:00'}, (7, 7)),
+    ({'dateTime': '2030-01-07T23:00:00-08:00'}, {'dateTime': '2030-01-08T09:00:00-08:00'}, (7, 8)),
+    ({'dateTime': '2030-01-07T01:00:00-08:00'}, {'dateTime': '2030-01-07T02:00:00-08:00'}, (7, 7)),
+])
+def test_the_days_an_event_is_on(start, end, days):
+    assert pulse_calendar.days_of({'start': start, 'end': end}) == tuple(date(2030, 1, d) for d in days)
+
+
+# ---- what a read does
+
+def test_new_events_become_lines_where_they_belong(google):
+    send(PC.op('add', 'ownmorning', text='0545 - my own', to=day(0, 'm'), after=None),
+         PC.op('add', 'ownlater00', text='2000 - call', to=day(0, 'e'), after=None))
+    google.events['home-id'] = [all_day('a1', 'bins out'), timed('t1', 'class'),
+                                timed('t2', 'early', start='05:30', end='05:45'),
+                                all_day('old', 'last week', n=-7)]
+    google.events['shared-id'] = [all_day('a2', 'water filter'), timed('t3', 'no', attendees=[{'self': True, 'responseStatus': 'declined'}]),
+                                  timed('t4', 'mine to skip', attendees=[{'responseStatus': 'declined'}], start='12:00', end='13:00'),
+                                  all_day('wl', 'Office', eventType='workingLocation'),
+                                  {'id': 'p1', 'visibility': 'private', 'start': {'date': TODAY.isoformat()},
+                                   'end': {'date': (TODAY + timedelta(1)).isoformat()}}]
+    assert google.read() == ''
+    assert shown() == [('a', 'bins out'), ('a', 'water filter'), ('a', '(private)'),
+                       ('m', '0530-0545 - early'), ('m', '0545 - my own'),
+                       ('d', '1200-1300 - mine to skip'),
+                       ('e', '1815-1930 - class'), ('e', '2000 - call')]
+    line = rows()['bins out']
+    assert (line['cal'], line['cal_day'], line['own'], line['series']) == ('Home', TODAY.isoformat(), 0, None)
+    # From today on, two weeks.
+    assert {asked[1:] for asked in google.asked} == {(TODAY.isoformat(), (TODAY + timedelta(14)).isoformat())}
+
+
+def test_the_same_answer_again_writes_nothing(google):
+    google.events['home-id'] = [all_day('a1', 'bins out'), timed('t1', 'class', n=1)]
+    google.events['hol#id'] = [all_day('h1', 'A Holiday')]
+    google.read()
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('check', ids['bins out']),
+         PC.op('move', ids['1815-1930 - class'], to=BACKLOG, after=None),
+         PC.op('add', 'noteunder0', text='bring shoes', to=under(ids['1815-1930 - class']), after=None))
+    rev = STORE.head().rev
+    google.read()
+    assert STORE.head().rev == rev
+    assert list(rows()) == ['1815-1930 - class', 'bring shoes'] and rows()['1815-1930 - class']['place'] == 'backlog'
+
+
+def test_new_words_and_a_new_time(google):
+    google.events['home-id'] = [timed('t1', 'class'), timed('t2', 'dinner', start='19:00', end='20:00'),
+                                all_day('a1', 'bins')]
+    google.read()
+    send(PC.op('add', 'noteunder0', text='bring shoes', to=under(rows()['1815-1930 - class']['id']), after=None),
+         PC.op('check', rows()['bins']['id']))
+    google.events['home-id'] = [timed('t1', 'class, room 2', start='21:00', end='22:00'),
+                                timed('t2', 'dinner', start='19:00', end='20:00'), all_day('a1', 'bins and boxes')]
+    google.read()
+    assert shown() == [('e', '1900-2000 - dinner'), ('e', '2100-2200 - class, room 2')]
+    assert under_it('2100-2200 - class, room 2') == ['bring shoes']
+    done = [r for r in STORE.everything()['lines'] if r['state'] == 'done']
+    assert [r['text'] for r in done] == ['bins and boxes']         # still checked off
+
+
+def test_moved_in_google_it_goes_there_and_opens(google):
+    google.events['home-id'] = [all_day('a1', 'fix the gate')]
+    google.read()
+    top = rows()['fix the gate']['id']
+    send(PC.op('add', 'noteunder0', text='bring shoes', to=under(top), after=None), PC.op('check', top))
+    assert rows() == {}
+    google.events['home-id'] = [all_day('a1', 'fix the gate', n=3)]
+    google.read()
+    assert shown(0) == [] and shown(3) == [('a', 'fix the gate')]
+    assert rows()['fix the gate']['id'] == top and under_it('fix the gate') == ['bring shoes']
+
+
+def test_deleted_or_declined_it_goes_and_what_was_typed_under_it_stays(google):
+    google.events['home-id'] = [all_day('a1', 'plain'), all_day('a2', 'with notes')]
+    google.read()
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('add', 'noteunder0', text='my words', to=under(ids['with notes']), after=None))
+    google.events['home-id'] = [all_day('a1', 'plain', attendees=[{'self': True, 'responseStatus': 'declined'}])]
+    google.read()
+    assert sorted(rows()) == ['my words', 'with notes']
+    kept = rows()['with notes']
+    assert (kept['cal'], kept['own']) == (None, 1) and under_it('with notes') == ['my words']
+    # Both come back in Google: the events get their lines again, his own stays.
+    google.events['home-id'] = [all_day('a1', 'plain'), all_day('a2', 'with notes')]
+    google.read()
+    assert sorted(r['text'] for r in STORE.everything()['lines'] if r['state'] == 'open') == [
+        'my words', 'plain', 'with notes', 'with notes']
+
+
+def test_typed_under_a_line_google_took_away_meanwhile_it_is_not_lost(google):
+    google.events['home-id'] = [all_day('a1', 'errand')]
+    google.read()
+    top = rows()['errand']['id']
+    late = PC.op('add', 'noteunder0', text='typed offline', to=under(top), after=None)
+    google.events['home-id'] = []
+    google.read()
+    assert rows() == {}
+    send(late)
+    google.read()
+    assert sorted(rows()) == ['errand', 'typed offline'] and under_it('errand') == ['typed offline']
+    assert rows()['errand']['cal'] is None
+
+
+@pytest.mark.parametrize('answer, trouble', [
+    ((500, {}), ''),
+    ((200, {}), 'role'),                                          # an empty answer
+    ((200, {'accessRole': 'writer', 'items': []}), 'role'),
+    ((200, {'accessRole': 'freeBusyReader', 'items': []}), 'role'),
+    ((200, ConnectionError('no network')), ''),
+])
+def test_a_calendar_that_does_not_answer_right_changes_nothing(google, answer, trouble, capsys):
+    google.events['home-id'] = [all_day('a1', 'secret errand')]
+    google.events['shared-id'] = [all_day('a2', 'shared thing')]
+    google.read()
+    google.events['shared-id'] = []
+    google.answers['home-id'] = answer
+    assert google.read() == trouble
+    assert list(rows()) == ['secret errand']                       # the one that answered was followed
+    logged = capsys.readouterr().out
+    assert 'secret' not in logged and 'home-id' not in logged
+
+
+def test_the_page_says_so_after_an_hour_of_failures(google, monkeypatch):
+    google.answers['home-id'] = (500, {})
+    assert google.read() == ''
+    monkeypatch.setattr(pulse_calendar, 'STALE', -1)
+    assert google.read() == 'old'
+    assert pulse_calendar.status(STORE)['calendars'][0] == {'name': 'Home', 'problem': 'Google answered 500'}
+    del google.answers['home-id']
+    assert google.read() == '' and pulse_calendar.status(STORE)['read_at']
+
+
+@pytest.mark.parametrize('setting, value', [
+    ('GCAL_KEY_JSON', 'not json'), ('GCAL_CALENDARS', 'not json'), ('GCAL_CALENDARS', '[{"id": "x"}]'),
+    ('GCAL_CALENDARS', '[]'), ('GCAL_CALENDARS', '[{"name": "a", "id": "1"}, {"name": "a", "id": "2"}]')])
+def test_settings_that_make_no_sense(google, monkeypatch, setting, value):
+    monkeypatch.setattr(config, setting, value)
+    assert google.read() == 'setup' and rows() == {} and pulse_calendar.status(STORE)['problem']
+
+
+def test_no_settings_no_calendar(google, monkeypatch):
+    monkeypatch.setattr(config, 'GCAL_KEY_JSON', None)
+    assert google.read() == '' and not google.asked and pulse_calendar.status(STORE) == {'set_up': False}
+
+
+def test_a_page_asking_for_news_reads_on_the_side(google):
+    google.events['home-id'] = [all_day('a1', 'bins out')]
+    for _ in range(2):              # the second time it isn't due
+        pulse_calendar.poke(STORE, NOW)
+        for thread in threading.enumerate():
+            if thread.name == 'pulse-calendar':
+                thread.join(10)
+    assert list(rows()) == ['bins out'] and len(google.asked) == len(Calendars.NAMES)
+
+
+def test_days_nobody_read_are_not_lost(google):
+    google.read()
+    google.events['home-id'] = [all_day('a1', 'tuesday thing', n=1), all_day('a2', 'wednesday thing', n=2)]
+    google.read(days=2)                                            # nothing was read for two days
+    assert sorted(shown(2, today=2)) == [('a', 'tuesday thing'), ('a', 'wednesday thing')]
+    google.answers['shared-id'] = (500, {})
+    google.read(days=4)                                            # one calendar fails: the day doesn't move on
+    del google.answers['shared-id']
+    google.events['shared-id'] = [all_day('a3', 'added meanwhile', n=3)]
+    google.read(days=5)
+    assert ('a', 'added meanwhile') in shown(5, today=5)
+
+
+def test_a_timed_one_and_a_birthday_roll_over(google):
+    google.events['home-id'] = [timed('t1', 'call them'), all_day('b1', 'Bday', eventType='birthday')]
+    google.read()
+    google.read(days=1)
+    assert shown(1, today=1) == [('a', 'Bday'), ('e', '1815-1930 - call them')]
+
+
+def test_over_several_days_it_is_one_line_however_long_it_waits(google):
+    google.events['home-id'] = [all_day('v1', 'visitors', days=3)]
+    google.read()
+    assert shown(0) == shown(1) == shown(2) == [('a', 'visitors')]
+    google.read(days=2)
+    assert shown(2, today=2) == [('a', 'visitors')]
+    assert [r['state'] for r in STORE.everything()['lines'] if r['text'] == 'visitors'] == ['miss', 'miss', 'open']
+
+
+def test_a_timed_one_over_several_days(google):
+    google.events['home-id'] = [{**timed('v1', 'trip', start='17:00'),
+                                 'end': {'dateTime': '2027-03-12T10:00:00-08:00'}}]
+    google.read()
+    assert shown(0) == [('e', '1700 - trip')] and shown(1) == [('a', 'trip')] == shown(2)
+
+
+def test_a_repeating_one_takes_over_from_the_one_that_was_missed(google):
+    google.events['home-id'] = [all_day(f'r_{n}', 'change filter', n=n, recurringEventId='r') for n in (0, 7)]
+    google.read()
+    first, second = sorted((r for r in STORE.everything()['lines']), key=lambda r: r['day'])
+    assert first['series'] == second['series'] and first['id'] != second['id']
+    google.read(days=7)
+    assert shown(7, today=7) == [('a', 'change filter')]
+    assert {r['state'] for r in STORE.everything()['lines']} == {'open', 'miss'}
+
+
+def test_one_event_on_two_calendars_shows_once(google):
+    # Two copies needn't share the event's own id, only its iCalUID.
+    google.events['home-id'] = [timed('x', 'dinner out', iCalUID='u1')]
+    google.events['shared-id'] = [timed('y', 'dinner out', iCalUID='u1')]
+    google.read()
+    assert shown() == [('e', '1815-1930 - dinner out')] and rows()['1815-1930 - dinner out']['cal'] == 'Home'
+    # While one of the two can't be read, it's still that line, and still checked off.
+    send(PC.op('check', rows()['1815-1930 - dinner out']['id']))
+    google.answers['home-id'] = (500, {})
+    google.read()
+    del google.answers['home-id']
+    google.read()
+    assert rows() == {} and len(STORE.everything()['lines']) == 1
+
+
+def test_a_repeating_one_on_two_calendars_is_one_line_a_time(google):
+    first, second = (timed('', '', n=n)['start'] for n in (0, 1))
+    utc = {'dateTime': datetime.fromisoformat(first['dateTime']).astimezone(timezone.utc).isoformat()}
+    # The first one was moved to the second's day and time: they are still two.
+    google.events['home-id'] = [timed(f'a_{n}', 'swim', n=1, iCalUID='u2', recurringEventId='a', originalStartTime=due)
+                                for n, due in enumerate((first, second))]
+    google.events['shared-id'] = [timed('b_0', 'swim', n=1, iCalUID='u2', recurringEventId='b', originalStartTime=utc)]
+    google.read()
+    lines = STORE.everything()['lines']
+    assert [r['cal'] for r in lines] == ['Home', 'Home'] and len({r['series'] for r in lines}) == 1
+
+
+def test_a_holiday_is_a_label_and_not_a_line(google):
+    google.events['hol#id'] = [all_day('h1', 'A Holiday', n=1), all_day('h2', 'Another', n=1)]
+    google.read()
+    assert rows() == {} and STORE.everything()['holidays'] == {(TODAY + timedelta(1)).isoformat(): 'A Holiday / Another'}
+    state = STORE.state(0, '', NOW)
+    assert state['holidays'] == STORE.everything()['holidays']
+    google.answers['hol#id'] = (500, {})
+    google.read()
+    assert STORE.everything()['holidays']                          # kept while Google won't say
+
+
+def test_hidden_it_stays_away_until_shown_again(google):
+    google.events['home-id'] = [all_day(f'r_{n}', 'standup', n=n, recurringEventId='r') for n in (0, 1, 2)]
+    google.events['home-id'].append(all_day('a1', 'other'))
+    google.read()
+    today = next(r['id'] for r in STORE.everything()['lines']
+                 if r['text'] == 'standup' and r['cal_day'] == TODAY.isoformat())
+    send(PC.op('add', 'noteunder0', text='agenda', to=under(today), after=None))
+    hide = PC.op('cal_hide', today)
+    assert send(hide)['results'] == [{'id': hide['id'], 'ok': True}]
+    assert list(rows()) == ['other']
+    hidden = STORE.state(0, '', NOW)['hidden']
+    assert list(hidden.values()) == ['standup']
+    google.events['home-id'].append(all_day('r_3', 'standup', n=3, recurringEventId='r'))
+    google.read()
+    assert list(rows()) == ['other']
+    send(PC.op('cal_show', key=list(hidden)[0], every=True))
+    assert sorted(shown(0)) == [('a', 'other'), ('a', 'standup')]
+    lines = {r['id']: r for r in STORE.everything()['lines']}
+    assert lines['noteunder0']['parent'] == today and lines['noteunder0']['state'] == 'open'
+    assert STORE.everything()['hidden'] == {}
+    google.read()
+    assert shown(3) == [('a', 'standup')]
+
+
+def test_shown_again_later_the_days_gone_by_stay_away(google):
+    google.events['home-id'] = [all_day('r_0', 'standup', recurringEventId='r'),
+                                all_day('r_2', 'standup', n=2, recurringEventId='r')]
+    google.read()
+    send(PC.op('cal_hide', rows()['standup']['id']))
+    [key] = STORE.everything()['hidden']
+    send(PC.op('cal_show', key=key), days=1)
+    assert [r['cal_day'] for r in STORE.everything()['lines'] if r['state'] == 'open'] == [
+        (TODAY + timedelta(2)).isoformat()]
+
+
+def test_its_words_are_google_s(google):
+    google.events['home-id'] = [all_day('a1', 'google words')]
+    google.read()
+    id = rows()['google words']['id']
+    typed = PC.op('text', id, text='mine', over=STORE.head().rev)
+    answer = send(typed)
+    assert answer['results'] == [{'id': typed['id'], 'ok': False, 'why': 'its words come from Google Calendar'}]
+    assert list(rows()) == ['google words']
+
+
+def test_a_restore_keeps_what_was_hidden_and_reads_the_rest_back(google):
+    google.events['home-id'] = [all_day('a1', 'kept'), all_day('a2', 'hidden one')]
+    google.read()
+    send(PC.op('cal_hide', rows()['hidden one']['id']))
+    file = STORE.everything()
+    google.events['home-id'].append(all_day('a3', 'added since the file', n=1))
+    google.read()
+    STORE.restore(json.loads(json.dumps(file)), NOW)
+    assert list(rows()) == ['kept']
+    google.read()
+    assert sorted(rows()) == ['added since the file', 'kept']
+    assert list(STORE.everything()['hidden'].values())[0]['title'] == 'hidden one'

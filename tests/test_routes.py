@@ -815,7 +815,7 @@ def _signed(flask_app, hours_ago=0):
     TimestampSigner.get_timestamp = lambda self: then
     try:
         with flask_app.app_context():
-            return extensions._login_serializer().dumps(extensions._login_mark())
+            return extensions._login_serializer().dumps(extensions.login_mark())
     finally:
         TimestampSigner.get_timestamp = original
 

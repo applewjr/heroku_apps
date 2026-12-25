@@ -71,6 +71,9 @@ if IS_HEROKU:
     # isn't in the public repo for scrapers to find.
     GMAIL_SENDER_EMAIL = os.environ.get('GMAIL_SENDER_EMAIL')
     GMAIL_RECEIVER_EMAIL = os.environ.get('GMAIL_RECEIVER_EMAIL')
+    # Pulse's calendar (functions/pulse_calendar.py). Without both there's none.
+    GCAL_KEY_JSON = os.environ.get('GCAL_KEY_JSON')
+    GCAL_CALENDARS = os.environ.get('GCAL_CALENDARS')
 else:
     # Running locally or in CI. Prefer secret_pass.py on a developer machine; if
     # it is absent (e.g. CI), fall back to environment variables so the app can be
@@ -100,6 +103,8 @@ else:
     GMAIL_PASS = _secret('GMAIL_PASS')
     GMAIL_SENDER_EMAIL = _secret('GMAIL_SENDER_EMAIL')
     GMAIL_RECEIVER_EMAIL = _secret('GMAIL_RECEIVER_EMAIL')
+    GCAL_KEY_JSON = _secret('GCAL_KEY_JSON')
+    GCAL_CALENDARS = _secret('GCAL_CALENDARS')
 
 ##### monitoring #####
 

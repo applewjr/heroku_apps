@@ -39,7 +39,11 @@ from werkzeug.serving import make_server
 # tests/, so the page lists in support.py can be imported from here.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pulse_fakes  # noqa: E402
+import pulse_page  # noqa: E402
+from functions import pulse_store  # noqa: E402
 from monitoring.browser_check import DESKTOP, PHONE, Visit, launch  # noqa: E402
+from support import _admin_headers  # noqa: E402
 
 try:
     from playwright.sync_api import sync_playwright
@@ -178,3 +182,40 @@ def visit(browser, live_server):
     live_server.wait_idle()
     live_server.accepting = False
     live_server.wait_idle()
+
+
+# ---- Pulse (test_pulse_page.py, test_pulse_repeats_page.py)
+
+@pytest.fixture
+def clock(monkeypatch):
+    import routes.pulse as rt
+    clock = pulse_page.Clock()
+    monkeypatch.setattr(rt, 'time', clock)
+    monkeypatch.setattr(rt, 'datetime', clock)
+    # Cookies are dated by the real clock, months before this one.
+    monkeypatch.setattr(rt, 'GUEST_SECONDS', 10 ** 10)
+    return clock
+
+
+@pytest.fixture
+def pulse(browser, live_server, tmp_path, monkeypatch, clock):
+    """pulse(size=PC, mine=True) -> a signed-in Window."""
+    base = pulse_fakes.Lite(tmp_path)
+    monkeypatch.setattr(pulse_store, 'db_cursor', base.cursor)
+    pulse_page.STORE.forget()
+    _admin_headers(monkeypatch)
+    live_server.accepting = True
+    opened = []
+
+    def go(**how):
+        opened.append(pulse_page.Window(browser, live_server.url, ahead=clock.ahead, **how))
+        return opened[-1]
+
+    yield go
+    problems = [p for w in opened for p in w.problems]
+    for w in opened:
+        w.close()
+    live_server.wait_idle()
+    live_server.accepting = False
+    live_server.wait_idle()
+    assert problems == []
