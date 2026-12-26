@@ -31,7 +31,10 @@
   P.clock = function () { return wall().clock; };
 
   P.PARTS = ["a", "m", "d", "e"];               // top of the day, morning, day, evening
+  /* A time as Pulse's day counts it: 0030 is 2430, the end of the evening. */
+  P.late = function (hhmm) { return hhmm && hhmm < "0300" ? +hhmm.slice(0, 2) + 24 + hhmm.slice(2) : hhmm; };
   P.partAt = function (day, hhmm) {
+    hhmm = P.late(hhmm);
     var starts = P.dow(day) < 5 ? ["0600", "1500"] : ["1000", "1800"];
     return hhmm < starts[0] ? "m" : hhmm < starts[1] ? "d" : "e";
   };
@@ -154,6 +157,17 @@
     op.closed.forEach(function (x) { book.rows[x].state = "gone"; });
     book.hidden[key] = P.plain(row.text);
   }
+  /* What a check or a remove closes: the line and all that's under it. What was
+     put there on another device, and wasn't on the screen yet (op.seen), stays
+     open with what it's under. */
+  function closing(book, op) {
+    var ids = [op.line].concat(P.under(book, op.line)), stays = {};
+    if (op.seen && !P.template(book, book.rows[op.line])) ids.slice(1).forEach(function (id) {
+      var r = book.rows[id]; if (op.seen.indexOf(id) >= 0 || !(r.own || r.cal)) return;
+      for (; r && !stays[r.id]; r = r.id === op.line ? null : book.rows[r.parent]) stays[r.id] = 1;
+    });
+    return ids.filter(function (id) { return !stays[id]; });
+  }
   /* What a change closed, open again. */
   function reopenAll(book, ids, was) {
     ids.forEach(function (id) {
@@ -195,23 +209,23 @@
       if (row.series && (was[0] !== place || place === "sub" && was[1] !== op.to.parent)) row.own = 1;
       if (op.own === 0 && asMade(book, row, row.text)) row.own = 0;
     } else if (isLive(row) && !(op.kind === "check" && P.template(book, row))) {       // check, remove
-      op.closed = [op.line].concat(P.under(book, op.line));
+      op.closed = closing(book, op);
       op.closed.forEach(function (id) { book.rows[id].state = op.kind === "check" ? "done" : "gone"; });
     }
   };
 
   /* When a repeat is due (op.set). op.first: an ordinary line becomes its first
-     copy, op.subs the ones under it. op.apart: copies go back to being lines of
-     James's own. */
+     copy, op.subs the ones under it, when it's due that day. op.apart: copies go
+     back to being lines of James's own. */
   function applyRule(book, op, row) {
     if (row.place !== "rule") return;
     var rule = book.rules[op.line] = Object.assign(P.newRule(), book.rules[op.line], op.set, { id: op.line });
     (op.apart || []).forEach(function (id) {
       var r = book.rows[id]; if (!r || !r.series) return;
-      r.own = 1; r.series = r.series_day = r.slot = null; if (isLive(r)) open(book, r);
+      r.own = 1; r.series = r.series_day = r.slot = null; if (isLive(r) || r.state === "off") open(book, r);
     });
     var top = op.first && book.rows[op.first]; if (!top || top.cal || top.place !== "day" || top.state !== "open") return;
-    var day = P.shownOn(top.day), due = P.slotsOn(rule, day), at = due.filter(function (s) { return s[1] === top.part; })[0] || due[0], slot = at ? at[0] : "m";
+    var day = P.shownOn(top.day), due = P.slotsOn(rule, day), at = due.filter(function (s) { return s[1] === top.part; })[0] || due[0], slot = at && at[0]; if (!slot) return;
     makeLike(top, row, day, slot);
     for (var id in op.subs || {}) { var line = book.rows[id], like = book.rows[op.subs[id]]; if (line && like && P.template(book, like) === row) makeLike(line, like, day, "-" + slot); }
   }

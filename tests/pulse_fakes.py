@@ -75,6 +75,12 @@ DUE = [
 ]
 
 
+# (a day in January 2027, a time, the part of the day it's in). Before 0300 it's
+# still the evening before. The server and the page both have to get these.
+PARTS_OF = [(5, '0300', 'm'), (5, '0559', 'm'), (5, '0600', 'd'), (5, '1459', 'd'), (5, '1500', 'e'), (5, '2359', 'e'),
+            (5, '0000', 'e'), (5, '0259', 'e'), (9, '0300', 'm'), (9, '0959', 'm'), (9, '1000', 'd'), (9, '1800', 'e'), (9, '0030', 'e')]
+
+
 def random_op(rng, device, lines, known, today=TODAY):
     """Any change a page could send, sensible or not, as if from a device that
     is behind: `known` is what it last saw of each line's text_rev."""
@@ -92,7 +98,7 @@ def random_op(rng, device, lines, known, today=TODAY):
         return device.op('move', line, to=to, after=rng.choice([None, *lines]))
     if kind == 'undo':
         return device.op(rng.choice(['uncheck', 'restore']), undoes=f'{device.name}op{rng.randint(1, max(1, device.n)):06}')
-    return device.op(kind, line)
+    return device.op(kind, line, **rng.choice([{}, {'seen': rng.sample(lines, rng.randint(0, len(lines)))}]))
 
 
 def random_rule(rng, device, repeats, lines):

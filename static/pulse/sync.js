@@ -14,6 +14,7 @@
      wait:<tab>    one waiting list per open tab, so two tabs never overwrite
                    each other's. A closed tab's list is taken over by another
      refused       what the server wouldn't take, until James closes it
+     draft         words in the add box that weren't added yet: {text, day}
      out           how often "Sign out everywhere" had been used
 
    Loaded before the page is drawn, for the theme and the text size. */
@@ -30,25 +31,28 @@ window.Pulse = {};
   var OPS_MOST = 200, CHARS_MOST = 300000, LEAVING_MOST = 60000, KEEP_CLOSED = 3600000;
 
   function read(key) { try { return JSON.parse(box.getItem(KEY + key)); } catch (e) { return null; } }
+  var unkept = {};         // what there was no room for: key -> value. It's only on this page
   function write(key, value) {
-    try { box.setItem(KEY + key, JSON.stringify(value)); P.full = false; } catch (e) { P.full = true; }
+    try { box.setItem(KEY + key, JSON.stringify(value)); P.full = false; delete unkept[key]; } catch (e) { P.full = true; unkept[key] = value; }
     return !P.full;
   }
-  function drop(key) { try { box.removeItem(KEY + key); } catch (e) { /* storage is off */ } }
+  function drop(key) { delete unkept[key]; try { box.removeItem(KEY + key); } catch (e) { /* storage is off */ } }
   function newId() {                            // 24 letters and digits
     var out = "c", bytes = crypto.getRandomValues(new Uint8Array(23));
     bytes.forEach(function (b) { out += (b % 36).toString(36); });
     return out;
   }
 
-  P.read = read; P.write = write; P.newId = newId;
+  P.read = read; P.write = write; P.drop = drop; P.newId = newId;
   P.full = false;          // the browser has no room left
   P.signedOut = false;
   P.erased = false;        // signed out by James, here or everywhere: this device let go of its copy
   P.behind = null;         // the server's list is older than ours: James has to choose
   P.calendar = "";         // what's wrong with Google Calendar, as the server last said
+  P.draft = function () { return ""; };         // view.js: the words in the add box
   P.changed = function () {};   // view.js: the list moved on, from outside this page or by a save
   P.told = function () {};      // view.js: the word next to the dot may have changed
+  P.lost = function () {};      // view.js: moves, checks and deletes the server wouldn't take, as [{op, why}]
   P.busy = function () { return true; };        // view.js: is James in the middle of something?
 
   page.theme = read("theme") || "dark";
@@ -85,6 +89,11 @@ window.Pulse = {};
   function waiting() { return Object.keys(others).reduce(function (all, id) { return all.concat(others[id]); }, []).concat(mine).sort(byTime); }
   P.waiting = waiting;
   P.refused = function () { return refused; };
+  /* Something was let go, so there may be room now for words there wasn't room for. */
+  function tryAgain() {
+    if (refused.length && unkept.refused) write("refused", refused);
+    if (P.draft() && unkept.draft) write("draft", unkept.draft);
+  }
   P.closeRefused = function (id) { refused = refused.filter(function (x) { return x.id !== id; }); write("refused", refused); };
   P.base = function () { return base; };
 
@@ -223,13 +232,18 @@ window.Pulse = {};
     // stay until their day is over: ownCopy() needs them.
     Object.keys(base.lines).forEach(function (id) { var r = base.lines[id]; if (r.t && now - r.t > KEEP_CLOSED && !(r.series && r.series_day >= base.day)) delete base.lines[id]; });
     write("base", base);
-    results.forEach(function (r) { if (!r.ok) refuse(sent.filter(function (op) { return op.id === r.id; })[0], r.why); });
+    var lost = [];
+    results.forEach(function (r) {
+      if (r.ok) return; var op = sent.filter(function (x) { return x.id === r.id; })[0];
+      refuse(op, r.why); if (op && /^(move|check|remove)$/.test(op.kind)) lost.push({ op: op, why: r.why });
+    });
     done(results.map(function (r) { return r.id; }));
     P.aside = results.filter(function (r) { return r.aside; }).map(function (r) { return r.id; });
     if (whole || json.lines.length || json.notes || json.holidays || json.hidden || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
+    if (lost.length) P.lost(lost);
     return true;
   }
-  function done(ids) { mine = mine.filter(function (op) { return ids.indexOf(op.id) < 0; }); keep(); }
+  function done(ids) { mine = mine.filter(function (op) { return ids.indexOf(op.id) < 0; }); keep(); tryAgain(); }
   /* Nothing typed is thrown away: words the server won't take stay on the page. */
   function refuse(op, why) {
     if (!op || typeof op.text !== "string" || !op.text.trim()) return;
@@ -266,12 +280,13 @@ window.Pulse = {};
   /* James signed out, so this device forgets the list, in every open tab. What
      it hadn't sent yet stays, and goes out after the next sign-in here. */
   var tabs = new BroadcastChannel("pulse"); tabs.onmessage = letGo;
-  function letGo() { P.signedOut = P.erased = true; base = blank(); drop("base"); others = {}; P.changed(); return forgetPage(); }
+  function letGo() { P.signedOut = P.erased = true; base = blank(); drop("base"); tryAgain(); others = {}; P.changed(); return forgetPage(); }
   /* The page sw.js kept goes too: signed out, Pulse doesn't open without signal. */
   function forgetPage() {
     if (!window.caches) return Promise.resolve();
-    return caches.keys().then(function (names) { return Promise.all(names.filter(function (n) { return n.indexOf("pulse-") === 0; }).map(function (n) { return caches.delete(n); })); }).catch(function () {});
+    return ourStores().then(function (names) { return Promise.all(names.map(function (n) { return caches.delete(n); })); }).catch(function () {});
   }
+  function ourStores() { return caches.keys().then(function (names) { return names.filter(function (n) { return n.indexOf("pulse-") === 0; }); }); }
   function signedOut(json) {
     if (json && json.out > +page.out) { tabs.postMessage("out"); letGo(); return; }      // "Sign out everywhere"
     P.signedOut = true; P.changed();            // it only ran out: the list stays
@@ -279,7 +294,7 @@ window.Pulse = {};
   P.signIn = async function (username, password, own) {
     var answer = await call("/pulse/signin", { username: username, password: password, mine: own });
     if (answer.status !== 200) return answer.status === 401 ? "wrong" : "offline";
-    if (P.erased) { location.reload(); return ""; }
+    if (P.erased) { reload(); return ""; }
     page.out = answer.json.out; write("out", +page.out);
     P.signedOut = false; fails = 0; cycle(); return "";
   };
@@ -289,7 +304,7 @@ window.Pulse = {};
     return navigator.locks.request("pulse-sync", async function () {
       var answer = await call("/pulse/signout", { everywhere: everywhere });
       if (answer.status !== 200) return false;
-      tabs.postMessage("out"); await letGo(); location.reload(); return true;
+      tabs.postMessage("out"); await letGo(); reload(); return true;
     });
   };
 
@@ -346,6 +361,15 @@ window.Pulse = {};
     // Leaving: this one holds no lock, so its answer mustn't renew the sign-in.
     fetch("/pulse/ops", { method: "POST", keepalive: true, body: body, headers: { "Content-Type": "application/json", "X-Pulse": "1", "X-Pulse-Leaving": "1" } }).catch(function () {});
   }
+  /* Words that aren't saved yet and that the browser had no room to keep. */
+  function onlyHere() { return !!(mine.length && unkept["wait:" + tab] || refused.length && unkept.refused || P.draft() && unkept.draft); }
+  /* The browser's own "Leave site?", only when leaving would lose something:
+     those, or any words that aren't saved yet on a device that isn't James's. */
+  var going = false;
+  function reload() { going = !onlyHere(); location.reload(); }
+  addEventListener("beforeunload", function (e) {
+    if (!going && (onlyHere() || page.mine !== "1" && (waiting().length || refused.length || P.draft()))) e.preventDefault();
+  });
   addEventListener("focus", wake); addEventListener("online", wake); addEventListener("pageshow", wake);
   addEventListener("offline", function () { cycle(); });
   addEventListener("pagehide", leave);
@@ -355,16 +379,27 @@ window.Pulse = {};
     if (e.storageArea !== box || !e.key) return;
     if (e.key === KEY + "base" && e.newValue) base = readBase() || base;
     else if (e.key.indexOf(KEY + "wait:") === 0) lookAround();
-    else if (e.key === KEY + "refused") refused = read("refused") || [];
+    else if (e.key === KEY + "refused") {
+      var ours = unkept.refused ? refused : [];             // one of these may be nowhere else
+      refused = read("refused") || [];
+      ours.forEach(function (x) { if (!refused.some(function (y) { return y.id === x.id; })) refused.push(x); });
+    }
     else return;
     P.changed(); P.told();
   });
   /* A new version of Pulse: load it once nothing is being typed or waiting.
      At most once every few minutes, since two versions answer during a deploy. */
+  function mayReload() { return !waiting().length && !P.busy() && !onlyHere(); }
   setInterval(function () {
-    if (!P.newVersion || waiting().length || P.busy() || Date.now() - (read("reloaded") || 0) < 180000) return;
-    write("reloaded", Date.now()); location.reload();
+    if (!P.newVersion || !mayReload() || Date.now() - (read("reloaded") || 0) < 180000) return;
+    write("reloaded", Date.now()); newest().then(function () { if (mayReload()) reload(); });
   }, 3000);
+  /* Ask sw.js for the server's page this once. The kept one can still be the
+     old one, and it stays for when there's no signal. */
+  function newest() {
+    if (!window.caches) return Promise.resolve();
+    return ourStores().then(function (names) { return Promise.all(names.map(function (n) { return caches.open(n).then(function (s) { return s.put("/pulse/newest", new Response("")); }); })); }).catch(function () {});
+  }
 
   /* ---------------------------------------------------------------- when Pulse itself breaks */
   var told = 0;

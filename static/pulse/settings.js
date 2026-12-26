@@ -27,8 +27,12 @@
   }
   function next(rule) {
     var days = P.coming(rule, rule.how === "week" ? 1 : 3).map(function (d) { return DAYS[P.dow(d)] + "\u00A0" + md(d); });
-    return days.join(", ") || (rule.ends && rule.ends < P.today() ? "ended " + md(rule.ends) : "no day picked");
+    if (days.length) return days.join(", ");
+    if (rule.ends && rule.ends < P.today()) return "ended " + md(rule.ends);
+    var on = rule.ends && P.coming(Object.assign({}, rule, { ends: null }), 1)[0];
+    return on ? "ends " + md(rule.ends) + ", before its next day (" + md(on) + ")" : "no day picked";
   }
+  var marked = "";                              // the repeat Settings was opened for, from a line's menu
   var ending = {};                              // repeats whose "until" box was asked for and is still empty
   function howOften(id, rule) {
     var c = key(el("div", "how"), "how"), days = [], n;
@@ -58,7 +62,7 @@
     return c;
   }
   function drawRule(to, id, rule, what) {       // the same for a repeat and for one that's only being checked
-    var r = key(el("div", "rule"), "r:" + id); if (id) r.dataset.rule = id; r.append(what);
+    var r = key(el("div", id && id === marked ? "rule here" : "rule"), "r:" + id); if (id) r.dataset.rule = id; r.append(what);
     if (P.isMonthly(rule)) { var on = {}; on[rule.month_part] = true; var one = cell("month", "day", on); one.classList.add("month"); r.append(one); }
     else DAYS.forEach(function (name, w) {
       var on = {}; rule.slots.forEach(function (s) { if (s[2].indexOf(w) >= 0) on[s[0]] = true; }); r.append(cell(String(w), name, on));
@@ -204,22 +208,37 @@
     found = { rows: fresh, here: got.rows.length - fresh.length, left: got.left }; e.target.blur(); P.draw(); document.querySelector(".set").scrollTop = 0;
   });
 
-  /* ---------------------------------------------------------------- checked off lately */
+  /* ---------------------------------------------------------------- checked off and deleted lately, and earlier Notes */
   var checked = null, most = 12;                // null: not here yet, "": no answer
-  P.openSettings = async function () {
-    checked = found = calendar = null; most = 12; sure = false; ending = {};
+  var versions = null, reading = null;          // Notes as they were, the same way, and the one that's open: {rev, text}
+  P.openSettings = async function (rule) {
+    checked = found = calendar = versions = reading = null; most = 12; sure = false; ending = {}; marked = rule || "";
     P.call("/pulse/calendar").then(function (a) { calendar = a.status === 200 ? a.json : ""; P.draw(); });
+    P.call("/pulse/notes").then(function (a) { versions = a.status === 200 ? a.json.versions : ""; P.draw(); });
     var answer = await P.call("/pulse/checked"); checked = answer.status === 200 ? answer.json.lines : ""; P.draw();
   };
+  function stamp(at) { return new Date(at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).replace(/,/g, ""); }
+  function noneOf(some) { return some ? "Nothing yet." : some === null ? "Loading" : "The server didn't answer. Open Settings again to try once more."; }
   function drawChecked() {
-    var b = key(el("div", "opt panel checked"), "checked"); b.append(el("b", "", "Checked off lately"));
-    if (!checked || !checked.length) { b.append(el("span", "", checked ? "Nothing yet." : checked === null ? "Loading" : "The server didn't answer. Open Settings again to try once more.")); return b; }
+    var b = key(el("div", "opt panel checked"), "checked"); b.append(el("b", "", "Checked off and deleted lately"));
+    if (!checked || !checked.length) { b.append(el("span", "", noneOf(checked))); return b; }
     checked.slice(0, most).forEach(function (x) {
-      var one = el("div", "one"), text = el("span", "words"); P.format(text, x.text); if (x.under) { var up = el("span", "kids", "under "); P.format(up, x.under); text.append(up); }
+      var one = el("div", "one"), text = el("span", "words"); P.format(text, x.text, "", x.cal); if (x.under) { var up = el("span", "kids", "under "); P.format(up, x.under, "", x.under_cal); text.append(up); }
+      if (x.kind === "remove") text.append(el("span", "tag", x.repeat ? "stopped repeating" : "deleted"));
       var back = btn("btn", "Put back", "putback"); back.value = x.op;
-      one.append(el("span", "at", new Date(x.at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).replace(/,/g, "")), text, back); b.append(one);
+      one.append(el("span", "at", stamp(x.at)), text, back); b.append(one);
     });
     if (checked.length > most) b.append(btn("lnk", "show " + (checked.length - most) + " more", "morechecked"));
+    return b;
+  }
+
+  function drawVersions() {
+    var b = key(el("div", "opt panel versions"), "versions"); b.append(el("b", "", "Earlier Notes"));
+    if (!versions || !versions.length) { b.append(el("span", "", noneOf(versions))); return b; }
+    b.append(el("span", "", "Notes as they were before each time you typed there, up to 90 days back. Open one to read it or copy from it."));
+    var all = el("div", "sizes"); b.append(all);
+    versions.forEach(function (v) { var on = reading && reading.rev === v.rev, x = btn("btn" + (on ? " on" : ""), stamp(v.at) + ", " + many(v.lines, "line"), "readnotes"); x.value = v.rev; x.setAttribute("aria-expanded", !!on); all.append(x); });
+    if (reading) b.append(el("div", "old", reading.text === null ? "Loading" : reading.text), row(btn("btn", "Copy all of it", "copynotes")));
     return b;
   }
 
@@ -237,7 +256,7 @@
     if (keys.length) b.append(el("span", "", "Hidden from Pulse:"));
     keys.sort(function (a, c) { return hidden[a].localeCompare(hidden[c]); }).forEach(function (k) {
       var one = el("div", "one"), words = el("span", "words"), show = btn("btn", "Show again", "calshow");
-      P.format(words, hidden[k]); show.value = k; one.append(words, show); b.append(one);
+      P.format(words, hidden[k], "", true); show.value = k; one.append(words, show); b.append(one);
     });
     return b;
   }
@@ -277,10 +296,10 @@
     drawRepeats(set);
     paper.id = "template"; paper.rows = 2; paper.placeholder = "Paste here"; paper.setAttribute("aria-label", "Paste my template");
     if (file) { ask = row(btn("btn", "Put this list back", "restore"), btn("btn", "Cancel", "restorenot")); ask.childNodes.forEach(function (b) { b.disabled = putting; }); }
-    else { input = el("input"); input.type = "file"; input.accept = ".json,application/json"; input.id = "restorefile"; input.setAttribute("aria-label", "A file from Download everything"); }
+    else { input = el("input"); input.type = "file"; input.accept = ".json,.zip,application/json,application/zip"; input.id = "restorefile"; input.setAttribute("aria-label", "A file from Download everything"); }
     all.append(
       box("Paste my template", "Copy the 7 days in the Google Doc and paste them here. The same line on several days becomes one repeat. You check them before anything is saved.", paper),
-      drawChecked(),
+      drawChecked(), drawVersions(),
       box("Text size", "On this device.", row(choice("size", "small", root.size), choice("size", "normal", root.size), choice("size", "large", root.size))),
       box("Colors", "On this device.", row(choice("theme", "dark", root.theme), choice("theme", "light", root.theme))),
       box("Download everything", "One file with every line and Notes, which you can put back later.", row(btn("btn", "Download", "download"))),
@@ -288,7 +307,7 @@
       box("Sign out", root.mine === "1" ? "This is your device: it stays signed in for 60 days after you last used it." : "This isn't marked as your device: nothing stays on it once this tab is closed.",
         row(btn("btn", "Sign out here", "signout"), btn("btn" + (sure ? " on" : ""), sure ? "Yes, sign out every device" : "Sign out everywhere", "signoutall")), sure ? el("span", "", "Each device forgets its copy of the list the next time it has signal.") : null),
       drawKeys());
-    var google = drawCalendar(); if (google) all.insertBefore(google, all.children[2]);    // under Checked off
+    var google = drawCalendar(); if (google) all.insertBefore(google, all.children[3]);    // under Earlier Notes
     set.append(key(el("h2", "", "Settings"), "h2"), all); return set;
   };
   function when(iso) { var d = new Date(iso); return isNaN(d) ? "an unknown date" : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); }
@@ -303,6 +322,7 @@
   function unsaved() { P.settle(); var some = P.waiting().length > 0; if (some) P.toast("Some changes aren't saved yet. Wait for Saved first."); return some; }
   function mayLeave() {
     if (unsaved()) return false;
+    if (P.draft()) { P.quickAdd(); P.toast("There are words in the add box. Add them or clear the box first."); return false; }
     if (P.refused().length) { P.toast("Some words weren't saved. Copy or close them first, under Not saved on the list."); return false; }
     return true;
   }
@@ -324,8 +344,16 @@
     morechecked: function () { most = 1000; P.draw(); },
     putback: function (b) {
       var x = checked.filter(function (c) { return c.op === b.value; })[0]; checked = checked.filter(function (c) { return c !== x; });
-      P.act(function () { P.op({ kind: "uncheck", undoes: x.op, closed: x.closed }); }); P.draw(); P.toast("It's back on the list", true);
+      P.act(function () { P.op({ kind: x.kind === "remove" ? "restore" : "uncheck", undoes: x.op, closed: x.closed }); }); P.draw(); P.toast(x.repeat ? "It repeats again" : "It's back on the list", true);
     },
+    readnotes: async function (b) {
+      var rev = +b.value, mine; if (reading && reading.rev === rev) { reading = null; P.draw(); return; }
+      reading = mine = { rev: rev, text: null }; P.draw();
+      var answer = await P.call("/pulse/notes?before=" + rev); if (reading !== mine) return;
+      if (answer.status === 200) mine.text = answer.json.text; else { reading = null; P.toast("The server didn't answer. Try again."); }
+      P.draw();
+    },
+    copynotes: function (b) { if (reading && reading.text !== null) P.copy(reading.text, b); },
     calshow: function (b) { P.act(function () { P.op({ kind: "cal_show", key: b.value }); }); P.draw(); P.toast("Shown again"); },
     size: function (b) { document.documentElement.dataset.size = b.value; P.write("size", b.value); P.draw(); },
     theme: function (b) { P.setTheme(b.value); P.draw(); },
@@ -353,10 +381,18 @@
     },
     restorenot: function () { file = null; P.draw(); }
   });
+  /* What's in a file James picked. The morning email's is a zip with one file in
+     it: the list at a zip's end says where that one starts and how long it is. */
+  async function textOf(picked) {
+    var all = await picked.arrayBuffer(), v = new DataView(all); if (all.byteLength < 22 || v.getUint32(0) !== 0x504B0304) return picked.text();
+    var end = all.byteLength - 22; while (v.getUint32(end) !== 0x504B0506) end--;
+    var list = v.getUint32(end + 16, true), at = v.getUint32(list + 42, true), from = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true);
+    return new Response(new Blob([all.slice(from, from + v.getUint32(list + 20, true))]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+  }
   document.addEventListener("change", async function (e) {
     if (e.target.dataset.set) { setTo(e.target); return; }
     if (e.target.id !== "restorefile" || !e.target.files.length) return;
-    try { file = JSON.parse(await e.target.files[0].text()); } catch (x) { file = null; }
+    try { file = JSON.parse(await textOf(e.target.files[0])); } catch (x) { file = null; }
     e.target.value = "";                        // so the same one can be picked again
     if (!file || !file.pulse || !Array.isArray(file.lines)) { file = null; P.toast("That isn't a file from Pulse"); }
     P.draw();

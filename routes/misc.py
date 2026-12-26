@@ -302,7 +302,7 @@ JS_ERROR_WAITING_MAX = 500
 JS_ERROR_NOT_PAGES = frozenset({
     'misc.catch_all', 'misc.serve_png_icon', 'static', 'misc.favicon_ico', 'misc.ads_txt', 'misc.robots_txt',
     'misc.sitemap', 'blossom.blossom_reset', 'doghorse.doghorse_puzzle', 'pulse.state', 'pulse.download',
-    'pulse.checked'})
+    'pulse.checked', 'pulse.earlier_notes', 'pulse.calendar', 'pulse.offline_worker'})
 
 _js_errors_seen = {}            # (page, message) -> (when it alerted, the visitors who sent it)
 _js_errors_waiting = {}         # (page, message) -> (when first sent, who) while waiting on a second visitor

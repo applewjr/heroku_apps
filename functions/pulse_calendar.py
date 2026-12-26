@@ -103,15 +103,16 @@ def _pacific(at):
 
 def days_of(event):
     """(first, last) day an event is on. An all-day event's end date is the day
-    after it. A timed one that's over before a new day starts (0300) isn't on
-    the next day."""
+    after it. A timed one goes by Pulse's days, which start at 0300: at 0030 on
+    Thursday it's still Wednesday."""
     start, end = event['start'], event['end']
     if 'date' in start:
         first = date.fromisoformat(start['date'])
         last = date.fromisoformat(end['date']) - timedelta(days=1)
     else:
-        first = _pacific(start).date()
-        last = (_pacific(end) - timedelta(hours=pulse_days.NEW_DAY_HOUR, seconds=1)).date()
+        night = timedelta(hours=pulse_days.NEW_DAY_HOUR)
+        first = (_pacific(start) - night).date()
+        last = (_pacific(end) - night - timedelta(microseconds=1)).date()
     return first, max(first, last)
 
 
@@ -259,8 +260,9 @@ def _place(book, row, day, at):
     part = pulse_days.part_at(day, at) if at else 'a'
     there = sorted((r for r in book.rows.values() if r is not row and r['state'] == 'open' and r['place'] == 'day'
                     and not r['parent'] and r['day'] == day and r['part'] == part), key=lambda r: (r['pos'], r['id']))
+    late, time_of = pulse_days.late, pulse_days.time_of
     after = [n for n, r in enumerate(there, 1)
-             if (pulse_days.time_of(r['text']) and pulse_days.time_of(r['text']) <= at if at else r['cal'])]
+             if (time_of(r['text']) and late(time_of(r['text'])) <= late(at) if at else r['cal'])]
     pos = book.room(there, after[-1] if after else 0, pulse_days.first_pos(day))
     book.set(row, place='day', day=day, part=part, parent=None, pos=pos)
 
@@ -392,8 +394,8 @@ def refresh(store, now):
         alert('pulse_calendar_failed', e)
 
 
-def _midnight(day):
-    return PACIFIC.localize(datetime.combine(day, datetime.min.time()))
+def _at(day, hour):
+    return PACIFIC.localize(datetime(day.year, day.month, day.day, hour))
 
 
 def _refresh(store, now, known):
@@ -412,7 +414,7 @@ def _refresh(store, now, known):
     for name, calendar_id, is_holidays in calendars:
         # No database connection is held while Google is being asked.
         try:
-            role, found = events(known.client, calendar_id, _midnight(start), _midnight(end))
+            role, found = events(known.client, calendar_id, _at(start, 0), _at(end, pulse_days.NEW_DAY_HOUR))
         except Refused as e:
             problems[name] = f'Google answered {e}'
             continue

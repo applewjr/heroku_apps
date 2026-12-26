@@ -17,6 +17,7 @@ calendar() here.
 """
 
 import json
+import secrets
 import threading
 import time
 import traceback
@@ -35,6 +36,7 @@ HEAD_SECONDS = 60
 ROWS_A_WRITE = 100
 KEEP_DAYS = 90
 RESTORE_LINES_MAX = 20000
+OUT = 'out:'            # in sign_ins(): this number was signed out
 
 COLUMNS = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'done_at', 'text_rev', 'rev', 'own',
            'series', 'series_day', 'slot', 'once', 'cal', 'cal_day')
@@ -88,6 +90,7 @@ class Store:
         """Nothing in memory, as after a restart."""
         with self._guard:
             self._head, self._head_at, self._writes = None, 0.0, 0
+            self._sign_ins, self._sign_ins_at, self._sign_ins_n = None, 0.0, 0
 
     # ---- the version number
 
@@ -203,20 +206,48 @@ class Store:
                 'list': head.list_id, 'notes': notes, 'rules': rules, 'lines': lines,
                 'holidays': holidays, 'hidden': hidden}
 
-    def checked_off(self, most=60):
-        """The lines checked off last, newest first, with what a device needs to put one back."""
+    def closed_lately(self, most=60):
+        """The lines checked off and the ones deleted last, `most` of each,
+        newest first, with what a device needs to put one back."""
+        found = {}
+        with db_cursor() as (_conn, cursor):
+            for kind, state in (('check', 'done'), ('remove', 'gone')):
+                cursor.execute(
+                    f"SELECT c.id, c.op_id, c.at, c.became, l.id, l.text, l.cal, l.place, up.text, up.cal "
+                    f"FROM {self.changes} c INNER JOIN {self.lines} l ON l.id = c.target "
+                    f"LEFT JOIN {self.lines} up ON up.id = l.parent "
+                    "WHERE c.kind = %s AND l.state = %s ORDER BY c.id DESC LIMIT %s", (kind, state, most))
+                for rev, op_id, at, became, id, text, cal, place, under, under_cal in cursor.fetchall():
+                    closed = _loads(became).get('closed', [])
+                    if closed and text.strip():     # not the second of two checks, which did nothing
+                        found.setdefault(id, (rev, {
+                            'op': op_id, 'kind': kind, 'at': self._told(at), 'text': text, 'cal': bool(cal),
+                            'repeat': place == 'rule', 'under': under, 'under_cal': bool(under_cal), 'closed': closed}))
+        return [line for _rev, line in sorted(found.values(), key=lambda x: -x[0])]
+
+    @staticmethod
+    def _told(at):
+        return at.isoformat(timespec='seconds') + 'Z'
+
+    def earlier_notes(self, most=60):
+        """Notes as they were before each stretch of typing, or before a list
+        was put back, newest first: [{'rev', 'at', 'lines'}]. at: when they
+        got to be like that. notes_before(rev) has the words."""
         with db_cursor() as (_conn, cursor):
             cursor.execute(
-                f"SELECT c.op_id, c.at, c.became, l.id, l.text, up.text FROM {self.changes} c "
-                f"INNER JOIN {self.lines} l ON l.id = c.target LEFT JOIN {self.lines} up ON up.id = l.parent "
-                "WHERE c.kind = 'check' AND l.state = 'done' ORDER BY c.id DESC LIMIT %s", (most,))
-            found = {}
-            for op_id, at, became, id, text, under in cursor.fetchall():
-                closed = _loads(became).get('closed', [])
-                if closed:                      # not the second of two checks, which did nothing
-                    found.setdefault(id, {'op': op_id, 'at': at.isoformat(timespec='seconds') + 'Z', 'text': text,
-                                          'under': under, 'closed': closed})
-        return list(found.values())
+                f"SELECT c.id, c.was, c.at, (SELECT b.at FROM {self.changes} b WHERE b.kind IN ('notes', 'restored') "
+                f"AND b.id < c.id ORDER BY b.id DESC LIMIT 1) AS at FROM {self.changes} c "
+                "WHERE c.kind IN ('notes', 'restored') AND c.was IS NOT NULL ORDER BY c.id DESC LIMIT %s", (most,))
+            found = [(rev, _loads(was).get('notes', ''), until, since) for rev, was, until, since in cursor.fetchall()]
+        return [{'rev': rev, 'at': self._told(since or until), 'lines': len(text.strip().split('\n'))}
+                for rev, text, until, since in found if text.strip()]
+
+    def notes_before(self, rev):
+        """Notes as they were before change `rev`."""
+        with db_cursor() as (_conn, cursor):
+            cursor.execute(f"SELECT was FROM {self.changes} WHERE id = %s AND kind IN ('notes', 'restored')", (rev,))
+            row = cursor.fetchone()
+        return _loads(row and row[0]).get('notes', '')
 
     # ---- writing
 
@@ -430,14 +461,82 @@ class Store:
         self.forget()
         return lines
 
+    # ---- signing in and out (routes/pulse.py)
+
+    def sign_ins(self):
+        """{a sign-in's number: until when it's good}, and {OUT + the number of
+        one that was signed out: until when its cookie could be}. From memory
+        for up to a minute, like the version number."""
+        with self._guard:
+            found, read_at, n = self._sign_ins, self._sign_ins_at, self._sign_ins_n
+        if found is not None and time.monotonic() - read_at < HEAD_SECONDS:
+            return found
+        with db_cursor() as (_conn, cursor):
+            found = _loads(self._kv(cursor, 'signins')[0])
+        with self._guard:
+            if n == self._sign_ins_n:       # if not, one was changed while this was being read
+                self._sign_ins, self._sign_ins_at = found, time.monotonic()
+        return found
+
+    def _change_sign_ins(self, change):
+        """change(them) alters them, under the lock. Not a change of the list,
+        so its number stays."""
+        with self._changing() as cursor:
+            found, now = _loads(self._kv(cursor, 'signins')[0]), utc_now().isoformat(timespec='seconds')
+            found = {id: until for id, until in found.items() if until > now}
+            answer = change(found)
+            self._set_kv(cursor, 'signins', json.dumps(found), self._read_head(cursor).rev)
+        self._forget_sign_ins()
+        return answer
+
+    def _forget_sign_ins(self):
+        """They changed: read them again."""
+        with self._guard:
+            self._sign_ins, self._sign_ins_n = None, self._sign_ins_n + 1
+
+    def is_signed_in(self, id, numbered=True):
+        return self._counts(self.sign_ins(), id, numbered)
+
+    @staticmethod
+    def _counts(found, id, numbered):
+        """numbered=False: a cookie from before sign-ins had a number. Nobody
+        wrote those down, so it counts until it's signed out."""
+        return id in found or not numbered and OUT + id not in found
+
+    def sign_in(self, seconds, old=None, numbered=True):
+        """A number for a new sign-in that's good for so long, or the same one
+        (`old`) for longer. None when `old` was signed out meanwhile."""
+        def change(found):
+            if old is not None and not self._counts(found, old, numbered):
+                return None
+            id = old or secrets.token_hex(12)
+            found[id] = self._until(seconds)
+            return id
+        return self._change_sign_ins(change)
+
+    def sign_out(self, id, seconds):
+        """seconds: how long a cookie with this number could still be good."""
+        def change(found):
+            found.pop(id, None)
+            found[OUT + id] = self._until(seconds)
+        self._change_sign_ins(change)
+
+    @staticmethod
+    def _until(seconds):
+        return (utc_now() + timedelta(seconds=seconds)).isoformat(timespec='seconds')
+
     def sign_out_everywhere(self):
-        """Every sign-in so far stops working. Returns the new count."""
+        """Every sign-in so far stops working. Returns the new count. Their
+        numbers go in the same transaction: a moment later there can be a new
+        sign-in among them, with the new count."""
         with self._changing() as cursor:
             head = self._read_head(cursor)
             head.out += 1
             head.rev = self._log(cursor, 'out', utc_now())
             self._set_kv(cursor, 'out', str(head.out), head.rev)
+            self._set_kv(cursor, 'signins', '{}', head.rev)
         self._remember(head)
+        self._forget_sign_ins()
         return head.out
 
     def restore(self, file, now):
@@ -447,7 +546,7 @@ class Store:
         isn't one, before anything is changed."""
         lines, rules, notes, hidden = self._read_file(file)
         with self._changing() as cursor:
-            rev = self._log(cursor, 'restored', utc_now(), became={'lines': len(lines)})
+            rev = self._log(cursor, 'restored', utc_now(), was={'notes': self._notes(cursor)[0]}, became={'lines': len(lines)})
             # Without its day, a calendar line the file doesn't have comes back at the next read.
             cursor.execute(f"UPDATE {self.lines} SET state = 'gone', cal_day = NULL, rev = %s "
                            "WHERE state IN ('open', 'miss')", (rev,))

@@ -284,6 +284,30 @@ def test_an_ordinary_line_becomes_the_first_of_a_repeat(todo):
     assert [n for n in range(14) if todo.tree(n)] == [2]
 
 
+@pytest.mark.parametrize('part', ['a', 'm', 'd', 'e'])
+def test_a_line_made_to_repeat_on_days_that_are_not_today_stays(todo, part):
+    todo.go(3)                                                              # a Saturday
+    line = todo.new('call', {**day(3, part)}, ['number'])
+    sub = next(r['id'] for r in todo.rows().values() if r['parent'] == line)
+    todo.save(todo.device.op('add', 'templat1', at=todo.now, text='call', to=RULE_PLACE, after=None),
+              todo.device.op('add', 'templat2', at=todo.now, text='number', to=under('templat1'), after=None),
+              todo.device.op('rule', 'templat1', at=todo.now, set={'slots': [['m', '', WEEKDAYS]]}, first=line, subs={sub: 'templat2'}))
+    assert [n for n in range(9) if todo.tree(n)] == [0, 2, 3, 4, 5, 6] and todo.tree() == [['call', ['number']]]
+    assert todo.find('call') == line and todo.rows()[line]['own'] == 1
+    todo.save(todo.device.op('rule', 'templat1', at=todo.now, apart=[line, sub]), todo.device.op('remove', 'templat1', at=todo.now))
+    assert [n for n in range(14) if todo.tree(n)] == [0]
+
+
+def test_undo_opens_a_copy_that_was_taken_off(todo):
+    it = todo.repeat('sweep', subs=['hall'])
+    copy = todo.find('sweep', 2)
+    sub = next(r['id'] for r in todo.rows().values() if r['parent'] == copy)
+    todo.do('rule', it, set={'slots': [['e', '', []]]})
+    assert todo.tree(2) == []
+    todo.do('rule', it, apart=[copy, sub])
+    assert todo.tree(2) == [['sweep', ['hall']]] and todo.find('sweep', 2) == copy and todo.rows()[copy]['series'] is None
+
+
 # ---- the next day
 
 def test_a_missed_one_folds_into_the_next(db):
@@ -625,10 +649,35 @@ def test_checked_off_lately_has_what_it_takes_to_put_one_back(db):
     todo.do('check', todo.find('below'))
     todo.do('check', first)
     todo.do('check', second)
-    found = STORE.checked_off()
+    found = STORE.closed_lately()
     assert [(x['text'], x['under']) for x in found] == [('second', None), ('first', None), ('below', 'first')]
     todo.do('uncheck', undoes=found[1]['op'])
-    assert todo.tree() == ['first'] and [x['text'] for x in STORE.checked_off()] == ['second', 'below']
+    assert todo.tree() == ['first'] and [x['text'] for x in STORE.closed_lately()] == ['second', 'below']
+    # Deleted lines are there too, but not one that was empty.
+    it = todo.repeat('sweep')
+    todo.do('remove', first)
+    todo.do('remove', it)
+    todo.do('remove', todo.new(' ', day()))
+    found = STORE.closed_lately()
+    assert [(x['text'], x['kind'], x['repeat']) for x in found] == [
+        ('sweep', 'remove', True), ('first', 'remove', False), ('second', 'check', False), ('below', 'check', False)]
+    for x in found[:2]:
+        todo.do('restore', undoes=x['op'])
+    assert sorted(todo.tree()) == ['first', 'sweep'] and todo.tree(3) == ['sweep']
+
+
+def test_many_checked_off_lines_do_not_push_out_the_deleted_ones(todo):
+    todo.do('remove', todo.new('deleted', day()))
+    for n in range(5):
+        todo.do('check', todo.new(f'done {n}', day()))
+    assert [x['text'] for x in STORE.closed_lately(most=3)] == ['done 4', 'done 3', 'done 2', 'deleted']
+
+
+def test_the_times_of_a_day_after_midnight_come_last(todo):
+    todo.repeat('0030 - lights out', [['e', '', ALL]])
+    todo.repeat('2200 - tea', [['e', '', ALL]])
+    todo.repeat('1900 - supper', [['e', '', ALL]])
+    assert todo.tree(1) == ['1900 - supper', '2200 - tea', '0030 - lights out']
 
 
 def test_only_what_is_long_closed_is_cleared_away(db):
@@ -646,7 +695,7 @@ def test_only_what_is_long_closed_is_cleared_away(db):
     before = [todo.tree(n) for n in range(14)]
     assert STORE.forget_old(todo.now) > 2 and STORE.forget_old(todo.now) == 0
     rows = todo.rows()
-    assert old not in rows and {kept, recent} <= set(rows) and [x['text'] for x in STORE.checked_off()] == ['recent']
+    assert old not in rows and {kept, recent} <= set(rows) and [x['text'] for x in STORE.closed_lately()] == ['sweep', 'recent']
     assert [todo.tree(n) for n in range(14)] == before
     # A device that last looked before that gets the list whole: it can't be told what closed.
     assert STORE.state(rev, '', todo.now)['whole']

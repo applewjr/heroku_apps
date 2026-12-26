@@ -4,10 +4,12 @@ the list, its file puts the list back, and a failure is loud without a word of
 it. Made-up lines only, the repo is public.
 """
 
+import io
 import json
 import os
 import smtplib
 import sys
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -126,14 +128,16 @@ MORNING
     - and the fee
         - ask about the form https://example.com/form
 """ in text
-    assert text.count('- feed the cat\n') == 7 and 'done already' not in text
+    assert text.count('- feed the cat\n') == 8 and 'done already' not in text        # as many days as the page shows
     late = today + timedelta(11)
     assert f'Later\n{late:%a} {late.month}/{late.day}: - far away\n\nBacklog\n- someday\n\nNotes\na note\n\tand more é\n' in text
 
     # The file, put back into a list that lost it all.
     [file] = mail.iter_attachments()
-    assert file.get_filename() == f'pulse-{today.isoformat()}.json'
-    found, before = json.loads(file.get_content()), STORE.everything()
+    assert file.get_filename() == f'pulse-{today.isoformat()}.zip'
+    with zipfile.ZipFile(io.BytesIO(file.get_content())) as zipped:
+        [inside] = zipped.namelist()
+        found, before = json.loads(zipped.read(inside)), STORE.everything()
     now = datetime.now(timezone.utc)
     head, phone = STORE.head(), Device('phone')
     STORE.save([phone.op('remove', line['id']) for line in found['lines'] if not line['parent']] +
@@ -147,6 +151,18 @@ MORNING
                 [{k: v for k, v in rule.items() if k != 'rev'} for rule in what['rules']])
 
     assert same(after) == same(before)
+
+
+def test_old_lines_are_cleared_from_the_practice_list_too(db, run):
+    old, pc = datetime.now(timezone.utc) - timedelta(100), Device('pc')
+    for store in (STORE, pulse_store.PRACTICE):
+        store.forget()
+        store.save([pc.op('add', 'aaaaaaaa', at=old, text='old', to={'place': 'backlog'}, after=None), pc.op('check', 'aaaaaaaa', at=old)], 0, '', old)
+        store.save([pc.op('add', 'bbbbbbbb', text='open', to={'place': 'backlog'}, after=None, at=old + timedelta(99))], 0, store.head().list_id, old + timedelta(99))
+        assert [line['text'] for line in store.everything()['lines']].count('old') == 1
+    assert run(Mail())[0] == 0
+    for store in (STORE, pulse_store.PRACTICE):
+        assert [line['text'] for line in store.everything()['lines']] == ['open']
 
 
 def test_the_check_is_quiet_until_the_first_email_and_then_counts_hours(db, run):

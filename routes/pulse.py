@@ -82,9 +82,10 @@ STATE_LIMITS = "60 per minute"
 OPS_LIMITS = "120 per minute"
 SIGN_IN_LIMITS = "10 per minute"
 FILE_LIMITS = "10 per minute"
+SIGNED_OUT_LIMITS = "30 per minute"     # a page that hears it's signed out stops asking
 
 OPS_BYTES = 1024 * 1024                 # Notes alone can be bigger than the site's 64 KB
-RESTORE_BYTES = 16 * 1024 * 1024
+RESTORE_BYTES = 16 * 1024 * 1024       # a real one is about 1 MB, but 15,000 long lines came to 9
 OPS_A_REQUEST = 200
 
 
@@ -94,10 +95,16 @@ def _serializer():
 
 
 def _signed_in():
-    """This request's sign-in, {'mine', 'out', 'at'}, or None. `out` is how
-    often "Sign out everywhere" had been used by then."""
+    """This request's sign-in, {'mine', 'out', 'id', 'numbered', 'age'}, or
+    None. `out` is how often "Sign out everywhere" had been used by then, and
+    `id` its number in pulse_store's sign_ins(). _still_in() has to agree.
+
+    A cookie from before they had numbers (numbered: False) gets one made from
+    itself, which it keeps when it's renewed. So signing out ends that cookie
+    along with the renewed one."""
+    cookie = request.cookies.get(COOKIE, '')
     try:
-        got, at = _serializer().loads(request.cookies.get(COOKIE, ''), max_age=MINE_SECONDS, return_timestamp=True)
+        got, at = _serializer().loads(cookie, max_age=MINE_SECONDS, return_timestamp=True)
     except BadData:
         return None
     if not isinstance(got, dict) or got.get('login') != login_mark():
@@ -105,11 +112,19 @@ def _signed_in():
     age = (datetime.now(timezone.utc) - at).total_seconds()
     if not got.get('mine') and age > GUEST_SECONDS:
         return None
-    return {'mine': bool(got.get('mine')), 'out': got.get('out'), 'age': age}
+    # Without the signature: the same one can be written in more than one way.
+    id = got.get('id') or hashlib.sha256(cookie.rpartition('.')[0].encode()).hexdigest()[:24]
+    return {'mine': bool(got.get('mine')), 'out': got.get('out'), 'id': id, 'numbered': bool(got.get('id')), 'age': age}
 
 
-def _set_cookie(response, mine, out):
-    response.set_cookie(COOKIE, _serializer().dumps({'login': login_mark(), 'mine': mine, 'out': out}),
+def _still_in(who):
+    """Has nobody signed this one out, there or everywhere?"""
+    return (who is not None and who['out'] == store().head().out
+            and store().is_signed_in(who['id'], who['numbered']))
+
+
+def _set_cookie(response, mine, out, id):
+    response.set_cookie(COOKIE, _serializer().dumps({'login': login_mark(), 'mine': mine, 'out': out, 'id': id}),
                         max_age=MINE_SECONDS if mine else None, path='/pulse',
                         secure=True, httponly=True, samesite='Lax')     # Lax: a link in an email has to work
 
@@ -144,13 +159,19 @@ def _guarded(view):
 
 @_guarded
 def _need_sign_in():
-    who, out = _signed_in(), store().head().out
-    if who is None or who['out'] != out:
-        # With the count, a device can tell "Sign out everywhere" (it erases
-        # its copy) from a sign-in that only ran out (it keeps it).
-        return jsonify(error='signed out', out=out), 401
+    who = _signed_in()
+    if not _still_in(who):
+        return _signed_out()
     g.pulse = who
     return None
+
+
+@limiter.shared_limit(SIGNED_OUT_LIMITS, scope='pulse_out')       # one budget, whatever is asked for
+def _signed_out():
+    """With the count, a device can tell "Sign out everywhere" (it erases its
+    copy) from a sign-in that only ran out (it keeps it). Limited here, since
+    the limits of what was asked for only count once somebody is signed in."""
+    return jsonify(error='signed out', out=store().head().out), 401
 
 
 @bp.after_request
@@ -171,7 +192,29 @@ def headers(response):
     # takes. Any other answer could land after it and sign the device back in.
     if (who and who['mine'] and who['age'] > RENEW_SECONDS
             and request.endpoint in ('pulse.state', 'pulse.ops') and 'X-Pulse-Leaving' not in request.headers):
-        _set_cookie(response, True, who['out'])
+        _renew(response, who)
+    return response
+
+
+def _renew(response, who):
+    try:
+        id = store().sign_in(MINE_SECONDS, who['id'], who['numbered'])
+    except Exception as e:      # the one it has is still good, and the next call tries again
+        alert('pulse_failed', e)
+        return
+    if id is not None:
+        _set_cookie(response, True, who['out'], id)
+
+
+@bp.after_app_request
+def say_which_version(response):
+    """sw.js only keeps scripts that are its own version's. An address that
+    names another version gets what this one has, which nothing may keep: during
+    a deploy that would be an old script under the new one's address."""
+    if request.endpoint == 'static' and (request.view_args or {}).get('filename', '').startswith('pulse/'):
+        response.headers['X-Pulse-Version'] = VERSION
+        if request.args.get('v', VERSION) != VERSION:
+            response.headers['Cache-Control'] = 'no-store'
     return response
 
 
@@ -179,12 +222,12 @@ def headers(response):
 def page():
     who = _signed_in()
     try:
-        out = store().head().out
+        out, still = store().head().out, _still_in(who)
     except Exception:
         # The database is down. The page itself holds no list: it draws the
         # device's own copy, and every call it makes is checked again.
-        out = who['out'] if who else 0
-    if who is None or who['out'] != out:
+        out, still = who['out'] if who else 0, who is not None
+    if not still:
         return render_template('pulse_signin.html', version=VERSION, out=out)
     g.pulse = who
     response = make_response(render_template('pulse.html', version=VERSION, out=out, mine=who['mine'],
@@ -224,9 +267,9 @@ def sign_in():
     name, password = data.get('username'), data.get('password')
     if not (isinstance(name, str) and isinstance(password, str) and try_login(name, password)):
         return jsonify(error='wrong'), 401
-    out = store().head().out
+    out, mine = store().head().out, data.get('mine') is True
     response = jsonify(out=out)
-    _set_cookie(response, data.get('mine') is True, out)
+    _set_cookie(response, mine, out, store().sign_in(MINE_SECONDS if mine else GUEST_SECONDS))
     return response
 
 
@@ -234,8 +277,11 @@ def sign_in():
 @limiter.limit(SIGN_IN_LIMITS)
 @_guarded
 def sign_out():
-    data = _body(4096) or {}
-    out = store().sign_out_everywhere() if data.get('everywhere') is True else g.pulse['out']
+    data, out = _body(4096) or {}, g.pulse['out']
+    if data.get('everywhere') is True:
+        out = store().sign_out_everywhere()
+    else:                       # a copy of the cookie stops working too
+        store().sign_out(g.pulse['id'], MINE_SECONDS)
     g.pulse = None
     response = jsonify(out=out)
     response.delete_cookie(COOKIE, path='/pulse', secure=True, httponly=True, samesite='Lax')
@@ -279,8 +325,17 @@ def _is_change(op):
 @limiter.limit(FILE_LIMITS)
 @_guarded
 def checked():
-    """Settings, Checked off lately."""
-    return jsonify(lines=store().checked_off())
+    """Settings, Checked off and deleted lately."""
+    return jsonify(lines=store().closed_lately())
+
+
+@bp.route('/pulse/notes')
+@limiter.limit(STATE_LIMITS)
+@_guarded
+def earlier_notes():
+    """Settings, Earlier Notes: the list of them, or the words of one."""
+    before = request.args.get('before', type=int)
+    return jsonify(versions=store().earlier_notes()) if before is None else jsonify(text=store().notes_before(before))
 
 
 @bp.route('/pulse/calendar')

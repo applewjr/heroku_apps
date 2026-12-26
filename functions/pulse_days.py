@@ -28,10 +28,16 @@ def today_at(now):
     return (wall - timedelta(hours=NEW_DAY_HOUR)).date()
 
 
+def late(hhmm):
+    """A time as Pulse's day counts it (P.late() in list.js). 0030 is 2430, the
+    end of the evening: the new day only starts at 0300. '' stays ''."""
+    return f'{int(hhmm[:2]) + 24}{hhmm[2:]}' if hhmm and int(hhmm[:2]) < NEW_DAY_HOUR else hhmm
+
+
 def part_at(day, hhmm):
     """The part of the day a time falls in (P.partAt() in list.js)."""
     second, third = ('0600', '1500') if day.weekday() < 5 else ('1000', '1800')
-    return 'm' if hhmm < second else 'd' if hhmm < third else 'e'
+    return 'm' if late(hhmm) < second else 'd' if late(hhmm) < third else 'e'
 
 
 def first_pos(day):
@@ -113,5 +119,5 @@ def slots_on(rule, day):
 def in_time(items, time):
     """The items in their own order, except that the ones with a time trade
     places until their times go up."""
-    timed = iter(sorted((x for x in items if time(x)), key=time))
+    timed = iter(sorted((x for x in items if time(x)), key=lambda x: late(time(x))))
     return [next(timed) if time(x) else x for x in items]
