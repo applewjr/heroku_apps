@@ -544,7 +544,7 @@ def test_pasting_the_template(pulse):
     assert w.lines(on(5)) == template(5)
     assert w.lines(on(6)) == [[0, 'Water the plants']] and w.lines('today') == []
     settings(w)
-    give(w, TEMPLATE)
+    give(w, TEMPLATE.replace('MORNING', 'MORN').replace('EVENING', 'EVE'))      # the page's own words for them
     assert 'Everything in it repeats already' in w.page.inner_text('.set')
     w.page.click('[data-act=notemplate]')
     w.key('Control+z')                                                  # one step takes all of it back

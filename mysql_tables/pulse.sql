@@ -43,7 +43,7 @@ CREATE TABLE pulse_lines (
     own         TINYINT      NOT NULL DEFAULT 1,   -- 1: James typed it or changed its words
     series      VARCHAR(40)  CHARACTER SET ascii NULL,       -- from a repeat (the id of its line), or a repeating event: which one
     series_day  DATE         NULL,       -- the day the repeat made it for
-    slot        VARCHAR(12)  CHARACTER SET ascii NULL,       -- which of the repeat's times of the day
+    slot        VARCHAR(12)  CHARACTER SET ascii NULL,       -- which of the repeat's times of the day, or 'note': a line of an event's note
     once        TINYINT      NOT NULL DEFAULT 0,   -- 1: let go when its day is over
     cal         VARCHAR(20)  NULL,       -- from Google Calendar: the calendar's short name
     cal_day     DATE         NULL,       -- the day Google gave
@@ -94,7 +94,7 @@ CREATE TABLE pulse_changes (
 -- new after a restore), 'out' (how often "Sign out everywhere" was used),
 -- 'day' (the last day the list was made ready for), 'emailed' (when the
 -- morning email last went out, UTC), 'signins' (the sign-ins that still count,
--- and until when), and from Google Calendar 'holidays', 'hidden' (events James
+-- and until when), 'code' (the last sign-in code used), and from Google Calendar 'holidays', 'hidden' (events James
 -- hid) and 'cal_read' (the last day every calendar was read).
 CREATE TABLE pulse_kv (
     k           VARCHAR(40)  CHARACTER SET ascii NOT NULL,
@@ -127,7 +127,7 @@ CREATE TABLE pulse_try_lines (
     own         TINYINT      NOT NULL DEFAULT 1,   -- 1: James typed it or changed its words
     series      VARCHAR(40)  CHARACTER SET ascii NULL,       -- from a repeat (the id of its line), or a repeating event: which one
     series_day  DATE         NULL,       -- the day the repeat made it for
-    slot        VARCHAR(12)  CHARACTER SET ascii NULL,       -- which of the repeat's times of the day
+    slot        VARCHAR(12)  CHARACTER SET ascii NULL,       -- which of the repeat's times of the day, or 'note': a line of an event's note
     once        TINYINT      NOT NULL DEFAULT 0,   -- 1: let go when its day is over
     cal         VARCHAR(20)  NULL,       -- from Google Calendar: the calendar's short name
     cal_day     DATE         NULL,       -- the day Google gave
@@ -178,7 +178,7 @@ CREATE TABLE pulse_try_changes (
 -- new after a restore), 'out' (how often "Sign out everywhere" was used),
 -- 'day' (the last day the list was made ready for), 'emailed' (when the
 -- morning email last went out, UTC), 'signins' (the sign-ins that still count,
--- and until when), and from Google Calendar 'holidays', 'hidden' (events James
+-- and until when), 'code' (the last sign-in code used), and from Google Calendar 'holidays', 'hidden' (events James
 -- hid) and 'cal_read' (the last day every calendar was read).
 CREATE TABLE pulse_try_kv (
     k           VARCHAR(40)  CHARACTER SET ascii NOT NULL,

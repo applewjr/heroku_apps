@@ -119,7 +119,7 @@ def test_the_email_has_the_list_and_a_file_that_puts_it_back(db, run):
     assert text.startswith(f"""https://www.jamesapplewhite.com/pulse
 
 {today:%a} {today.month}/{today.day}, today
-MORNING
+MORN
 - feed the cat
     - wet food
 """)

@@ -13,6 +13,7 @@ pulse_store.db_cursor is swapped for the database's own `cursor`.
 """
 
 import contextlib
+import functools
 import re
 import sqlite3
 import threading
@@ -231,6 +232,7 @@ class MySQL:
                                        autocommit=True, connection_timeout=2)
 
     @classmethod
+    @functools.cache            # asked once a run: when there's none, finding out takes 2 seconds
     def running(cls):
         try:
             cls._connect(None).close()

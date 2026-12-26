@@ -104,6 +104,10 @@ TASTED_GOOD = 7
 # About how far the grind is off for each second the flow is off. (One step
 # finer runs 2.3 s longer, but shots vary by more than that on their own.)
 GRIND_PER_SECOND = 0.3
+# The most one shot can say its bean's usual grind is from where it was pulled,
+# as far as the fix after a very fast or slow one goes. Past that its seconds
+# say little: a choke at 6.5 once put a new bag's usual at 13.
+MOST_FROM_ONE_SHOT = 2
 # Flows were read off the scale, first drip to last, until they were tapped on
 # the page, where they end as the machine goes off: sooner, by about this.
 # (A guess. Total less flow is the wait for the first drip on a tapped shot,
@@ -181,8 +185,10 @@ def _usual(shots):
     """The grind these shots say their bean usually takes: the one that would
     have had them flow for about FLOW_USUAL. Grinding finer flows for longer,
     so this stays put as suggestions move the grind, where a plain average
-    would follow them."""
-    return _average(s['grind'] + GRIND_PER_SECOND * (_clip(_flow(s) or FLOW_USUAL, 10, 45) - FLOW_USUAL)
+    would follow them. No one shot says it's more than MOST_FROM_ONE_SHOT
+    from its own grind."""
+    return _average(s['grind'] + _clip(GRIND_PER_SECOND * ((_flow(s) or FLOW_USUAL) - FLOW_USUAL),
+                                       -MOST_FROM_ONE_SHOT, MOST_FROM_ONE_SHOT)
                     for s in shots)
 
 

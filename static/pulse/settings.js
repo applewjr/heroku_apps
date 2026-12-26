@@ -112,9 +112,9 @@
 
   /* ---------------------------------------------------------------- the 7-day template from the Doc, turned into repeats */
   var found = null;                             // {rows: [{text, subs, slots}], here: how many were there, left: [words]}, while it is being checked
-  var DAY = /^[^a-z]*(mon|tue|wed|thu|fri|sat|sun)(s|r|rs|day|sday|nesday|rsday|urday)?[^a-z]*$/i, PART = /^(morning|work|day|evening)$/i;
+  var DAY = /^[^a-z]*(mon|tue|wed|thu|fri|sat|sun)(s|r|rs|day|sday|nesday|rsday|urday)?[^a-z]*$/i, PART = /^(morning|morn|work|day|evening|eve)$/i;
   function dayOf(text) { var m = DAY.exec(P.plain(text)); return m ? ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].indexOf(m[1].toLowerCase()) : -1; }
-  function partOf(text) { var m = PART.exec(P.plain(text).replace(/[*:\s]+$|^[*\s]+/g, "")); return m ? { morning: "m", work: "d", day: "d", evening: "e" }[m[1].toLowerCase()] : ""; }
+  function partOf(text) { var m = PART.exec(P.plain(text).replace(/[*:\s]+$|^[*\s]+/g, "")); return m ? { mor: "m", wor: "d", day: "d", eve: "e" }[m[1].slice(0, 3).toLowerCase()] : ""; }
   function range(text) { var head = text.slice(0, text.length - P.plain(text).length); return /-\d{4}/.test(head) ? head : ""; }
   /* Two lines are the same repeat when the words and everything under them are.
      The time may differ, and so may the same time on the lines under it. */

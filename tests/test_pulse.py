@@ -6,6 +6,7 @@ without its sign-in. Made-up lines only, the repo is public.
 tests/browser/test_pulse_page.py covers the page.
 """
 
+import base64
 import json
 import random
 import re
@@ -16,7 +17,8 @@ import pytest
 
 import config
 import extensions
-from functions import pulse_days, pulse_ops, pulse_store
+from functions import pulse_code, pulse_days, pulse_ops, pulse_store
+from routes import pulse
 from pulse_fakes import BACKLOG, NOW, PARTS_OF, RULE_PLACE, TODAY, Device, Lite, MySQL, day, random_op, under
 from support import _admin_headers
 
@@ -764,6 +766,95 @@ def test_wrong_logins_count_with_the_admin_ones(signed, client, monkeypatch):
     monkeypatch.setattr(extensions.limiter, 'enabled', True)
     monkeypatch.setattr(extensions, '_login_locked', lambda key: True)
     assert post(client, '/pulse/signin', username=config.ADMIN_USERNAME, password=config.ADMIN_PASSWORD).status_code == 401
+
+
+KEY = base64.b32encode(b'12345678901234567890').decode()     # the one in the standard's own examples
+
+
+@pytest.mark.parametrize('seconds, code', [
+    (1111111109, '081804'), (1111111111, '050471'), (1234567890, '005924'), (20000000000, '353130')])
+def test_the_code_is_the_one_every_authenticator_app_shows(seconds, code):
+    key, step = pulse_code.read_key(KEY), seconds // 30
+    assert pulse_code.step_of(key, code, seconds) == step
+    assert pulse_code.step_of(key, f'{code[:3]} {code[3:]}', seconds) == step       # as an app shows it
+    assert pulse_code.step_of(key, code, seconds - 30) == step == pulse_code.step_of(key, code, seconds + 30)
+    assert pulse_code.step_of(key, code, seconds + 90) is None
+    assert [pulse_code.step_of(key, wrong, seconds) for wrong in ('', None, code[:5], code + '0', '\u0661' * 6)] == [None] * 5
+
+
+@pytest.mark.parametrize('text, good', [
+    (KEY, True), (f' {KEY[:4]} {KEY[4:].lower()} ', True), (base64.b32encode(b'x' * 17).decode().rstrip('='), True),
+    (None, False), ('', False), ('ABCDEFGH', False), ('not a key, 0189', False), ('\u00e9' * 32, False)])
+def test_what_is_a_key(text, good):
+    assert (pulse_code.read_key(text) is not None) == good
+
+
+@pytest.fixture
+def live(client, lite, monkeypatch):
+    """The live site's sign-in, on a clock that stands still until .at is changed:
+    live(code) -> the status. .said: what was sent as an alert."""
+    _admin_headers(monkeypatch)
+    monkeypatch.setattr(config, 'PULSE_CODE_KEY', KEY)
+    monkeypatch.setattr(pulse, 'real_site', lambda: True)
+    monkeypatch.setattr(pulse_store, 'real_site', lambda: True)
+    monkeypatch.setattr(pulse, 'time', type('Clock', (), {'time': staticmethod(lambda: go.at)}))
+    monkeypatch.setattr(pulse.alerts, 'alert_throttled', lambda check, **more: check == 'pulse_code' and go.said.append(more['why']))
+
+    def go(*code, password=None, using=client):
+        more = {'code': code[0]} if code else {}
+        return post(using, '/pulse/signin', username=config.ADMIN_USERNAME, password=password or config.ADMIN_PASSWORD,
+                    mine=True, **more).status_code
+    go.at, go.said = 1234567890, []
+    go.code = lambda: pulse_code.code_for(pulse_code.read_key(KEY), int(go.at) // 30)
+    return go
+
+
+def test_the_real_list_asks_for_a_code_that_works_once(live, client, flask_app):
+    assert 'data-code="1"' in get(client, '/pulse').get_data(as_text=True)
+    for wrong in ((), ('123456',), (None,), (5924,), ('',)):
+        assert live(*wrong) == 401 and not is_in(client)
+    assert live(live.code(), password='wrong') == 401           # and that didn't use the code up
+    assert live(live.code()) == 200 and is_in(client)
+    assert 'data-code="1"' in get(client, '/pulse').get_data(as_text=True)         # for when it runs out
+    other = flask_app.test_client()
+    assert live(live.code(), using=other) == 401 and not is_in(other)
+    live.at += 30
+    assert live(live.code(), using=other) == 200 and is_in(other) and is_in(client)
+    # An alert for each right password with a wrong code, none for a wrong password.
+    assert live.said == ['the right password with a wrong code'] * 5 + ['the right password with a code that was used before']
+
+
+def test_without_a_key_nobody_new_gets_in_and_who_is_in_stays(live, client, flask_app, monkeypatch):
+    counted = []
+    monkeypatch.setattr(pulse, 'count_wrong_login', lambda: counted.append(1))
+    assert live(live.code()) == 200
+    for key in (None, '', 'ABCDEFGH'):
+        monkeypatch.setattr(config, 'PULSE_CODE_KEY', key)
+        assert live('', using=flask_app.test_client()) == 401 and is_in(client)
+    assert len(live.said) == 3 and 'PULSE_CODE_KEY' in live.said[0] and counted == []
+
+
+def test_wrong_codes_count_like_wrong_passwords(live, client, monkeypatch):
+    monkeypatch.setattr(extensions.limiter, 'enabled', True)
+    extensions.limiter.reset()
+    admin = _admin_headers(monkeypatch)
+    try:
+        assert [live('123456') for _ in range(9)] == [401] * 9
+        assert get(client, '/jj_admin', headers=admin).status_code == 200
+        client.delete_cookie('jj_admin')
+        assert live('123456') == 401
+        assert get(client, '/jj_admin', headers=admin).status_code == 401       # one budget for all of them
+    finally:
+        extensions.limiter.enabled = False
+        extensions.limiter.reset()
+
+
+def test_a_sign_in_to_the_practice_list_does_not_open_the_real_one(signed, monkeypatch):
+    client = signed()                                           # staging asks for no code
+    assert is_in(client) and 'data-code="0"' in get(client, '/pulse').get_data(as_text=True)
+    monkeypatch.setattr(pulse, 'real_site', lambda: True)
+    monkeypatch.setattr(pulse_store, 'real_site', lambda: True)
+    assert not is_in(client)
 
 
 def test_another_site_can_not_write(signed):

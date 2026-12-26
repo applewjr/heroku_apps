@@ -128,6 +128,8 @@
     }
   }
   P.reopen = open;
+  /* A line of a calendar event's note. Any other calendar line is an event. */
+  P.isNote = function (row) { return row.slot === "note"; };
   function allBack(book, row) { row.state = "open"; for (var id in book.rows) { var r = book.rows[id]; if (r.parent === row.id && r.state === "off") allBack(book, r); } }
   function isLive(row) { return row.state === "open" || row.state === "miss"; }
   /* The repeat in Settings that a line is, or is under. */
@@ -163,7 +165,7 @@
   function closing(book, op) {
     var ids = [op.line].concat(P.under(book, op.line)), stays = {};
     if (op.seen && !P.template(book, book.rows[op.line])) ids.slice(1).forEach(function (id) {
-      var r = book.rows[id]; if (op.seen.indexOf(id) >= 0 || !(r.own || r.cal)) return;
+      var r = book.rows[id]; if (op.seen.indexOf(id) >= 0 || !(r.own || r.cal && !P.isNote(r))) return;
       for (; r && !stays[r.id]; r = r.id === op.line ? null : book.rows[r.parent]) stays[r.id] = 1;
     });
     return ids.filter(function (id) { return !stays[id]; });
@@ -205,8 +207,9 @@
       put(book, row, op.to, op.after);
       if (row.state === "miss" || row.state === "off") open(book, row);
       if (place === "sub") open(book, book.rows[op.to.parent]);
-      // A copy put in Backlog or under another line is James's from here on.
-      if (row.series && (was[0] !== place || place === "sub" && was[1] !== op.to.parent)) row.own = 1;
+      // A copy put in Backlog or under another line is James's from here on. A
+      // line of an event's note stays wherever he puts it.
+      if (row.series && (was[0] !== place || P.isNote(row) || place === "sub" && was[1] !== op.to.parent)) row.own = 1;
       if (op.own === 0 && asMade(book, row, row.text)) row.own = 0;
     } else if (isLive(row) && !(op.kind === "check" && P.template(book, row))) {       // check, remove
       op.closed = closing(book, op);
@@ -241,11 +244,11 @@
       if (!kids) { kids = {}; for (var k in book.rows) { var x = book.rows[k]; if (x.state === "open" && x.parent) (kids[x.parent] = kids[x.parent] || []).push(x); } }
       return (kids[row.id] || []).slice().sort(P.inOrder);
     }
-    function typed(row) { return !!row.own || below(row).some(typed); }
+    function typed(row) { return !!row.own && !P.isNote(row) || below(row).some(typed); }
     function handOver(old, now) {
       below(old).forEach(function (kid) {
         if (!typed(kid)) return;
-        var there = below(now), twin = !kid.own && kid.series && there.filter(function (x) { return x.series === kid.series && !x.own; })[0];
+        var there = below(now), twin = kid.series && there.filter(function (x) { return x.series === kid.series && (P.isNote(kid) || !kid.own && !x.own); })[0];
         if (twin) { handOver(kid, twin); return; }
         kids[old.id] = kids[old.id].filter(function (x) { return x !== kid; }); (kids[now.id] = kids[now.id] || []).push(kid);
         kid.pos = there.length ? there[there.length - 1].pos + STEP : 0; kid.parent = now.id; kid.own = 1;

@@ -2,7 +2,7 @@
    crystal is orange here. Rule for this file: words are never cut off, so no
    ellipsis and no clipped boxes. Only James folds. */
 :root {
-  --bg: #f3f4f1; --panel: #ffffff; --panel-2: #f8f9f7; --ink: #1c2220; --sub: #46504b; --muted: #66706b; --faint: #98a19c;
+  --bg: #f3f4f1; --gap: #cfd4cd; --panel: #ffffff; --panel-2: #f8f9f7; --ink: #1c2220; --sub: #46504b; --muted: #66706b; --faint: #98a19c;
   --line: #e3e6e2; --line-2: #c8cec8; --ring: #8d9892; --accent: #0f766e; --accent-ink: #fff; --accent-soft: #e0f0ec;
   --link: #436a93; --link-hover: #0b63c5; --time: #b45309; --late: #b42318; --tag: #a0480b; --tag-bg: #fdf0df; --hover: #f1f4f0;
   --ok: #05603a; --c-hol: #1c7a52;
@@ -14,7 +14,7 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #181818; --panel: #1e1e1e; --panel-2: #252526; --ink: #dcdcdc; --sub: #b2b2b2; --muted: #9d9d9d; --faint: #757575;
+  --bg: #181818; --gap: #0c0c0d; --panel: #1e1e1e; --panel-2: #252526; --ink: #dcdcdc; --sub: #b2b2b2; --muted: #9d9d9d; --faint: #757575;
   --line: #303339; --line-2: #484d55; --ring: #7b828c; --accent: #1558b0; --accent-ink: #fff; --accent-soft: #122b49;
   --link: #86a8c9; --link-hover: #4daafc; --time: #f0a35e; --late: #f48771; --tag: #f0b070; --tag-bg: #35271a; --hover: #27292c;
   --ok: #89d185; --c-hol: #4fbf8b;
@@ -26,8 +26,8 @@
 :root[data-size="large"] { --fs: 14.5px; --lh: 20px; --ind: 19px; }
 * { box-sizing: border-box; }
 html { height: 100%; background: var(--bg); }
-/* --vh and --vt: what the iPhone's keyboard leaves of the page (view.js). */
-body { margin: 0; position: fixed; left: 0; right: 0; top: var(--vt, 0px); height: var(--vh, 100%); display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: var(--fs)/var(--lh) system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+/* --vt: how far Safari moved the page up for the iPhone's keyboard (view.js). */
+body { margin: 0; position: fixed; left: 0; right: 0; top: var(--vt, 0px); height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: var(--fs)/var(--lh) system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
@@ -247,7 +247,8 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .keyhelp kbd { flex: none; width: 140px; font: 11.5px Consolas, ui-monospace, monospace; color: var(--ink); }
 .keyhelp .one span { color: var(--sub); }
 
-/* phone: one list, days along the top, add box under your thumb */
+/* phone: one list, days along the top, add box under your thumb. While typing,
+   the box or the buttons lie over the days instead */
 .addbar, .keys { display: none; }
 /* half a screen: the days closer together, and only cut when a long "Offline" needs the room */
 @media (min-width: 701px) and (max-width: 1100px) {
@@ -280,8 +281,13 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .sync.off span { display: inline; }
   .sync.warn { left: 50%; top: calc(50px + var(--safe-top)); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--time); }
   .sync.warn span { display: inline; }
-  .wrap { display: block; overflow: auto; overflow-anchor: none; padding: 0 0 45vh; }
+  /* The list and Settings keep their size while typing, whatever lies over them
+     (view.js, fit() says why): so the add box is on top of the list, and there's
+     room under the last line to scroll it clear of the keyboard. */
+  .wrap { display: block; overflow: auto; overflow-anchor: none; padding: 0 0 max(45vh, 460px); scroll-padding-bottom: calc(52px + env(safe-area-inset-bottom, 0px)); background: var(--gap); }
   .panel { border-radius: 0; border-width: 0 0 1px; box-shadow: none; padding: 0 6px 5px 0; }
+  .wrap > .panel { margin-bottom: 14px; }
+  .wrap > .panel:not(.refused) { border: 0; }
   .dayh { border-radius: 0; padding-left: 2px; }
   .dayh .lnk { padding: 2px 9px; font-size: 12px; }
   .nv, .nt { padding: 0 8px 0 18px; font-size: 16px; line-height: 21px; min-height: 48px; }
@@ -301,17 +307,24 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .part { font-size: 11px; margin: 2px 0 0 10px; }
   .big > .part { margin-top: 3px; }
   .part button { order: 3; margin: 0; font-size: 19px; line-height: 20px; padding: 0 12px; }
-  .addbar { display: flex; flex: none; padding-bottom: var(--safe) !important; height: calc(52px + var(--safe)); align-items: center; gap: 8px; padding: 0 10px; background: var(--panel); border-top: 1px solid var(--line); }
+  .addbar { position: absolute; z-index: 5; bottom: 0; left: 0; right: 0; display: flex; padding-bottom: var(--safe) !important; height: calc(52px + var(--safe)); align-items: center; gap: 8px; padding: 0 10px; background: var(--panel); border-top: 1px solid var(--line); }
   .addbar input { flex: 1; min-width: 0; border: 1px solid var(--line-2); border-radius: 18px; background: var(--panel-2); padding: 7px 14px; font-size: 16px; outline: none; }
   .addbar select { width: 78px; border: 1px solid var(--line-2); border-radius: 18px; background: var(--panel-2); padding: 7px 4px 7px 9px; font-size: 14px; color: var(--muted); }
   .addbar button { border: 0; border-radius: 50%; width: 36px; height: 36px; font-size: 22px; background: var(--accent); color: #fff; }
   .editing .addbar, .noting .addbar, .set-open .addbar { display: none; }
   .kb { --safe: 0px; }
   .noting .keys .line { display: none; }
-  .editing .keys, .noting .keys { display: flex; flex: none; padding-bottom: var(--safe) !important; height: calc(52px + var(--safe)); align-items: center; gap: 6px; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); }
+  .editing .keys, .noting .keys { display: flex; align-items: center; gap: 6px; background: var(--panel); }
+  /* Safari draws its address and a bar of its own over the bottom of the page
+     while the keyboard is up, and doesn't say where. So what's typed with goes
+     to the top, right over the days, and the list stays where it is. The dot
+     moves to its left end. */
+  .editing .keys, .noting .keys, .adding .addbar { position: absolute; z-index: 5; top: 0; bottom: auto; left: 0; right: 0; height: calc(46px + var(--safe-top)); padding: var(--safe-top) 8px 0 24px !important; border: 0; border-bottom: 1px solid var(--line); }
+  .editing .sync:not(.off, .warn), .noting .sync:not(.off, .warn), .adding .sync:not(.off, .warn) { left: 9px; top: calc(19px + var(--safe-top)); }
+  .nt.pen { position: absolute; top: 0; left: 0; min-height: 0; visibility: hidden; }     /* view.js, penBox() */
   .keys button { flex: 1; height: 38px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); font-size: 16px; padding: 0; }
   .toast { bottom: calc(62px + var(--safe)); }
-  .set { padding: 10px; display: flex; flex-direction: column; align-items: flex-start; }
+  .set { padding: 10px 10px max(45vh, 460px); display: flex; flex-direction: column; align-items: flex-start; }
   .set > * { flex: none; }
   .set > .rules, .set > .others { width: 100%; }
   .set > .others, .set > [data-key="h2"] { order: -1; }       /* above the repeats, which are long here */

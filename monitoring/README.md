@@ -1304,6 +1304,14 @@ stores nothing: no database row, no visit.
   `JS_ERROR_IGNORE` in `routes/misc.py`; it takes effect with the next deploy.
   The page gets the same list, so noise never uses up one of its three
   reports a load.
+- **Line 1.** Never reported: no page has a script there. Code that a program
+  in the visitor's browser runs by adding an `on...=` attribute after the page
+  has loaded arrives with the page's address and line 1 (seen 2026-12-26 on
+  `/`, a random name "is not a function"). The same goes for an `on...=`
+  attribute that a page script adds through `innerHTML`: an error in the
+  attribute's own text, such as a misspelled function name, is dropped too
+  (one inside the function it calls still reports). Use `addEventListener`
+  where that matters.
 - **Deploys.** `js_error` is in `deploy_check.LOG_IGNORE_ALERTS`, so a
   player's error in the minutes after a release never turns the deploy run
   red; the email still comes. Staging never sends one: `browser_check` stubs

@@ -489,6 +489,15 @@ class Store:
         self._forget_sign_ins()
         return answer
 
+    def use_code(self, step):
+        """A sign-in code (functions/pulse_code.py) works once. step: the half
+        minute it's for. False if that one or a later one was used before."""
+        with self._changing() as cursor:
+            if step <= int(self._kv(cursor, 'code')[0] or 0):
+                return False
+            self._set_kv(cursor, 'code', str(step), self._read_head(cursor).rev)
+            return True
+
     def _forget_sign_ins(self):
         """They changed: read them again."""
         with self._guard:

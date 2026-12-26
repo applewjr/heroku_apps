@@ -71,6 +71,23 @@ def test_an_error_from_code_that_is_not_the_pages_is_not_reported(visit):
     assert sent == []
 
 
+def test_code_run_through_an_added_attribute_is_not_reported(visit):
+    # How a program in a visitor's browser runs code inside the page: it adds
+    # an on...= attribute and fires it. Chrome gives that the page's address,
+    # and once the page has loaded counts its lines from the attribute, so it's
+    # line 1. These don't use up the three either.
+    v = visit()
+    sent = reports(v)
+    added = ('addEventListener("load", function () {'
+             ' var d = document.createElement("div"); document.body.appendChild(d);'
+             ' d.setAttribute("onclick", "self[\'1jd430r5fep%d\']()"); d.click(); });')
+    real = 'addEventListener("load", function () { throw new Error("planted 0"); });'
+    with_scripts(v, '/about', *[added % i for i in range(3)], real)
+    v.settle()
+    assert sum('1jd430r5fep' in problem for problem in v.problems) == 3    # they did happen
+    assert [json.loads(r.post_data)['message'] for r in sent] == ['Uncaught Error: planted 0']
+
+
 def test_one_page_load_reports_three_errors_at_most(visit):
     v = visit()
     sent = reports(v)

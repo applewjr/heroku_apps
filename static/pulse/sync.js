@@ -291,12 +291,12 @@ window.Pulse = {};
     if (json && json.out > +page.out) { tabs.postMessage("out"); letGo(); return; }      // "Sign out everywhere"
     P.signedOut = true; P.changed();            // it only ran out: the list stays
   }
-  P.signIn = async function (username, password, own) {
-    var answer = await call("/pulse/signin", { username: username, password: password, mine: own });
+  P.signIn = async function (username, password, own, code) {
+    var answer = await call("/pulse/signin", { username: username, password: password, mine: own, code: code });
     if (answer.status !== 200) return answer.status === 401 ? "wrong" : "offline";
     if (P.erased) { reload(); return ""; }
     page.out = answer.json.out; write("out", +page.out);
-    P.signedOut = false; fails = 0; cycle(); return "";
+    P.signedOut = false; fails = 0; P.changed(); cycle(); return "";         // changed: the box goes away also when there's no news
   };
   /* Under the lock, so no tab has an answer on its way then: it could bring the
      list back, or a renewed sign-in. */

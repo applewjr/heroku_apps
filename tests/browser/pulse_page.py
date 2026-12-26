@@ -87,8 +87,13 @@ class Window:
             self.page.check('.own input')
         self.page.click('button[type=submit]')
         self.page.wait_for_selector('#root .panel')
-        self.js('Pulse.grace = 700')        # how long a checked line stays, 6000 for James
+        self.js('Pulse.grace = Pulse.stay = 700')   # how long a checked line and an Undo message stay: 3000 and 6000 for James
         self.caught_up(STORE.head().rev)
+
+    def sign_in_runs_out(self):
+        """Not while an answer is on its way: it can bring a renewed sign-in."""
+        self.js("() => new Promise(held => { navigator.locks.request('pulse-sync', () => { held(); return new Promise(done => { window.letGo = done; }); }); })")
+        self.context.clear_cookies()
 
     def until(self, code, arg=None, seconds=8, page=None):
         """Wait until `code` is true on the page. Not Playwright's own
