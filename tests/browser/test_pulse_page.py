@@ -1577,8 +1577,8 @@ class Hands:
         return box
 
     def line(self):
-        """Click in any line. The list can move just before the click lands,
-        and then the caret isn't in one."""
+        """Click in any line. The list can move just before the click lands:
+        then the caret isn't in one, or a + was hit and it's in a new, empty one."""
         return self.click('.ln:not(.done):not(.ed)', '.tx') and self.w.js("document.activeElement.matches('.ln.ed .tx')")
 
     def act(self):
@@ -1594,7 +1594,7 @@ class Hands:
         elif kind == 'type' and self.line():        # and maybe stay in the line for a while
             w.key(rng.choice(['End', 'Home']))
             w.type(f' {self.word()} ')
-        elif kind == 'enter' and self.line():
+        elif kind == 'enter' and self.line() and w.js("document.activeElement.textContent.trim()"):      # Enter in an empty line closes it
             w.key('End', 'Enter')
             w.type(self.word())
             if rng.random() < .5:
@@ -1690,7 +1690,7 @@ def test_500_edits_in_two_windows_on_a_bad_line_and_a_restart(pulse, live_server
     for h in hands:
         h.w.key('Escape')
     for h in hands:
-        h.w.caught_up(0)
+        h.w.caught_up(0, seconds=60)            # after three errors in a row, 100 and more go one at a time
     rev = STORE.head().rev
     for h in hands:
         h.w.caught_up(rev)
