@@ -494,7 +494,8 @@ def test_a_restore_keeps_what_was_hidden_and_reads_the_rest_back(google):
     ('<p>one</p><div>two</div>three', [(0, 'one'), (0, 'two'), (0, 'three')]),
     ('<table><tr><td>Mon</td><td><p>9 am</p></td></tr><tr><td>Tue</td><td></td></tr></table>', [(0, 'Mon - 9 am'), (0, 'Tue')]),
     ('Sam <sam@example.com> or <https://example.com/a?b=1&c=2>', [(0, 'Sam sam@example.com or https://example.com/a?b=1&c=2')]),
-    ('5 < 6 and <notatag', [(0, '5 < 6 and <notatag')]),
+    ('5 < 6 and <notatag', [(0, '5 < 6 and <notatag')]),                    # newer versions of html.parser drop a tag without end
+    ('<b>one</b> <two <sam@example.com> </b', [(0, 'one <two sam@example.com </b')]),
     ('<script>alert(1)</script><style>a{}</style>&lt;img src=x&gt;', [(0, '<img src=x>')]),
     ('one<br><![foo[ two', [(0, 'one'), (0, '<![foo[ two')]),                   # html.parser stops with an error at this one
     ('</ul></ul><li>one', [(0, 'one')]),
@@ -509,6 +510,9 @@ def test_the_words_of_a_note(note, lines):
     ('see <a href="https://example.com/">example.com</a> now', 'see https://example.com/ now'),
     ('<a href="javascript:alert(1)">press</a>', 'press'),
     ('<a>no address</a>', 'no address'),
+    ('<a href="https://bad.example/x">Your bank', 'Your bank https://bad.example/x'),               # without its end
+    ('<a href="https://bad.example/x">Your bank<a href="https://example.com/a">or this</a>',
+     'Your bank https://bad.example/x or this https://example.com/a'),
 ])
 def test_a_link_in_a_note_shows_where_it_goes(link, shows):
     assert pulse_event_note.lines_of(link) == [(0, shows)]
@@ -588,6 +592,41 @@ def test_a_note_s_line_he_moved_stays_where_he_put_it(google):
     assert 'one more' in tree('class')
     note_of(google, 'one more')                                 # not in the note anymore: gone there too
     assert shown(2) == [] and tree('class') == ['one more']
+
+
+def test_a_note_s_lines_never_go_in_a_circle(google):
+    """He put a line under another one, and then Google has the two the other
+    way around. His own way stays, and reading it again changes nothing."""
+    note_of(google, 'one\ntwo\nthree')
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('move', ids['one'], to=under(ids['two']), after=None))
+    turned = 'one<ul><li>two</li></ul>three'
+    note_of(google, turned)
+    assert tree('class') == ['two', ['one'], 'three']
+    rev = STORE.head().rev
+    note_of(google, turned)
+    assert STORE.head().rev == rev
+
+
+def test_nor_when_the_line_above_them_goes(google):
+    note_of(google, 'top\none\ntwo')
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('move', ids['two'], to=under(ids['top']), after=None), PC.op('move', ids['one'], to=under(ids['two']), after=None))
+    note_of(google, 'one<ul><li>two</li></ul>')
+    assert tree('class') == ['two', ['one']]
+
+
+def test_nor_when_the_event_itself_is_under_its_note(google):
+    note_of(google, 'top\none')
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('move', ids['top'], to=day(2, 'm'), after=None), PC.op('move', ids['one'], to=under(ids['top']), after=None),
+         PC.op('move', ids['class'], to=under(ids['one']), after=None))
+    note_of(google, 'one')
+    assert tree('top') == ['one', ['class']]                    # the two above it stay, as his own
+    note_of(google, 'one')
+    rev = STORE.head().rev
+    note_of(google, 'one')
+    assert STORE.head().rev == rev and tree('top') == ['one', ['class', ['one']]]
 
 
 def test_an_event_that_goes_takes_its_note_and_not_what_he_typed(google):

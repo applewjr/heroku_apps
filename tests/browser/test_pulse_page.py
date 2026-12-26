@@ -1829,6 +1829,23 @@ def test_an_event_s_note(pulse, google):
     assert w.lines(day(2)['day']) == [[0, 'water']] and dump(w)[0] == server()[0]
 
 
+def test_hiding_a_note_s_line_that_was_moved_says_whether_it_is_every_time(pulse, google):
+    google.events['home-id'] = [all_day('a1', 'class', description='bring shoes'),
+                                *(all_day(f'r_{n}', 'standup', n=n, recurringEventId='r', description='agenda') for n in (0, 1))]
+    google.read()
+    ids, head = {r['text']: r['id'] for r in STORE.everything()['lines'] if r['cal_day'] == TODAY.isoformat()}, STORE.head()
+    page = Device('seed')           # each one under the other's event
+    STORE.save([page.op('move', ids['agenda'], to=under(ids['class']), after=None),
+                page.op('move', ids['bring shoes'], to=under(ids['standup']), after=None)], head.rev, head.list_id, NOW)
+    w = pulse()
+    assert w.lines('today') == [[0, 'class'], [1, 'agenda'], [0, 'standup'], [1, 'bring shoes']]
+    assert 'Hide this line from Pulse for good' in menu(w, 'bring shoes').inner_text()
+    w.key('Escape')
+    menu(w, 'agenda').get_by_text('Hide this line from Pulse every time, for good').click()
+    w.saved()
+    assert 'agenda' not in texts() and 'bring shoes' in texts()
+
+
 def test_an_event_checked_off_takes_a_note_the_page_has_not_seen(pulse, google):
     google.events['home-id'] = [all_day('a1', 'class', description='one'), all_day('a2', 'other')]
     google.read()

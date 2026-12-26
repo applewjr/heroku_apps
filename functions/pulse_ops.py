@@ -377,6 +377,13 @@ class Book:
         found = [kid for kid in self.kids(row['id'], None) if kid['state'] in LIVE]
         return found + [r for kid in found for r in self.under(kid)]
 
+    def inside(self, row, other):
+        """Is `row` the line `other`, or under it at any depth? `other` can't go
+        under `row` then: that's a circle, which nothing here gets out of."""
+        while row is not None and row is not other:
+            row = self.get(row['parent']) if row['parent'] else None
+        return row is not None
+
     def _open(self, row):
         """Open a line, and whatever it sits in."""
         if row['state'] == 'off':           # changed on a device that didn't know yet: with all it had
@@ -471,10 +478,8 @@ class Book:
         up = self.get(parent) if parent else None
         if parent and (up is None or up['state'] != 'open'):
             raise Refused("the line it goes under is gone")
-        while up is not None:
-            if up is row:
-                raise Refused("a line can't go under itself")
-            up = self.get(up['parent']) if up['parent'] else None
+        if up is not None and self.inside(up, row):
+            raise Refused("a line can't go under itself")
         was = {name: row[name] for name in ('place', 'part', 'parent', 'pos')}
         was['day'] = row['day'].isoformat() if row['day'] else None
         self._put(row, to, op.get('after'))

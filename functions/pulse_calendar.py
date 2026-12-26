@@ -279,6 +279,9 @@ def _follow_note(book, event, new, going):
     placed = defaultdict(list)          # parent -> the note's lines there, in Google's order
     for line in new['note']:
         row, up = book.rows.get(line['id']), book.rows.get(line['parent'])
+        if row is not None and up is not None and book.inside(up, row):
+            # James put the one it goes under below it. Never in a circle: right under the event, if that isn't below it too.
+            up = None if book.inside(event, row) else event
         said = {'cal': new['cal'], 'cal_day': new['day'], 'series': line['series'], 'series_day': new['day'], 'slot': NOTE}
         # Nothing new under a line that's checked off, removed or folded.
         may = up is not None and up['state'] == 'open' and up['id'] not in going
@@ -297,13 +300,13 @@ def _follow_note(book, event, new, going):
                 book.set(row, **said)
             # `own` says that James put it where it is. It only moves then when that place goes away.
             stuck = row['parent'] in going
-            if row['state'] in pulse_ops.LIVE and (stuck or not row['own'] and row['parent'] != line['parent']):
+            if row['state'] in pulse_ops.LIVE and (stuck or not row['own'] and up is not None and row['parent'] != up['id']):
                 if may:
                     book.set(row, own=0)
                     _under(book, row, up, placed[up['id']])
                 elif stuck:
                     going[row['id']] = row
-        if row['parent'] == line['parent'] and row['state'] in ('open', 'done'):
+        if up is not None and row['parent'] == up['id'] and row['state'] in ('open', 'done'):
             placed[row['parent']].append(row)
     for rows in placed.values():        # in another order in Google: they trade places
         rows = [r for r in rows if not r['own']]

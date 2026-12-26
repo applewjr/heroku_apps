@@ -810,9 +810,8 @@
       under.onclick = function () { closeMenu(); var k = kids(ids[0]); newLine({ place: "sub", parent: ids[0] }, k.length ? k[k.length - 1].id : null); };
       var line = S.rows[ids[0]];
       if (line.cal) {
-        // A note's line goes by its event: does that one repeat?
-        var event = line; while (P.isNote(event) && S.rows[event.parent]) event = S.rows[event.parent];
-        var many = !!event.series && event.series !== event.id, away = el("button", "", P.isNote(line) ? "Hide this line from Pulse " + (many ? "every time, " : "") + "for good" : many ? "Hide all of these from Pulse for good" : "Hide this one from Pulse for good"); away.type = "button";
+        // Its own series, also for a note's line: that can be under another event by now.
+        var many = !!line.series && line.series !== line.id, away = el("button", "", P.isNote(line) ? "Hide this line from Pulse " + (many ? "every time, " : "") + "for good" : many ? "Hide all of these from Pulse for good" : "Hide this one from Pulse for good"); away.type = "button";
         away.onclick = function () { closeMenu(); hide(line.id); }; m.append(under, el("b", "", "Your Google Calendar is not changed"), away);
       } else { del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del); repeatMenu(m, ids[0], day); }
     }

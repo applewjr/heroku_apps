@@ -26,8 +26,12 @@ def lines_of(note):
     try:
         reader = _Reader()
         # html.parser stops with an error at some "<![", so that one is words.
-        reader.feed(_NOT_A_TAG.sub(lambda m: ' ' + m[0][1:-1].replace('&', '&amp;') + ' ', note.replace('<![', '&lt;![')))
+        words = _NOT_A_TAG.sub(lambda m: ' ' + m[0][1:-1].replace('&', '&amp;') + ' ', note.replace('<![', '&lt;!['))
+        # So is a "<" without a ">" after it. Some versions of html.parser drop all from there on.
+        tags, end, rest = words.rpartition('>')
+        reader.feed(tags + end + rest.replace('<', '&lt;'))
         reader.close()
+        reader.end_link()       # one that was never closed
         reader.end_line()
         lines = reader.lines
     except Exception:       # should it stop at anything else: the words are still there
@@ -72,6 +76,9 @@ class _Reader(HTMLParser):
         elif tag in _CELLS:
             self.cells.append('')
         elif tag == 'a':
+            if self.link:       # a link can't be in a link: the one before wasn't closed
+                self.end_link()
+                self.cells[-1] += ' '
             self.link = [''.join(str(dict(attrs).get('href') or '').split()), '']
         elif tag in _UNSEEN:
             self.unseen = True
@@ -83,12 +90,14 @@ class _Reader(HTMLParser):
             self.level = max(0, self.level - 1)
         elif tag == 'tr':
             self.in_row = False
-        elif tag == 'a' and self.link:
-            self._end_link()
+        elif tag == 'a':
+            self.end_link()
         elif tag in _UNSEEN:
             self.unseen = False
 
-    def _end_link(self):
+    def end_link(self):
+        if not self.link:
+            return
         (address, words), self.link = self.link, None
         if not re.match(r'https?://', address, re.I) or address in words:
             return
