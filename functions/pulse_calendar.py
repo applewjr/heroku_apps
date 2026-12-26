@@ -13,6 +13,11 @@ time it was first due, which are the same on every calendar it's on, so it's
 never added twice. A repeating event, and one that lasts several days, has a
 `series`: a missed day folds into the next, like a repeat.
 
+The lines of an event's note (functions/pulse_event_note.py) are lines under
+it, with `slot` NOTE. Each has an id made from its words, so changing one line
+in Google leaves the check marks of the others alone, and a `series` that is
+the same every time the event comes around, for hiding and folding.
+
 A read is started by a page asking for news (poke()) and by the morning email.
 It runs beside the site, never inside a request.
 
@@ -26,12 +31,13 @@ import hashlib
 import json
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
 import config
-from functions import pulse_days, pulse_ops
+from functions import pulse_days, pulse_event_note, pulse_ops
+from functions.pulse_ops import NOTE
 from functions.pulse_store import alert
 from helpers import PACIFIC
 from monitoring import alerts
@@ -39,7 +45,7 @@ from monitoring import alerts
 SCOPE = 'https://www.googleapis.com/auth/calendar.events.readonly'
 EVENTS = 'https://www.googleapis.com/calendar/v3/calendars/{}/events'
 TIMEOUT = (3, 8)        # seconds: to connect, then to answer
-FIELDS = ('accessRole,nextPageToken,items(id,iCalUID,status,summary,visibility,eventType,recurringEventId,'
+FIELDS = ('accessRole,nextPageToken,items(id,iCalUID,status,summary,description,visibility,eventType,recurringEventId,'
           'originalStartTime,start,end,attendees(self,responseStatus))')
 EVERY = 300             # seconds between two reads
 STALE = 3600            # seconds of failed reads before the page says so
@@ -152,6 +158,25 @@ def _due(event):
     return datetime.fromisoformat(first['dateTime']).astimezone(timezone.utc).isoformat()
 
 
+def _note(event, id, series, hidden):
+    """The lines of an event's note, for its line `id`: [{'id', 'parent',
+    'series', 'text'}], without what James hid and what's under that."""
+    found, times, above = [], Counter(), []         # above: [(level, id or None when hidden)]
+    for level, text in event.get('note', ()):
+        text = text[:pulse_ops.LINE_MAX]
+        times[text] += 1                            # the same words twice are two lines
+        said = (NOTE, text, str(times[text]))
+        while above and above[-1][0] >= level:
+            above.pop()
+        parent = above[-1][1] if above else id
+        line = {'id': line_id(id, *said), 'parent': parent, 'series': line_id(series or id, *said), 'text': text}
+        shows = parent is not None and line['series'] not in hidden
+        above.append((level, line['id'] if shows else None))
+        if shows:
+            found.append(line)
+    return found
+
+
 def _days_in(event, start, end):
     """(which day of the event, the day) for each of its days from `start` up
     to `end`."""
@@ -163,7 +188,8 @@ def _days_in(event, start, end):
 
 
 def lines_of(answers, hidden, start, end):
-    """{line id: what Google says it is} for the days from `start` up to `end`.
+    """{line id: what Google says it is} for the days from `start` up to `end`,
+    with the lines of its note in `note`.
     answers: [(calendar's name, its id, its events)]. hidden: what James hid."""
     found = {}
     for order, (name, calendar_id, some) in enumerate(answers):
@@ -181,7 +207,8 @@ def lines_of(answers, hidden, start, end):
                 id = line_id(one, str(n)) if n else one
                 if id not in found:         # not already in from another calendar
                     text, at = words(event, n, first == last)
-                    found[id] = {'text': text, 'time': at, 'day': day, 'series': series, 'cal': name, 'order': order}
+                    found[id] = {'text': text, 'time': at, 'day': day, 'series': series, 'cal': name, 'order': order,
+                                 'note': _note(event, id, series, hidden)}
     return found
 
 
@@ -203,7 +230,8 @@ def merge(book, lines, answered, start, end, floor):
     lines: {id: as lines_of() has it}. answered: the names of the calendars that
     were read, and only their lines can be taken away, those of the days from
     `start` up to `end`. New lines start at day `floor`."""
-    book.load(lines)
+    known = {*lines, *(line['id'] for new in lines.values() for line in new['note'])}
+    book.load(known)
     for id, new in sorted(lines.items(), key=lambda item: (item[1]['day'], item[1]['time'], item[1]['order'])):
         row = book.rows.get(id)
         if row is None:
@@ -213,10 +241,14 @@ def merge(book, lines, answered, start, end, floor):
                 _place(book, row, new['day'], new['time'])
         elif row['cal']:        # without: it's James's own line now
             _follow(book, row, new)
-    for row in [r for r in book.rows.values()
-                if r['state'] in pulse_ops.LIVE and r['cal'] in answered and r['id'] not in lines]:
-        if row['cal_day'] is None or start <= row['cal_day'] < end:
-            _gone(book, row)
+    going = {r['id']: r for r in book.rows.values()
+             if r['state'] in pulse_ops.LIVE and r['cal'] in answered and r['id'] not in known
+             and (r['cal_day'] is None or start <= r['cal_day'] < end)}
+    for id, new in lines.items():
+        if id in book.rows and book.rows[id]['cal']:
+            _follow_note(book, book.rows[id], new, going)
+    for row in going.values():
+        _gone(book, row, going)
 
 
 def _follow(book, row, new):
@@ -239,6 +271,57 @@ def _follow(book, row, new):
         book.set(row, words=True, text=new['text'])
         if again:
             _place(book, row, day, new['time'])
+
+
+def _follow_note(book, event, new, going):
+    """The lines of an event's note, under it, as Google has them now. going:
+    {id: line} of what this read takes away, a line that can't stay is added."""
+    placed = defaultdict(list)          # parent -> the note's lines there, in Google's order
+    for line in new['note']:
+        row, up = book.rows.get(line['id']), book.rows.get(line['parent'])
+        if row is not None and up is not None and book.inside(up, row):
+            # James put the one it goes under below it. Never in a circle: right under the event, if that isn't below it too.
+            up = None if book.inside(event, row) else event
+        said = {'cal': new['cal'], 'cal_day': new['day'], 'series': line['series'], 'series_day': new['day'], 'slot': NOTE}
+        # Nothing new under a line that's checked off, removed or folded.
+        may = up is not None and up['state'] == 'open' and up['id'] not in going
+        if row is None:
+            if not may:
+                continue
+            row = book.new(line['id'], line['text'], own=0, **said)
+            _under(book, row, up, placed[up['id']])
+        elif row['cal']:                # without: it's James's own line now
+            if row['cal_day'] is None:              # it was gone from Google, and is back
+                if not may:
+                    continue
+                book.set(row, state='open', done_at=None, own=0, **said)
+                _under(book, row, up, placed[up['id']])
+            elif any(row[name] != value for name, value in said.items()):
+                book.set(row, **said)
+            # `own` says that James put it where it is. It only moves then when that place goes away.
+            stuck = row['parent'] in going
+            if row['state'] in pulse_ops.LIVE and (stuck or not row['own'] and up is not None and row['parent'] != up['id']):
+                if may:
+                    book.set(row, own=0)
+                    _under(book, row, up, placed[up['id']])
+                elif stuck:
+                    going[row['id']] = row
+        if up is not None and row['parent'] == up['id'] and row['state'] in ('open', 'done'):
+            placed[row['parent']].append(row)
+    for rows in placed.values():        # in another order in Google: they trade places
+        rows = [r for r in rows if not r['own']]
+        if event['state'] == 'open':
+            for row, pos in zip(rows, sorted(r['pos'] for r in rows)):
+                if row['pos'] != pos:
+                    book.set(row, pos=pos)
+
+
+def _under(book, row, up, before):
+    """Put a note's line under `up`: after the ones `before` it, or on top.
+    What James typed there himself comes after all of them."""
+    there = [r for r in book.kids(up['id'], None) if r is not row and r['state'] in ('open', 'done')]
+    pos = book.room(there, there.index(before[-1]) + 1 if before and before[-1] in there else 0, pulse_days.first_pos(None))
+    book.set(row, place='sub', parent=up['id'], day=None, part=None, pos=pos)
 
 
 def _bring_back(book, row):
@@ -267,12 +350,18 @@ def _place(book, row, day, at):
     book.set(row, place='day', day=day, part=part, parent=None, pos=pos)
 
 
-def _gone(book, row):
-    """Deleted or declined in Google. What James typed under it stays in view,
-    under a line of his own with the same words."""
-    if any(book.typed(kid) for kid in book.kids(row['id'])):
+def _stays(book, row, going):
+    """Is there anything here that doesn't go: this line, or one under it?"""
+    return row['id'] not in going or any(_stays(book, kid, going) for kid in book.kids(row['id']))
+
+
+def _gone(book, row, going):
+    """Deleted or declined in Google, or not in the event's note anymore. What
+    James typed under it stays in view, under a line of his own with the same
+    words."""
+    if any(_stays(book, kid, going) for kid in book.kids(row['id'])):
         if row['cal_day'] is None:      # opened again by hand since: it's his line now
-            book.set(row, cal=None, series=None, series_day=None, own=1)
+            book.set(row, cal=None, series=None, series_day=None, slot=None, own=1)
             return
         mine = book.new(pulse_ops.new_id(), row['text'], place=row['place'], day=row['day'], part=row['part'],
                         pos=row['pos'], parent=None if row['state'] == 'miss' else row['parent'])
@@ -426,6 +515,8 @@ def _refresh(store, now, known):
         elif is_holidays:
             holidays.append(found)
         else:
+            for event in found:         # here, and not while the list is locked
+                event['note'] = pulse_event_note.lines_of(event.get('description'))
             answers.append((name, calendar_id, found))
 
     def put(book):

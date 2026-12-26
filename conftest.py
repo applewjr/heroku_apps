@@ -691,3 +691,11 @@ def no_calendar(monkeypatch):
 
     monkeypatch.setattr(config, 'GCAL_KEY_JSON', None)
     monkeypatch.setattr(config, 'GCAL_CALENDARS', None)
+
+
+@pytest.fixture(autouse=True)
+def no_sign_in_code(monkeypatch):
+    """Nor a key for Pulse's sign-in code."""
+    import config
+
+    monkeypatch.setattr(config, 'PULSE_CODE_KEY', None)

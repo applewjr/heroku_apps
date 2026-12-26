@@ -72,7 +72,7 @@ def as_text(found, today):
         day = today + timedelta(n)
         holiday = holidays.get(day.isoformat())
         out.append(name(day) + (', today' if not n else '') + (f' ({holiday})' if holiday else ''))
-        for part, title in (('a', ''), ('m', 'MORNING'), ('d', 'WORK' if day.weekday() < 5 else 'DAY'), ('e', 'EVENING')):
+        for part, title in (('a', ''), ('m', 'MORN'), ('d', 'WORK' if day.weekday() < 5 else 'DAY'), ('e', 'EVE')):
             if days[day][part]:
                 out += ([title] if title else []) + list(tree(days[day][part]))
         out.append('')

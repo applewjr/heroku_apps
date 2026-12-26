@@ -199,24 +199,30 @@ def try_login(username, password):
     and past the cap even the right one is refused. Used by every
     password-only page and by Pulse's own sign-in (routes/pulse.py), so a
     guesser has one budget for all of them."""
-    counted = limiter.enabled   # off in the test suite (conftest.py)
-    key = visitor_key(LOGIN_V6_BITS) if counted else None
-    if counted and _login_locked(key):
+    if limiter.enabled and _login_locked(visitor_key(LOGIN_V6_BITS)):       # off in the test suite (conftest.py)
         return False
     if login_matches(username, password):
         return True
-    if counted:
-        for item in ADMIN_LOGIN_FAILURE_LIMITS:
-            limiter.limiter.hit(item, 'admin_login', key)
-        if _login_locked(key):
-            # Once per lockout: later attempts return above without counting.
-            # A log line, not an alert - the cap doing its job needs no action.
-            # The log goes to a third party, so it names the day's visitor id
-            # (as in app_visits), never the address.
-            visitor = visitor_hash(datetime.now(PACIFIC).date(),
-                                   (request.user_agent.string or 'No User-Agent')[:250])
-            print(f"admin login locked for visitor {visitor} after repeated wrong logins", flush=True)
+    count_wrong_login()
     return False
+
+
+def count_wrong_login():
+    """One wrong try towards the visitor's cap. Also for the right password with
+    a wrong code (routes/pulse.py)."""
+    if not limiter.enabled:
+        return
+    key = visitor_key(LOGIN_V6_BITS)
+    for item in ADMIN_LOGIN_FAILURE_LIMITS:
+        limiter.limiter.hit(item, 'admin_login', key)
+    if _login_locked(key):
+        # Once per lockout: later attempts are refused without counting.
+        # A log line, not an alert - the cap doing its job needs no action.
+        # The log goes to a third party, so it names the day's visitor id
+        # (as in app_visits), never the address.
+        visitor = visitor_hash(datetime.now(PACIFIC).date(),
+                               (request.user_agent.string or 'No User-Agent')[:250])
+        print(f"admin login locked for visitor {visitor} after repeated wrong logins", flush=True)
 
 
 def from_another_site():

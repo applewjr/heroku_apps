@@ -166,9 +166,10 @@ def test_a_message_cannot_forge_another_alert_line(client, capsys):
     (SAME_PAGE, {'message': ['TypeError']}),
     (SAME_PAGE, {'message': 'TypeError: Load failed'}),
     (SAME_PAGE, {'message': "ReferenceError: Can't find variable: __gCrWeb"}),
+    (SAME_PAGE, {'message': 'TypeError: self.1jd430r5fep5 is not a function', 'line': 1, 'col': 70}),
 ], ids=['headless', 'script', 'no-user-agent', 'cross-site', 'other-origin', 'unknown-page', 'static-file',
         'post-only', 'favicon', 'sitemap', 'redirect', 'json', 'no-slash', 'no-path', 'wrong-kind', 'blank-message', 'list-message',
-        'network-failure', 'injected-script'])
+        'network-failure', 'injected-script', 'line-1'])
 def test_reports_that_are_not_the_sites_bugs_are_dropped_quietly(client, capsys, headers, fields):
     assert report(client, headers=headers, **fields).status_code == 204
     assert capsys.readouterr().out == ''
@@ -232,6 +233,13 @@ def test_the_charset_is_declared_in_the_first_1024_bytes(client):
     html = client.get('/about').data
     assert html.find(b'<meta charset="UTF-8">') < 1024 - len(b'<meta charset="UTF-8">')
     assert html.find(b'<meta charset') < html.find(b'<script')
+
+
+def test_no_script_starts_on_line_1(client):
+    # Errors from line 1 are dropped as code put into the page, so HTML that
+    # moved the page's own scripts up there (a minifier) would report nothing.
+    first = client.get('/about').get_data(as_text=True).split('\n', 1)[0]
+    assert '<script' not in first
 
 
 def test_the_reporter_skips_the_same_noise_the_server_drops(client):

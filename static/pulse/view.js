@@ -6,12 +6,14 @@
    remembered for Undo. draw() then builds the page anew and patch() moves only
    what differs into the real one, so the line being typed in is never touched. */
 (function (P) {
-  var DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], NAMES = { m: "MORNING", d: "DAY", e: "EVENING" };
+  var DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], NAMES = { m: "MORN", d: "DAY", e: "EVE" };
   var MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], calm = matchMedia("(prefers-reduced-motion: reduce)");
   var small = matchMedia("(max-width: 700px)"), $ = function (id) { return document.getElementById(id); }, root = $("root");
   var S = { rows: {}, notes: { text: "", rev: 0 } };     // the list as shown: P.replay(), and a new line not typed in yet
   var view = "week", hist = [], today = P.today();
-  P.grace = 6000;                               // a checked line stays this long after the last check
+  P.grace = 3000;                               // a checked line and its message stay this long after the last check
+  P.stay = 6000;                                // any other message with Undo
+  var touch = matchMedia("(pointer: coarse)").matches;
 
   function el(tag, cls, text) { var x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }
   function btn(cls, text, act, title) { var b = el("button", cls, text); b.type = "button"; b.dataset.act = act; if (title) { b.title = title; b.setAttribute("aria-label", title); } return b; }
@@ -124,7 +126,7 @@
   }
   function removePicked() { remove(tops(true), sel.ids.filter(function (id) { return S.rows[id] && S.rows[id].cal; }).length); }
 
-  /* ---------------------------------------------------------------- checking off: nothing leaves until 6 s after the last check */
+  /* ---------------------------------------------------------------- checking off: nothing leaves until 3 s after the last check */
   var struck = {}, sweeper = 0;                 // the check's id -> the lines it closed, still shown
   function isStruck(id) { for (var k in struck) if (struck[k].indexOf(id) >= 0) return k; return ""; }
   function check(ids) {
@@ -136,7 +138,7 @@
     });
     pickNone(); draw(); P.gem.glow();
     var n = Object.keys(struck).length;
-    if (n) toast(n === 1 ? "Checked off" : n + " checked off", true); else if (by) hideToast();
+    if (n) toast(n === 1 ? "Checked off" : n + " checked off", true, P.grace); else if (by) hideToast();
     clearTimeout(sweeper); sweeper = setTimeout(sweep, P.grace);
   }
   function sweep() {
@@ -157,8 +159,21 @@
   /* What a line's fold is kept under. A repeat's lines share one, so folding it
      today folds it every day. */
   function foldOf(id) { var r = S.rows[id]; return r && r.series || id; }
-  function isFolded(id) { return isRepeat(id) ? !unfolded[id] : !!fold[foldOf(id)]; }
-  function setFold(id, on) { var k = foldOf(id); if (isRepeat(id)) unfolded[id] = !on; else if (on !== !!fold[k]) { if (on) fold[k] = 1; else delete fold[k]; keepFolds(); } }
+  function isFolded(id) { var f = fold[foldOf(id)]; return isRepeat(id) ? !unfolded[id] : f ? f === FOLDED : startsFolded(S.rows[id]); }
+  var FOLDED = 1, OPENED = 2, LONG = 5;         // what fold holds: James folded it, or opened a calendar line
+  /* An event with a long note, or it would push the day off the screen. Not
+     with a line of James's own in it: that has to be in view. */
+  function startsFolded(l) {
+    var n = 0, his = false; if (!l || !l.cal || P.isNote(l)) return false;
+    (function look(x) { subs(x).forEach(function (y) { n++; if (!P.isNote(y)) his = true; look(y); }); })(l);
+    return n > LONG && !his;
+  }
+  function setFold(id, on) {
+    if (isRepeat(id)) { unfolded[id] = !on; return; } if (on === isFolded(id)) return;
+    var k = foldOf(id); if (on) fold[k] = FOLDED; else if (S.rows[id].cal) fold[k] = OPENED; else delete fold[k]; keepFolds();
+  }
+  /* A line is about to go under it, and has to be in view. */
+  function makeRoom(id) { if (isRepeat(id)) unfolded[id] = true; else if (fold[foldOf(id)] === FOLDED) { delete fold[foldOf(id)]; keepFolds(); } }
 
   /* ---------------------------------------------------------------- drawing */
   /* Where an address in the words ends: before the full stop, comma or bracket
@@ -199,10 +214,11 @@
     return n > 1 ? "missed " + n + " in a row" : gap === 1 ? "not done yesterday" : gap <= 7 ? "not done last " + DAYS[P.dow(last)] : "not done on " + md(last);
   }
 
-  /* A calendar line that isn't on the day Google has it, in Backlog too. */
+  /* A calendar line that isn't on the day Google has it, in Backlog too. A
+     note's lines don't say so: their event does. */
   function googles(l) {
     var top = l; while (top && top.place === "sub") top = S.rows[top.parent];
-    if (!l.cal || !l.cal_day || !top || l.cal_day === top.day || top.day && l.cal_day === P.shownOn(top.day)) return "";
+    if (!l.cal || P.isNote(l) || !l.cal_day || !top || l.cal_day === top.day || top.day && l.cal_day === P.shownOn(top.day)) return "";
     return "Google: " + DAYS[P.dow(l.cal_day)] + " " + md(l.cal_day);
   }
 
@@ -244,16 +260,16 @@
     row.style.setProperty("--d", d); row.dataset.id = l.id;
     var gut = el("div", "gut"), body = el("div", "body"), tx = el("span", "tx"), grip = btn("grip", "\u283F", "", "Drag to move");
     gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), set ? el("span", "box none") : btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
-    if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = false; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day, l.cal);
+    if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = touch; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day, l.cal);
     body.append(tx);
     if (l.cal) { body.classList.add("cal"); body.title = "From Google Calendar (" + l.cal + ")"; }
     if (day === "later" && d === 0) body.append(el("span", "tag", nice(l.day) + ", " + md(l.day)));
     [d === 0 && day === today && tagOf(l), googles(l)].forEach(function (tag) { if (tag) body.append(el("span", "tag", tag)); });
     if (more.length && !open) body.append(el("span", "kids", "+" + count(l)));
     if (late && P.gap(l.day, today) >= 3 && (l.own || !repeatOf(l)) && !(l.cal && l.series)) body.append(btn("tob", "to Backlog", "tobacklog", "It has been moving along for " + P.gap(l.day, today) + " days"));
-    if (d === 0 && !set) {
+    if ((d === 0 || l.cal) && !set) {            // under another line only the calendar's: his own he can click
       var tools = el("span", "tools"), next = day === "backlog" || day === "later" ? today : P.plus(day, 1);
-      if (week().indexOf(next) >= 0) { var b = btn("", "\u2192", "send", "Move to " + (next === today ? "today" : DAYS[P.dow(next)])); b.dataset.to = next; tools.append(b); }
+      if (d === 0 && week().indexOf(next) >= 0) { var b = btn("", "\u2192", "send", "Move to " + (next === today ? "today" : DAYS[P.dow(next)])); b.dataset.to = next; tools.append(b); }
       tools.append(btn("", "\u22EF", "menu", "Move or repeat")); body.append(tools);
     }
     row.append(gut, body); to.append(row);
@@ -461,7 +477,7 @@
   }
   function newLine(to, after) {
     endEdit(); var o = { kind: "add", line: P.newId(), text: "", to: to, after: after };
-    if (to.place === "sub") setFold(to.parent, false);
+    if (to.place === "sub") makeRoom(to.parent);
     P.apply(S, o); startEdit(o.line, 0, o);
   }
   function setText(text) {
@@ -492,7 +508,22 @@
   function focusEdit() {
     var t = editor(), on = document.activeElement; if (!t || !edit.place && on !== document.body) return;      // it has the caret, or it was just left for another box
     if (document.activeElement !== t) t.focus({ preventScroll: true });
-    setCaret(t, edit.pos); edit.place = false; t.closest(".ln").scrollIntoView({ block: "nearest" });
+    setCaret(t, edit.pos); edit.place = false; t.closest(".ln").scrollIntoView({ block: "nearest" }); inSight();
+  }
+  /* While the keyboard is up: clear of it, and of the address and the bar that
+     Safari draws over the 66 points above it. */
+  function inSight() {
+    if (!document.body.classList.contains("kb")) return;
+    var t = edit ? editor() : noting ? $("notes") : document.activeElement, box = t && t.closest(".wrap, .set"); if (!box) return;
+    var at = t.id === "notes" ? penBox(t) : (t.closest(".ln") || t).getBoundingClientRect(), top = box.getBoundingClientRect().top + 34, end = document.body.getBoundingClientRect().top + visualViewport.height - 66;
+    if (at.bottom > end) box.scrollTop += at.bottom - end; else if (at.top < top) box.scrollTop -= top - at.top;
+  }
+  /* Where the caret is in Notes. A text box doesn't tell, so its words up to
+     there are measured in a box just like it. */
+  function penBox(t) {
+    var all = t.getBoundingClientRect(), copy = el("div", "nt pen", t.value.slice(0, t.selectionEnd) + "\u200b"); copy.style.width = all.width + "px";
+    document.body.append(copy); var tall = copy.getBoundingClientRect().height; copy.remove();
+    return { top: all.top + tall - 21, bottom: all.top + tall };
   }
   function setCaret(t, pos) {
     var s = getSelection(), r = document.createRange(), node = t.firstChild;
@@ -515,7 +546,7 @@
         if (out) { if (row.place !== "sub") return; var up = S.rows[row.parent]; move.to = P.placeOf(up); if (move.to.day) move.to.day = P.shownOn(up.day); move.after = up.id; }
         else {
           var all = siblings(row), over = all[all.indexOf(row) - 1]; if (!over) return;
-          var under = kids(over.id); move.to = { place: "sub", parent: over.id }; move.after = under.length ? under[under.length - 1].id : null; setFold(over.id, false);
+          var under = kids(over.id); move.to = { place: "sub", parent: over.id }; move.after = under.length ? under[under.length - 1].id : null; makeRoom(over.id);
         }
         any = true; op(move);
       });
@@ -779,7 +810,8 @@
       under.onclick = function () { closeMenu(); var k = kids(ids[0]); newLine({ place: "sub", parent: ids[0] }, k.length ? k[k.length - 1].id : null); };
       var line = S.rows[ids[0]];
       if (line.cal) {
-        var away = el("button", "", line.series && line.series !== line.id ? "Hide all of these from Pulse for good" : "Hide this one from Pulse for good"); away.type = "button";
+        // Its own series, also for a note's line: that can be under another event by now.
+        var many = !!line.series && line.series !== line.id, away = el("button", "", P.isNote(line) ? "Hide this line from Pulse " + (many ? "every time, " : "") + "for good" : many ? "Hide all of these from Pulse for good" : "Hide this one from Pulse for good"); away.type = "button";
         away.onclick = function () { closeMenu(); hide(line.id); }; m.append(under, el("b", "", "Your Google Calendar is not changed"), away);
       } else { del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del); repeatMenu(m, ids[0], day); }
     }
@@ -787,10 +819,10 @@
   }
   function closeMenu() { var m = $("menu"); if (m) m.remove(); }
   var toastT = 0;
-  function toast(text, canUndo) {
+  function toast(text, canUndo, ms) {
     hideToast(); var t = el("div", "toast"); t.id = "toast"; t.setAttribute("role", "status"); t.append(text);
     if (canUndo) { var b = el("button", "", "Undo"); b.type = "button"; b.title = "Undo (Ctrl+Z)"; b.onclick = undo; t.append(b); }
-    document.body.append(t); toastT = setTimeout(hideToast, canUndo ? P.grace : Math.max(2500, text.length * 60));
+    document.body.append(t); toastT = setTimeout(hideToast, ms || (canUndo ? P.stay : Math.max(2500, text.length * 60)));
   }
   function hideToast() { clearTimeout(toastT); var t = $("toast"); if (t) t.remove(); }
   P.toast = toast;
@@ -854,7 +886,7 @@
     if (view !== "week") show("week"); else { endEdit(); endNotes(); pickNone(); }
     var row = S.rows[h.id]; if (!row) return;
     if (shut[h.panel]) delete shut[h.panel];
-    for (var up = row.parent && S.rows[row.parent]; up; up = up.parent && S.rows[up.parent]) delete fold[foldOf(up.id)];
+    for (var up = row.parent && S.rows[row.parent]; up; up = up.parent && S.rows[up.parent]) setFold(up.id, false);
     keepFolds(); flash = h.id; pinned = /^\d/.test(h.panel) ? h.panel : ""; draw();
     var x = root.querySelector('.ln[data-id="' + h.id + '"]'); if (x) glide(x, "center");
     clearTimeout(flashT); flashT = setTimeout(function () { flash = ""; draw(); }, 1800);
@@ -892,6 +924,13 @@
     if (!small.matches) $("qa").hidden = false;
   }
   ADD.forEach(function (f) { f.forEach(function (id) { $(id).addEventListener("input", function () { keepDraft(f); }); }); });
+  /* On the phone the box is at the top while it's typed in (pulse.css). Picking
+     the day takes the caret out of it: it stays there, and gets the caret back. */
+  function adding(on) { document.body.classList.toggle("adding", on); }
+  $("add2").addEventListener("focus", function () { adding(true); });
+  $("addbar").addEventListener("focusout", function () { setTimeout(function () { if (!$("addbar").contains(document.activeElement)) adding(false); }, 30); });
+  $("where2").addEventListener("change", function () { if (document.body.classList.contains("adding")) $("add2").focus(); });
+  $("addbar").querySelector("button").onpointerdown = function (e) { e.preventDefault(); };      // the keyboard stays up
   addEventListener("storage", function (e) {    // added in another tab: it isn't waiting here either
     if (e.key !== "pulse:draft" || e.newValue || !e.oldValue) return;
     ADD.forEach(function (f) { if ($(f[0]).value === JSON.parse(e.oldValue).text) $(f[0]).value = ""; });
@@ -944,8 +983,8 @@
     send: function (b, id) { sendTo([id], b.dataset.to); },
     menu: function (b, id) { menu(b.getBoundingClientRect(), [id], b.closest(".panel").dataset.day); },
     newline: function (b) {
-      var at = b.closest("[data-day]"); if (at.dataset.day === "backlog") { newLine({ place: "backlog" }, null); return; }
-      var to = { place: "day", day: at.dataset.day, part: at.dataset.p }, all = P.linesIn(S, to); newLine(to, all.length ? all[all.length - 1].id : null);
+      var at = b.closest("[data-day]").dataset;                 // on top there
+      newLine(at.day === "backlog" ? { place: "backlog" } : { place: "day", day: at.day, part: at.p }, null);
     },
     jump: function (b) { if (view !== "week") show("week"); jump(b.dataset.key); },
     refusedcopy: function (b) { var id = b.parentNode.dataset.id; copy(P.refused().filter(function (x) { return x.id === id; })[0].text, b); },
@@ -980,6 +1019,7 @@
   root.addEventListener("input", function (e) {
     if (e.target.id === "notes") typedNotes(e.target);
     else if (e.target.matches(".ln.ed .tx")) { setText(e.target.textContent.replace(/\n/g, " ")); edit.pos = caret(e.target); }
+    inSight();
   });
   root.addEventListener("keydown", function (e) {
     if (e.target.id === "notes") noteKey(e);
@@ -1043,14 +1083,16 @@
   });
   small.addEventListener("change", function () { readFolds(); draw(); });
 
-  /* The iPhone's keyboard covers the bottom of the page instead of shrinking
-     it, so the page is made as tall as what's left. */
+  /* The iPhone's keyboard covers the bottom of the page. The page isn't made
+     shorter for it: then iOS stops turning two quick spaces into ". ", when
+     the list scrolls inside that shorter page (tried on James's iPhone). So
+     the list keeps its size while typing, and what's typed in is scrolled to
+     where it shows. */
   var vv = window.visualViewport;
-  if (vv && matchMedia("(pointer: coarse)").matches) {
+  if (vv && touch) {
     var fit = function () {
-      if (vv.scale > 1.01) return; var r = document.documentElement.style;
-      r.setProperty("--vh", vv.height + "px"); r.setProperty("--vt", vv.offsetTop + "px"); document.body.classList.toggle("kb", innerHeight - vv.height > 120);
-      var t = edit && editor(); if (t) t.closest(".ln").scrollIntoView({ block: "nearest" });
+      if (vv.scale > 1.01) return;
+      document.documentElement.style.setProperty("--vt", vv.offsetTop + "px"); document.body.classList.toggle("kb", innerHeight - vv.height > 120); inSight();
     };
     vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
   }

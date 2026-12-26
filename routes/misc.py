@@ -267,8 +267,6 @@ JS_ERROR_IGNORE = (
     # page's own address.
     '__gCrWeb',                     # Chrome on iOS
     '__firefox__',                  # Firefox on iOS
-    'Non-number found after exponent indicator',    # Firefox on iOS, at=1:0 (the page has no script there)
-    'No identifiers allowed directly after numeric literal',    # Firefox on iOS, at=1:0, the same
     'instantSearchSDKJSBridge',     # Facebook's and Instagram's in-app browser
     'webkit.messageHandlers',       # other in-app browsers
     'ResizeObserver loop',          # a harmless Chrome warning
@@ -392,6 +390,12 @@ def _js_error_alert(data):
     kind, path, message = data.get('kind'), data.get('path'), data.get('message')
     page = _page_of(path)
     if kind not in ('error', 'rejection') or not isinstance(message, str) or page is None:
+        return None
+    # No page has a script on line 1 of its HTML, so an error there is from
+    # code put into the page: Chrome counts the lines of an on...= attribute
+    # added after the page has loaded from the attribute's own text. base.html
+    # skips these too.
+    if _position(data.get('line')) == 1:
         return None
     message = ' '.join(message.split())[:JS_ERROR_MESSAGE_MAX]
     if not message or any(noise in message for noise in JS_ERROR_IGNORE):

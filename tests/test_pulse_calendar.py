@@ -11,7 +11,7 @@ from urllib.parse import unquote
 import pytest
 
 import config
-from functions import pulse_calendar, pulse_ops, pulse_store
+from functions import pulse_calendar, pulse_event_note, pulse_ops, pulse_store
 from helpers import PACIFIC
 from pulse_fakes import BACKLOG, NOW, TODAY, Device, Lite, MySQL, day, under
 
@@ -481,3 +481,223 @@ def test_a_restore_keeps_what_was_hidden_and_reads_the_rest_back(google):
     google.read()
     assert sorted(rows()) == ['added since the file', 'kept']
     assert list(STORE.everything()['hidden'].values())[0]['title'] == 'hidden one'
+
+
+# ---- an event's note (functions/pulse_event_note.py): lines under it
+
+@pytest.mark.parametrize('note, lines', [
+    (None, []), ('', []), ('  <br>&nbsp;<p></p> ', []),
+    ('milk\neggs\r\n\n  and   bread ', [(0, 'milk'), (0, 'eggs'), (0, 'and bread')]),
+    ('call <b>the</b> school<br><i>room&nbsp;12</i> &amp; gate', [(0, 'call the school'), (0, 'room 12 & gate')]),
+    ('Bring:<ul><li>shoes<ul><li>black ones</li></ul></li><li>water</li></ul>after',
+     [(0, 'Bring:'), (1, 'shoes'), (2, 'black ones'), (1, 'water'), (0, 'after')]),
+    ('<p>one</p><div>two</div>three', [(0, 'one'), (0, 'two'), (0, 'three')]),
+    ('<table><tr><td>Mon</td><td><p>9 am</p></td></tr><tr><td>Tue</td><td></td></tr></table>', [(0, 'Mon - 9 am'), (0, 'Tue')]),
+    ('Sam <sam@example.com> or <https://example.com/a?b=1&c=2>', [(0, 'Sam sam@example.com or https://example.com/a?b=1&c=2')]),
+    ('5 < 6 and <notatag', [(0, '5 < 6 and <notatag')]),                    # newer versions of html.parser drop a tag without end
+    ('<b>one</b> <two <sam@example.com> </b', [(0, 'one <two sam@example.com </b')]),
+    ('<script>alert(1)</script><style>a{}</style>&lt;img src=x&gt;', [(0, '<img src=x>')]),
+    ('one<br><![foo[ two', [(0, 'one'), (0, '<![foo[ two')]),                   # html.parser stops with an error at this one
+    ('</ul></ul><li>one', [(0, 'one')]),
+])
+def test_the_words_of_a_note(note, lines):
+    assert pulse_event_note.lines_of(note) == lines
+
+
+@pytest.mark.parametrize('link, shows', [
+    ('<a href="https://bad.example/x">Your bank</a>', 'Your bank https://bad.example/x'),          # where it really goes
+    ('<a href="https://example.com/a">https://example.com/a</a>', 'https://example.com/a'),
+    ('see <a href="https://example.com/">example.com</a> now', 'see https://example.com/ now'),
+    ('<a href="javascript:alert(1)">press</a>', 'press'),
+    ('<a>no address</a>', 'no address'),
+    ('<a href="https://bad.example/x">Your bank', 'Your bank https://bad.example/x'),               # without its end
+    ('<a href="https://bad.example/x">Your bank<a href="https://example.com/a">or this</a>',
+     'Your bank https://bad.example/x or this https://example.com/a'),
+])
+def test_a_link_in_a_note_shows_where_it_goes(link, shows):
+    assert pulse_event_note.lines_of(link) == [(0, shows)]
+
+
+def test_a_note_without_end_is_cut():
+    lines = pulse_event_note.lines_of('\n'.join(f'line {n}' for n in range(80)))
+    assert len(lines) == 51 and lines[49:] == [(0, 'line 49'), (0, 'and 30 more in Google Calendar')]
+
+
+NOTE = 'Bring:<ul><li>shoes</li><li>water</li></ul>Ask about March'
+
+
+def tree(words):
+    """What's under the line with these words: ['words', ['under it', ...], ...]."""
+    lines = [r for r in STORE.everything()['lines'] if r['state'] == 'open']
+
+    def below(id):
+        return [x for r in sorted((r for r in lines if r['parent'] == id), key=lambda r: r['pos'])
+                for x in (r['text'], below(r['id'])) if x]
+    return below(next(r['id'] for r in lines if r['text'] == words))
+
+
+def note_of(google, *notes, id='a1', title='class', **more):
+    """Google has one event, with this note. Each is read, one after the other."""
+    for note in notes:
+        google.events['home-id'] = [all_day(id, title, description=note, **more)]
+        assert google.read() == ''
+
+
+def test_a_note_s_lines_go_under_their_event(google, capsys):
+    note_of(google, NOTE)
+    assert tree('class') == ['Bring:', ['shoes', 'water'], 'Ask about March']
+    line = rows()['shoes']
+    assert (line['cal'], line['cal_day'], line['own'], line['slot']) == ('Home', TODAY.isoformat(), 0, 'note')
+    typed = PC.op('text', line['id'], text='mine', over=STORE.head().rev)
+    assert not send(typed)['results'][0]['ok']              # Google's words, like the event's
+    rev = STORE.head().rev
+    google.read()
+    assert STORE.head().rev == rev                          # the same answer again writes nothing
+    said = capsys.readouterr().out
+    assert not any(word in said for word in ('shoes', 'March', 'class')), said
+
+
+def test_one_changed_line_leaves_the_others_alone(google):
+    note_of(google, 'one\ntwo\nthree\nthree')
+    send(PC.op('check', rows()['one']['id']), PC.op('add', 'mine000000', text='mine', to=under(rows()['two']['id']), after=None),
+         PC.op('add', 'mine000001', text='last', to=under(rows()['class']['id']), after=max(
+             (r for r in STORE.everything()['lines'] if r['text'] == 'three'), key=lambda r: r['pos'])['id']))
+    note_of(google, 'one\nnew\ntwo, changed\nthree\nthree')
+    # The checked one stays checked, what he typed stays under the old words, and
+    # the new ones are where Google has them, his own line after all of them.
+    assert tree('class') == ['new', 'two, changed', 'two', ['mine'], 'three', 'three', 'last']
+    assert [r['text'] for r in STORE.everything()['lines'] if r['state'] == 'done'] == ['one']
+
+
+def test_the_note_in_another_order(google):
+    note_of(google, 'one\ntwo\nthree')
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('add', 'mine000000', text='mine', to=under(ids['class']), after=ids['three']))
+    note_of(google, 'three\none\nfour\ntwo')
+    assert tree('class') == ['three', 'one', 'four', 'two', 'mine']
+    assert all(rows()[name]['id'] == id for name, id in ids.items())
+    note_of(google, 'three<ul><li>one</li></ul>two')            # and one level further in
+    assert tree('class') == ['three', ['one'], 'two', 'mine'] and rows()['one']['id'] == ids['one']
+    note_of(google, '')
+    assert tree('class') == ['mine']
+
+
+def test_a_note_s_line_he_moved_stays_where_he_put_it(google):
+    note_of(google, NOTE)
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('move', ids['water'], to=day(2, 'm'), after=None),
+         PC.op('move', ids['Ask about March'], to=under(ids['class']), after=None))
+    note_of(google, NOTE + '<br>one more')
+    assert shown(2) == [('m', 'water')] and tree('class')[0] == 'Ask about March'
+    assert 'one more' in tree('class')
+    note_of(google, 'one more')                                 # not in the note anymore: gone there too
+    assert shown(2) == [] and tree('class') == ['one more']
+
+
+def test_a_note_s_lines_never_go_in_a_circle(google):
+    """He put a line under another one, and then Google has the two the other
+    way around. His own way stays, and reading it again changes nothing."""
+    note_of(google, 'one\ntwo\nthree')
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('move', ids['one'], to=under(ids['two']), after=None))
+    turned = 'one<ul><li>two</li></ul>three'
+    note_of(google, turned)
+    assert tree('class') == ['two', ['one'], 'three']
+    rev = STORE.head().rev
+    note_of(google, turned)
+    assert STORE.head().rev == rev
+
+
+def test_nor_when_the_line_above_them_goes(google):
+    note_of(google, 'top\none\ntwo')
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('move', ids['two'], to=under(ids['top']), after=None), PC.op('move', ids['one'], to=under(ids['two']), after=None))
+    note_of(google, 'one<ul><li>two</li></ul>')
+    assert tree('class') == ['two', ['one']]
+
+
+def test_nor_when_the_event_itself_is_under_its_note(google):
+    note_of(google, 'top\none')
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('move', ids['top'], to=day(2, 'm'), after=None), PC.op('move', ids['one'], to=under(ids['top']), after=None),
+         PC.op('move', ids['class'], to=under(ids['one']), after=None))
+    note_of(google, 'one')
+    assert tree('top') == ['one', ['class']]                    # the two above it stay, as his own
+    note_of(google, 'one')
+    rev = STORE.head().rev
+    note_of(google, 'one')
+    assert STORE.head().rev == rev and tree('top') == ['one', ['class', ['one']]]
+
+
+def test_an_event_that_goes_takes_its_note_and_not_what_he_typed(google):
+    note_of(google, NOTE)
+    send(PC.op('add', 'mine000000', text='size 9', to=under(rows()['shoes']['id']), after=None))
+    google.events['home-id'] = []
+    google.read()
+    assert tree('class') == ['Bring:', ['shoes', ['size 9']]]
+    assert all((r['cal'], r['slot'], r['own']) == (None, None, 1) for r in rows().values())
+    note_of(google, NOTE)                                       # and is back, next to his own
+    assert len([r for r in STORE.everything()['lines'] if r['text'] == 'shoes' and r['state'] == 'open']) == 2
+    google.events['home-id'] = []
+    google.read()
+    assert sorted(rows()) == ['Bring:', 'class', 'shoes', 'size 9']
+
+
+def test_an_event_with_a_note_that_moves(google):
+    note_of(google, NOTE)
+    ids = {name: line['id'] for name, line in rows().items()}
+    send(PC.op('check', ids['shoes']))
+    note_of(google, NOTE, n=3)
+    assert shown() == [] and shown(3) == [('a', 'class')] and tree('class') == ['Bring:', ['water'], 'Ask about March']
+    assert rows()['water']['cal_day'] == (TODAY + timedelta(3)).isoformat()
+    send(PC.op('check', ids['class']))
+    note_of(google, NOTE, 'something else', n=3)                # nothing opens under a checked one
+    assert rows() == {}
+    note_of(google, NOTE, n=4)                                  # on another day it opens, with its note
+    assert shown(4) == [('a', 'class')] and tree('class') == ['Bring:', ['water'], 'Ask about March']
+
+
+def test_a_note_s_line_hidden_is_hidden_every_time(google):
+    google.events['home-id'] = [all_day(f'r_{n}', 'class', n=n, recurringEventId='r', description=NOTE) for n in (0, 1)]
+    google.read()
+    first = next(r for r in STORE.everything()['lines'] if r['text'] == 'Bring:' and r['cal_day'] == TODAY.isoformat())
+    send(PC.op('cal_hide', first['id']))
+    assert sorted(r['text'] for r in STORE.everything()['lines'] if r['state'] == 'open') == ['Ask about March', 'Ask about March', 'class', 'class']
+    google.events['home-id'].append(all_day('r_2', 'class', n=2, recurringEventId='r', description=NOTE))
+    google.read()
+    assert 'shoes' not in rows() and len(shown(2)) == 1
+    [(key, title)] = STORE.state(0, '', NOW)['hidden'].items()
+    assert title == 'Bring:'
+    send(PC.op('cal_show', key=key, every=True))
+    google.read()
+    lines = [r for r in STORE.everything()['lines'] if r['state'] == 'open']
+    assert [len([r for r in lines if r['text'] == words]) for words in ('class', 'Bring:', 'shoes', 'Ask about March')] == [3, 3, 3, 3]
+
+
+def test_a_note_every_day_of_the_event_and_every_time(google):
+    note_of(google, NOTE, days=2)
+    assert len([r for r in STORE.everything()['lines'] if r['text'] == 'shoes' and r['state'] == 'open']) == 2
+    send(PC.op('add', 'mine000000', text='size 9', to=under(next(
+        r['id'] for r in STORE.everything()['lines'] if r['text'] == 'shoes' and r['cal_day'] == TODAY.isoformat())), after=None))
+    google.read(days=1)                                         # the missed day's line hands it over
+    assert shown(1, today=1) == [('a', 'class')] and tree('class') == ['Bring:', ['shoes', ['size 9'], 'water'], 'Ask about March']
+
+
+def test_checking_the_event_checks_its_note_also_what_the_page_had_not_seen(google):
+    note_of(google, 'one')
+    ids = {name: line['id'] for name, line in rows().items()}
+    late = PC.op('check', ids['class'], seen=[ids['one']])
+    note_of(google, 'one\ntwo')
+    send(late)
+    assert rows() == {}
+
+
+def test_a_restore_brings_a_note_back(google):
+    note_of(google, NOTE)
+    file = json.loads(json.dumps(STORE.everything()))
+    note_of(google, 'other')
+    STORE.restore(file, NOW)
+    google.read()
+    assert tree('class') == ['other']
+    note_of(google, NOTE)
+    assert tree('class') == ['Bring:', ['shoes', 'water'], 'Ask about March'] and rows()['shoes']['slot'] == 'note'

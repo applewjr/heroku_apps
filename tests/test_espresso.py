@@ -214,6 +214,17 @@ def test_the_first_shot_ever_gets_a_suggestion():
     assert _suggest([], profiles=[]) is None   # no profiles to pull it on
 
 
+@pytest.mark.parametrize('grind, flow, usual', [(6.5, 45, 8.5), (12, 10, 10)])
+def test_one_wild_shot_moves_the_usual_grind_two_steps_at_most(grind, flow, usual):
+    wild = _shot(grind=grind, flow_s=flow)
+    assert esp.usual_grind([wild], BAG['bean'], 1) == usual
+    # So Sam, who hasn't pulled from this bag, starts near the fix and not
+    # far past it (6.5 choking once gave a 12).
+    sams = [_shot(bag_id=2, bean='another', grind=9, taster='Sam')] * 5
+    for pick in _picks(sams + [wild], taster='Sam'):
+        assert abs(pick['grind'] - usual) <= esp.GRIND_FROM_USUAL
+
+
 def test_following_the_suggestions_doesnt_walk_the_grind_away():
     # It did once: the bean's usual grind was a plain average, so it followed
     # each suggestion, and every shot came out a little finer than the last.

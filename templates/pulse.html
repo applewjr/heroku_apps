@@ -2,7 +2,7 @@
 {# James's own task list (routes/pulse.py). Not base.html: that brings the site
    header, Analytics and ads. This page holds no list data: its scripts draw the
    device's own copy, then ask the server. #}
-<html lang="en" data-theme="dark" data-size="normal" data-version="{{ version }}" data-out="{{ out }}" data-mine="{{ 1 if mine else 0 }}" data-offline="{{ 1 if offline else 0 }}">
+<html lang="en" data-theme="dark" data-size="normal" data-version="{{ version }}" data-out="{{ out }}" data-mine="{{ 1 if mine else 0 }}" data-offline="{{ 1 if offline else 0 }}" data-code="{{ 1 if code else 0 }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -24,7 +24,7 @@
 </header>
 <form class="qa" id="qa" hidden><input id="add" placeholder="Add a line" aria-label="Add a line" autocomplete="off"><select id="where" aria-label="Which day"></select></form>
 <main id="root"></main>
-<form class="addbar" id="addbar"><select id="where2" aria-label="Where it goes"></select><input id="add2" placeholder="Add a line" aria-label="Add a line" autocomplete="off" enterkeyhint="done"><button type="submit" aria-label="Add">+</button></form>
+<form class="addbar" id="addbar"><select id="where2" aria-label="Where it goes"></select><input id="add2" placeholder="Add a line" aria-label="Add a line" enterkeyhint="done"><button type="submit" aria-label="Add">+</button></form>
 <div class="keys" id="keys"></div>
 <div class="picked" id="picked" hidden><span></span><button type="button" value="check">Check off</button><button type="button" value="move">Move</button><button type="button" value="copy">Copy</button><button type="button" value="delete">Delete</button><button type="button" value="none" aria-label="Pick none">&#10005;</button></div>
 <script src="/static/pulse/list.js?v={{ version }}"></script>

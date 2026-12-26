@@ -40,7 +40,9 @@ for the server. Change one and change the other: tests/browser/
 test_pulse_page.py compares them.
 
 A line from Google Calendar (functions/pulse_calendar.py) has `cal` set. Its
-words are Google's, so typing over them is refused.
+words are Google's, so typing over them is refused. The lines of an event's
+note are under it with `slot` NOTE, which tells them from an event that James
+put under a line. `own` only says that he moved one.
 
 Always true after every change: an open line's parents are open, or folded.
 """
@@ -64,6 +66,7 @@ NOTES_STRETCH = timedelta(minutes=10)
 
 ID = re.compile(r'[0-9a-z]{8,24}')
 LIVE = ('open', 'miss')
+NOTE = 'note'
 SUBS_MAX, SLOTS_MAX = 1000, 12
 
 
@@ -265,7 +268,7 @@ class Book:
 
     def typed(self, row):
         """Did James write any of it: the line, or one under it?"""
-        return bool(row['own']) or any(self.typed(kid) for kid in self.kids(row['id']))
+        return bool(row['own']) and row['slot'] != NOTE or any(self.typed(kid) for kid in self.kids(row['id']))
 
     def template(self, row):
         """The repeat in Settings that this line is, or is under. None for any other line."""
@@ -374,6 +377,13 @@ class Book:
         found = [kid for kid in self.kids(row['id'], None) if kid['state'] in LIVE]
         return found + [r for kid in found for r in self.under(kid)]
 
+    def inside(self, row, other):
+        """Is `row` the line `other`, or under it at any depth? `other` can't go
+        under `row` then: that's a circle, which nothing here gets out of."""
+        while row is not None and row is not other:
+            row = self.get(row['parent']) if row['parent'] else None
+        return row is not None
+
     def _open(self, row):
         """Open a line, and whatever it sits in."""
         if row['state'] == 'off':           # changed on a device that didn't know yet: with all it had
@@ -468,10 +478,8 @@ class Book:
         up = self.get(parent) if parent else None
         if parent and (up is None or up['state'] != 'open'):
             raise Refused("the line it goes under is gone")
-        while up is not None:
-            if up is row:
-                raise Refused("a line can't go under itself")
-            up = self.get(up['parent']) if up['parent'] else None
+        if up is not None and self.inside(up, row):
+            raise Refused("a line can't go under itself")
         was = {name: row[name] for name in ('place', 'part', 'parent', 'pos')}
         was['day'] = row['day'].isoformat() if row['day'] else None
         self._put(row, to, op.get('after'))
@@ -481,7 +489,8 @@ class Book:
             self._open(self.get(parent))
         # A copy put in Backlog or under another line is James's from here on,
         # and so is a line taken out from under a copy. On another day it isn't.
-        if row['series'] and (was['place'] != place or place == 'sub' and was['parent'] != parent):
+        # A line of an event's note stays wherever he puts it.
+        if row['series'] and (was['place'] != place or row['slot'] == NOTE or place == 'sub' and was['parent'] != parent):
             self.set(row, own=1)
         if op.get('own') == 0 and self._as_made(row, row['text']):
             self.set(row, own=0)
@@ -516,7 +525,8 @@ class Book:
             return stays
         seen = {id for id in seen if isinstance(id, str)}
         for r in closing[1:]:
-            if r['id'] in seen or not (r['own'] or r['cal']):       # a repeat's own lines, and missed copies: not his
+            # Not his: a repeat's own lines, missed copies, and an event's note, which belongs to the event.
+            if r['id'] in seen or not (r['own'] or r['cal'] and r['slot'] != NOTE):
                 continue
             while r['id'] not in stays:
                 stays.add(r['id'])
@@ -653,7 +663,8 @@ class Book:
             if row['cal']:
                 if not op.get('every') and (row['cal_day'] is None or row['cal_day'] < self.today):
                     continue
-            elif not (row['parent'] and (self.get(row['parent']) or {}).get('state') in LIVE):
+            alone = not row['parent'] if row['slot'] == NOTE else row['cal']      # needs no line above it
+            if not alone and not (row['parent'] and (self.get(row['parent']) or {}).get('state') in LIVE):
                 continue
             if row['place'] == 'day' and row['parent']:     # it was folded, and so it is again
                 self.set(row, state='miss', done_at=None)
@@ -701,7 +712,8 @@ class Book:
             if not self.typed(kid):
                 continue
             there = self.kids(new['id'])
-            twin = next((r for r in there if kid['series'] and r['series'] == kid['series'] and not (kid['own'] or r['own'])), None)
+            twin = next((r for r in there if kid['series'] and r['series'] == kid['series']
+                         and (kid['slot'] == NOTE or not (kid['own'] or r['own']))), None)
             if twin is not None:
                 self._hand_over(kid, twin)
             else:

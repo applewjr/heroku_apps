@@ -3,6 +3,7 @@ what James does all day, then saving when things go wrong. The server's own
 side is tests/test_pulse.py. Made-up lines only, the repo is public.
 """
 
+import base64
 import json
 import os
 import random
@@ -12,7 +13,7 @@ import time
 import pytest
 
 import config
-from functions import pulse_calendar, pulse_days, pulse_ops, pulse_store
+from functions import pulse_calendar, pulse_code, pulse_days, pulse_ops, pulse_store
 from scheduled_tasks_pulse import pulse_email
 from pulse_fakes import BACKLOG, NOW, PARTS_OF, TODAY, Device, day, random_op, under
 from pulse_page import BIG, PC, PHONE, STORE, cut_off, dump, paste, repeats, seed, server, texts
@@ -515,6 +516,38 @@ def test_a_line_put_under_the_dragged_one_meanwhile_takes_no_drop(pulse):
     assert dump(w) == server()
 
 
+def test_plus_puts_the_line_on_top_of_its_part(pulse):
+    seed(*SOME, ('one more', day(0, 'e')), ('someday', BACKLOG))
+    w = pulse()
+    part = w.lines('today')
+    w.page.locator('.big .part[data-p=e] [data-act=newline]').click()
+    w.type('first of all')
+    w.key('Escape')
+    evening = [r['text'] for r in sorted((r for r in w.js('Object.values(Pulse.book().rows)') if r['part'] == 'e' and r['day'] == TODAY.isoformat()),
+                                         key=lambda r: r['pos'])]
+    assert evening[0] == 'first of all' and len(evening) > 1 and len(w.lines('today')) == len(part) + 1
+    w.page.click('#backlog .dayh [data-act=newline]')
+    w.type('before it')
+    w.key('Escape')
+    assert w.lines('backlog') == [[0, 'before it'], [0, 'someday']]
+    w.saved()
+    assert dump(w) == server()
+
+
+def test_undo_stays_longer_for_what_is_not_checked_off(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.js('Pulse.grace = 100, Pulse.stay = 60000')
+    w.line('water the plants').locator('.box').click()
+    w.until("!document.querySelector('.ln.done, #toast')")
+    w.line('a third thing').hover()
+    w.line('a third thing').locator('[title="Move or repeat"]').click()
+    w.page.locator('#menu').get_by_text('Delete').click()
+    w.page.wait_for_timeout(400)
+    w.page.locator('#toast button').click()
+    assert 'a third thing' in [t for _, t in w.lines('today')]
+
+
 def test_an_empty_line_goes_away_when_it_is_dragged_or_gets_a_menu(pulse):
     seed(*SOME)
     w = pulse()
@@ -731,6 +764,97 @@ def test_on_the_phone(pulse):
     page.tap('#keys [aria-label="Move or repeat"]')
     page.tap('#menu .mv button:has-text("Backlog")')
     assert [0, 'call the office'] in w.lines('backlog')
+    w.saved()
+    assert dump(w) == server()
+
+
+def test_on_the_phone_what_you_type_with_is_out_of_safari_s_way(pulse):
+    # Safari draws over the bottom of the page while its keyboard is up.
+    seed(*SOME, *[(f'line {n}', day(0, 'e')) for n in range(30)])
+    w = pulse(size=PHONE)
+    page = w.page
+
+    def in_view(what):
+        box = page.locator(what).bounding_box()
+        # On top, with nothing over it: that's what a tap there would hit.
+        return box['y'] >= 0 and box['y'] + box['height'] <= 60 and w.js(
+            "([x, y, what]) => !!document.elementFromPoint(x, y).closest(what)", [box['x'] + box['width'] / 2, box['y'] + box['height'] / 2, what])
+    where = w.line('line 3').bounding_box()['y']
+    page.tap('#add2')
+    assert in_view('#add2') and in_view('#where2') and in_view('#addbar button')
+    page.select_option('#where2', 'backlog')
+    w.until("document.activeElement.id === 'add2'")             # picking the day doesn't end the typing
+    page.wait_for_timeout(60)
+    assert in_view('#add2') and w.line('line 3').bounding_box()['y'] == where
+    w.type('milk')
+    page.tap('#addbar button')
+    assert w.lines('backlog') == [[0, 'milk']] and in_view('#add2')
+    w.js('document.activeElement.blur()')
+    w.until("!document.body.classList.contains('adding')")
+    assert page.locator('#add2').bounding_box()['y'] > PHONE[1] - 80      # and back under the thumb
+    w.line('line 3').locator('.tx').tap()
+    for name in ('Indent', 'Up', 'Done'):
+        assert in_view(f'#keys [aria-label={name}]')
+    page.tap('#keys [aria-label=Done]')
+    w.saved()
+    assert dump(w) == server()
+
+
+def keyboard(w, height, moved=0):
+    """The iPhone's keyboard as Safari tells the page about it: `height` of it is
+    left, and Safari moved the page up by `moved`."""
+    w.js("""([height, moved]) => {
+        Object.defineProperty(visualViewport, 'height', {get: () => height, configurable: true});
+        Object.defineProperty(visualViewport, 'offsetTop', {get: () => moved, configurable: true});
+        visualViewport.dispatchEvent(new Event('resize'));
+    }""", [height, moved])
+
+
+def test_the_iphone_s_keyboard_does_not_resize_the_list(pulse):
+    # In a list that got shorter for the keyboard, iOS stops turning two quick
+    # spaces into ". ". So it keeps its size, and what's typed in is scrolled into view.
+    seed(*SOME, *[(f'line {n}', day(0, 'e')) for n in range(40)], notes='\n'.join(f'note {n}' for n in range(60)))
+    w = pulse(size=PHONE)
+    page = w.page
+    size = "[document.querySelector('.wrap').clientHeight, document.querySelector('.wrap').scrollHeight, document.body.clientHeight]"
+    before = w.js(size)
+
+    def in_view(rect, moved=0):
+        # Clear of the row on top, and of the 66 points Safari draws over.
+        top, bottom = w.js(f'(() => {{ const r = {rect}; return [r.top, r.bottom]; }})()')
+        return moved + 46 <= top and bottom <= moved + 440 - 60
+    line = "document.querySelector('.ln.ed').getBoundingClientRect()"
+    w.line('line 20').locator('.tx').scroll_into_view_if_needed()
+    w.line('line 20').locator('.tx').tap()
+    keyboard(w, 440)
+    assert in_view(line) and w.js(size) == before
+    keyboard(w, 440, moved=200)                     # Safari moves the page as well: the buttons follow
+    assert in_view(line, moved=200) and page.locator('#keys').bounding_box()['y'] == 200
+    keyboard(w, 440)
+    w.key('End')
+    for n in range(20):                             # and down the page, line after line
+        w.key('Enter')
+        w.type(f'new {n}')
+        assert in_view(line), n
+    page.tap('#keys [aria-label=Done]')
+    keyboard(w, PHONE[1])
+    page.locator('.nv').scroll_into_view_if_needed()
+    before = w.js(size)
+    page.tap('.nv', position={'x': 60, 'y': 10})
+    keyboard(w, 440)
+    assert w.js(size) == before
+    w.js("document.querySelector('#notes').setSelectionRange(1e6, 1e6)")
+    w.type(' and on')
+    # Its last line is the caret's.
+    assert in_view("(r => ({top: r.bottom - 21, bottom: r.bottom}))(document.querySelector('#notes').getBoundingClientRect())")
+    w.js("document.querySelector('#notes').setSelectionRange(0, 0)")
+    w.type('up ')
+    assert in_view("(r => ({top: r.top, bottom: r.top + 21}))(document.querySelector('#notes').getBoundingClientRect())")
+    page.tap('#keys [aria-label=Done]')
+    before = w.js(size)
+    page.tap('#add2')
+    keyboard(w, 440)
+    assert w.js(size) == before
     w.saved()
     assert dump(w) == server()
 
@@ -1113,9 +1237,7 @@ def test_a_database_that_went_back_in_time(pulse, keep):
 def test_a_sign_in_that_ran_out_keeps_what_was_typed(pulse):
     seed(*SOME)
     w = pulse()
-    # Not while an answer is on its way: it can bring a renewed sign-in.
-    w.js("() => new Promise(held => { navigator.locks.request('pulse-sync', () => { held(); return new Promise(done => { window.letGo = done; }); }); })")
-    w.context.clear_cookies()
+    w.sign_in_runs_out()
     w.js('letGo()')
     w.add_box()
     w.page.fill('#add', 'typed signed out')
@@ -1128,6 +1250,39 @@ def test_a_sign_in_that_ran_out_keeps_what_was_typed(pulse):
     w.page.wait_for_selector('#over', state='detached')
     w.saved()
     assert 'typed signed out' in texts()
+
+
+def test_signing_in_with_a_code(pulse, clock, monkeypatch):
+    # As on the live site: over the list, and on the sign-in page.
+    seed(*SOME)
+    w = pulse(size=PHONE)
+    page = w.page
+    monkeypatch.setattr(config, 'PULSE_CODE_KEY', base64.b32encode(b'12345678901234567890').decode())
+    page.reload()
+    page.wait_for_selector('#root .panel')
+
+    def sign_in(form, code):
+        page.wait_for_selector(form + ' [name=one-time-code]')
+        for name, words in (('username', config.ADMIN_USERNAME), ('current-password', config.ADMIN_PASSWORD), ('one-time-code', code)):
+            page.fill(f'{form} [name={name}]', words)
+        page.tap(form + ' button[type=submit]')
+
+    def code():
+        return pulse_code.code_for(b'12345678901234567890', int(clock.time()) // 30)
+    w.sign_in_runs_out()
+    w.js('letGo(), Pulse.sync()')
+    sign_in('#over', '12345')
+    w.until("document.querySelector('#over .says').textContent.includes('only once')")
+    assert page.input_value('#over [name=one-time-code]') == '' and cut_off(page) == []
+    sign_in('#over', code())
+    page.wait_for_selector('#over', state='detached')
+    w.saved()
+    w.sign_in_runs_out()
+    page.reload()
+    clock.ahead += 30                                           # the next code: each works once
+    sign_in('#signin', code())
+    page.wait_for_selector('#root .panel')
+    w.until("document.getElementById('root').innerText.includes('a third thing')")
 
 
 def test_the_sign_in_shows_where_nothing_can_be_kept(pulse):
@@ -1631,6 +1786,79 @@ def test_calendar_lines(pulse, google):
     assert [0, 'standup'] in w.lines('today') and dump(w)[0] == server()[0]
 
 
+NOTE = 'Bring:<ul><li>shoes</li><li>water</li></ul>'
+MUCH = ''.join(f'<p>step {n}</p>' for n in range(1, 7))
+
+
+def test_an_event_s_note(pulse, google):
+    google.events['home-id'] = [all_day('a1', 'class', description=NOTE), all_day('a2', 'trip', description=MUCH),
+                                *(all_day(f'r_{n}', 'standup', n=n, recurringEventId='r', description='agenda') for n in (0, 1))]
+    google.read()
+    w = pulse()
+    short = [[0, 'class'], [1, 'Bring:'], [2, 'shoes'], [2, 'water']]
+    # More than five lines start folded, and stay as he leaves them.
+    assert w.lines('today') == [*short, [0, 'standup'], [1, 'agenda'], [0, 'trip']]
+    assert w.line('trip').locator('.kids').inner_text() == '+6'
+    w.line('trip').locator('.fold').first.click()
+    assert [1, 'step 6'] in w.lines('today')
+    w.page.reload()
+    w.page.wait_for_selector('#root .panel')
+    w.js('Pulse.changed()')
+    assert [1, 'step 6'] in w.lines('today')
+    w.line('trip').locator('.fold').first.click()
+    assert [1, 'step 6'] not in w.lines('today')
+    menu(w, 'trip').get_by_text('Add a line under it').click()
+    w.type('my own')
+    w.key('Escape')
+    assert w.lines('today')[-1] == [1, 'my own'] and [1, 'step 1'] in w.lines('today')
+    # Its lines are checked off, moved and hidden like any other of the calendar's.
+    w.line('shoes').locator('.box').click()
+    w.until("!document.querySelector('.ln.done')")
+    menu(w, 'water').get_by_role('button', name='Fri').click()
+    assert w.lines(day(2)['day']) == [[0, 'water']] and w.line('water').locator('.tag').count() == 0
+    menu(w, 'agenda').get_by_text('Hide this line from Pulse every time, for good').click()
+    assert 'agenda' not in str(w.lines('today')) and w.lines(day(1)['day']) == [[0, 'standup']]
+    menu(w, 'step 2').get_by_text('Hide this line from Pulse for good').click()
+    w.saved()
+    assert dump(w)[0] == server()[0] and not {'agenda', 'step 2', 'shoes'} & set(texts())
+    google.events['home-id'][0]['description'] = NOTE + 'and a pen'
+    google.read()
+    w.js('Pulse.sync()')
+    w.until("document.body.innerText.includes('and a pen')")
+    assert w.lines('today')[:3] == [[0, 'class'], [1, 'Bring:'], [1, 'and a pen']]
+    assert w.lines(day(2)['day']) == [[0, 'water']] and dump(w)[0] == server()[0]
+
+
+def test_hiding_a_note_s_line_that_was_moved_says_whether_it_is_every_time(pulse, google):
+    google.events['home-id'] = [all_day('a1', 'class', description='bring shoes'),
+                                *(all_day(f'r_{n}', 'standup', n=n, recurringEventId='r', description='agenda') for n in (0, 1))]
+    google.read()
+    ids, head = {r['text']: r['id'] for r in STORE.everything()['lines'] if r['cal_day'] == TODAY.isoformat()}, STORE.head()
+    page = Device('seed')           # each one under the other's event
+    STORE.save([page.op('move', ids['agenda'], to=under(ids['class']), after=None),
+                page.op('move', ids['bring shoes'], to=under(ids['standup']), after=None)], head.rev, head.list_id, NOW)
+    w = pulse()
+    assert w.lines('today') == [[0, 'class'], [1, 'agenda'], [0, 'standup'], [1, 'bring shoes']]
+    assert 'Hide this line from Pulse for good' in menu(w, 'bring shoes').inner_text()
+    w.key('Escape')
+    menu(w, 'agenda').get_by_text('Hide this line from Pulse every time, for good').click()
+    w.saved()
+    assert 'agenda' not in texts() and 'bring shoes' in texts()
+
+
+def test_an_event_checked_off_takes_a_note_the_page_has_not_seen(pulse, google):
+    google.events['home-id'] = [all_day('a1', 'class', description='one'), all_day('a2', 'other')]
+    google.read()
+    w = pulse()
+    google.events['home-id'][0]['description'] = 'one<br>two'
+    google.read()
+    w.line('class').locator('.box').click()
+    w.saved()
+    w.js('Pulse.sync()')
+    w.until("!document.querySelector('.ln.done')")
+    assert w.lines('today') == [[0, 'other']] and texts() == ['other']
+
+
 def test_deleting_picked_lines_leaves_the_calendar_s(pulse, google):
     meeting = next(r[0] for r in server()[0] if r[-1] == '0900-1000 - meeting')
     head = STORE.head()
@@ -1670,7 +1898,12 @@ def test_calendar_trouble_shows_next_to_saved(pulse, google):
 
 
 def test_calendar_on_a_phone(pulse, google):
+    google.events['home-id'][0]['description'] = NOTE + LONG
+    google.read()
     w = pulse(size=PHONE)
+    w.line('shoes').locator('.tx').tap()
+    w.page.locator('#menu').get_by_text('Hide this line from Pulse for good').tap()
+    assert 'shoes' not in str(w.lines('today')) and [2, 'water'] in w.lines('today')
     assert cut_off(w.page) == []
     w.line('bins out').locator('.tx').tap()
     w.page.wait_for_selector('#menu')

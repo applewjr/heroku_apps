@@ -26,10 +26,12 @@ from flask import Blueprint, current_app, g, jsonify, make_response, render_temp
 from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException
 
-from extensions import from_another_site, limiter, login_mark, real_site, try_login
-from functions import pulse_calendar, pulse_ops
+import config
+from extensions import count_wrong_login, from_another_site, limiter, login_mark, real_site, try_login
+from functions import pulse_calendar, pulse_code, pulse_ops
 from functions.pulse_store import alert, store
 from helpers import PACIFIC
+from monitoring import alerts
 
 bp = Blueprint('pulse', __name__)
 
@@ -70,7 +72,8 @@ def _page_files():
 
 ##### signing in #####
 
-# Pulse has its own sign-in, with the admin login and its lockout. The cookie
+# Pulse has its own sign-in, with the admin login and its lockout, and a code
+# from an authenticator app (functions/pulse_code.py). The cookie
 # opens Pulse and nothing else, so a lost phone can't get into the rest of
 # admin, and the admin cookie doesn't open Pulse.
 COOKIE = 'pulse_in'
@@ -228,10 +231,10 @@ def page():
         # device's own copy, and every call it makes is checked again.
         out, still = who['out'] if who else 0, who is not None
     if not still:
-        return render_template('pulse_signin.html', version=VERSION, out=out)
+        return render_template('pulse_signin.html', version=VERSION, out=out, code=_asks_code())
     g.pulse = who
     response = make_response(render_template('pulse.html', version=VERSION, out=out, mine=who['mine'],
-                                             practice=not real_site(), offline=OFFLINE))
+                                             practice=not real_site(), offline=OFFLINE, code=_asks_code()))
     if who['mine']:     # the only answer sw.js keeps: never the sign-in form, nor another device's page
         response.headers['X-Pulse-Page'] = '1'
     return response
@@ -259,13 +262,37 @@ def _body(most):
     return data if isinstance(data, dict) else None
 
 
+def _asks_code():
+    """Does signing in take a code from James's authenticator app as well? For
+    the real list always. Staging and a local run have the practice list, and
+    ask only when they are given a key, to try it out."""
+    return real_site() or bool(config.PULSE_CODE_KEY)
+
+
+def _code_is_right(code):
+    """After the right password only, so a wrong code is worth an alert:
+    somebody has the password."""
+    key = pulse_code.read_key(config.PULSE_CODE_KEY)
+    if key is None:             # not a wrong try, and never a way in without a code
+        alerts.alert_throttled('pulse_code', why='PULSE_CODE_KEY is missing or is not a key, so nobody can sign in')
+        return False
+    step = pulse_code.step_of(key, code, time.time()) if isinstance(code, str) else None
+    if step is not None and store().use_code(step):
+        return True
+    count_wrong_login()
+    alerts.alert_throttled('pulse_code', why='the right password with a ' + ('wrong code' if step is None else 'code that was used before'))
+    return False
+
+
 @bp.route('/pulse/signin', methods=['POST'])
 @limiter.limit(SIGN_IN_LIMITS)
 @_guarded
 def sign_in():
     data = _body(4096) or {}
     name, password = data.get('username'), data.get('password')
-    if not (isinstance(name, str) and isinstance(password, str) and try_login(name, password)):
+    # The same answer whichever was wrong: a guesser isn't told that he has the password.
+    if not (isinstance(name, str) and isinstance(password, str) and try_login(name, password)
+            and (not _asks_code() or _code_is_right(data.get('code')))):
         return jsonify(error='wrong'), 401
     out, mine = store().head().out, data.get('mine') is True
     response = jsonify(out=out)
