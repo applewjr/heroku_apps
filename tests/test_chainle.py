@@ -90,11 +90,34 @@ def test_page_says_unofficial_and_credits_every_source(client, tiny):
         assert required in html, required
 
 
-def test_answers_are_listed_without_a_show_button(client, tiny):
-    # The words show, masked, as soon as there's a hint: no button opens them.
+def test_all_five_rounds_are_on_the_page_at_once(client, tiny):
+    # James, 2026-12-26: no tabs, and one tap for every answer.
     html = client.get('/chainle').get_data(as_text=True)
-    assert 'id="chn-answer-list"' in html
-    assert 'chn-answers-toggle' not in html and 'Show possible answers' not in html
+    assert re.findall(r'<section class="chn-card" data-round="(\d)"', html) == ['0', '1', '2', '3', '4']
+    assert html.count('id="chn-all"') == 1
+
+
+def test_the_hint_tells_about_the_best_word_and_never_names_it(client, tiny):
+    for clues, kind in ((['snow', 'foot'], 'bridge'), (['snow', 'foot', 'basket'], 'bridge'), (['big'], 'meaning')):
+        reply = _solve(client, clues, kind).get_json()
+        best = reply['suggestions'][0]['word']
+        assert f'{len(best)} letters, starts with {best[0]}.' in reply['hint']
+        assert best not in reply['hint'].upper()
+
+
+def test_a_round_solved_again_is_remembered_until_its_words_change(client, tiny, monkeypatch):
+    import routes.chainle as rc
+    solved, real = [], ch.solve
+    monkeypatch.setattr(rc.ch, 'solve', lambda *args, **kw: solved.append(1) or real(*args, **kw))
+    monkeypatch.setattr(rc, '_solved', {})
+    kept = (frozenset(), frozenset())
+    monkeypatch.setattr(rc, 'get_corrections', lambda: kept)
+    top = _solve(client, ['snow', 'foot']).get_json()['suggestions'][0]['word']
+    _solve(client, ['snow', 'foot'])
+    assert len(solved) == 1
+    kept = (frozenset({top.lower()}), frozenset())          # taken off the list
+    words = [s['word'] for s in _solve(client, ['snow', 'foot']).get_json()['suggestions']]
+    assert len(solved) == 2 and top not in words
 
 
 def test_page_names_no_other_chainle_site(client, tiny):
@@ -287,9 +310,8 @@ def test_the_page_has_the_refused_word_box(client, tiny):
                  'Chainle refused a word?', "action: 'refuse'", 'What if Chainle refuses a word?',
                  'The last word you copied fills in here'):
         assert hook in html, f'chainle.html lost {hook}'
-    # Under the answers, inside the results, so it only shows with them.
-    results = html.split('id="chn-results"')[1].split('Play Chainle')[0]
-    assert results.index('id="chn-answers"') < results.index('id="chn-report"')
+    # Under the last round.
+    assert html.index('data-round="4"') < html.index('id="chn-report"') < html.index('Play Chainle')
 
 
 def test_a_report_counts_for_a_word_the_round_offers(client, tiny):

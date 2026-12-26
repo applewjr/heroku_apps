@@ -81,6 +81,7 @@ def rounds(monkeypatch):
     monkeypatch.setattr(rc, 'rows_on', lambda first, last: [r for r in table.rows.values() if first <= r[0] <= last])
     rc._sets.forget()
     monkeypatch.setattr(rc, '_today', lambda: DAY)
+    monkeypatch.setattr(rc, '_puzzle_today', lambda: DAY)
     return table
 
 

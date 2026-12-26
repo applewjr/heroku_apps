@@ -1,13 +1,13 @@
 {% extends 'base.html' %}
 
-{% block title %}Chainle Answers & Hints - Solver for Today's Rounds{% endblock %}
+{% block title %}Chainle Answers Today - Hints for All 5 Rounds{% endblock %}
 
 {% block meta %}
-<meta name="description" content="Chainle answers and hints for today's rounds: type the clue words to see the best linking words, or take a spoiler-free hint first.">
+<meta name="description" content="All five of today's Chainle rounds on one page: a hint for each, and the best answers one tap away. Most days the clues are already filled in.">
 <link rel="canonical" href="https://www.jamesapplewhite.com/chainle">
 <meta name="keywords" content="chainle solver, chainle hint, chainle answer, chainle help, daily word chain, word bridge puzzle">
-<meta property="og:title" content="Chainle Answers & Hints - Solver for Today's Rounds">
-<meta property="og:description" content="Stuck on a Chainle round? Enter the clue words and get spoiler-free help: a hint first, then the words that link your clues, revealed one letter at a time. Works for bridge and closest-meaning rounds.">
+<meta property="og:title" content="Chainle Answers Today - Hints for All 5 Rounds">
+<meta property="og:description" content="All five of today's Chainle rounds on one page: a hint for each, and the best answers one tap away. Most days the clues are already filled in.">
 <meta property="og:url" content="https://www.jamesapplewhite.com/chainle">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="JJ Apps">
@@ -34,7 +34,7 @@
       "name": "How does this solver help without spoiling the answer?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Type the clue words for a round. The solver gives a hint first: the phrases the best word makes with each clue, with the word hidden, such as SNOW____ and FOOT____, and how many letters it has. Tap Show first letter for a bigger hint, then Show next letter for each letter after that. Below the hint, the best words are listed with every letter hidden. Tap Show letter to uncover one letter at a time, Reveal to see the whole word, or Show all answers to see every word at once. Tap a revealed word to copy it, then paste it into the game."
+        "text": "Each round opens with a hint only: how many letters the best word has, its first letter, and how it links the clues. The words stay hidden until you tap Show answers on that round, or Show all answers for all five. A round then lists its best three words, strongest first, and Show more words adds the rest. Tap a word to copy it, then paste it into the game."
       }
     },{% if rounds_on %}
     {
@@ -42,7 +42,7 @@
       "name": "Can it fill in today's rounds?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Often, yes. Players enter each day's clues into this solver as they play, so once other players have entered today's rounds, they show under an empty round: tap the clues that match your game, and that day's rounds fill in for you - they did the work. Chainle runs on more than one site, each with its own rounds, so some days players enter more than one set; tap the one that matches your game, and check each round matches. Yesterday's rounds stay on offer for a day too, for players still on yesterday's puzzle. Playing an older puzzle? Type its clues as usual."
+        "text": "Most days it already has. Players enter each day's clues into this solver as they play, so once other players have entered today's rounds, all five are filled in when you open the page - they did the work. Check the clues match your game: Chainle runs on more than one site, each with its own rounds, so now and then there is more than one set to pick from. Yesterday's rounds stay one tap away for a day, for players still on yesterday's puzzle. Playing an older puzzle? Tap Type my own and enter its clues."
       }
     },{% endif %}
     {
@@ -66,7 +66,7 @@
       "name": "What if Chainle refuses a word?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Chainle only takes dictionary words: it turns down plurals, names and filler words, and words too close to a clue. The solver leaves those out, but if the game still refuses one of its suggestions, tell us in the box under the answers. The last word you copied is already in it, or type the word yourself. We take every report into account when updating the list."
+        "text": "Chainle only takes dictionary words: it turns down plurals, names and filler words, and words too close to a clue. The solver leaves those out, but if the game still refuses one of its suggestions, tell us in the box under the rounds. The last word you copied is already in it, or type the word yourself. We take every report into account when updating the list."
       }
     },
     {
@@ -100,124 +100,99 @@
     background-color: #fbf0f0; border: 1px solid #ecd3d3; color: #a55; font-size: 14px;
 }
 
-/* ---------- rounds ---------- */
-.chn-rounds {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 6px;
-    max-width: 440px;
-    margin: 18px auto 0;
-    padding: 0 12px;
-}
-.chn-round {
-    position: relative;
-    background-color: #fff;
-    border: 1px solid #cdd8d7;
-    border-radius: 8px;
-    color: #02484d;
-    font-family: inherit;
-    padding: 6px 2px;
-    min-height: 52px;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-    transition: all 0.15s ease;
-}
-.chn-round b { display: block; font-size: 17px; line-height: 1.2; }
-.chn-round span { display: block; font-size: 11px; color: #6b7280; }
-.chn-round:hover { background-color: #eef4f4; }
-.chn-round.active { background-color: #02484d; border-color: #02484d; color: #fff; }
-.chn-round.active span { color: #cfe3e3; }
-.chn-round.filled::after {
-    content: '';
-    position: absolute;
-    top: 5px;
-    right: 6px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background-color: #ffd700;
-}
-
-.chn-types { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin: 12px auto 0; padding: 0 12px; }
-.chn-type {
-    background-color: #fff;
-    border: 1px solid #cdd8d7;
-    border-radius: 999px;
-    color: #02484d;
-    font-family: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    padding: 7px 12px;
-    min-height: 36px;
-    cursor: pointer;
-}
-.chn-type.active { background-color: #02484d; border-color: #02484d; color: #fff; }
-
-/* ---------- clues ---------- */
-.chn-clues {
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-    max-width: 520px;
-    margin: 14px auto 0;
-    padding: 0 12px;
-}
-/* Too long to sit side by side (fitClues in the script): one per row. */
-.chn-clues.stacked { flex-direction: column; align-items: stretch; max-width: 420px; }
-.chn-clue {
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: 200px;
+/* ---------- today's rounds, above the five cards ---------- */
+/* Says whose rounds are on the page and offers the others. The heights here
+   and on the cards are held, so rounds that arrive after the page (the first
+   visit after a restart) don't push anything down. */
+.chn-offer {
     box-sizing: border-box;
-    min-height: 48px;
-    padding: 8px 10px;
-    border: 2px solid #02484d;
+    width: calc(100% - 16px);
+    max-width: 600px;
+    min-height: 116px;
+    margin: 14px auto 0;
+    padding: 12px 14px;
+    border: 1px solid #cdd8d7;
     border-radius: 8px;
-    background-color: #ffd700;
-    color: #02484d;
-    font-family: inherit;
-    font-size: 17px;   /* 16px+ keeps iOS from zooming on focus */
-    font-weight: 700;
-    letter-spacing: 1px;
-    text-align: center;
-    text-transform: uppercase;
+    background-color: #eef4f4;
+    text-align: left;
 }
-.chn-clue::placeholder { color: #8a7a20; font-weight: 600; letter-spacing: 0; text-transform: none; }
-.chn-clue:focus { outline: 3px solid #02484d; outline-offset: 1px; }
-.chn-clue[hidden] { display: none; }
-.chn-clues.stacked .chn-clue { flex: 0 0 auto; max-width: none; }
-.chn-hint-line { font-size: 13px; color: #6b7280; margin: 10px auto 0; max-width: 480px; min-height: 18px; padding: 0 12px; line-height: 1.5; }
+.chn-offer-text { font-size: 14px; color: #02484d; margin: 0 0 10px; line-height: 1.45; min-height: 40px; }
+.chn-offer-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.chn-offer-pick { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.chn-all-row { max-width: 600px; margin: 12px auto 0; padding: 0 8px; }
+.chn-all-row .chn-btn { width: 100%; font-size: 16px; min-height: 48px; }
 
-/* ---------- cards ---------- */
+/* ---------- the five rounds ---------- */
+#chn-rounds [hidden], #chn-offer [hidden] { display: none; }
 .chn-card {
     max-width: 600px;
     margin: 12px auto;
-    padding: 14px 16px;
+    padding: 12px 16px 14px;
     border: 1px solid #e9ecef;
     border-radius: 8px;
     background-color: #f8f9fa;
     text-align: left;
     box-sizing: border-box;
 }
-.chn-card-title { font-size: 15px; font-weight: 700; color: #02484d; margin-bottom: 8px; }
-.chn-note { font-size: 13px; color: #6b7280; margin: 8px 0 0; line-height: 1.5; }
-.chn-hint { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-top: 6px; }
-.chn-hint-label { font-size: 13px; color: #374151; min-width: 96px; }
-.chn-pattern {
-    display: inline-block;
-    background-color: #fff;
-    border: 1px solid #cdd8d7;
-    border-radius: 6px;
+.chn-head { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.chn-head h2 { font-size: 16px; font-weight: 700; color: #02484d; margin: 0; }
+.chn-kind { font-size: 13px; color: #6b7280; }
+/* Two classes, to beat base.html's select padding. */
+.chn-head .chn-type {
+    min-height: 40px;
     padding: 4px 8px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 1px;
+    border: 1px solid #cdd8d7;
+    background-color: #fff;
     color: #02484d;
+    font-family: inherit;
+    font-size: 16px;   /* 16px+ keeps iOS from zooming on focus */
+}
+.chn-head .chn-edit { margin-left: auto; }
+
+/* ---------- clues ---------- */
+/* A round the page filled in shows its clues as words; Edit clues, or a
+   round the player types, has the boxes. */
+.chn-words { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 48px; margin: 6px 0 0; color: #6b7280; }
+/* Flat and with no border: a label, not a button. */
+.chn-said {
+    background-color: #dfecec;
+    color: #02484d;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: 0.02em;
     overflow-wrap: anywhere;
 }
-.chn-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.chn-actions[hidden] { display: none; }   /* the flex above would beat [hidden] */
+.chn-clues { display: flex; gap: 8px; margin: 6px 0 0; }
+/* Too long to sit side by side (fitClues in the script): one per row. */
+.chn-clues.stacked { flex-direction: column; align-items: stretch; }
+.chn-clues .chn-clue {
+    flex: 1 1 0;
+    min-width: 0;
+    box-sizing: border-box;
+    min-height: 48px;
+    padding: 8px 12px;
+    border: 1px solid #b4c5c4;
+    border-radius: 10px;
+    background-color: #fff;
+    color: #02484d;
+    font-family: inherit;
+    font-size: 17px;   /* 16px+ keeps iOS from zooming on focus */
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-align: left;
+    text-transform: uppercase;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.chn-clue::placeholder { color: #6b7280; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.chn-clues .chn-clue:focus { outline: none; border-color: #02484d; box-shadow: 0 0 0 3px rgba(2, 72, 77, 0.2); }
+.chn-clues.stacked .chn-clue { flex: 0 0 auto; }
+.chn-hint { font-size: 14px; color: #374151; margin: 8px 0 10px; line-height: 1.45; min-height: 41px; overflow-wrap: anywhere; }
+.chn-hint b { color: #02484d; }
+.chn-note { font-size: 13px; color: #6b7280; margin: 8px 0 0; line-height: 1.5; }
+
 .chn-btn {
     background-color: #fff;
     border: 1px solid #cdd8d7;
@@ -235,36 +210,42 @@
 .chn-btn:hover { background-color: #eef4f4; }
 .chn-btn.primary { background-color: #02484d; border-color: #02484d; color: #fff; }
 .chn-btn.primary:hover { background-color: #03595f; }
+.chn-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.chn-show { width: 100%; }
 
 /* ---------- answers ---------- */
+.chn-answers { margin-top: 10px; }
 .chn-row {
     background-color: #fff;
     border: 1px solid #e9ecef;
     border-radius: 8px;
-    padding: 8px 10px;
+    padding: 6px 10px;
     margin: 6px 0;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px 10px;
+    gap: 4px 10px;
 }
+/* A word is a button: a tap copies it, to paste into the game. */
 .chn-word {
     flex: 1;
     min-width: 0;
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 16px;
     font-weight: 700;
-    letter-spacing: 2px;
-    color: #1f2937;
+    letter-spacing: 1.5px;
+    color: #02484d;
     overflow-wrap: anywhere;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
 }
-.chn-row.revealed .chn-word { color: #02484d; }
-/* A revealed word is a button: a tap copies it, to paste into the game. */
-button.chn-word { background: none; border: none; padding: 0; text-align: left; }
-button.chn-word, button.chn-pattern { cursor: pointer; -webkit-tap-highlight-color: transparent; }
-button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; text-underline-offset: 3px; }
+.chn-word:hover { text-decoration: underline; text-underline-offset: 3px; }
 .chn-why { flex-basis: 100%; font-size: 12px; color: #6b7280; line-height: 1.4; }
-/* A confirmed word (routes/chainle.py): in place of its bar, and in the hint. */
+/* A confirmed word (routes/chainle.py): in place of its bar. */
 .chn-checked {
     flex-shrink: 0;
     padding: 2px 8px;
@@ -282,10 +263,10 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
     flex-shrink: 0;
     border-radius: 6px;
     font-family: inherit;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    padding: 8px 10px;
-    min-height: 36px;
+    padding: 8px 12px;
+    min-height: 40px;
     cursor: pointer;
     background-color: #fff;
     border: 1px solid #cdd8d7;
@@ -294,9 +275,8 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
 .chn-row-btn:hover { background-color: #02484d; color: #fff; border-color: #02484d; }
 
 /* ---------- "Chainle refused a word?" ---------- */
-/* Under the answers whenever they show, so it never appears under a tap and
-   never pushes the ad below it down. /ribbit's suggest box, as one of this
-   page's cards. */
+/* One box for the page, under the five rounds and always there, so it never
+   appears under a tap. /ribbit's suggest box, as one of this page's cards. */
 .chn-report-label { display: block; font-size: 15px; font-weight: 700; color: #02484d; margin-bottom: 8px; }
 .chn-report-row { display: flex; gap: 8px; }
 /* Two classes, to beat base.html's input[type=text] padding. */
@@ -319,44 +299,8 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
 }
 .chn-report .chn-report-input::placeholder { letter-spacing: 0; text-transform: none; font-weight: 400; color: #9ca3af; }
 .chn-report .chn-btn { flex-shrink: 0; }
-.chn-report .chn-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 /* Room for two lines, so the card doesn't jump as the message changes. */
 .chn-report-status { min-height: 39px; }
-
-/* ---------- today's rounds ---------- */
-/* Under the clue boxes while the round is empty: the clues each of today's
-   sets has for it, one button each (routes/chainle.py). */
-.chn-offer {
-    box-sizing: border-box;
-    width: calc(100% - 24px);
-    max-width: 480px;
-    margin: 10px auto 0;
-    padding: 10px 12px;
-    border: 1px solid #cdd8d7;
-    border-radius: 8px;
-    background-color: #eef4f4;
-    text-align: left;
-}
-.chn-offer[hidden], .chn-offer-note[hidden] { display: none; }
-.chn-offer-text { font-size: 14px; font-weight: 600; color: #02484d; margin: 0 0 8px; line-height: 1.4; }
-.chn-offer-picks { display: flex; flex-wrap: wrap; gap: 8px; }
-.chn-offer-pick {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    max-width: 100%;
-    text-align: left;
-}
-.chn-offer-clues {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 1px;
-    overflow-wrap: anywhere;
-}
-.chn-offer-site { font-size: 11px; font-weight: 600; color: #6b7280; }
-.chn-offer-note { font-size: 13px; color: #02484d; margin: 8px auto 0; max-width: 480px; padding: 0 12px; line-height: 1.5; }
 
 .chn-new-btn {
     background-color: #f8f9fa;
@@ -418,10 +362,8 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
 .chn-toast.warn { background-color: #ff6b6b; border: 2px solid #e55555; }
 
 @media (max-width: 480px) {
-    .chn-card { margin: 10px 8px; padding: 12px; }
-    /* Show more and Show all answers share one row on a phone. */
-    #chn-answers .chn-actions .chn-btn { flex: 1 1 0; padding: 8px 10px; }
-    .chn-word { font-size: 15px; letter-spacing: 1.5px; }
+    .chn-card { margin: 10px 8px; padding: 10px 12px 12px; }
+    .instructions { margin: 20px 8px; }
     .chn-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
 }
 </style>
@@ -431,9 +373,9 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
 
 <center>
 <br>
-<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">Chainle Answers &amp; Hints</h1>
+<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">Chainle Answers &amp; Hints Today</h1>
 {% if vocab_size %}
-<p class="chn-sub" id="chn-data-ok">Spoiler-free help for every Chainle round, from {{ '{:,}'.format(vocab_size) }} words. A hint first; answers only when you ask.</p>
+<p class="chn-sub" id="chn-data-ok">A hint for each of the five rounds, and the best answers from {{ '{:,}'.format(vocab_size) }} words.</p>
 {% else %}
 <div class="chn-notice" role="alert">The solver is unavailable right now. Please try again in a few minutes.</div>
 {% endif %}
@@ -445,70 +387,83 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
         <span class="instructions-toggle-icon">&#9660;</span>
     </div>
     <div class="instructions-body">
-        <strong>1. Pick the round.</strong> Rounds 1 to 3 are two-word bridges, round 4 has three
-        clues, and round 5 asks for the closest meaning. If a round looks different, switch its type.
+        {% if rounds_on %}
+        <strong>1. Check the clues.</strong> Most days today's five rounds are already filled in,
+        because other players entered them. If they don't match your game, tap
+        <strong>Yesterday's rounds</strong>, or <strong>Type my own</strong> and enter your clues.
+        {% else %}
+        <strong>1. Type the clue words.</strong> Rounds 1 to 3 have two clues, round 4 has three, and
+        round 5 has one.
+        {% endif %}
         <br><br>
-        <strong>2. Type the clue words.</strong> The hint appears as soon as every clue is in.{% if rounds_on %}
-        Once other players have entered today's rounds, they show under an empty round: tap the
-        clues that match your game, and that day's rounds fill in.{% endif %}
+        <strong>2. Read the hint.</strong> Each round gives the best word's length and first letter,
+        and how it links the clues.
         <br><br>
-        <strong>3. Take a hint.</strong> First you see the phrases the best word makes with each
-        clue, with the word hidden, and its length. <strong>Show first letter</strong>, then
-        <strong>Show next letter</strong>, uncovers it one letter at a time. Below,
-        <strong>Possible answers</strong> lists the best words, each hidden until you tap
-        <strong>Show letter</strong> or <strong>Reveal</strong>, or <strong>Show all answers</strong>
-        to see them all.
+        <strong>3. Show the answers.</strong> <strong>Show answers</strong> opens one round's best three
+        words, strongest first. <strong>Show all answers</strong> opens every round.
+        <strong>Show more words</strong> lists the rest.
         <br><br>
-        <strong>4. Copy it into the game.</strong> Tap a revealed word to copy it, then paste it
-        into Chainle. If the game refuses it, tell us in the box under the answers, then try the
-        next word.
+        <strong>4. Copy it into the game.</strong> Tap a word to copy it, then paste it into Chainle. If
+        the game refuses it, tell us in the box under the rounds, then try the next word.
     </div>
 </div>
 
-<div class="chn-rounds" id="chn-rounds" role="tablist" aria-label="Rounds"></div>
-<div class="chn-types" id="chn-types" role="group" aria-label="Round type">
-    <button type="button" class="chn-type" data-type="pair">Two clues</button>
-    <button type="button" class="chn-type" data-type="triple">Three clues</button>
-    <button type="button" class="chn-type" data-type="meaning">Closest meaning</button>
-</div>
-<div class="chn-clues" id="chn-clues">
-    <input type="text" class="chn-clue" data-n="0" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" aria-label="Clue 1" placeholder="Clue 1">
-    <input type="text" class="chn-clue" data-n="1" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" aria-label="Clue 2" placeholder="Clue 2">
-    <input type="text" class="chn-clue" data-n="2" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" aria-label="Clue 3" placeholder="Clue 3">
-</div>
-<p class="chn-hint-line" id="chn-hint-line"></p>
 {% if rounds_on %}
-<div class="chn-offer" id="chn-offer" hidden>
-    <p class="chn-offer-text" id="chn-offer-one">Other players already entered today's round <span class="chn-offer-n">1</span> for you. Tap it if it matches your game:</p>
-    <p class="chn-offer-text" id="chn-offer-many" hidden>Players entered more than one round <span class="chn-offer-n">1</span> today. Tap the one that matches your game:</p>
-    <div class="chn-offer-picks" id="chn-offer-picks"></div>
+<div class="chn-offer" id="chn-offer">
+    <p class="chn-offer-text" id="chn-offer-text" aria-live="polite">{% if fill %}Rounds for {{ board.label }}, entered by other players. Check they match your game.{% else %}Looking for today's rounds...{% endif %}</p>
+    <div class="chn-offer-picks">
+        <span id="chn-offer-picks" style="display: contents;"></span>
+        <button type="button" class="chn-btn" id="chn-own"{% if not fill %} hidden{% endif %}>Type my own</button>
+    </div>
 </div>
-<p class="chn-offer-note" id="chn-offer-note" hidden>Filled in from the rounds other players entered. Check each one matches your game.</p>
 {% endif %}
+<div class="chn-all-row"><button type="button" class="chn-btn primary" id="chn-all"{% if not (fill and fill.solved) %} disabled{% endif %}>Show all answers</button></div>
 
-<div id="chn-results" aria-live="polite" hidden>
-    <div class="chn-card" id="chn-hint-card">
-        <div class="chn-card-title">Hint</div>
-        <div id="chn-hint-body"></div>
+{# The cards are drawn here with today's rounds in them, so they're on the
+   page before its script runs; the script then keeps the same elements up to
+   date (renderRound). #}
+{% set labels = {'pair': 'Two clues', 'triple': 'Three clues', 'meaning': 'Closest meaning'} %}
+<div id="chn-rounds">
+{% for usual in ['pair', 'pair', 'pair', 'triple', 'meaning'] %}
+{% set n = loop.index %}
+{% set words = fill.rounds.get(n | string) if fill else none %}
+{% set reply = fill.solved.get(n | string) if words else none %}
+{% set type = {1: 'meaning', 2: 'pair', 3: 'triple'}[words | length] if words else usual %}
+{% set count = {'pair': 2, 'triple': 3, 'meaning': 1}[type] %}
+<section class="chn-card" data-round="{{ loop.index0 }}" aria-labelledby="chn-r{{ n }}">
+    <div class="chn-head">
+        <h2 id="chn-r{{ n }}">Round {{ n }}</h2>
+        <span class="chn-kind"{% if not words %} hidden{% endif %}>{{ labels[type] }}</span>
+        <select class="chn-type" aria-label="Round {{ n }} type"{% if words %} hidden{% endif %}>
+            {% for key, label in labels.items() %}<option value="{{ key }}"{% if key == type %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button type="button" class="chn-row-btn chn-edit" aria-label="Edit round {{ n }}'s clues"{% if not words %} hidden{% endif %}>Edit clues</button>
     </div>
-    <div class="chn-card" id="chn-answers">
-        <div class="chn-card-title">Possible answers</div>
-        <div id="chn-answer-list"></div>
-        <div class="chn-actions" id="chn-answer-actions">
-            <button type="button" class="chn-btn" id="chn-more" hidden>Show more</button>
-            <button type="button" class="chn-btn" id="chn-reveal-all" hidden>Show all answers</button>
-        </div>
+    <p class="chn-words"{% if not words %} hidden{% endif %}>{% for w in words or [] %}{% if not loop.first %} + {% endif %}<span class="chn-said">{{ w }}</span>{% endfor %}</p>
+    <div class="chn-clues"{% if words %} hidden{% endif %}>
+        {% for m in range(3) %}
+        <input type="text" class="chn-clue" data-n="{{ m }}" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" aria-label="Round {{ n }}, clue {{ m + 1 }}" placeholder="{{ 'Clue word' if type == 'meaning' else 'Clue ' ~ (m + 1) }}"{% if m >= count %} hidden{% endif %}>
+        {% endfor %}
     </div>
-    <div class="chn-card chn-report" id="chn-report">
-        <label class="chn-report-label" for="chn-report-input">Chainle refused a word?</label>
-        <div class="chn-report-row">
-            <input type="text" id="chn-report-input" class="chn-report-input" maxlength="40" autocomplete="off"
-                   autocapitalize="characters" autocorrect="off" spellcheck="false"
-                   placeholder="type the word" aria-describedby="chn-report-status">
-            <button type="button" class="chn-btn primary" id="chn-report-btn">Report</button>
-        </div>
-        <p class="chn-note chn-report-status" id="chn-report-status" aria-live="polite">The last word you copied fills in here. Only for words the game wouldn't take, not a low score.</p>
+    <p class="chn-hint">{% if reply %}<b>Hint:</b> {{ reply.hint }}{% elif not words %}Type the {{ 'clue word' if count == 1 else count ~ ' clue words' }}.{% endif %}</p>
+    <button type="button" class="chn-btn chn-show" aria-expanded="false" aria-controls="chn-a{{ n }}"{% if not (reply and reply.suggestions) %} disabled{% endif %}>Show answers</button>
+    <div class="chn-answers" id="chn-a{{ n }}" hidden>
+        <div class="chn-list"></div>
+        <button type="button" class="chn-btn chn-more" hidden>Show more words</button>
     </div>
+</section>
+{% endfor %}
+</div>
+
+<div class="chn-card chn-report" id="chn-report">
+    <label class="chn-report-label" for="chn-report-input">Chainle refused a word?</label>
+    <div class="chn-report-row">
+        <input type="text" id="chn-report-input" class="chn-report-input" maxlength="40" autocomplete="off"
+               autocapitalize="characters" autocorrect="off" spellcheck="false"
+               placeholder="type the word" aria-describedby="chn-report-status">
+        <button type="button" class="chn-btn primary" id="chn-report-btn">Report</button>
+    </div>
+    <p class="chn-note chn-report-status" id="chn-report-status" aria-live="polite">The last word you copied fills in here. Only for words the game wouldn't take, not a low score.</p>
 </div>
 
 <br>
@@ -529,12 +484,12 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">How does this solver help without spoiling the answer?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Type the clue words for a round. The solver gives a hint first: the phrases the best word makes with each clue, with the word hidden, such as SNOW____ and FOOT____, and how many letters it has. Tap Show first letter for a bigger hint, then Show next letter for each letter after that. Below the hint, the best words are listed with every letter hidden. Tap Show letter to uncover one letter at a time, Reveal to see the whole word, or Show all answers to see every word at once. Tap a revealed word to copy it, then paste it into the game.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Each round opens with a hint only: how many letters the best word has, its first letter, and how it links the clues. The words stay hidden until you tap Show answers on that round, or Show all answers for all five. A round then lists its best three words, strongest first, and Show more words adds the rest. Tap a word to copy it, then paste it into the game.</p>
     </div>
     {% if rounds_on %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">Can it fill in today's rounds?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Often, yes. Players enter each day's clues into this solver as they play, so once other players have entered today's rounds, they show under an empty round: tap the clues that match your game, and that day's rounds fill in for you - they did the work. Chainle runs on more than one site, each with its own rounds, so some days players enter more than one set; tap the one that matches your game, and check each round matches. Yesterday's rounds stay on offer for a day too, for players still on yesterday's puzzle. Playing an older puzzle? Type its clues as usual.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Most days it already has. Players enter each day's clues into this solver as they play, so once other players have entered today's rounds, all five are filled in when you open the page - they did the work. Check the clues match your game: Chainle runs on more than one site, each with its own rounds, so now and then there is more than one set to pick from. Yesterday's rounds stay one tap away for a day, for players still on yesterday's puzzle. Playing an older puzzle? Tap Type my own and enter its clues.</p>
     </div>
     {% endif %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
@@ -547,7 +502,7 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">What if Chainle refuses a word?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Chainle only takes dictionary words: it turns down plurals, names and filler words, and words too close to a clue. The solver leaves those out, but if the game still refuses one of its suggestions, tell us in the box under the answers. The last word you copied is already in it, or type the word yourself. We take every report into account when updating the list.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Chainle only takes dictionary words: it turns down plurals, names and filler words, and words too close to a clue. The solver leaves those out, but if the game still refuses one of its suggestions, tell us in the box under the rounds. The last word you copied is already in it, or type the word yourself. We take every report into account when updating the list.</p>
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">Does it work for older puzzles?</p>
@@ -575,337 +530,401 @@ button.chn-word:hover, button.chn-pattern:hover { text-decoration: underline; te
 </center>
 
 <script>
-document.addEventListener('DOMContentLoaded', () => {
-
+// Runs as soon as it's read, not on DOMContentLoaded: a player's own rounds
+// then replace the ones above before the page is likely to be seen.
+(() => {
     const STORAGE_KEY = 'chainleSolverState_v1';
     const POST_URL = '/chainle';
-    // Today's rounds are offered while they're on; a round the player uses
+    // Today's rounds are filled in while they're on; a round the player uses
     // is logged either way.
     const ROUNDS_ON = {{ 'true' if rounds_on else 'false' }};
+    // The rounds as the server last knew them: {day, label, sets}, sets null
+    // if it hasn't looked since it started (routes/chainle.py first_paint).
+    const FIRST_BOARD = {{ board | default(none) | tojson }};
     // The daily game's rounds: three two-word bridges, a three-word one, then
     // the closest meaning. Each round's type can be switched.
     const DEFAULT_TYPES = ['pair', 'pair', 'pair', 'triple', 'meaning'];
     const TYPE_CLUES = {pair: 2, triple: 3, meaning: 1};
     const TYPE_KIND = {pair: 'bridge', triple: 'bridge', meaning: 'meaning'};
-    const TYPE_LABEL = {pair: 'Pair', triple: 'Triple', meaning: 'Meaning'};
-    const ROWS_STEP = 5;
+    const TYPE_LABEL = {pair: 'Two clues', triple: 'Three clues', meaning: 'Closest meaning'};
+    const TYPE_OF = {1: 'meaning', 2: 'pair', 3: 'triple'};
+    // Three words first: the best one is nearly always among them.
+    const ROWS_FIRST = 3;
+    const HOUR = 36e5;
 
     /* ---------- state ---------- */
-    // reveals: letters shown per word. The hint's word is the list's first,
-    // so the hint and that row share a count. report: the word in the
-    // "Chainle refused a word?" box, the last one copied unless the player
-    // typed another. from: how the clues came, 'typed', 'loaded' (from
-    // today's rounds) or 'edited' (loaded, then changed). logged: the clues
-    // as last sent to the round log.
-    const fresh = type => ({type, clues: ['', '', ''], reveals: {}, shown: ROWS_STEP, report: '',
-                            from: 'typed', logged: ''});
+    // open: its answers are showing. more: all of them. from: how the clues
+    // came, 'typed', 'loaded' (from today's rounds) or 'edited' (loaded, then
+    // changed). logged: the clues as last sent to the round log. editing: a
+    // loaded round with its boxes open (not saved).
+    const fresh = type => ({type, clues: ['', '', ''], open: false, more: false, from: 'typed', logged: '', editing: false});
     let rounds = DEFAULT_TYPES.map(fresh);
-    let current = 0;
-    let last = null;               // the solver's reply for the current round
-    let fetchTimer = null, fetchSeq = 0;
-    // Marks this page load's first solve, so the server logs one use of it
-    // however many solves follow (extensions.log_solve).
-    let firstSolve = true;
+    let report = '';               // the word in the "Chainle refused a word?" box
+    let cleared = false;           // the player emptied the board: don't fill it again by itself
+    let boardDay = '';             // the puzzle's day when the board was last filled or cleared
+    let board = null;              // the server's rounds, as FIRST_BOARD
+    let sets = [];                 // its sets: [{site, when, rounds: {'1': [clue words]}, solved}]
+    let setsAt = 0;                // when they were last asked for
+    let touched = false;           // the player has used this page since it opened
+    let hiddenAt = 0;
+    let copiedFrom = -1;           // the round the last copied word came from
+    const replies = [];            // the solver's reply per round: {sig, data}
+    const timers = [];
+    const asking = [];             // per round, the clues a solve is out for
+    // Marks this page load's first use, so the server logs one however many
+    // follow (extensions.log_solve): a solve of clues the player typed, or
+    // answers opened on rounds the page filled in.
+    let firstUse = true;
 
     const roundsEl = document.getElementById('chn-rounds');
-    const typesEl = document.getElementById('chn-types');
-    const clueEls = [...document.querySelectorAll('.chn-clue')];
-    const hintLine = document.getElementById('chn-hint-line');
-    const resultsEl = document.getElementById('chn-results');
-    const hintBody = document.getElementById('chn-hint-body');
-    const moreBtn = document.getElementById('chn-more');
-    const revealAll = document.getElementById('chn-reveal-all');
-    const answerActions = document.getElementById('chn-answer-actions');
-    const listEl = document.getElementById('chn-answer-list');
-    const reportBox = document.getElementById('chn-report');
+    const cards = [...roundsEl.querySelectorAll('[data-round]')].map(el => ({
+        el,
+        kind: el.querySelector('.chn-kind'), type: el.querySelector('.chn-type'), edit: el.querySelector('.chn-edit'),
+        words: el.querySelector('.chn-words'), box: el.querySelector('.chn-clues'),
+        clues: [...el.querySelectorAll('[data-n]')], hint: el.querySelector('.chn-hint'),
+        show: el.querySelector('.chn-show'), answers: el.querySelector('.chn-answers'),
+        list: el.querySelector('.chn-list'), more: el.querySelector('.chn-more')}));
+    const allBtn = document.getElementById('chn-all');
+    const offerEl = document.getElementById('chn-offer');
+    const offerText = document.getElementById('chn-offer-text');
+    const offerPicks = document.getElementById('chn-offer-picks');
+    const ownBtn = document.getElementById('chn-own');
     const reportInput = document.getElementById('chn-report-input');
     const reportBtn = document.getElementById('chn-report-btn');
     const reportStatus = document.getElementById('chn-report-status');
     const REPORT_NOTE = reportStatus.textContent;
+    const DATA_OK = !!document.getElementById('chn-data-ok');
 
     const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-    const round = () => rounds[current];
     const need = r => TYPE_CLUES[r.type];
     const cluesOf = r => r.clues.slice(0, need(r)).map(c => c.trim().toUpperCase());
     const ready = r => cluesOf(r).every(c => /^[A-Z]+$/.test(c));
+    const isEmpty = r => cluesOf(r).every(c => !c);
+    const isOwn = r => r.from !== 'loaded' && !isEmpty(r);
+    const sigOf = r => TYPE_KIND[r.type] + ' ' + cluesOf(r).join(' ');
+    // The reply for the clues a round has now, never for ones since changed.
+    const replyOf = i => replies[i] && replies[i].sig === sigOf(rounds[i]) ? replies[i].data : null;
+    const wordsOf = i => { const d = replyOf(i); return d && !(d.unknown && d.unknown.length) ? d.suggestions : []; };
 
     /* ---------- rendering ---------- */
-    function renderRounds() {
-        roundsEl.innerHTML = '';
-        rounds.forEach((r, i) => {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'chn-round' + (i === current ? ' active' : '') + (r.clues.some(c => c.trim()) ? ' filled' : '');
-            b.setAttribute('role', 'tab');
-            b.setAttribute('aria-selected', i === current ? 'true' : 'false');
-            b.innerHTML = '<b>' + (i + 1) + '</b><span>' + TYPE_LABEL[r.type] + '</span>';
-            b.addEventListener('click', () => selectRound(i));
-            roundsEl.appendChild(b);
-        });
-    }
-
-    function renderClues() {
-        const r = round();
-        typesEl.querySelectorAll('.chn-type').forEach(b => b.classList.toggle('active', b.dataset.type === r.type));
-        clueEls.forEach((el, n) => {
+    function renderRound(i) {
+        const r = rounds[i], c = cards[i];
+        const asWords = r.from === 'loaded' && ready(r) && !r.editing;
+        c.kind.hidden = c.edit.hidden = c.words.hidden = !asWords;
+        c.type.hidden = c.box.hidden = asWords;
+        c.kind.textContent = TYPE_LABEL[r.type];
+        c.type.value = r.type;
+        if (asWords) {
+            const parts = [];
+            cluesOf(r).forEach((w, k) => {
+                if (k) parts.push(' + ');
+                const said = document.createElement('span');
+                said.className = 'chn-said';
+                said.textContent = w;
+                parts.push(said);
+            });
+            c.words.replaceChildren(...parts);
+        }
+        c.clues.forEach((el, n) => {
             el.hidden = n >= need(r);
             if (el.value !== r.clues[n]) el.value = r.clues[n];
             el.placeholder = r.type === 'meaning' ? 'Clue word' : 'Clue ' + (n + 1);
         });
-        const left = cluesOf(r).filter(c => !c).length;
-        hintLine.textContent = left
-            ? (r.type === 'meaning' ? 'Type the clue word.' : 'Type the ' + need(r) + ' clue words.')
-            : '';
-        fitClues();
+        if (!asWords) fitClues(i);
+
+        const reply = replyOf(i), words = wordsOf(i);
+        if (reply) c.hint.innerHTML = (words.length ? '<b>Hint:</b> ' : '') + esc(reply.hint);
+        else c.hint.textContent = ready(r) ? '' : 'Type the ' + (need(r) === 1 ? 'clue word' : need(r) + ' clue words') + '.';
+        const open = r.open && words.length > 0;
+        c.show.disabled = !words.length;
+        c.show.textContent = open ? 'Hide answers' : 'Show answers';
+        c.show.setAttribute('aria-expanded', open ? 'true' : 'false');
+        c.answers.hidden = !open;
+        c.more.hidden = r.more || words.length <= ROWS_FIRST;
+        c.list.innerHTML = open ? words.slice(0, r.more ? words.length : ROWS_FIRST).map(rowHtml).join('') : '';
+    }
+
+    // The mark on a confirmed word.
+    const CHECKED = '<span class="chn-checked" title="Entered by hand, by someone who had played the round">Checked</span>';
+
+    function why(s) {
+        const makes = (s.phrases || []).filter(Boolean).join(' and ');
+        if (s.checked) return 'Entered by hand, by someone who had played the round' + (makes ? '. Makes ' + makes : '');
+        return makes ? 'Makes ' + makes : '';
+    }
+
+    function rowHtml(s) {
+        const said = why(s);
+        return '<div class="chn-row"><button type="button" class="chn-word" data-copy="' + esc(s.word) + '" title="Copy ' + esc(s.word) + '">' + esc(s.word) + '</button>' +
+            (s.checked ? CHECKED : '<span class="chn-bar" title="How strongly it links the clues, compared with the best"><span style="width:' +
+            Math.max(4, Math.round(s.strength * 100)) + '%"></span></span>') +
+            '<button type="button" class="chn-row-btn" data-copy="' + esc(s.word) + '" aria-label="Copy ' + esc(s.word) + '">Copy</button>' +
+            (said ? '<span class="chn-why">' + esc(said) + '</span>' : '') + '</div>';
     }
 
     // Clues sit side by side while the longest fits its box, else one per
     // row. The font can't shrink to fit instead: under 16px, iPhones zoom in.
-    const cluesBox = document.getElementById('chn-clues');
     const ruler = document.createElement('canvas').getContext('2d');
-    function fitClues() {
-        const shown = clueEls.slice(0, need(round()));
-        cluesBox.classList.remove('stacked');
+    function fitClues(i) {
+        const c = cards[i], shown = c.clues.slice(0, need(rounds[i]));
+        c.box.classList.remove('stacked');
         const longest = shown.reduce((a, el) => el.value.length > a.length ? el.value : a, '');
         if (shown.length < 2 || !longest) return;
         const st = getComputedStyle(shown[0]);
         ruler.font = st.fontWeight + ' ' + st.fontSize + ' ' + st.fontFamily;
         const text = ruler.measureText(longest.toUpperCase()).width + (parseFloat(st.letterSpacing) || 0) * longest.length;
         const room = shown[0].clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
-        if (text > room) cluesBox.classList.add('stacked');
+        if (text > room) c.box.classList.add('stacked');
     }
-    window.addEventListener('resize', fitClues);
+    window.addEventListener('resize', () => cards.forEach((c, i) => { if (!c.box.hidden) fitClues(i); }));
 
-    // The mark on a confirmed word: in the hint, and on its row.
-    const CHECKED = '<span class="chn-checked" title="Entered by hand, by someone who had played the round">Checked</span>';
-
-    function hintHtml() {
-        const r = round();
-        const top = last.suggestions[0];
-        if (!top) return '<p class="chn-note">No suggestions for these clues. Check they match the game.</p>';
-        const clues = last.clues;
-        let html = '';
-        if (top.type === 'link') {
-            html += '<div class="chn-hint"><span class="chn-hint-label">Goes with every clue</span>' +
-                top.patterns.map(p => '<span class="chn-pattern">' + esc(p) + '</span>').join(' ') + '</div>';
-        } else if (top.type === 'synonym' || last.kind === 'meaning') {
-            html += '<div class="chn-hint"><span class="chn-hint-label">Means about the same as</span>' +
-                '<span class="chn-pattern">' + esc(clues[0]) + '</span></div>';
-        } else {
-            html += '<div class="chn-hint"><span class="chn-hint-label">Close in meaning to</span>' +
-                clues.map(c => '<span class="chn-pattern">' + esc(c) + '</span>').join(' ') + '</div>';
-        }
-        // One letter per tap until the whole word shows; then it copies.
-        const word = top.word;
-        const count = Math.min(r.reveals[word] || 0, word.length);
-        const done = count >= word.length;
-        html += '<div class="chn-hint"><span class="chn-hint-label">' + (top.checked ? 'Best word' : 'Top pick') + '</span>' + (done
-            ? '<button type="button" class="chn-pattern" data-copy="' + esc(word) + '" title="Copy ' + esc(word) + '">' + esc(word) + '</button>'
-            : '<span class="chn-pattern">' + esc(masked(word, count)) + '</span>') +
-            '<span class="chn-note" style="margin: 0;">' + word.length + ' letters</span>' + (top.checked ? CHECKED : '') + '</div>';
-        html += '<div class="chn-actions">' + (done
-            ? '<button type="button" class="chn-btn" data-copy="' + esc(word) + '">&#128203; Copy ' + esc(word) + '</button>'
-            : '<button type="button" class="chn-btn" id="chn-next-letter">&#128161; ' +
-              (count ? 'Show next letter' : 'Show first letter') + '</button>') + '</div>';
-        return html;
-    }
-
-    function masked(word, count) {
-        return word.split('').map((c, i) => i < count ? c : '_').join('');
-    }
-
-    function why(s) {
-        if (s.checked) {
-            return 'Entered by hand, by someone who had played the round' +
-                (s.type === 'link' ? '. Makes ' + s.phrases.filter(Boolean).join(' and ') : '');
-        }
-        if (s.type === 'link') return 'Makes ' + s.phrases.filter(Boolean).join(' and ');
-        if (s.type === 'synonym') return 'A dictionary synonym';
-        if (s.type === 'related') return 'A related word in the dictionary';
-        return last.kind === 'meaning' ? 'Close in meaning' : 'Close in meaning to every clue';
-    }
-
-    // The words, each hidden until revealed letter by letter. A revealed
-    // word is a button that copies it.
-    function renderAnswers() {
-        const r = round();
-        const words = last ? last.suggestions : [];
-        // Show more until every word is listed, Show all answers until every
-        // word is out.
-        moreBtn.hidden = words.length <= r.shown;
-        revealAll.hidden = !words.length ||
-            (r.shown >= words.length && words.every(w => (r.reveals[w.word] || 0) >= w.word.length));
-        answerActions.hidden = moreBtn.hidden && revealAll.hidden;
-        let html = '';
-        words.slice(0, r.shown).forEach((s, idx) => {
-            const count = r.reveals[s.word] || 0;
-            const done = count >= s.word.length;
-            html += '<div class="chn-row' + (done ? ' revealed' : '') + '">' + (done
-                ? '<button type="button" class="chn-word" data-copy="' + esc(s.word) + '" title="Copy ' + esc(s.word) + '">' + esc(s.word) + '</button>'
-                : '<span class="chn-word">' + esc(masked(s.word, count)) + '</span>') +
-                (s.checked ? CHECKED : '<span class="chn-bar" title="How strongly it links the clues, compared with the best"><span style="width:' +
-                Math.max(4, Math.round(s.strength * 100)) + '%"></span></span>');
-            if (!done) {
-                html += '<button type="button" class="chn-row-btn" data-act="letter" data-idx="' + idx + '">Show letter</button>' +
-                    '<button type="button" class="chn-row-btn" data-act="all" data-idx="' + idx + '">Reveal</button>';
-            } else {
-                html += '<button type="button" class="chn-row-btn" data-copy="' + esc(s.word) + '">&#128203; Copy</button>' +
-                    '<span class="chn-why">' + esc(why(s)) + '</span>';
-            }
-            html += '</div>';
-        });
-        listEl.innerHTML = html;
-    }
-
-    function renderResults() {
-        const r = round();
-        resultsEl.hidden = !(ready(r) && last);
-        if (resultsEl.hidden) return;
-        if (last.unknown && last.unknown.length) {
-            hintBody.innerHTML = '<p class="chn-note">We don\'t know ' + last.unknown.map(esc).join(' or ') +
-                '. Check the spelling against the game.</p>';
-            document.getElementById('chn-answers').hidden = true;
-            reportBox.hidden = true;
-            return;
-        }
-        document.getElementById('chn-answers').hidden = !last.suggestions.length;
-        hintBody.innerHTML = hintHtml();
-        renderAnswers();
-        renderReport();
-    }
-
-    // The box holds the round's word, but never changes under the player's
-    // typing.
-    function renderReport() {
-        reportBox.hidden = !last.suggestions.length;
-        if (document.activeElement !== reportInput) reportInput.value = round().report;
+    const openable = () => rounds.filter((r, i) => wordsOf(i).length);
+    const allOpen = list => list.length > 0 && list.every(r => r.open);
+    function renderAll() {
+        const list = openable();
+        allBtn.disabled = !list.length;
+        allBtn.textContent = allOpen(list) ? 'Hide all answers' : 'Show all answers';
     }
 
     function render() {
-        renderRounds();
-        renderClues();
-        renderResults();
+        rounds.forEach((r, i) => renderRound(i));
+        renderAll();
         renderOffer();
+        if (document.activeElement !== reportInput) reportInput.value = report;
     }
+
+    /* ---------- today's rounds ---------- */
+    // routes/chainle.py: the rounds other players typed, grouped into each
+    // site's day by which rounds they typed together, and James's approvals.
+    // With one set for today, an empty board fills in from it; otherwise the
+    // player picks. A round the player uses is logged, but never one filled in
+    // and left as it is, so a set can't vote for itself. Players are never
+    // told how rounds are chosen.
+    const isWords = v => Array.isArray(v) && v.length >= 1 && v.length <= 3 &&
+        v.every(w => typeof w === 'string' && /^[A-Za-z]{1,20}$/.test(w));
+    const isSet = s => !!s && typeof s === 'object' && !!s.rounds && typeof s.rounds === 'object' &&
+        Object.keys(s.rounds).length > 0 &&
+        Object.entries(s.rounds).every(([k, v]) => /^[1-5]$/.test(k) && isWords(v));
+    // A round's words in any order, as the server matches them.
+    const wordsKey = words => words.map(w => w.toUpperCase()).sort().join(' ');
+    const sameRound = (r, words) => wordsKey(cluesOf(r)) === wordsKey(words);
+    const onBoard = s => Object.entries(s.rounds).every(([k, words]) => sameRound(rounds[k - 1], words));
+    const todays = () => sets.filter(s => s.when === 'today');
+    const nothingOwn = () => !rounds.some(isOwn);
+
+    // Whether the player could be entering this set. Until they type a clue
+    // of their own, any set could be theirs; after that, only one that has one
+    // of their rounds word for word (James, 2026-10-29). Their other rounds
+    // don't count against it: a typo mustn't hide it. And it must have a round
+    // to fill.
+    function canOffer(s) {
+        const own = rounds.some(isOwn);
+        const fits = !own || Object.entries(s.rounds).some(([k, words]) => isOwn(rounds[k - 1]) && sameRound(rounds[k - 1], words));
+        return fits && !onBoard(s) && Object.keys(s.rounds).some(k => !isOwn(rounds[k - 1]));
+    }
+
+    // Text only, never markup from the reply.
+    function renderOffer() {
+        if (!offerEl) return;
+        const here = sets.filter(canOffer), on = sets.find(onBoard), many = todays().length > 1;
+        let text;
+        if (on && on.when === 'today') text = 'Rounds for ' + board.label + ', entered by other players. Check they match your game.';
+        else if (on) text = "Yesterday's rounds, entered by other players. Check they match your game.";
+        else if (here.some(s => s.when === 'today')) {
+            text = many ? 'Players entered more than one set of rounds today. Tap the one that matches your game.'
+                        : "Other players already entered today's rounds for you. Tap to fill them in.";
+        } else if (!board || !board.sets) text = "Looking for today's rounds...";
+        else if (!todays().length && nothingOwn()) text = "Today's rounds aren't in yet. Type the clues from your game.";
+        else text = (rounds.some(r => r.from === 'loaded') ? 'Check the clues match your game.' : 'Type the clues from your game.') +
+            ' Each round is solved as you finish it.';
+        offerText.textContent = text;
+        offerPicks.replaceChildren(...here.map(s => {
+            const pick = document.createElement('button');
+            pick.type = 'button';
+            pick.className = 'chn-btn chn-offer-pick';
+            pick.dataset.set = String(sets.indexOf(s));
+            const alike = sets.filter(o => o.when === s.when).length > 1;
+            const day = s.when === 'yesterday' ? "Yesterday's rounds" : "Today's rounds";
+            pick.textContent = day + (alike ? ': ' + Object.values(s.rounds)[0].map(w => w.toUpperCase()).join(' + ') : '') +
+                (alike && typeof s.site === 'string' && s.site ? ' (' + s.site + ')' : '');
+            return pick;
+        }));
+        ownBtn.hidden = !rounds.some(r => r.from === 'loaded' && !isEmpty(r));
+    }
+
+    // The set's rounds, in place of every empty or filled-in one. Never over
+    // a round the player typed, so it needs no asking.
+    function putSet(s) {
+        rounds = rounds.map((r, k) => {
+            if (isOwn(r)) return r;
+            const words = s.rounds[String(k + 1)];
+            if (!words) return fresh(DEFAULT_TYPES[k]);
+            const next = fresh(TYPE_OF[words.length]);
+            next.clues = [0, 1, 2].map(m => (words[m] || '').toUpperCase());
+            next.from = 'loaded';
+            const solved = s.solved && s.solved[String(k + 1)];
+            if (solved && Array.isArray(solved.suggestions)) replies[k] = {sig: sigOf(next), data: solved};
+            return next;
+        });
+        cleared = false;
+        boardDay = board.day;
+    }
+
+    // The server's rounds: at the start, or on a page nobody has touched, a
+    // board that only holds an older puzzle's filled-in rounds makes way.
+    function takeBoard(b, untouched) {
+        if (!b || typeof b !== 'object') return;
+        board = b;
+        sets = (Array.isArray(b.sets) ? b.sets : []).filter(isSet);
+        const today = todays();
+        if (untouched && today.length && nothingOwn() && !(boardDay === b.day && (cleared || sets.some(onBoard)))) {
+            rounds = DEFAULT_TYPES.map(fresh);
+            cleared = false;
+        }
+        if (today.length === 1 && !cleared && rounds.every(isEmpty)) putSet(today[0]);
+        render();
+        save();
+        solveMissing();
+    }
+
+    function fetchSets() {
+        if (!ROUNDS_ON) return;
+        setsAt = Date.now();
+        fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action: 'todays_rounds'})
+        })
+            .then(r => { if (!r.ok) throw new Error('rounds failed: ' + r.status); return r.json(); })
+            .then(data => takeBoard(data, !touched))
+            .catch(() => {
+                if (board && !board.sets) { board = {...board, sets: []}; renderOffer(); }
+            });
+    }
+
+    if (offerPicks) offerPicks.addEventListener('click', e => {
+        const pick = e.target.closest('[data-set]');
+        const s = pick && sets[Number(pick.dataset.set)];
+        if (!s) return;
+        touched = true;
+        putSet(s);
+        render();
+        save();
+        solveMissing();
+    });
 
     /* ---------- actions ---------- */
-    function selectRound(i) {
-        noteUse();    // the round being left, if it solved
-        current = i;
-        last = null;
-        reportStatus.textContent = REPORT_NOTE;
-        render();
-        save();
-        schedule(0);
-        const r = round();
-        const empty = clueEls.findIndex((el, n) => n < need(r) && !r.clues[n].trim());
-        if (empty >= 0 && window.matchMedia('(hover: hover)').matches) clueEls[empty].focus();
-    }
-
-    function setType(type) {
-        const r = round();
-        if (r.type === type) return;
-        r.type = type;
-        if (r.from === 'loaded') r.from = 'edited';
-        r.reveals = {}; r.shown = ROWS_STEP; r.report = '';
-        reportStatus.textContent = REPORT_NOTE;
-        last = null;
-        render();
-        save();
-        schedule(0);
-    }
-
-    function resetBoard() {
+    function clearBoard() {
+        touched = true;
         rounds = DEFAULT_TYPES.map(fresh);
-        current = 0;
-        last = null;
+        cleared = true;
+        boardDay = board ? board.day : '';
+        report = '';
         reportStatus.textContent = REPORT_NOTE;
-        if (offerNote) offerNote.hidden = true;
         render();
         save();
-        roundsEl.scrollIntoView({block: 'start', behavior: 'smooth'});
+        if (window.matchMedia('(hover: hover)').matches) cards[0].clues[0].focus({preventScroll: true});
+    }
+    if (ownBtn) ownBtn.addEventListener('click', () => {
+        if (nothingOwn() || confirm('Clear all five rounds, and the clues you typed?')) clearBoard();
+    });
+    // As on /smush: asks first only when there's something to lose.
+    document.getElementById('chn-new').addEventListener('click', () => {
+        if (!nothingOwn() && !confirm('Reset the board and clear all five rounds?')) return;
+        clearBoard();
+        (offerEl || roundsEl).scrollIntoView({block: 'center', behavior: 'smooth'});
+    });
+
+    function changed(i) {
+        const r = rounds[i];
+        touched = true;
+        if (r.from === 'loaded') r.from = 'edited';
+        r.open = r.more = false;
+        renderRound(i);
+        renderAll();
+        renderOffer();
+        save();
     }
 
-    typesEl.querySelectorAll('.chn-type').forEach(b => b.addEventListener('click', () => setType(b.dataset.type)));
-
-    clueEls.forEach((el, n) => {
-        el.addEventListener('input', () => {
-            const clean = el.value.replace(/[^A-Za-z]/g, '').slice(0, 20);
-            if (clean !== el.value) el.value = clean;
-            const r = round();
-            if (r.clues[n] === clean) return;
-            r.clues[n] = clean;
-            if (r.from === 'loaded') r.from = 'edited';
-            r.reveals = {}; r.shown = ROWS_STEP; r.report = '';
-            reportStatus.textContent = REPORT_NOTE;
-            if (offerNote) offerNote.hidden = true;
-            renderRounds();
-            renderClues();
-            renderOffer();
-            save();
-            schedule(350);
+    cards.forEach((c, i) => {
+        c.type.addEventListener('change', () => {
+            rounds[i].type = c.type.value;
+            changed(i);
+            solveSoon(i, 0);
         });
-        el.addEventListener('keydown', e => {
-            if (e.key !== 'Enter') return;
-            e.preventDefault();
-            const nextEl = clueEls.find((other, m) => m > n && m < need(round()) && !other.value.trim());
-            if (nextEl) nextEl.focus(); else { el.blur(); schedule(0); }
+        c.edit.addEventListener('click', () => {
+            touched = true;
+            rounds[i].editing = true;
+            renderRound(i);
+            c.clues[0].focus();
         });
+        c.clues.forEach((el, n) => {
+            el.addEventListener('input', () => {
+                const clean = el.value.replace(/[^A-Za-z]/g, '').slice(0, 20);
+                if (clean !== el.value) el.value = clean;
+                if (rounds[i].clues[n] === clean) return;
+                rounds[i].clues[n] = clean;
+                changed(i);
+                solveSoon(i, 350);
+            });
+            el.addEventListener('keydown', e => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                const next = c.clues.find((other, m) => m > n && m < need(rounds[i]) && !other.value.trim());
+                if (next) next.focus(); else { el.blur(); solveSoon(i, 0); }
+            });
+        });
+        c.show.addEventListener('click', () => {
+            rounds[i].open = !rounds[i].open;
+            opened([i]);
+        });
+        c.more.addEventListener('click', () => {
+            rounds[i].more = true;
+            opened([i]);
+        });
+        c.list.addEventListener('click', e => {
+            const btn = e.target.closest('[data-copy]');
+            if (btn) copyAnswer(btn.dataset.copy, i);
+        });
+        // The player went on to another round: log this one if it solved.
+        c.el.addEventListener('focusout', e => { if (!c.el.contains(e.relatedTarget)) noteUse(i); });
     });
 
-    // Reveals re-render the hint as well: it shows the first word's letters.
-    hintBody.addEventListener('click', e => {
-        if (!e.target.closest('#chn-next-letter') || !last || !last.suggestions.length) return;
-        const r = round();
-        const word = last.suggestions[0].word;
-        r.reveals[word] = Math.min((r.reveals[word] || 0) + 1, word.length);
-        noteUse();
-        renderResults();
+    allBtn.addEventListener('click', () => {
+        const list = openable(), open = !allOpen(list);
+        list.forEach(r => { r.open = open; });
+        opened(rounds.map((r, i) => i));
+    });
+
+    // Rounds whose answers were opened or closed.
+    function opened(which) {
+        touched = true;
+        which.forEach(i => {
+            renderRound(i);
+            if (rounds[i].open) noteUse(i);
+        });
+        renderAll();
         save();
-    });
+        if (firstUse && which.some(i => rounds[i].open)) {
+            firstUse = false;
+            fetch(POST_URL, {
+                method: 'POST',
+                keepalive: true,
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'show', first_solve: true})
+            }).catch(() => {});
+        }
+    }
 
-    moreBtn.addEventListener('click', () => {
-        round().shown += ROWS_STEP;
-        noteUse();
-        renderAnswers();
-        save();
-    });
-
-    revealAll.addEventListener('click', () => {
-        const r = round();
-        if (!last) return;
-        last.suggestions.forEach(w => { r.reveals[w.word] = w.word.length; });
-        r.shown = last.suggestions.length;
-        noteUse();
-        renderResults();
-        save();
-    });
-
-    listEl.addEventListener('click', e => {
-        const btn = e.target.closest('button[data-act]');
-        if (!btn || !last) return;
-        const r = round();
-        const s = last.suggestions[+btn.dataset.idx];
-        if (!s) return;
-        r.reveals[s.word] = btn.dataset.act === 'all' ? s.word.length : (r.reveals[s.word] || 0) + 1;
-        noteUse();
-        renderResults();
-        save();
-    });
-
-    // Any revealed word, in the hint or the list, copies on a tap.
-    resultsEl.addEventListener('click', e => {
-        const btn = e.target.closest('[data-copy]');
-        if (btn) copyAnswer(btn.dataset.copy);
-    });
-
-    async function copyAnswer(text) {
+    async function copyAnswer(text, i) {
         // Into the box too: if the game refuses the word, reporting it is
         // one tap.
-        round().report = text;
+        touched = true;
+        copiedFrom = i;
+        report = text;
         reportInput.value = text;
         reportStatus.textContent = REPORT_NOTE;
-        noteUse();
+        noteUse(i);
         save();
         let ok = false;
         try {
@@ -929,12 +948,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- "Chainle refused a word?" ---------- */
     // A report of a word the game turned down: routes/chainle.py counts it
-    // only for a word this round lists. The replies never say more than
+    // only for a word its round lists. The replies never say more than
     // thanks (see crowd.py).
     reportInput.addEventListener('input', () => {
         const clean = reportInput.value.replace(/[^A-Za-z]/g, '').slice(0, 40);
         if (clean !== reportInput.value) reportInput.value = clean;
-        round().report = clean;
+        report = clean;
         save();
     });
     reportInput.addEventListener('keydown', e => {
@@ -943,59 +962,60 @@ document.addEventListener('DOMContentLoaded', () => {
     reportBtn.addEventListener('click', submitReport);
 
     async function submitReport() {
-        const r = round();
         const word = reportInput.value.trim().toUpperCase();
         if (!word) { reportStatus.textContent = 'Type the word Chainle refused.'; return; }
         if (!/^[A-Z]+$/.test(word)) { reportStatus.textContent = 'Letters only, please.'; return; }
-        if (!last || reportBtn.disabled) return;
-        const body = {action: 'refuse', word, clues: last.clues, kind: last.kind};
-        // Still this round's box when the reply comes?
-        const here = () => round() === r;
-        noteUse();
+        if (reportBtn.disabled) return;
+        // The round that lists it: the one it was copied from, if it does.
+        const lists = i => wordsOf(i).some(s => s.word === word);
+        const i = [copiedFrom, 0, 1, 2, 3, 4].find(k => k >= 0 && lists(k));
+        if (i === undefined) { reportStatus.textContent = word + " isn't one of our suggestions for these rounds."; return; }
+        const {clues, kind} = replyOf(i);
+        noteUse(i);
         reportBtn.disabled = true;
         reportStatus.textContent = 'Sending...';
         try {
             const resp = await fetch(POST_URL, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(body)
+                body: JSON.stringify({action: 'refuse', word, clues, kind})
             });
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.error || 'report failed');
             if (data.result === 'not_suggested') {
-                if (here()) reportStatus.textContent = word + " isn't one of our suggestions for these clues.";
+                reportStatus.textContent = word + " isn't one of our suggestions for these rounds.";
             } else {
-                r.report = '';
+                report = '';
+                reportInput.value = '';
                 save();
-                if (here()) {
-                    reportInput.value = '';
-                    reportStatus.textContent = "Thanks! We'll take your report into account.";
-                }
+                reportStatus.textContent = "Thanks! We'll take your report into account.";
             }
         } catch (_) {
-            if (here()) reportStatus.textContent = 'Could not send that. Please try again.';
+            reportStatus.textContent = 'Could not send that. Please try again.';
         } finally {
             reportBtn.disabled = false;
         }
     }
 
-    // Same as /smush's Reset Board: asks first only when there's something to lose.
-    document.getElementById('chn-new').addEventListener('click', () => {
-        if (!rounds.some(r => r.clues.some(c => c.trim())) || confirm('Reset the board and clear all five rounds?')) resetBoard();
-    });
-
     /* ---------- solving ---------- */
-    function schedule(delay) {
-        clearTimeout(fetchTimer);
-        if (!ready(round())) { last = null; renderResults(); return; }
-        fetchTimer = setTimeout(solve, delay);
+    function solveSoon(i, delay) {
+        clearTimeout(timers[i]);
+        if (ready(rounds[i])) timers[i] = setTimeout(() => solve(i), delay);
     }
 
-    async function solve() {
-        const seq = ++fetchSeq;
-        const r = round();
-        const first = firstSolve;
-        firstSolve = false;
+    // Every finished round that came without its answers: restored, or
+    // filled in while the word data wasn't loaded.
+    function solveMissing() {
+        if (DATA_OK) rounds.forEach((r, i) => { if (ready(r) && !replyOf(i)) solveSoon(i, 0); });
+    }
+
+    async function solve(i) {
+        const r = rounds[i], sig = sigOf(r);
+        if (!ready(r) || replyOf(i) || asking[i] === sig) return;
+        asking[i] = sig;
+        // A round the page filled in is no use yet: opening it is.
+        const first = firstUse && r.from !== 'loaded';
+        if (first) firstUse = false;
         try {
             const resp = await fetch(POST_URL, {
                 method: 'POST',
@@ -1003,152 +1023,34 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({clues: cluesOf(r), kind: TYPE_KIND[r.type], first_solve: first})
             });
             const data = await resp.json();
-            if (seq !== fetchSeq) return;
+            if (sig !== sigOf(rounds[i])) return;    // changed meanwhile
             if (!resp.ok) { toast(data.error || 'Something went wrong - try again', true); return; }
-            last = data;
-            renderResults();
+            replies[i] = {sig, data};
+            renderRound(i);
+            renderAll();
+            if (!cards[i].el.contains(document.activeElement)) noteUse(i);
         } catch (_) {
-            if (seq === fetchSeq) toast('Could not reach the solver - check your connection', true);
+            if (sig === sigOf(rounds[i])) toast('Could not reach the solver - check your connection', true);
+        } finally {
+            if (asking[i] === sig) asking[i] = '';
         }
     }
 
-    /* ---------- today's rounds ---------- */
-    // routes/chainle.py: the rounds other players typed today, grouped into
-    // each site's day by which rounds they typed together, and James's
-    // approvals. Under an empty round the page lists the clues each set has
-    // for it; the player taps the one in their game, and every empty round of
-    // that set fills in. A round the player uses is logged, but never one
-    // loaded and left as it is, so an offer can't vote for itself. Players
-    // are never told how rounds are chosen.
-    const offerEl = document.getElementById('chn-offer');
-    const offerPicks = document.getElementById('chn-offer-picks');
-    const offerNote = document.getElementById('chn-offer-note');
-    let sets = [];           // today's sets: [{site, rounds: {'1': [clue words]}}]
-    let setsAt = 0;          // when they were last asked for
-
-    // The player's own date: the day their rounds count for.
+    // The player's own date, sent with a round they use.
     function localISO() {
         const d = new Date();
         return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
                String(d.getDate()).padStart(2, '0');
     }
 
-    const isWords = v => Array.isArray(v) && v.length >= 1 && v.length <= 3 &&
-        v.every(w => typeof w === 'string' && /^[A-Za-z]{1,20}$/.test(w));
-    const isSet = s => !!s && typeof s === 'object' && !!s.rounds && typeof s.rounds === 'object' &&
-        Object.keys(s.rounds).length > 0 &&
-        Object.entries(s.rounds).every(([k, v]) => /^[1-5]$/.test(k) && isWords(v));
-    const isEmpty = r => cluesOf(r).every(c => !c);
-    // A round's words in any order, as the server matches them.
-    const wordsKey = words => words.map(w => w.toUpperCase()).sort().join(' ');
-    // Whether the player could be entering this set. Until they type a clue
-    // of their own (in a round of theirs, or a loaded one they changed), any
-    // set could be theirs; after that, only one that has one of their rounds
-    // word for word (James, 2026-10-29). Their other rounds don't count
-    // against it: a typo, or a round left from another game, mustn't hide it.
-    function fitsTyped(s) {
-        let own = false;
-        for (let k = 0; k < rounds.length; k++) {
-            const r = rounds[k], words = s.rounds[String(k + 1)];
-            if (r.from === 'loaded' || isEmpty(r)) continue;
-            if (words && wordsKey(cluesOf(r)) === wordsKey(words)) return true;
-            own = true;
-        }
-        return !own;
-    }
-
-    function fetchSets() {
-        if (!ROUNDS_ON) return;
-        setsAt = Date.now();
-        fetch(POST_URL, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({action: 'todays_rounds', played_on: localISO()})
-        })
-            .then(r => { if (!r.ok) throw new Error('rounds failed: ' + r.status); return r.json(); })
-            .then(data => {
-                sets = (data && Array.isArray(data.sets) ? data.sets : []).filter(isSet);
-                renderOffer();
-            })
-            .catch(() => {});
-    }
-
-    // The sets that have this round, while it's empty, and that the player
-    // could be entering. Text only, never markup from the reply.
-    function renderOffer() {
-        if (!offerEl) return;
-        const n = String(current + 1);
-        const here = isEmpty(round()) ? sets.filter(s => s.rounds[n] && fitsTyped(s)) : [];
-        offerEl.hidden = !here.length;
-        if (!here.length) return;
-        // Like /ribbit: one set is "already entered for you", several are
-        // "more than one", and the player picks theirs.
-        document.getElementById('chn-offer-one').hidden = here.length > 1;
-        document.getElementById('chn-offer-many').hidden = here.length === 1;
-        offerEl.querySelectorAll('.chn-offer-n').forEach(el => { el.textContent = n; });
-        offerPicks.replaceChildren(...here.map(s => {
-            const pick = document.createElement('button');
-            pick.type = 'button';
-            pick.className = 'chn-btn chn-offer-pick';
-            pick.dataset.set = String(sets.indexOf(s));
-            const words = document.createElement('span');
-            words.className = 'chn-offer-clues';
-            words.textContent = s.rounds[n].map(w => w.toUpperCase()).join(' + ');
-            pick.appendChild(words);
-            if (typeof s.site === 'string' && s.site) {
-                const site = document.createElement('span');
-                site.className = 'chn-offer-site';
-                site.textContent = s.site;
-                pick.appendChild(site);
-            }
-            return pick;
-        }));
-    }
-
-    // Every empty round the set has, filled from it. Never a round the
-    // player typed, so it needs no asking.
-    function loadSet(s) {
-        if (!isSet(s)) return;
-        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-        let filled = 0;
-        rounds.forEach((r, k) => {
-            const words = s.rounds[String(k + 1)];
-            if (!words || !isEmpty(r)) return;
-            const next = fresh(words.length === 1 ? 'meaning' : words.length === 3 ? 'triple' : 'pair');
-            next.clues = [0, 1, 2].map(m => (words[m] || '').toUpperCase());
-            next.from = 'loaded';
-            rounds[k] = next;
-            filled++;
-        });
-        if (!filled) return;
-        last = null;
-        reportStatus.textContent = REPORT_NOTE;
-        if (offerNote) offerNote.hidden = false;
-        render();
-        save();
-        schedule(0);
-    }
-
-    if (offerPicks) offerPicks.addEventListener('click', e => {
-        const pick = e.target.closest('[data-set]');
-        if (pick) loadSet(sets[Number(pick.dataset.set)]);
-    });
-
-    // The current round's clues solved, every word known: a round the player
-    // really has in front of them.
-    function solvedClean() {
-        const r = round();
-        return !!last && ready(r) && Array.isArray(last.clues) && !(last.unknown && last.unknown.length) &&
-            last.clues.join(' ').toUpperCase() === cluesOf(r).join(' ');
-    }
-
-    // Logs the current round, once per set of clues, when the player uses it
-    // (a hint, a reveal, a copy, a report) or leaves it solved. Nothing in
-    // here may stop the page working.
-    function noteUse() {
+    // Logs a round, once per set of clues, when the player uses it (opens its
+    // answers, copies or reports one) or leaves it solved, every word known: a
+    // round they really have in front of them. Nothing in here may stop the
+    // page working.
+    function noteUse(i) {
         try {
-            const r = round();
-            if (r.from === 'loaded' || !solvedClean()) return;
+            const r = rounds[i], reply = replyOf(i);
+            if (r.from === 'loaded' || !reply || (reply.unknown && reply.unknown.length)) return;
             const clues = cluesOf(r);
             const sig = localISO() + '|' + clues.slice().sort().join(' ');
             if (r.logged === sig) return;
@@ -1158,25 +1060,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 method: 'POST',
                 keepalive: true,
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({action: 'log_round', round_no: current + 1, clues,
+                body: JSON.stringify({action: 'log_round', round_no: i + 1, clues,
                                       played_on: localISO(), utc_offset: -new Date().getTimezoneOffset(),
                                       source: r.from === 'edited' ? 'edited' : 'typed'})
             }).catch(() => {});
         } catch (_) {}
     }
 
-    // Players switch to the game between rounds: log the round they leave,
-    // and ask for today's rounds again when they come back (at most once a
-    // minute), since more may be in by then.
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') noteUse();
-        else if (Date.now() - setsAt > 60000) fetchSets();
-    });
-
     /* ---------- saving ---------- */
     function save() {
         try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify({rounds, current, savedAt: Date.now()}));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                rounds: rounds.map(({editing, ...r}) => r), report, cleared, day: boardDay, savedAt: Date.now()}));
         } catch (_) {}
     }
 
@@ -1186,8 +1081,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const STALE_FLOOR_HOURS = 6;
     function isStale(s) {
         if (!s.savedAt) return true;
-        const ageHours = (Date.now() - s.savedAt) / 36e5;
-        return new Date(s.savedAt).toDateString() !== new Date().toDateString() && ageHours > STALE_FLOOR_HOURS;
+        return new Date(s.savedAt).toDateString() !== new Date().toDateString() &&
+            Date.now() - s.savedAt > STALE_FLOOR_HOURS * HOUR;
     }
 
     function restore() {
@@ -1196,7 +1091,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!s || !Array.isArray(s.rounds) || s.rounds.length !== DEFAULT_TYPES.length) return;
         if (isStale(s)) {
             try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
-            if (s.rounds.some(r => r && Array.isArray(r.clues) && r.clues.some(c => c))) toast("Cleared yesterday's rounds - enter today's clues");
+            rounds = DEFAULT_TYPES.map(fresh);
+            report = '';
+            cleared = false;
+            boardDay = '';
+            if (s.rounds.some(r => r && r.from !== 'loaded' && Array.isArray(r.clues) && r.clues.some(c => c))) toast("Cleared yesterday's rounds");
             return;
         }
         rounds = s.rounds.map((r, i) => {
@@ -1204,15 +1103,43 @@ document.addEventListener('DOMContentLoaded', () => {
             if (r && Array.isArray(r.clues)) {
                 out.clues = [0, 1, 2].map(n => typeof r.clues[n] === 'string' ? r.clues[n].replace(/[^A-Za-z]/g, '').slice(0, 20) : '');
             }
-            out.reveals = (r && r.reveals && typeof r.reveals === 'object') ? r.reveals : {};
-            out.shown = r && Number.isInteger(r.shown) && r.shown > 0 && r.shown <= 10 ? r.shown : ROWS_STEP;
-            out.report = r && typeof r.report === 'string' ? r.report.replace(/[^A-Za-z]/g, '').slice(0, 40) : '';
+            out.open = !!(r && r.open === true);
+            out.more = !!(r && r.more === true);
             out.from = r && ['typed', 'loaded', 'edited'].includes(r.from) ? r.from : 'typed';
             out.logged = r && typeof r.logged === 'string' ? r.logged.slice(0, 80) : '';
             return out;
         });
-        current = Number.isInteger(s.current) && s.current >= 0 && s.current < rounds.length ? s.current : 0;
+        report = typeof s.report === 'string' ? s.report.replace(/[^A-Za-z]/g, '').slice(0, 40) : '';
+        cleared = s.cleared === true;
+        boardDay = typeof s.day === 'string' ? s.day.slice(0, 10) : '';
     }
+
+    // Answers the first paint came with, for restored rounds that are the
+    // same ones.
+    function knownReplies() {
+        ((FIRST_BOARD && FIRST_BOARD.sets) || []).filter(isSet).forEach(s => rounds.forEach((r, i) => {
+            const words = s.rounds[String(i + 1)], solved = s.solved && s.solved[String(i + 1)];
+            if (words && solved && words.join(' ').toUpperCase() === cluesOf(r).join(' ')) replies[i] = {sig: sigOf(r), data: solved};
+        }));
+    }
+
+    // Players switch to the game between rounds: log the rounds they typed,
+    // and ask for today's again when they come back (at most once a minute),
+    // since more may be in by then. After hours away it's a new visit.
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            hiddenAt = Date.now();
+            rounds.forEach((r, i) => noteUse(i));
+        } else {
+            if (hiddenAt && Date.now() - hiddenAt > STALE_FLOOR_HOURS * HOUR) {
+                touched = false;
+                firstUse = true;
+                restore();
+                render();
+            }
+            if (Date.now() - setsAt > 60000) fetchSets();
+        }
+    });
 
     /* ---------- toast ---------- */
     let toastEl = null, toastTimer = null;
@@ -1244,10 +1171,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- boot ---------- */
     restore();
-    render();
-    schedule(0);
+    knownReplies();
+    if (ROUNDS_ON && FIRST_BOARD) takeBoard(FIRST_BOARD, true);
+    else { render(); solveMissing(); }
     fetchSets();
-});
+})();
 </script>
 
 {% endblock %}
