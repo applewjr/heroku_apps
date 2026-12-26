@@ -340,6 +340,14 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     assert _visits() == []
 
 
+def test_opening_filled_in_rounds_on_chainle_is_a_use(client, no_db):
+    # The page has their answers already, so no solve request marks it.
+    for _ in range(2):
+        assert client.post("/chainle", json={"action": "show", "first_solve": True}).status_code == 200
+    assert client.post("/chainle", json={"action": "show"}).status_code == 200
+    assert [row[1] for row in _visits()] == ["chainle.html (solve)"] * 2
+
+
 def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     import routes.ribbit as ribbit
     monkeypatch.setattr(ribbit, "handle_action", lambda data, serve_dark=False: jsonify(boards=[]))

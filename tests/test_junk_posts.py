@@ -98,6 +98,9 @@ def test_every_public_post_takes_junk_without_a_500(client, flask_app, monkeypat
     # input, not the results.
     import routes.wordgames as wordgames
     monkeypatch.setattr(wordgames, "words", set(sorted(wordgames.words)[:2000]))
+    # /chainle's todays_rounds takes no input, so any body reads the rounds.
+    import routes.chainle as chainle
+    monkeypatch.setattr(chainle, "rows_on", lambda first, last: [])
     urls = _public_posts(flask_app)
     bodies = _bodies()
     # The walks have to keep finding them.

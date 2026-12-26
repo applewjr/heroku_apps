@@ -164,10 +164,57 @@ def test_guess_the_phrase(phone):
 
 def test_chainle(phone):
     def act(page):
-        clues = page.locator('[data-n]')
+        clues = page.locator('[data-round="0"] [data-n]')
         clues.nth(0).fill('fire')
         clues.nth(1).fill('house')
-    solve(phone, '/chainle', act, '#chn-results [data-idx], #chn-results [data-copy]')
+    solve(phone, '/chainle', act, '#chn-rounds .chn-show:enabled')
+    phone.page.locator('[data-round="0"] .chn-show').click()
+    assert phone.page.locator('[data-round="0"] .chn-row').count() == 3
+    phone.settle()
+    phone.assert_clean()
+
+
+# A made-up day of rounds, as three players would have typed it.
+CHAINLE_ROUNDS = ('FIRE HOUSE', 'DOCTOR NURSE', 'SNOW BASKET', 'KITCHEN GARDEN WINDOW', 'HAPPY')
+
+
+def test_chainle_with_todays_rounds_filled_in(phone, monkeypatch):
+    """The page fills all five rounds in by itself, one tap shows every
+    answer with no solve request, and a player with other clues can clear
+    them and type."""
+    from datetime import datetime
+
+    import routes.chainle as rc
+    now = datetime.now(rc.PACIFIC).replace(tzinfo=None)
+    monkeypatch.setattr(rc, 'rows_on', lambda first, last: [
+        (now.date(), f'voter{v}', f'net{v}', '', n, clues, 'typed', now)
+        for v in range(3) for n, clues in enumerate(CHAINLE_ROUNDS, 1)])
+    rc._sets.forget()
+    solves = []
+    phone.page.on('request', lambda r: solves.append(r) if r.method == 'POST' and 'action' not in (r.post_data or '') else None)
+    phone.open('/chainle')
+    page = phone.page
+    page.locator('[data-round="4"] .chn-said').wait_for(state='visible')
+    said = [' '.join(page.locator(f'[data-round="{i}"] .chn-said').all_inner_texts()) for i in range(5)]
+    assert said == list(CHAINLE_ROUNDS)
+    assert page.locator('.chn-row').count() == 0             # nothing given away yet
+    with page.expect_response(lambda r: '"show"' in (r.request.post_data or '')):
+        page.locator('#chn-all').click()
+    assert [page.locator(f'[data-round="{i}"] .chn-row').count() for i in range(5)] == [3] * 5
+    assert not solves
+    # The answers stay open on a reload.
+    page.reload()
+    assert page.locator('.chn-row').count() == 15
+    page.locator('#chn-own').click()
+    assert page.locator('.chn-row').count() == 0 and page.locator('.chn-said:visible').count() == 0
+    # Cleared means cleared: still empty after a reload, with the rounds one tap away.
+    page.reload()
+    page.locator('#chn-offer-picks button').wait_for(state='visible')
+    assert page.locator('.chn-said:visible').count() == 0
+    page.locator('#chn-offer-picks button').click()
+    assert page.locator('.chn-said:visible').count() == 10
+    phone.settle()
+    phone.assert_clean()
 
 
 def test_semantle(phone):

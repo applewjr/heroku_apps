@@ -469,8 +469,8 @@ def run_chainle():
     """The page, a solve, or a JSON action. Today's rounds
     (routes/chainle.py) show while CHAINLE_ROUNDS_LIVE is on."""
     schema_data = make_schema_data(
-        "Chainle Answers & Hints - Solver for Today's Rounds",
-        "Stuck on a Chainle round? Enter the clue words and get spoiler-free help: a hint first, then the words that link your clues, revealed one letter at a time. Works for bridge and closest-meaning rounds.",
+        "Chainle Answers Today - Hints for All 5 Rounds",
+        "All five of today's Chainle rounds on one page: a hint for each, and the best answers one tap away. Most days the clues are already filled in.",
         "https://www.jamesapplewhite.com/chainle"
     )
 
@@ -481,13 +481,19 @@ def run_chainle():
         if 'action' in data:
             if data.get('action') in chainle.ROUND_ACTIONS:
                 return chainle.handle_rounds_action(data)
+            # Answers opened on rounds the page had filled in: a use, with
+            # the solving already done.
+            if data.get('action') == chainle.SHOW_ACTION:
+                log_solve('chainle.html', data)
+                return jsonify(status='success')
             return chainle.handle_vote(data)
         response = chainle.solve_request(data)
         log_solve('chainle.html', data)
         return response
     else:
         log_page_visit('chainle.html')
-        return render_template("chainle.html", schema_data=schema_data,
+        board, fill = chainle.first_paint()
+        return render_template("chainle.html", schema_data=schema_data, board=board, fill=fill,
                                rounds_on=chainle.CHAINLE_ROUNDS_LIVE, **chainle.page_context())
 
 

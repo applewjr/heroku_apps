@@ -20,7 +20,7 @@ import re
 import threading
 import time
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, time as clock, timedelta
 from itertools import permutations
 
 import numpy as np
@@ -30,7 +30,7 @@ import crowd
 from data import data_folder
 from extensions import auth, db_cursor, pst_now_str, transaction
 from functions import chainle as ch
-from helpers import ValidationError, parse_iso_day, parse_played_on, release_memory
+from helpers import PACIFIC, ValidationError, parse_iso_day, parse_played_on, release_memory
 from helpers import pacific_today as _today
 from memo import DayMemo, days_around
 from monitoring import alerts
@@ -127,14 +127,59 @@ def parse_request(data):
     return _clue_list(data.get('clues'), kind), kind
 
 
+# The rounds solved lately: (kind, clues) -> (what the answer depends on, the
+# reply). Most players are on the same five rounds. A reply is used again
+# only while the word data, both word lists and the confirmed word are the
+# very ones it was worked out with.
+_solved = {}
+SOLVED_MAX = 200
+
+
+def solve_round(clues, kind):
+    """The solver's reply for one round, with the page's 'hint'; None while
+    the word data won't load. Shared between requests: never change it."""
+    solver = get_data()
+    if solver is None:
+        return None
+    removed, kept = get_corrections()
+    best = best_word(clues, kind)
+    key = (kind, tuple(clues))
+    entry = _solved.get(key)
+    if entry is not None and all(a is b for a, b in zip(entry[0], (solver, removed, kept))) and entry[1] == best:
+        return entry[2]
+    reply = ch.solve(solver, clues, kind, removed=removed, kept=kept, best=best)
+    reply['hint'] = hint_text(reply)
+    if len(_solved) >= SOLVED_MAX:
+        _solved.clear()
+    _solved[key] = ((solver, removed, kept), best, reply)
+    return reply
+
+
+def hint_text(reply):
+    """The line a round shows before its answers: the best word's length and
+    first letter, and how it links the clues, but never the word. Written
+    here for the page's first paint and its script alike."""
+    if reply['unknown']:
+        return f"We don't know {' or '.join(reply['unknown'])}. Check the spelling against the game."
+    if not reply['suggestions']:
+        return 'No suggestions for these clues. Check they match the game.'
+    top = reply['suggestions'][0]
+    text = f"{len(top['word'])} letters, starts with {top['word'][0]}."
+    patterns = [p for p in top['patterns'] if p]
+    if patterns:
+        return f"{text} Goes with {'every clue: ' if top['type'] == 'link' else ''}{', '.join(patterns)}"
+    if reply['kind'] == 'meaning' or top['type'] == 'synonym':
+        return f'{text} Means about the same.'
+    return f"{text} Close in meaning to {'both clues' if len(reply['clues']) == 2 else 'every clue'}."
+
+
 def solve_request(data):
     """The JSON the page renders for one round."""
     clues, kind = parse_request(data)
-    solver = get_data()
-    if solver is None:
+    reply = solve_round(clues, kind)
+    if reply is None:
         return jsonify(error='The solver is unavailable right now.'), 503
-    removed, kept = get_corrections()
-    return jsonify(ch.solve(solver, clues, kind, removed=removed, kept=kept, best=best_word(clues, kind)))
+    return jsonify(reply)
 
 
 ##### confirmed words #####
@@ -368,13 +413,19 @@ def handle_vote(data):
 # first, labelled with their site, and the players' set that shares a round
 # with one fills its blank rounds, complete or not.
 #
-# Everything keys on the player's own date, as on /smush. A site that rolls
-# over at a fixed time (chainle.io at midnight Eastern, per third-party
-# pages; chainle.org at 00:00 UTC, as its own page says) only means an extra
-# set for a few hours, yesterday's or tomorrow's beside today's: players pick
-# by the clues on their screen, so there is no rule about older puzzles. Each round keeps the player's UTC offset, to learn
-# when each site rolls over. Players are never told how a round is chosen
-# (see crowd.py on why).
+# A day here is a puzzle's day, midnight to midnight Eastern, when chainle.io
+# changes over: a round belongs to the day it was typed in by the clock,
+# whatever the date where its player is (puzzle_day). A set that shares a
+# round with the day before's is that puzzle typed late, not today's
+# (own_sets). It matters because the page fills today's rounds in without
+# asking. Read-only replay of 12-01..12-25 (2026-12-26), each of 1,694
+# players' first typed round against the one set the page would have filled
+# in: by the player's own date, as it was before, 694 right and 126 on
+# another day's puzzle, with two sets to choose from another 78 times; by the
+# clock, 880 right, 58 wrong (mostly players on yesterday's puzzle) and never
+# two sets. A set was usually ready 2 to 3 hours after midnight Eastern, at
+# worst 7. The date stored is still the player's own, with their UTC offset.
+# Players are never told how a round is chosen (see crowd.py on why).
 #
 # Live on /chainle since 2026-10-29 (James's call), after a dark launch from
 # 2026-10-28 in which /chainle only logged rounds and /chainle_dev, his
@@ -404,7 +455,7 @@ LINK_MIN = 2
 # The most sets one day offers: approvals first, then the players' sets.
 TODAYS_SETS_MAX = 3
 # Yesterday's sets (James's approvals or the players' sets offered that day)
-# stay on offer a day longer, after today's, for players still on
+# stay one tap away a day longer, after today's, for players still on
 # yesterday's puzzle (James, 2026-11-30). Read-only replay of 11-14..11-30:
 # on 12 of 16 days, 2-20 players a day (125 of about 1,700, 7%) typed only
 # rounds of yesterday's offered set and were offered nothing for it.
@@ -427,11 +478,14 @@ CHAINLE_ROUNDS_LIVE = True
 # module's memo is the only copy).
 ROUNDS_CACHE_SECONDS = 60
 ROUNDS_RETRY_SECONDS = 60
-# The days the admin tab shows: Pacific's last three, and tomorrow for
-# players whose date is already ahead.
+# The days the admin tab shows: the last three puzzles, and tomorrow's for a
+# set James approves ahead.
 ADMIN_DAYS_BACK = 2
 # What a JSON body to /chainle asks for here, not a report.
 ROUND_ACTIONS = ('log_round', 'todays_rounds')
+# The player opened the answers of rounds the page had filled in: a use of the
+# solver with no solve request of its own (run_chainle logs it).
+SHOW_ACTION = 'show'
 ROUND_SLOTS = (1, 2, 3, 4, 5)
 # A real clock is at most 14 hours from UTC.
 MAX_UTC_OFFSET = 14 * 60
@@ -441,6 +495,27 @@ MAX_UTC_OFFSET = 14 * 60
 _ROUND_COLUMNS = 'played_on, voter_hash, prefix_hash, site, round_no, clues, source, updated_at'
 PLAYED_ON, VOTER, PREFIX, SITE, ROUND_NO, CLUES, SOURCE, UPDATED = range(8)
 _CLUE_TEXT = re.compile(r'[A-Z]{1,%d}( [A-Z]{1,%d}){0,2}' % (MAX_CLUE_LEN, MAX_CLUE_LEN))
+
+# How far Eastern time is ahead of the Pacific time rows are stamped in. The
+# two change their clocks hours after midnight, so it holds at every
+# midnight, the only time that matters here.
+EASTERN_AHEAD = timedelta(hours=3)
+
+
+def puzzle_day(at):
+    """The day of the puzzle that was on at `at` (Pacific, no timezone)."""
+    return (at + EASTERN_AHEAD).date()
+
+
+def _puzzle_today():
+    return puzzle_day(datetime.now(PACIFIC).replace(tzinfo=None))
+
+
+def _puzzle_hours(day):
+    """(start, end) of a puzzle's day, in Pacific time as rows are stamped."""
+    start = datetime.combine(day, clock()) - EASTERN_AHEAD
+    return start, start + timedelta(days=1)
+
 
 def clue_text(clues):
     """A round as stored and shown: its clue words upper case, one space
@@ -495,8 +570,21 @@ def rows_on(first, last):
                   (first, last))
 
 
+def puzzle_rows(first, last):
+    """The rows of the puzzles from `first` to `last`, each dated by its
+    puzzle: a player's by the clock (their own date can be a day either side
+    of it), an approval by the day James gave it."""
+    one = timedelta(days=1)
+    rows = []
+    for row in rows_on(first - one, last + one):
+        day = row[PLAYED_ON] if row[SOURCE] == APPROVAL else puzzle_day(row[UPDATED])
+        if first <= day <= last:
+            rows.append((day, *row[1:]))
+    return rows
+
+
 def store_round(day, voter, prefix, round_no, clues, utc_offset, source):
-    """Log one player's round, replacing their earlier entry in that tab that
+    """Log one player's round, replacing their earlier entry on that card that
     day. `voter` is their crowd.player_hash, `prefix` their network's
     crowd.prefix_hash. Inline, not on the write-behind queue: a missing table
     there would drop the rest of its batch, page visits included.
@@ -518,8 +606,8 @@ def store_round(day, voter, prefix, round_no, clues, utc_offset, source):
 
 
 def store_approval(day, site, rounds):
-    """Make these rounds, {round_no: clue text}, `site`'s set for players
-    whose date is `day`. An approval is a whole set (James, 2026-10-28): any
+    """Make these rounds, {round_no: clue text}, `site`'s set for the puzzle
+    of `day`. An approval is a whole set (James, 2026-10-28): any
     rounds approved for that site and day before are replaced, not merged.
     Raises, unlike store_round: the admin page says whether it worked."""
     now = pst_now_str()
@@ -549,30 +637,38 @@ def remove_approval(day, site):
     return removed
 
 
+# A puzzle's rows among the players', the same ones puzzle_rows picks.
+_IN_PUZZLE = 'played_on BETWEEN %s AND %s AND updated_at >= %s AND updated_at < %s'
+
+
+def _in_puzzle(day):
+    return (day - timedelta(days=1), day + timedelta(days=1), *_puzzle_hours(day))
+
+
 def remove_rounds(day, clue_texts):
-    """Delete every player's entry of these rounds on `day`, whichever order
-    each player typed the words in: a players' set James rejects, or test
+    """Delete every player's entry of these rounds in the puzzle of `day`
+    (as puzzle_rows dates it), whichever order each player typed the words in: a players' set James rejects, or test
     rounds (staging writes this table too). Approvals stay. Returns how many
     rows went."""
     texts = sorted({' '.join(p) for text in clue_texts for p in permutations(text.split())})
     marks = ', '.join(['%s'] * len(texts))
     with db_cursor() as (conn, cursor):
         cursor.execute(
-            f"DELETE FROM chainle_boards WHERE played_on = %s AND source <> %s AND clues IN ({marks})",
-            (day, APPROVAL, *texts))
+            f"DELETE FROM chainle_boards WHERE {_IN_PUZZLE} AND source <> %s AND clues IN ({marks})",
+            (*_in_puzzle(day), APPROVAL, *texts))
         removed = cursor.rowcount
         conn.commit()
     return removed
 
 
 def remove_players(day, voters):
-    """Delete these players' entries on `day`: a set they typed that James
+    """Delete these players' entries in the puzzle of `day`: a set they typed that James
     rejects. Approvals stay. Returns how many rows went."""
     marks = ', '.join(['%s'] * len(voters))
     with db_cursor() as (conn, cursor):
         cursor.execute(
-            f"DELETE FROM chainle_boards WHERE played_on = %s AND source <> %s AND voter_hash IN ({marks})",
-            (day, APPROVAL, *voters))
+            f"DELETE FROM chainle_boards WHERE {_IN_PUZZLE} AND source <> %s AND voter_hash IN ({marks})",
+            (*_in_puzzle(day), APPROVAL, *voters))
         removed = cursor.rowcount
         conn.commit()
     return removed
@@ -581,10 +677,11 @@ def remove_players(day, voters):
 def _round_of(clues, tabs):
     """Which round a round's players say it is. Three clues are round 4 and
     one is round 5: every site's day is three pairs, a triple, then the
-    closest meaning. A pair goes in the latest of tabs 1-3 that at least two
-    of its players typed it in, else the latest any did: players who arrive
-    mid-game type a later round into tab 1, never an earlier round into a
-    later tab. `tabs` counts the tabs its players used."""
+    closest meaning. A pair goes in the latest of cards 1-3 that at least two
+    of its players typed it on, else the latest any did: players who arrive
+    mid-game type a later round into the first card, never an earlier round
+    into a later one. `tabs` counts the cards its players used (they were
+    tabs until 2026-12-26)."""
     words = clues.count(' ') + 1
     if words != 2:
         return 4 if words == 3 else 5
@@ -670,11 +767,11 @@ def set_numbers(sets):
 
 
 def todays_sets(rows, day):
-    """The sets to offer players whose date is `day`, and what the admin tab
-    shows about that day.
+    """The sets of the puzzle of `day`, and what the admin tab shows about
+    that day.
 
-    rows -- chainle_boards rows (players' and approvals) dated `day`, and
-            any others (they're skipped).
+    rows -- puzzle_rows (players' and approvals) of `day`, and any others
+            (they're skipped).
 
     James's approvals come first, one set per site, in the order he first
     approved them; a players' set that shares a round with an approval fills
@@ -769,44 +866,91 @@ def typed_sets(rows, day):
     return typed
 
 
+def _keys(sets):
+    return {clue_key(clues) for s in sets for clues in s['rounds'].values()}
+
+
+def own_sets(rows, day):
+    """todays_sets, each set with its 'number' (1-based, as its admin card
+    shows it) and 'late': a players' set that shares a round with the day
+    before's, so that puzzle typed after it changed over. An approval is
+    never late: James dated it."""
+    sets, groups = todays_sets(rows, day)
+    before = _keys(todays_sets(rows, day - timedelta(days=1))[0])
+    for number, s in enumerate(sets, 1):
+        s['number'] = number
+        s['late'] = not s['site'] and bool(_keys([s]) & before)
+    return sets, groups
+
+
 def offered_sets(rows, day):
-    """(sets, carried): the sets offered to players whose date is `day`:
-    todays_sets' sets, then (OFFER_YESTERDAY) the ones offered the day
-    before that share no round with those, while there's room under
-    TODAYS_SETS_MAX. carried is the day before's set numbers (1-based, as
-    its admin card shows them) that were added.
+    """(today's, yesterday's): the sets the page has for the puzzle of `day`,
+    then (OFFER_YESTERDAY) the day before's that share no round with those,
+    while there's room under TODAYS_SETS_MAX.
 
-    rows -- chainle_boards rows dated `day` and the day before (any others
-            are skipped)."""
-    sets = list(todays_sets(rows, day)[0])
-    carried = []
+    rows -- puzzle_rows of `day` and the two days before (any others are
+            skipped)."""
+    today = [s for s in own_sets(rows, day)[0] if not s['late']]
+    yesterday = []
     if OFFER_YESTERDAY:
-        have = {clue_key(clues) for s in sets for clues in s['rounds'].values()}
-        for number, s in enumerate(todays_sets(rows, day - timedelta(days=1))[0], 1):
-            if len(sets) >= TODAYS_SETS_MAX:
+        have = _keys(today)
+        for s in own_sets(rows, day - timedelta(days=1))[0]:
+            if len(today) + len(yesterday) >= TODAYS_SETS_MAX:
                 break
-            keys = {clue_key(clues) for clues in s['rounds'].values()}
-            if keys & have:
-                continue
-            have |= keys
-            sets.append(s)
-            carried.append(number)
-    return sets, carried
+            if not s['late'] and not _keys([s]) & have:
+                have |= _keys([s])
+                yesterday.append(s)
+    return today, yesterday
 
 
-def page_sets(sets):
-    """The sets as the page gets them: {'site', 'rounds': {'1': [clue words]}}."""
-    return [{'site': s['site'],
-             'rounds': {str(slot): clues.split() for slot, clues in sorted(s['rounds'].items())}}
-            for s in sets]
+def page_sets(today, yesterday):
+    """The sets as the page gets them: {'site', 'when' ('today' or
+    'yesterday'), 'rounds': {'1': [clue words]}, 'solved': {'1': the solver's
+    reply}}. With the answers along, a filled-in round needs no request of
+    its own; 'solved' is empty while the word data won't load."""
+    sets = []
+    for when, some in (('today', today), ('yesterday', yesterday)):
+        for s in some:
+            rounds = {str(slot): clues.split() for slot, clues in sorted(s['rounds'].items())}
+            solved = {}
+            for n, words in rounds.items():
+                clues = [w.lower() for w in words]
+                reply = solve_round(clues, kind_of(clues))
+                if reply is not None:
+                    solved[n] = reply
+            sets.append({'site': s['site'], 'when': when, 'rounds': rounds, 'solved': solved})
+    return sets
 
 
-# Today's sets for players whose date is `day`, as the page gets them (with
-# yesterday's carried in): read at most once a minute, and a failed read
-# keeps the last sets (memo.py).
-_sets = DayMemo(lambda day: page_sets(offered_sets(rows_on(day - timedelta(days=1), day), day)[0]),
-                'chainle_board_read_failed', ROUNDS_CACHE_SECONDS, ROUNDS_RETRY_SECONDS,
+def _read_sets(day):
+    return page_sets(*offered_sets(puzzle_rows(day - timedelta(days=2), day), day))
+
+
+# The sets for the puzzle of a day, as the page gets them (yesterday's after
+# today's): read at most once a minute, and a failed read keeps the last sets
+# (memo.py).
+_sets = DayMemo(_read_sets, 'chainle_board_read_failed', ROUNDS_CACHE_SECONDS, ROUNDS_RETRY_SECONDS,
                 prune=days_around(2))
+
+
+def _board(day, sets):
+    """What the page gets: the puzzle's day, how to say it, and its sets (None
+    if they haven't been looked up)."""
+    return {'day': day.isoformat(), 'label': f'{day:%A, %B} {day.day}', 'sets': sets}
+
+
+def first_paint():
+    """(board, fill) for the page as it arrives, so today's rounds are in the
+    HTML itself: the board as the last lookup in this process left it, and
+    the one set the page fills in (None unless there's exactly one for
+    today, the script's own rule). Never reads the database: the page still
+    asks for the newest."""
+    if not CHAINLE_ROUNDS_LIVE:
+        return None, None
+    day = _puzzle_today()
+    sets = _sets.peek(day)
+    today = [s for s in sets or [] if s['when'] == 'today']
+    return _board(day, sets), today[0] if len(today) == 1 else None
 
 
 def _log_round(data):
@@ -830,13 +974,12 @@ def _log_round(data):
 
 def handle_rounds_action(data):
     """A round to log, or a request for today's rounds, posted to /chainle.
-    Today's rounds are an empty list while dark, even to a direct call."""
+    Today's rounds are the same for every player, whatever their date (see
+    above), and an empty list while dark, even to a direct call."""
     if data.get('action') == 'log_round':
         return _log_round(data)
-    day = parse_played_on(data.get('played_on'), _today())
-    if not CHAINLE_ROUNDS_LIVE or day is None:
-        return jsonify(sets=[])
-    return jsonify(sets=_sets.get(day))
+    day = _puzzle_today()
+    return jsonify(_board(day, _sets.get(day) if CHAINLE_ROUNDS_LIVE else []))
 
 
 ##### admin #####
@@ -882,7 +1025,7 @@ def chainle_admin():
                            rounds_days=rounds_days, rounds_error=rounds_error,
                            rounds_live=CHAINLE_ROUNDS_LIVE, board_sites=BOARD_SITES,
                            serve_crowd=SERVE_CROWD, link_min=LINK_MIN,
-                           todays_sets_max=TODAYS_SETS_MAX, pacific_today=_today())
+                           todays_sets_max=TODAYS_SETS_MAX, puzzle_today=_puzzle_today())
 
 
 NO_CHOICE = 'Choose Remove word or Allow word first'
@@ -943,20 +1086,21 @@ def _admin_rounds():
     players typed with all five rounds (typed_sets, each with 'set_no': the
     offered set holding all its rounds, or None; James doesn't want the
     rest, 2026-10-29), every round players typed, and 'carried': the day
-    before's set numbers offered a day longer (offered_sets)."""
-    today = _today()
+    before's set numbers offered a day longer (offered_sets). A day is a
+    puzzle's (puzzle_day), as on the page."""
+    today = _puzzle_today()
     first, last = today - timedelta(days=ADMIN_DAYS_BACK), today + timedelta(days=1)
     try:
-        # From the day before the first, for the sets it carries over.
-        rows = rows_on(first - timedelta(days=1), last)
+        # From two days before the first, as offered_sets needs.
+        rows = puzzle_rows(first - timedelta(days=2), last)
     except Exception as e:
         print(f"Error loading chainle admin rounds: {e}")
         return [], f'{type(e).__name__}: {e}'
     days = []
     day = last
     while day >= first:
-        sets, groups = todays_sets(rows, day)
-        carried = offered_sets(rows, day)[1]
+        sets, groups = own_sets(rows, day)
+        carried = [s['number'] for s in offered_sets(rows, day)[1]]
         if sets or groups or carried:
             where = set_numbers(sets)
             typed = [t for t in typed_sets(rows, day) if len(t['rounds']) == len(ROUND_SLOTS)]
@@ -1036,6 +1180,7 @@ def chainle_save_best():
         print(f"Error saving chainle confirmed words: {e}")
         return _back(error='Database error')
     _forget_best()
+    _sets.forget()    # the sets carry their answers
     if not saved and not cleared:
         return _back(error='Type at least one #1 word')
     said = [f"Saved {saved} #1 word{'' if saved == 1 else 's'} for {day:%m-%d} (the solver had {first} of them first)"] if saved else []
@@ -1082,8 +1227,8 @@ def _approved_round(n):
 @bp.route(ADMIN + '/approve_rounds', methods=['POST'])
 @auth.login_required
 def chainle_approve_rounds():
-    """Offer these rounds as one site's set to every player whose date is
-    `played_on`, ahead of the players' sets: James's own game. The tab's form
+    """Offer these rounds as one site's set for the puzzle of `played_on`,
+    ahead of the players' sets: James's own game. The tab's form
     sends what he typed; a set's Approve (one the players settled, or one a
     player typed) sends its rounds. It replaces that site's whole set for
     the day; a round left blank is just not in it."""
@@ -1162,7 +1307,7 @@ def chainle_remove_typed_set():
         return _back(error='Not a set')
     try:
         keys = {n: clue_key(clues) for n, clues in rounds.items()}
-        typed = next((t for t in typed_sets(rows_on(day, day), day) if t['keys'] == keys), None)
+        typed = next((t for t in typed_sets(puzzle_rows(day, day), day) if t['keys'] == keys), None)
         if typed is None:
             return _back(error='Nobody has exactly that set any more. Reload the page and look again')
         removed = remove_players(day, typed['voters'])

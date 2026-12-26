@@ -1,6 +1,6 @@
 """Chainle's today's rounds (routes/chainle.py): the rounds early players
-type, offered to the players after them, who pick by the clues on their
-screen; James's approvals; and the Today's Rounds tab.
+type, filled in for the players after them; which puzzle's day a round
+belongs to; James's approvals; and the Today's Rounds tab.
 
 Nothing here reaches a real database: secret_pass points at the production
 JawsDB. Most tests swap the module's table functions for an in-memory
@@ -14,7 +14,8 @@ vocabulary (test_chainle_solver), never a real round.
 import json
 import re
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as clock, timedelta
+from html import escape as _escape
 from urllib.parse import unquote_plus
 
 import pytest
@@ -38,6 +39,11 @@ ONE_NETWORK = ['2001:db8:1:1::1', '2001:db8:1:2::1', '2001:db8:1:3::1']
 FAQ_Q = "Can it fill in today's rounds?"
 
 
+def escape(text):
+    """As Jinja writes it."""
+    return _escape(text).replace('&#x27;', '&#39;')
+
+
 def _words(clues):
     """A round as the page gets it: its words upper case, in the order typed."""
     return [c.upper() for c in clues]
@@ -57,15 +63,17 @@ class MemoryRounds:
     def __init__(self):
         self.rows = {}
         self.offsets = {}
-        self.clock = datetime(2026, 10, 28, 6, 0)
+        self.ticks = 0
+        # The Pacific time players type at; None: 6 AM on their own date.
+        self.typed_at = None
         self.reads = 0
 
-    def _tick(self):
-        self.clock += timedelta(minutes=1)
-        return self.clock
+    def _tick(self, day):
+        self.ticks += 1
+        return (self.typed_at or datetime.combine(day, clock(6))) + timedelta(seconds=self.ticks)
 
     def store(self, day, voter, prefix, round_no, clues, utc_offset, source):
-        self.rows[(day, voter, '', round_no)] = (day, voter, prefix, '', round_no, clues, source, self._tick())
+        self.rows[(day, voter, '', round_no)] = (day, voter, prefix, '', round_no, clues, source, self._tick(day))
         self.offsets[(day, voter, round_no)] = utc_offset
 
     def _drop(self, keep):
@@ -79,17 +87,23 @@ class MemoryRounds:
         self.unapprove(day, site)
         for round_no, clues in sorted(rounds.items()):
             self.rows[(day, rc.APPROVAL, site, round_no)] = (
-                day, rc.APPROVAL, None, site, round_no, clues, rc.APPROVAL, self._tick())
+                day, rc.APPROVAL, None, site, round_no, clues, rc.APPROVAL, self._tick(day))
 
     def unapprove(self, day, site):
         return self._drop(lambda r: not (r[0] == day and r[3] == site and r[6] == rc.APPROVAL))
 
     def remove_rounds(self, day, clue_texts):
         keys = {rc.clue_key(text) for text in clue_texts}
-        return self._drop(lambda r: not (r[0] == day and rc.clue_key(r[5]) in keys and r[6] != rc.APPROVAL))
+        return self._drop(lambda r: not (self._typed(r, day) and rc.clue_key(r[5]) in keys))
 
     def remove_players(self, day, voters):
-        return self._drop(lambda r: not (r[0] == day and r[1] in voters and r[6] != rc.APPROVAL))
+        return self._drop(lambda r: not (self._typed(r, day) and r[1] in voters))
+
+    @staticmethod
+    def _typed(r, day):
+        """A player's row in the puzzle of `day`, as the DELETEs' window has it."""
+        start, end = rc._puzzle_hours(day)
+        return r[6] != rc.APPROVAL and start <= r[7] < end
 
     def rows_on(self, first, last):
         self.reads += 1
@@ -118,7 +132,13 @@ def rounds(monkeypatch, tiny):
     monkeypatch.setattr(rc._sets, 'fresh', 0)
     rc._sets.forget()
     monkeypatch.setattr(rc, '_today', lambda: DAY)
+    monkeypatch.setitem(_on, 'day', DAY)
+    monkeypatch.setattr(rc, '_puzzle_today', lambda: _on['day'])
     return mem
+
+
+# The day whose puzzle is on (rc._puzzle_today).
+_on = {'day': DAY}
 
 
 def _log(client, ip, round_no, clues, day=DAY, source='typed', offset=-420, path='/chainle', headers=None):
@@ -137,10 +157,24 @@ def _play(client, ips, *by_tab):
                 _log(client, ip, tab, clues)
 
 
-def _sets(client, day=DAY, path='/chainle', headers=None):
-    resp = client.post(path, json={'action': 'todays_rounds', 'played_on': day.isoformat()}, headers=headers)
+def _board(client, day=DAY):
+    """What the page is sent while the puzzle of `day` is on."""
+    before, _on['day'] = _on['day'], day
+    try:
+        resp = client.post('/chainle', json={'action': 'todays_rounds'})
+    finally:
+        _on['day'] = before
     assert resp.status_code == 200
-    return resp.get_json()['sets']
+    return resp.get_json()
+
+
+def _sets(client, day=DAY):
+    """Its sets, without the day and the answers they come with."""
+    return [{'site': s['site'], 'rounds': s['rounds']} for s in _board(client, day)['sets']]
+
+
+def _whens(client, day=DAY):
+    return [s['when'] for s in _board(client, day)['sets']]
 
 
 def _crowd(*by_round):
@@ -290,13 +324,42 @@ def test_anything_but_a_round_is_a_400(client, rounds, change):
     assert rounds.rows == {}
 
 
-def test_a_bad_date_asking_for_the_rounds_is_a_400(client, rounds):
-    assert client.post('/chainle', json={'action': 'todays_rounds', 'played_on': 'today'}).status_code == 400
-
-
-def test_a_wrong_clock_gets_no_rounds(client, rounds):
+def test_the_rounds_are_the_same_whatever_a_player_says_the_date_is(client, rounds):
+    # A tab left open from before 2026-12-26 still sends one.
     _play(client, IPS[:3], *DAY_ROUNDS)
-    assert _sets(client, day=DAY - timedelta(days=3)) == []
+    for sent in ({}, {'played_on': '2031-01-01'}, {'played_on': 'nonsense'}):
+        resp = client.post('/chainle', json={'action': 'todays_rounds', **sent})
+        assert resp.status_code == 200 and [s['rounds'] for s in resp.get_json()['sets']] == [_day()['rounds']]
+
+
+# --- which puzzle a round belongs to -------------------------------------------
+# By the clock, midnight to midnight Eastern, never by the player's own date.
+
+def test_a_puzzles_day_runs_midnight_to_midnight_eastern():
+    assert rc.puzzle_day(datetime(2026, 10, 27, 20, 59)) == date(2026, 10, 27)
+    assert rc.puzzle_day(datetime(2026, 10, 27, 21, 0)) == DAY == rc.puzzle_day(datetime(2026, 10, 28, 20, 59))
+    assert rc._puzzle_hours(DAY) == (datetime(2026, 10, 27, 21), datetime(2026, 10, 28, 21))
+
+
+def test_players_on_either_date_settle_one_puzzle_together(client, rounds):
+    # 11 PM Pacific on the 27th: the 28th's puzzle is on, and it's already
+    # the 28th for two of these three.
+    rounds.typed_at = datetime(2026, 10, 27, 23, 0)
+    _play_on(client, DAY - timedelta(days=1), IPS[:1], *DAY_ROUNDS)
+    _play(client, IPS[1:3], *DAY_ROUNDS)
+    assert _sets(client) == [_day()] and _whens(client) == ['today']
+
+
+def test_yesterdays_puzzle_typed_late_is_never_todays(client, rounds, tiny, monkeypatch):
+    # Settled on its own day, then typed again by three players after the
+    # new puzzle was out.
+    tiny()
+    _play_on(client, DAY - timedelta(days=1), IPS[:3], *OTHER_DAY)
+    _play(client, IPS[3:6], *OTHER_DAY)
+    assert _sets(client) == [_day(OTHER_DAY)] and _whens(client) == ['yesterday']
+    assert "Yesterday's puzzle, typed late" in _tab(client, monkeypatch)
+    _play(client, IPS[6:9], *DAY_ROUNDS)
+    assert _sets(client) == [_day(), _day(OTHER_DAY)] and _whens(client) == ['today', 'yesterday']
 
 
 # --- approvals ----------------------------------------------------------------
@@ -343,21 +406,16 @@ def test_yesterdays_sets_stay_on_offer_a_day_longer(client, rounds, tiny, monkey
     assert _sets(client, day=after) == [_day()]
     assert _sets(client, day=DAY + timedelta(days=2)) == []
     # The admin tab says so under the day.
-    monkeypatch.setattr(rc, '_today', lambda: after)
+    monkeypatch.setitem(_on, 'day', after)
     html = _tab(client, monkeypatch)
     assert "Also offered, a day longer: 10-27's sets 1 and 2." in html
     assert "Also offered, a day longer: 10-28's set 1." in html
 
 
-def test_yesterdays_set_is_not_offered_twice_or_past_the_limit(client, rounds, tiny, monkeypatch):
+def test_yesterdays_set_never_goes_past_the_limit(client, rounds, tiny, monkeypatch):
     tiny()
-    before = DAY - timedelta(days=1)
-    _play_on(client, before, IPS[:3], *DAY_ROUNDS)
-    # Today's players settle the same set: offered once.
-    _play(client, IPS[3:6], *DAY_ROUNDS)
-    assert _sets(client) == [_day()]
-    # Today's sets fill the limit: none of yesterday's is added.
-    _play_on(client, before, IPS[6:9], *FOURTH_DAY)
+    _play_on(client, DAY - timedelta(days=1), IPS[6:9], *FOURTH_DAY)
+    _play(client, IPS[:3], *DAY_ROUNDS)
     _play(client, IPS[9:12], *OTHER_DAY)
     _play(client, IPS[12:15], *THIRD_DAY)
     assert len(_sets(client)) == rc.TODAYS_SETS_MAX
@@ -367,6 +425,14 @@ def test_yesterdays_set_is_not_offered_twice_or_past_the_limit(client, rounds, t
     monkeypatch.setattr(rc, 'OFFER_YESTERDAY', False)
     rc._sets.forget()
     assert _sets(client, day=DAY + timedelta(days=1)) == []
+
+
+def test_an_approval_shared_with_yesterday_stays_todays(client, rounds, tiny, monkeypatch):
+    # James dated it, so it's never taken for yesterday's, nor offered twice.
+    tiny()
+    _play_on(client, DAY - timedelta(days=1), IPS[:3], *DAY_ROUNDS)
+    rounds.approve(DAY, 'chainle.io', {n: _text(c) for n, c in enumerate(DAY_ROUNDS, 1)})
+    assert _sets(client) == [{**_day(), 'site': 'chainle.io'}] and _whens(client) == ['today']
 
 
 def test_a_players_set_short_of_rounds_still_fills_an_approval(client, rounds, tiny, monkeypatch):
@@ -590,10 +656,63 @@ def test_the_page_carries_the_offer_once_live(client, rounds):
     html = client.get('/chainle').get_data(as_text=True)
     assert 'id="chn-offer"' in html and FAQ_Q in html
     # Credit to the players who typed them, as on /ribbit.
-    assert "Other players already entered today's round" in html
-    assert 'Players entered more than one round' in html
+    assert "Other players already entered today's rounds" in html
+    assert 'Players entered more than one set of rounds' in html
     assert 'chainleSolverState_v1' in html and '"/chainle"' in html
     assert '<meta name="robots" content="noindex' not in html and '<p class="chn-dev-note">' not in html
+
+
+def _round_words(html):
+    """The clue words each round card shows as text, as the page arrives."""
+    cards = re.findall(r'<p class="chn-words"([^>]*)>(.*?)</p>', html, re.S)
+    return [re.findall(r'<span class="chn-said">([A-Z]+)</span>', words) if 'hidden' not in attrs else None
+            for attrs, words in cards]
+
+
+def test_todays_rounds_are_in_the_page_itself(client, rounds, tiny):
+    # For search engines and the first paint: the clues and hints, before
+    # any script, from memory alone.
+    _play(client, IPS[:3], *DAY_ROUNDS)
+    assert _round_words(client.get('/chainle').get_data(as_text=True)) == [None] * 5    # not looked up yet
+    solved = _board(client)['sets'][0]['solved']
+    reads = rounds.reads
+    html = client.get('/chainle').get_data(as_text=True)
+    assert rounds.reads == reads
+    assert _round_words(html) == [_words(c) for c in DAY_ROUNDS]
+    assert 'Rounds for Wednesday, October 28,' in html
+    shown = re.sub(r'<script.*?</script>', '', html, flags=re.S)
+    for n in '12345':
+        assert escape(solved[n]['hint']) in shown
+        assert f'>{solved[n]["suggestions"][0]["word"]}<' not in shown      # hidden until asked for
+
+
+def test_the_page_picks_no_set_when_there_are_two(client, rounds):
+    _play(client, IPS[:3], *DAY_ROUNDS)
+    _play(client, IPS[3:6], *OTHER_DAY)
+    assert len(_sets(client)) == 2
+    assert _round_words(client.get('/chainle').get_data(as_text=True)) == [None] * 5
+
+
+def test_yesterdays_rounds_are_never_filled_in_by_themselves(client, rounds):
+    _play_on(client, DAY - timedelta(days=1), IPS[:3], *DAY_ROUNDS)
+    assert _whens(client) == ['yesterday']
+    assert _round_words(client.get('/chainle').get_data(as_text=True)) == [None] * 5
+
+
+def test_each_set_comes_with_the_solvers_own_replies(client, rounds):
+    _play(client, IPS[:3], *DAY_ROUNDS)
+    [s] = _board(client)['sets']
+    for n, clues in enumerate(DAY_ROUNDS, 1):
+        kind = 'meaning' if len(clues) == 1 else 'bridge'
+        assert s['solved'][str(n)] == client.post('/chainle', json={'clues': clues, 'kind': kind}).get_json()
+
+
+def test_the_rounds_come_without_answers_while_the_word_data_is_down(client, rounds, monkeypatch):
+    _play(client, IPS[:3], *DAY_ROUNDS)
+    monkeypatch.setattr(rc, 'get_data', lambda: None)
+    [s] = _board(client)['sets']
+    assert s['solved'] == {} and s['rounds'] == _day()['rounds']
+    assert client.get('/chainle').status_code == 200
 
 
 def test_the_rounds_are_read_at_most_once_a_minute(client, rounds, monkeypatch):
@@ -651,9 +770,12 @@ def test_the_sql_writes_and_reads_the_right_columns(monkeypatch):
     assert [p for _sql, p in db.statements('AND site = %s AND source = %s')] == [(DAY, 'chainle.io', rc.APPROVAL)] * 2
     rc.remove_rounds(DAY, ['BIG', 'SNOW FOOT'])
     # Whichever order each player typed the words in.
-    assert db.statements('AND clues IN (%s, %s, %s)')[0][1] == (DAY, rc.APPROVAL, 'BIG', 'FOOT SNOW', 'SNOW FOOT')
+    # Only entries of that puzzle: midnight to midnight Eastern, whatever
+    # date each player's was.
+    puzzle = (date(2026, 10, 27), date(2026, 10, 29), datetime(2026, 10, 27, 21), datetime(2026, 10, 28, 21))
+    assert db.statements('AND clues IN (%s, %s, %s)')[0][1] == (*puzzle, rc.APPROVAL, 'BIG', 'FOOT SNOW', 'SNOW FOOT')
     rc.remove_players(DAY, ['a' * 32])
-    assert db.statements('AND voter_hash IN (%s)')[0][1] == (DAY, rc.APPROVAL, 'a' * 32)
+    assert db.statements('AND voter_hash IN (%s)')[0][1] == (*puzzle, rc.APPROVAL, 'a' * 32)
     assert db.commits == 5
 
 
