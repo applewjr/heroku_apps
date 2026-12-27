@@ -954,6 +954,10 @@ def test_moving_a_shot_past_a_re_zero_moves_its_grind_numbers_too(admin, log):
     for when, era in (('2026-12-04T09:00:00', 3), ('2026-12-04T07:00:00', 2), ('2026-12-04T10:00:00', 3)):
         assert admin.post('/espresso/log', data={**edit, 'id': '2', 'pulled_at': when}).status_code == 302
         assert _last(log)['grind_era'] == era, when
+    # The first shot of all, moved within its own day, isn't on the scale of the next one.
+    for when in ('2026-12-02T07:00:00', '2026-12-02T10:00:00'):
+        admin.post('/espresso/log', data={**edit, 'id': '1', 'pulled_at': when})
+        assert log.rows('SELECT grind_era FROM espresso_shots WHERE id = 1')[0]['grind_era'] == 2, when
     # The only shot there is keeps its own: nothing says what it should be.
     log.conn.execute('DELETE FROM espresso_shots WHERE id = 2')
     admin.post('/espresso/log', data={**edit, 'id': '1', 'pulled_at': '2026-12-01T10:00:00'})
@@ -982,6 +986,15 @@ def test_a_flow_longer_than_the_shot_is_refused(admin, log):
     # The two boxes swapped. Before the timer, the flow was the scale's, which ran on.
     for when, status in (('2026-12-03T08:30', 302), ('2026-12-12T08:30', 400)):
         assert admin.post('/espresso/log', data={**FORM, 'form_id': when[:10], 'pulled_at': when, 'total_s': '25', 'flow_s': '32'}).status_code == status
+
+
+def test_a_flow_is_checked_by_when_its_shot_was_pulled(admin, log):
+    # Its When cleared, a shot being changed keeps the time it has.
+    edit = {**FORM, 'form_id': '', 'id': '1', 'pulled_at': '', 'total_s': '25', 'flow_s': '32'}
+    for when, status in (('2026-12-02 08:00:00', 302), ('2026-12-12 08:00:00', 400)):
+        log.conn.execute('UPDATE espresso_shots SET pulled_at = ?', (when,))
+        assert admin.post('/espresso/log', data=edit).status_code == status
+        assert str(_last(log)['pulled_at']) == when
 
 
 def test_the_grind_isnt_compared_with_one_from_before_a_re_zero(admin, log):
@@ -1129,6 +1142,27 @@ def test_a_shot_from_before_prep_was_linked_can_still_be_changed(admin, log):
     # It says neither, and saving it says neither still.
     assert _one_of(_page(admin, '/espresso?edit=2')) == {1: False, 3: False}
     assert _pull(admin, 'b', '2', id='2', pulled_at='', notes='late') == 302 and log.shots()[-1]['prep'] == '2'
+
+
+@pytest.mark.parametrize('prep', [['2'], ['1', '2', '3']])
+def test_a_shot_saved_before_prep_was_linked_and_sent_again_is_known(admin, log, prep):
+    # The answer to the first was lost, so to him it isn't saved yet: a
+    # refusal would leave him no way on.
+    _prep_list(admin, ('Naked', 'usual'), ('Puck screen', 'usual'), ('Spouted', 'usual'))
+    form = {**FORM, 'prep_asked': '1', 'prep': prep}
+    admin.post('/espresso/log', data=form)
+    admin.post('/espresso/prep_link', data={'first': '1', 'other': '3'})
+    again = admin.post('/espresso/log', data=form)
+    assert again.status_code == 302 and 'already+saved.' in again.headers['Location']
+    assert len(log.shots()) == 2 and _last(log)['prep'] == ','.join(prep)
+
+
+def test_a_page_from_before_a_link_changed_still_says_what_was_used(admin, linked):
+    # Its button has the name of the link as it was.
+    admin.post('/espresso/prep_link', data={'unlink': '1'})
+    assert _pull(admin, 'a', '2', prep_1='3') == 302 and linked.shots()[-1]['prep'] == '2,3'
+    linked.conn.execute('UPDATE espresso_prep SET linked = 2')
+    assert _pull(admin, 'b', prep_1='3') == 302 and linked.shots()[-1]['prep'] == '3'
 
 
 def test_which_linked_prep_a_shot_starts_on(admin, linked):

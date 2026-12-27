@@ -520,18 +520,20 @@ def _taste():
     return taste
 
 
-def _prep_sent(listed, new):
-    """The prep ids the form says were used, in order. Of prep that's linked,
-    one: never two, and never none on a new shot. (One changed later may be
-    from before they were.)"""
-    links = {p['linked'] for p in listed if p['linked']}
-    sent = request.form.getlist('prep') + [request.form[f'prep_{link}'] for link in links if request.form.get(f'prep_{link}')]
-    used = {_known(listed, parse_int(i, 'Prep', default=0), 'That prep')['id'] for i in sent}
-    for link in links:
+def _prep_sent(listed):
+    """The prep ids the form says were used, in order. A linked one's button
+    is prep_ and its link, which may have changed since the page was opened."""
+    sent = [i for name, ids in request.form.lists() if re.fullmatch('prep(_[0-9]+)?', name) for i in ids]
+    return sorted({_known(listed, parse_int(i, 'Prep', default=0), 'That prep')['id'] for i in sent})
+
+
+def _check_links(listed, used, new):
+    """Of prep that's linked, a shot uses one: never two, and never none on a
+    new shot. (One changed later may be from before they were.)"""
+    for link in {p['linked'] for p in listed if p['linked']}:
         n = sum(p['linked'] == link and p['id'] in used for p in listed)
         if n > 1 or (new and not n and link in _links(listed)):
             raise ValidationError('Pick one: ' + ' or '.join(p['name'] for p in listed if p['linked'] == link))
-    return sorted(used)
 
 
 def _stopped_at():
@@ -560,15 +562,17 @@ def _pulled_at():
     return pulled_at
 
 
-def _changed(cursor, shot_id, shot):
+def _changed(cursor, was, shot):
     """What a changed shot's settings and time decide, worked out again: the
     era of its grind number, if it's said to have been pulled at another time,
     and which suggestion it followed."""
-    shots = _rows(cursor, 'SELECT * FROM espresso_shots ORDER BY pulled_at, id')
-    was, out = _known(shots, shot_id, 'That shot'), {}
-    others = [s for s in shots if s['id'] != shot_id]
-    if others and shot.get('pulled_at', was['pulled_at']) != was['pulled_at']:
-        out['grind_era'] = esp.grind_era(others, _zeroed(cursor), at=shot['pulled_at'])
+    out = {}
+    if shot['pulled_at'] != was['pulled_at']:
+        # Itself, as it was, with the rest: it may be the only one that says
+        # which era its old time was in. Alone, it keeps its own.
+        shots = _rows(cursor, ERAS_SQL)
+        if len(shots) > 1:
+            out['grind_era'] = esp.grind_era(shots, _zeroed(cursor), at=shot['pulled_at'])
     if was['shown'] and any(shot[k] != was[k] for k in (*esp.SETTINGS, 'taster')):
         out['pick'] = _picked(shot, json.loads(was['shown']))
     return out
@@ -582,9 +586,6 @@ def espresso_save():
             'taste': _taste(), 'bad': int(bool(request.form.get('bad'))), 'notes': _text('notes', 255),
             **{k: _number(k) for k in ('grind', 'dose_g', 'out_g', 'temp_f')},
             **{k: _number(k, needed=False) for k in ('total_s', 'flow_s')}}
-    past = esp.DRIPS_ON if shot['pulled_at'] < esp.TAPPED_SINCE else 0
-    if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s'] + past:
-        raise ValidationError("First drip to off can't be longer than the total")
     for k in ('sour', 'bitter'):
         amount = parse_choice(request.form.get(k), k.title(), [str(a) for a in esp.AMOUNTS], default=None)
         # Not tasted says nothing of how it tasted, so nothing ticked here
@@ -593,27 +594,39 @@ def espresso_save():
 
     shot_id, form_id, saved, new_id = _id(), _text('form_id', 16), 'Saved.', None
     with _writing() as cursor:
+        # The shot as it's saved already: the one being changed, or this one
+        # sent twice, by a double tap, or a retry when the answer was lost.
+        was = None
+        if shot_id:
+            was = _known(_rows(cursor, 'SELECT * FROM espresso_shots WHERE id = %s', (shot_id,)), shot_id, 'That shot')
+        elif form_id:
+            was = next(iter(_rows(cursor, 'SELECT * FROM espresso_shots WHERE form_id = %s', (form_id,))), None)
+        if was and not request.form.get('pulled_at'):
+            shot['pulled_at'] = was['pulled_at']    # unchanged, not now
+        past = esp.DRIPS_ON if shot['pulled_at'] < esp.TAPPED_SINCE else 0
+        if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s'] + past:
+            raise ValidationError("First drip to off can't be longer than the total")
         if not _known(_rows(cursor, BAGS_SQL), shot['bag_id'], 'That bag')['opened']:
             raise ValidationError('That bag is still in the freezer: open it on Setup first')
         _known(_rows(cursor, PROFILES_SQL), shot['profile_id'], 'That profile')
         # Only a form that asked says what prep was used: one that didn't
         # leaves a changed shot's as it was, and a new one's NULL.
         if request.form.get('prep_asked'):
-            shot['prep'] = ','.join(map(str, _prep_sent(_rows(cursor, PREP_SQL), new=not shot_id)))
+            listed = _rows(cursor, PREP_SQL)
+            used = _prep_sent(listed)
+            if shot_id or not was:      # one sent twice was fine when it was saved
+                _check_links(listed, used, new=not was)
+            shot['prep'] = ','.join(map(str, used))
         tasters = _tasters(_rows(cursor, 'SELECT DISTINCT taster FROM espresso_shots'))
         shot['taster'] = parse_choice(request.form.get('taster'), 'Taster', tasters, default=JAMES)
-        sent = _rows(cursor, 'SELECT * FROM espresso_shots WHERE form_id = %s', (form_id,)) if form_id else None
-        if (shot_id or sent) and not request.form.get('pulled_at'):
-            del shot['pulled_at']   # unchanged, not now
         if shot_id:
-            shot.update(_changed(cursor, shot_id, shot))
+            shot.update(_changed(cursor, was, shot))
             cursor.execute(f"UPDATE espresso_shots SET {', '.join(f'{k} = %s' for k in shot)} WHERE id = %s",
                            (*shot.values(), shot_id))
-        elif sent:
-            # Sent twice, by a double tap, or a retry when the answer to the
-            # first was lost: that one may have had something put right in it.
-            saved, new_id = 'That one was already saved.', sent[0]['id']
-            if any(sent[0][k] != v for k, v in shot.items()):
+        elif was:
+            # Something may have been put right before the retry.
+            saved, new_id = 'That one was already saved.', was['id']
+            if any(was[k] != v for k, v in shot.items()):
                 saved = 'That one was already saved, before your last changes: tap Edit to make them.'
         else:
             # A re-zero logged on Setup since the last shot starts the grind

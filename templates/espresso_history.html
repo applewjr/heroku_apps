@@ -488,7 +488,10 @@
 // it says what it is, and the taste chart shows the shot as the Shots tab does.
 (function () {
     const picked = document.getElementById('esp-picked');
+    let shown = null;
     function pick(id) {
+        if (id === shown) return;
+        shown = id;
         const row = document.getElementById('shot-' + id).cloneNode(true);
         row.removeAttribute('id');
         row.hidden = false;
@@ -502,6 +505,7 @@
     }
     document.querySelectorAll('.esp-chart').forEach(function (chart) {
         const tip = chart.querySelector('.esp-tip'), dots = [...chart.querySelectorAll('[data-shot], [data-tip]')];
+        const taste = !!chart.closest('#esp-taste');
         let at = null;
         function point(e) {
             if (e.target.closest('.esp-tip')) return;
@@ -511,13 +515,14 @@
                 const away = Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom));
                 if (away < least || (away === least && dot.classList.contains('band'))) { best = dot; least = away; }
             }
-            if (!best || best === at) return;
+            if (!best) return;
+            if (taste && best.dataset.shot) pick(best.dataset.shot);     // the two taste charts share the one shot shown
+            if (best === at) return;
             if (at) at.classList.remove('at');
             at = best;
             at.classList.add('at');
             if (at.dataset.tip) tip.textContent = at.dataset.tip;
-            else if (chart.closest('#esp-taste')) pick(at.dataset.shot);
-            else tip.textContent = document.getElementById('shot-' + at.dataset.shot).dataset.line;
+            else if (!taste) tip.textContent = document.getElementById('shot-' + at.dataset.shot).dataset.line;
         }
         chart.addEventListener('pointermove', point);
         chart.addEventListener('pointerdown', point);

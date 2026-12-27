@@ -271,6 +271,57 @@ def test_a_page_left_open_is_loaded_again_when_its_come_back_to(espresso, log):
     v.assert_clean()
 
 
+@pytest.mark.parametrize('change', [
+    'linked = NULL WHERE id > 4', 'linked = 1 WHERE id IN (1, 5, 6)', 'linked = 1 WHERE id IN (1, 4)', "state = 'off' WHERE id = 6",
+    'linked = 2 WHERE id IN (2, 3)'])
+def test_a_waiting_shot_keeps_its_prep_when_links_change_on_setup(espresso, log, change):
+    _six_kinds_of_prep(log)
+    v = espresso()
+    v.page.clock.install()
+    v.open('/espresso')
+    page = v.page
+    for name, value in (('prep_5', 6), ('prep', 4), ('prep', 1)):
+        _pick(page, name, value)
+    _pull_a_shot(page)
+    log.conn.execute(f'UPDATE espresso_prep SET {change}')
+    v.open('/espresso')
+    page.fill('[name=out_g]', '36.5')
+    page.press('[name=out_g]', 'Enter')
+    for name, value in (('taste', 7), ('sour', 0), ('bitter', 0)):
+        _pick(page, name, value)
+    page.click('#esp-save')
+    used = '2,3,4,6'
+    if 'id IN (2, 3)' in change:        # it used both, and now can't have: he's asked which
+        page.wait_for_selector('[name=prep_2]', state='attached')
+        assert page.is_visible('.esp-tiles') and len(log.shots()) == 1
+        _pick(page, 'prep_2', 3)
+        page.click('#esp-start')
+        page.click('#esp-save')
+        used = '3,4,6'
+    page.wait_for_selector('.esp-saved')
+    assert log.shots()[-1]['prep'] == used
+    v.assert_clean()
+
+
+def test_a_dot_tapped_again_after_the_other_chart_shows_its_shot(espresso, log):
+    # The last shots and all of them are two charts, with one place for the shot.
+    log.conn.executemany("""INSERT INTO espresso_shots (pulled_at, bag_id, profile_id, grind, grind_era, dose_g, out_g, temp_f, taste)
+        VALUES (?, 1, 2, ?, 2, 18, 38, 200, 6)""", [(f'2026-12-03 {i // 60:02}:{i % 60:02}:00', i / 2) for i in range(80)])
+    v = espresso(phone=False)
+    v.open('/espresso/history')
+    page = v.page
+    last, every = [b.get_attribute('data-span') for b in page.locator('.esp-spans button').all()]
+
+    def tap(span, shot):
+        page.click(f'.esp-spans [data-span="{span}"]')
+        page.locator(f'.esp-chart[data-span="{span}"] [data-shot="{shot}"]').dispatch_event('pointerdown', page.evaluate(
+            """([span, shot]) => { const r = document.querySelector(`.esp-chart[data-span="${span}"] [data-shot="${shot}"]`).getBoundingClientRect();
+            return { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }; }""", [span, str(shot)]))
+        return page.evaluate("id => document.querySelector('#esp-picked tr').dataset.line === document.getElementById('shot-' + id).dataset.line", str(shot))
+    assert tap(last, 50) and tap(every, 10) and tap(last, 50) and tap(every, 10)
+    v.assert_clean()
+
+
 def test_a_grind_changed_by_hand_doesnt_outlive_its_suggestion(espresso, log):
     # After a re-zero, say, when the old numbers mean something else.
     v = espresso()

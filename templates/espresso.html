@@ -300,7 +300,7 @@
                 <p{% if edit or not comparing %} class="pc"{% endif %}><b>Prep</b>{% if comparing and not edit %} <strong>Comparing: {{ comparing }} this time.</strong>{% elif not edit %} Your usual is ticked.{% endif %}</p>
                 {% for group in linked %}
                 <div class="esp-seg esp-linked" role="radiogroup" aria-label="{{ group|map(attribute='name')|join(' or ') }}">
-                    {% for p in group %}<label><input type="radio" name="prep_{{ p.linked }}" value="{{ p.id }}"{% if p.ticked %} checked{% endif %}><span>{{ p.name }}</span></label>{% endfor %}
+                    {% for p in group %}<label><input type="radio" name="prep_{{ p.linked }}" value="{{ p.id }}"{% if p.ticked %} checked{% endif %}{% if not edit %} required{% endif %}><span>{{ p.name }}</span></label>{% endfor %}
                 </div>
                 {% endfor %}
                 {% for p in prep %}
@@ -698,10 +698,31 @@
         const held = waiting() || !!timer, moved = whose !== form.dataset.for;
         const fields = [...new FormData(form)].filter(([name]) => !SKIP.includes(name) || (held && (name === 'form_id' || (name === 'suggestions' && !moved))));
         const pick = form.querySelector('[data-pick][aria-pressed=true]'), profile = picked('profile_id');
-        return { at: Date.now(), for: whose, home: at, waiting: held, fields, timer, part: part(), told: told(),
+        const prep = [...form.querySelectorAll('.esp-tiles :checked')].map(b => [b.value, b.nextElementSibling.textContent]);
+        return { at: Date.now(), for: whose, home: at, waiting: held, fields, prep, timer, part: part(), told: told(),
                  pick: pick && !moved ? pick.dataset.pick : '', profile: profile ? [profile.value, profile.nextElementSibling.textContent] : null };
     }
     function saveDraft() { if (home) keep(drafted()); }
+
+    // A shot under way has the prep it had, by what it was and not by its
+    // button's name: on Setup since, some may have been linked, unlinked or
+    // turned off. If it used two that are linked now, it's asked which.
+    const PREP = /^prep(_\d+)?$/;
+    function prepped(draft) {
+        const used = new Set(draft.fields.filter(([name]) => PREP.test(name)).map(([, id]) => id));
+        const tiles = [...form.querySelectorAll('.esp-tiles input')];
+        tiles.forEach(function (b) {
+            b.checked = used.has(b.value) && (b.type !== 'radio' || tiles.filter(t => t.name === b.name && used.has(t.value)).length === 1);
+        });
+        (draft.prep || []).filter(([id]) => tiles.length && !tiles.some(b => b.value === id)).forEach(function ([id, name]) {
+            const tile = document.createElement('label');
+            tile.className = 'esp-choice';
+            tile.innerHTML = '<input type="checkbox" name="prep" checked><span></span>';
+            tile.firstChild.value = id;
+            tile.lastChild.textContent = name;
+            tiles[0].closest('.esp-tiles').append(tile);
+        });
+    }
 
     // One of the three screens at a time, kept in the address (#pull, #score)
     // so the phone's back button goes back a screen.
@@ -839,12 +860,11 @@
                 }
                 // Prep starts at the usual until a shot is under way, or a tick
                 // from one never pulled would hide what Setup says.
-                const keeps = name => pulled || !name.startsWith('prep');
-                // A box isn't in the draft when it was unticked, and some
-                // start ticked (the usual prep): each is as the draft had it.
-                const had = new Set(draft.fields.map(([name, value]) => name + '=' + value));
-                form.querySelectorAll('input[type=checkbox]').forEach(b => { if (keeps(b.name)) b.checked = had.has(b.name + '=' + b.value); });
-                draft.fields.forEach(([name, value]) => { if (keeps(name)) put(name, value); });
+                if (pulled) prepped(draft);
+                // A box isn't in the draft when it was unticked.
+                const had = new Set(draft.fields.map(([name]) => name));
+                form.querySelectorAll('input[type=checkbox]').forEach(b => { if (!PREP.test(b.name)) b.checked = had.has(b.name); });
+                draft.fields.forEach(([name, value]) => { if (!PREP.test(name)) put(name, value); });
                 if (draft.pick && told()) choose(draft.pick);
                 if (total.value) { timed(); fix(false); }
                 if (running) run(draft.timer);
