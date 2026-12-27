@@ -237,6 +237,12 @@ def _num(value):
     return '' if value is None else f'{value:g}'
 
 
+@bp.app_template_filter('espresso_day')
+def _short_day(day):
+    """Dec 26, with the year when it isn't this one."""
+    return f'{day:%b} {day.day}' + (f', {day.year}' if day.year != pacific_today().year else '')
+
+
 @bp.app_template_filter('espresso_sour_bitter')
 def _sour_bitter(shot):
     """'A bit sour', 'Very sour and a bit bitter', or '' if not said."""
@@ -508,6 +514,7 @@ CHART = {'width': 360, 'height': 220, 'left': 28, 'right': 352, 'top': 10, 'bott
 
 # The Best coffee tables show this many rows until Show all.
 BEST_SHOWN = 10
+SHOTS_SHOWN = 20                      # and the list of every shot, this many
 # A row on fewer scored shots than this is greyed: the same settings on the
 # same bag move taste by about 1.2 points, so a few shots can be luck.
 FEW_SHOTS = 5
@@ -569,7 +576,7 @@ def _knob_chart(shots, knob):
 
 
 def _best(shots, bags, key, fair=None):
-    """One Best coffee table, the best average first: each row {'n' (scored
+    """One Best coffee list, the best average first: each row {'n' (scored
     shots), 'average', 'best', 'bags' (how many), 'newest' (the newest of
     them, which names the row and gives its roast and when last opened)}.
     With `fair` ({key: (score, give or take)}), each has its 'fair' too, and
@@ -640,7 +647,6 @@ def espresso_history():
     shots = [s for s in shots if s['taster'] == who]
     titles = {b['id']: b for b in bags}
     labels = {p['id']: f"{p['version']} {p['label']}" for p in profiles}
-    by_bag = [(titles[b], *row) for b, *row in esp.averages(shots, lambda s: s['bag_id'])]
     by_profile = [{'name': labels[p], 'n': n, 'average': average, 'best': best,
                    'fair': fair['profiles'].get(p) if fair else None}
                   for p, n, average, best in esp.averages(shots, lambda s: s['profile_id'])]
@@ -649,11 +655,11 @@ def espresso_history():
         'espresso_history.html', chart=CHART, summary=esp.summary(shots), shots=shots[::-1],
         taste=_taste_chart(shots, done), against=_knob_chart(shots, knob), knob=knob, plots=esp.PLOTS,
         chart_shots=CHART_SHOTS, who=who, tasters=tasters,
-        by_bag=by_bag, roasted=any(b['lost'] or b['developed'] for b, *_ in by_bag),
         # A roaster is the same whatever its case, like a bean (_bean).
         by_roaster=_best(shots, titles, lambda s: s['roaster'].lower()),
         by_coffee=_best(shots, titles, lambda s: s['bean'], fair and fair['coffees']),
-        best_shown=BEST_SHOWN, few_shots=FEW_SHOTS, by_profile=by_profile, fair=bool(fair),
+        by_bag=_best(shots, titles, lambda s: s['bag_id']),
+        best_shown=BEST_SHOWN, shots_shown=SHOTS_SHOWN, few_shots=FEW_SHOTS, by_profile=by_profile, fair=bool(fair),
         flavors=_flavors(fair['flavors']) if fair else [], compared=compared)
 
 

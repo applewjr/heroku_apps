@@ -1,12 +1,9 @@
 {% extends 'base.html' %}
-{% from '_espresso.html' import styles, top %}
+{% from '_espresso.html' import styles, top, parts %}
 
 {% block title %}Espresso Setup{% endblock %}
 
 {% macro days(n) %}{{ n }} day{{ '' if n == 1 else 's' }}{% endmacro %}
-
-{# A day, without the year when it's this one. #}
-{% macro short(date) %}{{ date.strftime('%b') }} {{ date.day }}{% if date.year != today.year %}, {{ date.year }}{% endif %}{% endmacro %}
 
 {# How old the beans are, freezer days left out. #}
 {% macro off_roast(b) %}
@@ -24,7 +21,7 @@
     <div>
         <strong>{{ b.title }}</strong>
         {% if not b.finished %}{{ off_roast(b) }}{% endif %}
-        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}, opened {{ short(b.opened) }}{% if b.finished %}, finished {{ short(b.finished) }}{% endif %}{% if b.roast_date %}, roasted {{ short(b.roast_date) }}{% endif %}{% if b.frozen %}, frozen {{ short(b.frozen) }}{% if b.thawed %} to {{ short(b.thawed) }}{% endif %}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
+        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}, opened {{ b.opened|espresso_day }}{% if b.finished %}, finished {{ b.finished|espresso_day }}{% endif %}{% if b.roast_date %}, roasted {{ b.roast_date|espresso_day }}{% endif %}{% if b.frozen %}, frozen {{ b.frozen|espresso_day }}{% if b.thawed %} to {{ b.thawed|espresso_day }}{% endif %}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
         {{ label_said(b) }}
         {% if b.lost or b.developed %}
         <div class="esp-note">{{ [('%.1f%% of its weight lost'|format(b.lost) if b.lost), ('%.0f%% development'|format(b.developed) if b.developed)]|select|join(', ') }}</div>
@@ -49,7 +46,7 @@
     <div>
         <strong>{{ b.title }}</strong>
         {{ off_roast(b) }}
-        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}{% if b.roast_date %}, roasted {{ short(b.roast_date) }}{% endif %}, frozen {{ short(b.frozen) }}{% if b.thawed %}, out since {{ short(b.thawed) }}{% endif %}</div>
+        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}{% if b.roast_date %}, roasted {{ b.roast_date|espresso_day }}{% endif %}, frozen {{ b.frozen|espresso_day }}{% if b.thawed %}, out since {{ b.thawed|espresso_day }}{% endif %}</div>
         {{ label_said(b) }}
     </div>
     <div class="esp-row">
@@ -94,7 +91,7 @@
         <div class="esp-note">
             {%- if not k.state %}Not logged yet
             {%- elif k.state.days == 0 %}Today
-            {%- else %}{{ short(k.state.last) }}, {{ days(k.state.days) }} and {{ k.state.shots }} shot{{ '' if k.state.shots == 1 else 's' }} ago
+            {%- else %}{{ k.state.last|espresso_day }}, {{ days(k.state.days) }} and {{ k.state.shots }} shot{{ '' if k.state.shots == 1 else 's' }} ago
             {%- endif %}{{ every(k)|trim }}</div>
         {% if k.pending %}<div class="esp-note">The next shot starts the grind numbers over.</div>{% endif %}
     </div>
@@ -168,95 +165,6 @@
 {% block content %}
 {{ styles() }}
 <style>
-/* The page's four parts, one at a time (the script under the tabs), each tab
-   with how its part stands. With no script they're links down the page. */
-.esp-parts {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    margin: 0 0 14px;
-    border-bottom: 2px solid #02484d;
-}
-
-.esp .esp-parts a {
-    padding: 9px 0 8px;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 1.25;
-    text-align: center;
-    text-decoration: none;
-    color: #02484d;
-    background: #e6f3f2;
-    border: 1px solid #cfe0e0;
-    border-bottom: none;
-    border-radius: 10px 10px 0 0;
-}
-
-.esp-parts small { display: block; white-space: nowrap; font-size: 12px; font-weight: 500; color: #4b5563; }
-.esp-parts small.esp-warn { font-weight: 700; }
-.esp .esp-parts a[aria-current] { color: white; background: #02484d; border-color: #02484d; }
-.esp .esp-parts a[aria-current] small { color: white; }
-
-.esp-part { overflow-wrap: anywhere; scroll-margin-top: 300px; }   /* so opening one doesn't scroll the tabs away */
-.esp[data-part] .esp-part { display: none; }
-.esp[data-part=bags] #bags,
-.esp[data-part=upkeep] #upkeep,
-.esp[data-part=prep] #prep,
-.esp[data-part=profiles] #profiles { display: block; }
-
-.esp-list { margin: 0; padding: 0; list-style: none; }
-
-/* A list, under its name. */
-.esp-card {
-    margin: 0 0 14px;
-    background: white;
-    border: 1px solid #9fb8ba;
-    border-radius: 12px;
-    overflow: hidden;
-    scroll-margin-top: 40vh;
-}
-
-.esp .esp-card h2 { margin: 0; padding: 9px 14px; }
-.esp-card > h2, .esp-head { background: #e6f3f2; border-bottom: 1px solid #cfe0e0; }
-.esp-head { display: flex; align-items: center; justify-content: space-between; padding-right: 10px; }
-
-.esp-in { padding: 2px 14px 14px; }
-.esp-card > .esp-in { padding-bottom: 4px; }
-.esp-in > .esp-item:last-child, .esp-in > .esp-list > :last-child { border-bottom: none; }
-
-/* A line that opens: what's used now and then in one box under the cards, the
-   New bag form behind a button, a profile to try behind its name. */
-.esp .esp-fold > summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 46px;
-    padding: 0 16px 0 14px;
-    font-size: 15px;
-    list-style: none;
-}
-
-.esp-fold > summary::-webkit-details-marker { display: none; }
-
-.esp-fold > summary::after {
-    content: '';
-    flex: none;
-    width: 8px;
-    height: 8px;
-    margin-top: -4px;
-    border: solid #02484d;
-    border-width: 0 2px 2px 0;
-    transform: rotate(45deg);
-}
-
-.esp-fold[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
-.esp-fold[open] > summary { background: #e6f3f2; }
-.esp-fold > .esp-in { padding-top: 12px; }
-.esp-fold > .esp-in.rows { padding: 2px 14px 4px; }
-.esp-folds { background: white; border: 1px solid #9fb8ba; border-radius: 12px; overflow: hidden; }
-.esp-folds > .esp-fold + .esp-fold { border-top: 1px solid #cfe0e0; }
-
 /* A bag lasts a week or more, so its form is out of the way till then. */
 .esp .esp-new > summary { font-size: 17px; font-weight: 700; }
 .esp .esp-new:not([open]) > summary { background: #ffd700; }
@@ -267,30 +175,6 @@
 .esp-group + .esp-group { margin-top: 14px; padding-top: 12px; border-top: 1px solid #cfe0e0; }
 .esp .esp-group h3 { margin: 0 0 8px; font-size: 15px; color: #02484d; }
 .esp .esp-group .esp-check { padding-bottom: 0; }
-
-/* Buttons that are one choice, joined up. */
-.esp-seg { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid #02484d; border-radius: 10px; overflow: hidden; }
-.esp-seg.two { grid-template-columns: repeat(2, 1fr); }
-
-.esp .esp-seg button {
-    min-height: 40px;
-    padding: 0 2px;
-    white-space: nowrap;
-    font-family: inherit;
-    font-size: 14px;
-    font-weight: 600;
-    color: #02484d;
-    background: white;
-    border: none;
-    border-radius: 0;
-    cursor: pointer;
-}
-
-.esp .esp-seg button + button { border-left: 1px solid #9fb8ba; }
-.esp .esp-seg button:hover { background: #eef4f4; }
-.esp .esp-seg button[aria-pressed=true] { color: white; background: #02484d; }
-.esp .esp-seg button:disabled { color: #9ca3af; background: #f3f4f6; cursor: default; }
-.esp .esp-seg button:focus-visible { outline: 2px solid #c9920e; outline-offset: -3px; }
 
 .esp-item {
     display: flex;
@@ -311,11 +195,7 @@
 @media (min-width: 560px) {
     .esp-item.prep .esp-seg { flex: 0 0 350px; }
 }
-@media (max-width: 600px) {   /* big enough for a wet thumb */
-    .esp .esp-part .esp-chip.small { box-sizing: border-box; min-height: 44px; padding: 13px 15px; }
-    .esp-item .esp-row { gap: 8px; }
-    .esp .esp-seg button { min-height: 44px; }
-}
+@media (max-width: 600px) { .esp-item .esp-row { gap: 8px; } }
 .esp-item > form:only-child { flex: 1; }
 .esp-age { font-size: 14px; }
 .esp-item .esp-note { margin: 2px 0 0; }
@@ -334,7 +214,7 @@
 .esp-steps-grid { display: grid; grid-template-columns: 56px 1fr 1fr; gap: 6px 10px; align-items: center; font-size: 14px; }
 </style>
 
-<div class="esp" id="esp-setup">
+<div class="esp">
     {{ top('Espresso Setup', 'Setup') }}
     {% set unfinished = bags|selectattr('finished', 'none')|list %}
     {% set open = unfinished|selectattr('opened')|list %}
@@ -349,36 +229,13 @@
     {% set prep_on = prep|rejectattr('state', 'equalto', 'off')|list|length %}
     {% set offered = to_try and to_try.first %}
 
-    <nav class="esp-parts" aria-label="Parts of Setup">
-        {% for part, name, stands, warn in [
-            ('bags', 'Bags', '%d open'|format(open|length), False),
-            ('upkeep', 'Upkeep', '%d due'|format(due) if due else 'None due', due > 0),
-            ('prep', 'Prep', 'Comparing %d'|format(compared) if compared else '%d in use'|format(prep_on), False),
-            ('profiles', 'Profiles', '1 to try' if offered else '%d on'|format(profiles|selectattr('active')|list|length), False)] %}
-        {# Bags, while one is being changed, is also the way out of that. #}
-        <a href="{% if edit and part == 'bags' %}/espresso/setup{% endif %}#{{ part }}">{{ name }}<small{% if warn %} class="esp-warn"{% endif %}>{{ stands }}</small></a>
-        {% endfor %}
-    </nav>
-    <script>
-    // One part at a time, kept in the address (#upkeep), so a link to a part,
-    // or to something in one, opens it. Up here so the rest never shows first.
-    (function () {
-        const page = document.getElementById('esp-setup'), tabs = page.querySelectorAll('.esp-parts a');
-        const within = { bag: 'bags', thawing: 'bags', freezer: 'bags' };
-        function show() {
-            const at = location.hash.slice(1), part = '#' + (within[at] || at);
-            const open = [...tabs].find(tab => tab.hash === part) || tabs[0];
-            page.dataset.part = open.hash.slice(1);
-            tabs.forEach(tab => tab === open ? tab.setAttribute('aria-current', 'true') : tab.removeAttribute('aria-current'));
-        }
-        show();
-        addEventListener('hashchange', function () {
-            show();
-            const said = page.querySelector('.esp-flash');   // about the part it was on
-            if (said) said.remove();
-        });
-    })();
-    </script>
+    {# Bags, while one is being changed, is also the way out of that. #}
+    {{ parts('Parts of Setup', [
+        ('bags', 'Bags', '%d open'|format(open|length), False, '/espresso/setup' if edit else ''),
+        ('upkeep', 'Upkeep', '%d due'|format(due) if due else 'None due', due > 0),
+        ('prep', 'Prep', 'Comparing %d'|format(compared) if compared else '%d in use'|format(prep_on)),
+        ('profiles', 'Profiles', '1 to try' if offered else '%d on'|format(profiles|selectattr('active')|list|length))],
+        {'bag': 'bags', 'thawing': 'bags', 'freezer': 'bags'}) }}
     {% if saved %}<p class="esp-flash" role="status">{{ saved }}</p>{% endif %}
 
     <section class="esp-part" id="bags" aria-label="Bags">
@@ -404,7 +261,7 @@
         {% if opening %}<input type="hidden" name="opening" value="1">{% endif %}
         <div class="esp-group">
             {% if not edit %}
-            <div class="esp-seg two" role="group" aria-label="Where it's going">
+            <div class="esp-seg" role="group" aria-label="Where it's going">
                 <button type="button" data-where="open" aria-pressed="true">Opening it now</button>
                 <button type="button" data-where="freezer" aria-pressed="false">Into the freezer</button>
             </div>
@@ -595,7 +452,7 @@
             {% for u in done_lately %}
             <li class="esp-item">
                 <div>
-                    <strong>{{ u.name }}</strong>, {{ short(u.done_at) }}
+                    <strong>{{ u.name }}</strong>, {{ u.done_at|espresso_day }}
                     {% if u.moved is not none %}<div class="esp-note">Grind numbers {{ ('down ' if u.moved > 0 else 'up ') ~ (u.moved|abs|espresso_num) if u.moved else 'stayed the same' }}</div>{% endif %}
                     {% if u.notes %}<div class="esp-note">{{ u.notes }}</div>{% endif %}
                 </div>

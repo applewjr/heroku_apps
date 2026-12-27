@@ -790,7 +790,7 @@ def test_a_shot_nobody_tasted_is_saved_and_can_be_tasted_later(admin, log):
     # How it ran is kept; sour and bitter, greyed out on the page, aren't.
     assert shot['taste'] is None and (shot['sour'], shot['bitter'], shot['flow_s']) == (None, None, 25)
     assert 'esp-shot-taste">-<' in _page(admin, '/espresso')
-    assert '<td class="num">-</td>' in _page(admin, '/espresso/history')
+    assert 'esp-shot-taste">-<' in _page(admin, '/espresso/history')
     for path in ['/espresso/setup'] + [f'/espresso/history?knob={knob}' for knob in esp.PLOTS]:
         _page(admin, path)
     # Changing it shows it untasted, with no half to keep, and it can be
@@ -1045,7 +1045,7 @@ def test_due_upkeep_shows_under_the_shot_form_until_its_done(admin, backflush):
     week = (route.pacific_today() - timedelta(days=7)).isoformat()
     admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': week})
     page = _page(admin, '/espresso')
-    assert re.search(r'Due: <a href="/espresso/setup#upkeep"><u>Backflush</u>', page)
+    assert re.search(r'<a href="/espresso/setup#upkeep" class="esp-due">Due: Backflush</a>', page)
     assert page.index('</form>') < page.index('Due:') < page.index('Last shots')
     assert '>Due</strong>' in _page(admin, '/espresso/setup')
     admin.post('/espresso/upkeep', data={'kind_id': '2'})
@@ -1165,10 +1165,10 @@ def test_each_taster_has_their_own_pages(admin, sam):
 
 
 def _best(page, tab):
-    """A Best coffee table on History: each row's (classes, cells)."""
-    panel = re.search(rf'id="esp-by-{tab}".*?</table>', page, re.S).group(0)
-    return [(classes, re.findall(r'<td[^>]*>(.*?)</td>', cells))
-            for classes, cells in re.findall(r'<tr(?: class="([^"]*)")?>(<td.*?)</tr>', panel, re.S)]
+    """A Best coffee list on History: each row's (classes past its first, score, name, facts...)."""
+    panel = re.search(rf'id="esp-by-{tab}".*?</ul>', page, re.S).group(0)
+    return [(classes.strip(), *re.findall(r'>\s*([^<>]*[^<>\s])\s*<', row))
+            for classes, row in re.findall(r'<li class="esp-shot([^"]*)"(>.*?</li>)', panel, re.S)]
 
 
 def test_history_ranks_roasters_and_coffees_as_well_as_bags(admin, db, monkeypatch):
@@ -1189,26 +1189,30 @@ def test_history_ranks_roasters_and_coffees_as_well_as_bags(admin, db, monkeypat
         'INSERT INTO espresso_shots (id, pulled_at, bag_id, profile_id, grind, grind_era, dose_g, out_g, temp_f,'
         ' taste, taster, bad) VALUES (?, ?, ?, 1, 13, 1, 18, 38, 200, ?, ?, ?)', shots)
     monkeypatch.setattr(route, 'BEST_SHOWN', 2)
+    monkeypatch.setattr(route, 'pacific_today', lambda: date(2026, 12, 26))   # so its dates need no year
     page = _page(admin, '/espresso/history')
     # Best average first, over each scored shot; named and dated by the
     # newest bag; under FEW_SHOTS greyed.
     assert _best(page, 'roaster') == [
-        ('', ['Other', '8.2', '9', '1', '5', 'Nov 20, 2026']),
-        ('', ['onyx', '7.6', '9', '3', '7', 'Dec 1, 2026'])]
-    # Coffees have a fair score as well, second, and the best of those first.
+        ('', '8.2', 'Other', 'Best 9, 5 shots, 1 bag', 'Last opened Nov 20'),
+        ('', '7.6', 'onyx', 'Best 9, 7 shots, 3 bags', 'Last opened Dec 1')]
+    # Coffees go by their fair score, its give or take under it.
     coffees = _best(page, 'coffee')
-    fair = [cells.pop(1) for _, cells in coffees]
-    assert coffees == [
-        ('', ['Other Blend', '8.2', '9', '1', '5', 'Medium', 'Nov 20, 2026']),
-        ('', ['onyx Geometry', '8.0', '9', '2', '6', 'Light', 'Dec 1, 2026']),
-        ('more few', ['Onyx Southern', '5.0', '5', '1', '1', 'Dark', 'Nov 15, 2026'])]
-    assert all(re.fullmatch(r'\d\.\d \+/- \d\.\d', f) for f in fair) and fair == sorted(fair, reverse=True)
-    assert [cells[0] for _, cells in _best(page, 'bag')] == ['onyx Geometry', 'Other Blend', 'Onyx Geometry', 'Onyx Southern']
+    assert [(row[0], *row[3:]) for row in coffees] == [
+        ('', 'Other Blend', 'Average 8.2, best 9, 5 shots, 1 bag', 'Medium, last opened Nov 20'),
+        ('', 'onyx Geometry', 'Average 8.0, best 9, 6 shots, 2 bags', 'Light, last opened Dec 1'),
+        ('more few', 'Onyx Southern', 'Average 5.0, best 5, 1 shot, 1 bag', 'Dark, last opened Nov 15')]
+    fair = [row[1] for row in coffees]
+    assert fair == sorted(fair, reverse=True) and all(re.fullmatch(r'\+/- \d\.\d', row[2]) for row in coffees)
+    assert [row[1:] for row in _best(page, 'bag')][:2] == [
+        ('8.8', 'onyx Geometry', 'Best 9, 4 shots', 'Light, opened Dec 1'),
+        ('8.2', 'Other Blend', 'Best 9, 5 shots', 'Medium, opened Nov 20')]
+    assert [row[2] for row in _best(page, 'bag')][2:] == ['Onyx Geometry', 'Onyx Southern']
     # Past BEST_SHOWN rows wait for Show all; the roasters all fit.
     assert page.count('data-more="Show all') == 2 and 'Show all 4' in page and 'Show all 3' in page
     # Each taster's own.
     assert _best(_page(admin, '/espresso/history?who=Sam'), 'roaster') == [
-        ('few', ['Onyx', '10.0', '10', '1', '1', 'Nov 15, 2026'])]
+        ('few', '10.0', 'Onyx', 'Best 10, 1 shot, 1 bag', 'Last opened Nov 15')]
 
 
 def test_history_is_as_it_was_with_no_fair_scores_to_give(admin, log):
@@ -1216,7 +1220,7 @@ def test_history_is_as_it_was_with_no_fair_scores_to_give(admin, log):
     # None with no profile on, nor with nothing scored.
     log.conn.execute('UPDATE espresso_profiles SET active = 0')
     page = _page(admin, '/espresso/history')
-    assert '>Fair</th>' not in page and len(_best(page, 'coffee')[0][1]) == 7
+    assert '>Fair</th>' not in page and _best(page, 'coffee')[0][3].startswith('Best')
     log.conn.executescript('UPDATE espresso_profiles SET active = 1; UPDATE espresso_shots SET taste = NULL')
     assert '>Fair</th>' not in _page(admin, '/espresso/history')
 
