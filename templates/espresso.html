@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_espresso.html' import styles, top, day %}
+{% from '_espresso.html' import styles, top, whose, shot_row %}
 
 {% block title %}Espresso{% endblock %}
 
@@ -41,20 +41,22 @@
 </div>
 {% endmacro %}
 
-{% macro shot_facts(s) %}{{ s.version }}, grind {{ s.grind|espresso_num }}, {{ s.dose_g|espresso_num }} to {{ s.out_g|espresso_num }} g, {{ s.temp_f|espresso_num }}&deg;{% if s.total_s %}, {{ s.total_s|espresso_num }} s{% if s.flow_s %} ({{ s.flow_s|espresso_num }} flowing){% endif %}{% endif %}{% endmacro %}
-
 {# In the links that keep the page for whoever it's for now. #}
 {% set other = who if who != tasters[0] else None %}
+{# Where a shot being changed was opened from, to go back to. #}
+{% set history = edit and request.args.get('from') == 'history' %}
+{% set shots_page = url_for('espresso.espresso_history', who=other, _anchor='shots') %}
+{% set back = shots_page if history else url_for('espresso.espresso_log') %}
 
 {% block content %}
 {{ styles() }}
 <style>
 /* Shots are logged on a phone, at the machine: one thing on screen at a time,
    everything big enough for a wet thumb, the main button always in reach. */
+/* The open bags, one under the other: the name, and when it was opened. */
 .esp-bags { margin-bottom: 10px; }
-/* A long bag name goes to a second line, its date in one piece. */
-.esp .esp-bags .esp-chip { white-space: normal; }
-.esp-bags .esp-chip span { white-space: nowrap; }
+.esp .esp-bags > a { justify-content: space-between; gap: 10px; padding: 5px 12px; line-height: 1.2; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.esp-bags small { flex: none; font-size: 12px; font-weight: 500; }
 
 .esp-set {
     padding: 12px;
@@ -63,31 +65,11 @@
     border-radius: 12px;
 }
 
-.esp-toggle {
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    margin-bottom: 8px;
-    background: #03282b;
-    border-radius: 999px;
-}
-
-.esp-toggle button {
-    flex: 1;
-    padding: 10px 0;
-    font-family: inherit;
-    font-size: 15px;
-    font-weight: 600;
-    line-height: 1.2;
-    color: white;
-    background: none;
-    border: none;
-    border-radius: 999px;
-    cursor: pointer;
-    touch-action: manipulation;
-}
-
-.esp-toggle button[aria-pressed=true] { color: #02484d; background: white; }
+/* Joined buttons, on the dark card. */
+.esp .esp-toggle { margin-bottom: 8px; border-color: #3d8186; }
+.esp .esp-toggle > button { min-height: 44px; font-size: 15px; color: white; background: #03282b; }
+.esp .esp-toggle > button:hover { background: #03373b; }
+.esp .esp-toggle > button[aria-pressed=true] { color: #02484d; background: white; }
 
 /* A name on the left, what to do with it on the right. */
 .esp-line {
@@ -208,8 +190,11 @@
 
 /* Sour, then bitter, three answers each, with what each tastes like. */
 .esp-axes { display: grid; gap: 12px; margin-top: 16px; }
-.esp-choices.axis { grid-template-columns: repeat(3, 1fr); margin: 0; min-width: 0; }
-.esp-choices.axis .esp-choice span { font-size: 15px; }
+.esp-choices.axis { grid-template-columns: repeat(3, 1fr); column-gap: 0; margin: 0; min-width: 0; }
+.esp-choices.axis .esp-choice span { font-size: 15px; border-radius: 0; }
+.esp-choices.axis .esp-choice + .esp-choice span { border-left-width: 0; }
+.esp-choices.axis .esp-choice:first-of-type span { border-radius: 10px 0 0 10px; }
+.esp-choices.axis .esp-choice:last-of-type span { border-radius: 0 10px 10px 0; }
 .esp-choices legend { grid-column: 1 / -1; padding: 0; }
 .esp-hint { font-weight: 400; color: #6b7280; }
 .esp-choice { position: relative; }
@@ -243,20 +228,20 @@
 
 .esp-choice.text span { padding: 2px 5px; font-size: 13px; line-height: 1.15; }
 
-/* Not tasted: seldom picked, so a small pill in the gap beside "Tasted by",
+/* Not tasted: seldom picked, so a small button in the gap beside "Tasted by",
    whose box gives up what it needs for it on a narrow phone. */
 .esp-who > label[for] { flex: none; }
 .esp .esp-line.esp-who select { flex: 0 1 auto; min-width: 0; }
 .esp-choice.quiet { flex: none; }
 
 .esp-choice.quiet span {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 14px;
     font-size: 13px;
     color: #6b7280;
     white-space: nowrap;
     border-color: #d1d5db;
-    border-radius: 999px;
+    border-radius: 8px;
 }
 
 /* Picked, the taste answers go grey. The scores can still be tapped, if it
@@ -296,52 +281,30 @@
 .esp[data-showing=pull] .esp-around,
 .esp[data-showing=score] .esp-around { display: none; }
 
-.esp-shots { margin: 0; padding: 0; list-style: none; }
-
-.esp-shot {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 0;
-    margin: 0;
-    border-bottom: 1px solid #e5e7eb;
-}
-
-.esp-shot-taste {
-    flex: none;
-    width: 44px;
-    font-size: 22px;
-    font-weight: 700;
-    text-align: center;
-    color: #02484d;
-}
-
-.esp-shot.bad .esp-shot-taste { color: #9ca3af; text-decoration: line-through; }
-.esp-shot-about { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; }
-.esp-shot-about strong { color: #111; }
-.esp-shot-about div { color: #6b7280; font-size: 13px; }
+.esp-under-card { margin-top: 18px; }
+.esp .esp-due { margin-top: 14px; color: #b42318; border: 1px solid #e3b5b0; border-radius: 12px; }
+.esp .esp-all { color: #02484d; border-top: 1px solid #cfe0e0; }
+.esp-changing { margin-bottom: 10px; }
+.esp-changing .esp-head { border-bottom: none; }
 </style>
 
 <div class="esp" id="esp">
     {{ top('Espresso', 'Log', saved) }}
 
     {% if edit %}
-    <p class="esp-row"><strong>Changing the shot from {{ day(edit.pulled_at) }}</strong> <a href="/espresso" class="esp-chip small">Cancel</a></p>
+    <div class="esp-card esp-changing"><div class="esp-head"><h2>Changing the shot from {{ edit.pulled_at|espresso_day }}</h2> <a href="{{ back }}" class="esp-chip small">Cancel</a></div></div>
     {% else %}
-    {% if bag and tasters|length > 1 %}
-    <div class="esp-row esp-bags esp-around">
-        <span>For</span>
-        {% for name in tasters %}
-        <a href="{{ url_for('espresso.espresso_log', bag=bag.id, who=name) }}" class="esp-chip small{% if name == who %} on{% endif %}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
-        {% endfor %}
-    </div>
-    {% endif %}
-    <div class="esp-row esp-bags esp-around">
-        {% for b in bags %}
-        <a href="{{ url_for('espresso.espresso_log', bag=b.id, who=other) }}" class="esp-chip small{% if b.id == bag.id %} on{% endif %}">{{ b.title }}{% if b.opened %} <span>(Opened {{ b.opened.month }}/{{ b.opened.day }})</span>{% endif %}</a>
-        {% endfor %}
+    <div class="esp-for esp-around">
+        {% if bag %}{{ whose(tasters, who, 'espresso.espresso_log', bag=bag.id) }}{% endif %}
         <a href="/espresso/setup#bag" class="esp-chip small">+ New bag</a>
     </div>
+    {% if bags %}
+    <nav class="esp-seg down esp-bags esp-around" aria-label="Open bags">
+        {% for b in bags %}
+        <a href="{{ url_for('espresso.espresso_log', bag=b.id, who=other) }}"{% if b.id == bag.id %} aria-current="true"{% endif %}>{{ b.title }}{% if b.opened %} <small>Opened {{ b.opened.month }}/{{ b.opened.day }}</small>{% endif %}</a>
+        {% endfor %}
+    </nav>
+    {% endif %}
     {% endif %}
 
     {% if not bag %}
@@ -353,6 +316,7 @@
     {% if bag and profiles %}
     <form method="post" action="/espresso/log" id="esp-form" data-home="{{ '' if edit else url_for('espresso.espresso_log', bag=bag.id, who=other) }}">
         {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+        {% if history %}<input type="hidden" name="from" value="history">{% endif %}
         <input type="hidden" name="form_id" value="{{ form_id }}">
         {% if cards %}<input type="hidden" name="suggestions" id="esp-suggestions" value='{{ {"who": who, "next": cards["next"]["set"], "safe": cards["safe"]["set"]}|tojson }}'>{% endif %}
         {% if not edit %}<input type="hidden" name="bag_id" value="{{ bag.id }}">{% endif %}
@@ -361,7 +325,7 @@
         <section data-part="set">
             <div class="esp-set">
                 {% if cards and not same %}
-                <div class="esp-toggle">
+                <div class="esp-seg esp-toggle">
                     <button type="button" data-pick="next" aria-pressed="true">Try next</button>
                     <button type="button" data-pick="safe" aria-pressed="false">Safe pick</button>
                 </div>
@@ -389,7 +353,7 @@
             {% if prep %}
             <input type="hidden" name="prep_asked" value="1">
             <fieldset class="esp-choices prep">
-                <legend class="esp-label">Prep{% if not edit %} <span class="esp-hint">Your usual is ticked.</span>{% endif %}</legend>
+                <legend class="esp-label">Prep{% if not edit %} <span class="esp-hint">{% if comparing %}Comparing: {{ comparing }} this time.{% else %}Your usual is ticked.{% endif %}</span>{% endif %}</legend>
                 {% for p in prep %}
                 <label class="esp-choice text"><input type="checkbox" name="prep" value="{{ p.id }}"{% if p.ticked %} checked{% endif %}><span>{{ p.name }}</span></label>
                 {% endfor %}
@@ -475,24 +439,23 @@
             <label class="esp-label" for="esp-notes" style="margin-top: 8px">Notes</label>
             <input type="text" name="notes" id="esp-notes" class="esp-input" enterkeyhint="done" maxlength="255" value="{{ edit.notes if edit else '' }}">
 
-            <details{% if edit %} open{% endif %}>
-                <summary>{{ 'Time, bag' if edit else 'Time, grinder re-zeroed' }}</summary>
+            <div class="esp-folds" style="margin-top: 12px">
+            <details class="esp-fold"{% if edit %} open{% endif %}>
+                <summary>{{ 'Time, bag' if edit else 'Time' }}</summary>
+                <div class="esp-in">
                 <label class="esp-label" for="esp-when">When{% if not edit %}, if not just now{% endif %}</label>
                 <input type="datetime-local" name="pulled_at" id="esp-when" class="esp-input" step="1" value="{{ edit.pulled_at.strftime('%Y-%m-%dT%H:%M:%S') if edit else '' }}">
                 {% if edit %}
                 <label class="esp-label" for="esp-bag" style="margin-top: 10px">Bag</label>
                 <select name="bag_id" id="esp-bag" class="esp-input">
                     {% for b in bags %}
-                    <option value="{{ b.id }}"{% if b.id == edit.bag_id %} selected{% endif %}>{{ b.title }}, opened {{ day(b.opened) }}</option>
+                    <option value="{{ b.id }}"{% if b.id == edit.bag_id %} selected{% endif %}>{{ b.title }}{% if b.opened %}, opened {{ b.opened|espresso_day }}{% endif %}</option>
                     {% endfor %}
                 </select>
-                {% elif rezeroed %}
-                <p class="esp-note">The grinder was re-zeroed on {{ day(rezeroed) }} (on Setup), so this shot starts the grind numbers over.</p>
-                {% else %}
-                <label class="esp-check"><input type="checkbox" name="rezeroed" value="1"> I re-zeroed the grinder before this shot</label>
-                <p class="esp-note">Re-zeroed earlier? Say so on <a href="/espresso/setup#grinder"><u>Setup</u></a>, so the suggestion knows too.</p>
                 {% endif %}
+                </div>
             </details>
+            </div>
             <div class="esp-bar"><button type="submit" class="esp-save" id="esp-save">{{ 'Save changes' if edit else 'Save shot' }}</button></div>
         </section>
     </form>
@@ -501,27 +464,23 @@
     {% if edit %}
     <form method="post" action="/espresso/delete" class="esp-under" onsubmit="return confirm('Delete this shot?')">
         <input type="hidden" name="id" value="{{ edit.id }}">
+        {% if history %}
+        <input type="hidden" name="from" value="history">
+        <input type="hidden" name="taster" value="{{ who }}">
+        {% endif %}
         <button type="submit" class="esp-chip danger">Delete this shot</button>
     </form>
     {% elif recent %}
     <div class="esp-around">
-        <h2>Last shots</h2>
-        <ul class="esp-shots">
-            {% for s in recent %}
-            <li class="esp-shot{% if s.bad %} bad{% endif %}">
-                <div class="esp-shot-taste">{{ s.taste|espresso_num or '-' }}</div>
-                <div class="esp-shot-about">
-                    <strong>{{ s.title }}</strong>, {{ day(s.pulled_at) }}{% if s.taster != tasters[0] %}, {{ s.taster }}{% endif %}
-                    <div>{{ shot_facts(s) }}</div>
-                    {% if s.sour is not none or s.bitter is not none or s.bad or s.notes %}
-                    <div>{{ [s|espresso_sour_bitter, 'Bad shot' if s.bad else '', s.notes]|select|join('. ') }}</div>
-                    {% endif %}
-                </div>
-                <a href="/espresso?edit={{ s.id }}" class="esp-chip small">Edit</a>
-            </li>
-            {% endfor %}
-        </ul>
-        <p class="esp-note">All {{ total }} shots are on the <a href="/espresso/history#shots"><u>History page</u></a>.</p>
+        {# Down here, since the set-up screen above is full on a phone. #}
+        {% if due %}<a href="/espresso/setup#upkeep" class="esp-go esp-due">Due: {{ due|join(', ') }}</a>{% endif %}
+        <div class="esp-card esp-under-card">
+            <h2>Last shots</h2>
+            <div class="esp-in">
+                <ul class="esp-list">{% for s in recent %}{{ shot_row(s, who=s.taster if s.taster != tasters[0]) }}{% endfor %}</ul>
+            </div>
+            {% if total %}<a href="{{ shots_page }}" class="esp-go esp-all">All {{ total }}{% if tasters|length > 1 %} of {{ who }}'s{% endif %} shots</a>{% endif %}
+        </div>
     </div>
     {% endif %}
 </div>

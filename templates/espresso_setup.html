@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_espresso.html' import styles, top, day %}
+{% from '_espresso.html' import styles, top, parts %}
 
 {% block title %}Espresso Setup{% endblock %}
 
@@ -7,7 +7,7 @@
 
 {# How old the beans are, freezer days left out. #}
 {% macro off_roast(b) %}
-{% if b.off_roast is not none %}<div class="esp-note">{{ days(b.off_roast) }} off roast{% if b.freezer_days %}, not counting {{ days(b.freezer_days) }} in the freezer{% endif %}</div>{% endif %}
+{% if b.off_roast is not none %}<div class="esp-age">{{ days(b.off_roast) }} off roast{% if b.freezer_days %}, plus {{ b.freezer_days }} in the freezer{% endif %}</div>{% endif %}
 {% endmacro %}
 
 {# What its label said, if anything. #}
@@ -17,24 +17,24 @@
 {% endmacro %}
 
 {% macro bag_row(b) %}
-<li class="esp-item">
+<li class="esp-item stacked">
     <div>
         <strong>{{ b.title }}</strong>
-        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}, opened {{ day(b.opened) }}{% if b.finished %}, finished {{ day(b.finished) }}{% endif %}{% if b.roast_date %}, roasted {{ day(b.roast_date) }}{% endif %}{% if b.frozen %}, frozen {{ day(b.frozen) }}{% if b.thawed %} to {{ day(b.thawed) }}{% endif %}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
-        {{ label_said(b) }}
         {% if not b.finished %}{{ off_roast(b) }}{% endif %}
+        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}{% if b.opened %}, opened {{ b.opened|espresso_day }}{% endif %}{% if b.finished %}, finished {{ b.finished|espresso_day }}{% endif %}{% if b.roast_date %}, roasted {{ b.roast_date|espresso_day }}{% endif %}{% if b.frozen %}, frozen {{ b.frozen|espresso_day }}{% if b.thawed %} to {{ b.thawed|espresso_day }}{% endif %}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
+        {{ label_said(b) }}
         {% if b.lost or b.developed %}
         <div class="esp-note">{{ [('%.1f%% of its weight lost'|format(b.lost) if b.lost), ('%.0f%% development'|format(b.developed) if b.developed)]|select|join(', ') }}</div>
         {% endif %}
         {% for text in (b.roast_notes, b.general_notes) if text %}<div class="esp-note">{{ text }}</div>{% endfor %}
     </div>
     <div class="esp-row">
-        <a href="/espresso/setup?edit={{ b.id }}#bag" class="esp-chip small">Edit</a>
         <form method="post" action="/espresso/bag_finish">
             <input type="hidden" name="id" value="{{ b.id }}">
             {% if b.finished %}<input type="hidden" name="reopen" value="1">{% endif %}
             <button type="submit" class="esp-chip small">{{ 'Open again' if b.finished else 'Finish' }}</button>
         </form>
+        <a href="/espresso/setup?edit={{ b.id }}#bag" class="esp-chip small">Edit</a>
     </div>
 </li>
 {% endmacro %}
@@ -45,9 +45,9 @@
 <li class="esp-item stacked">
     <div>
         <strong>{{ b.title }}</strong>
-        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}{% if b.roast_date %}, roasted {{ day(b.roast_date) }}{% endif %}, frozen {{ day(b.frozen) }}{% if b.thawed %}, out since {{ day(b.thawed) }}{% endif %}</div>
-        {{ label_said(b) }}
         {{ off_roast(b) }}
+        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}{% if b.roast_date %}, roasted {{ b.roast_date|espresso_day }}{% endif %}, frozen {{ b.frozen|espresso_day }}{% if b.thawed %}, out since {{ b.thawed|espresso_day }}{% endif %}</div>
+        {{ label_said(b) }}
     </div>
     <div class="esp-row">
         {% if not b.thawed %}
@@ -62,17 +62,84 @@
 </li>
 {% endmacro %}
 
-{# A prep tool or habit, and how it shows on the shot form: one tap to change. #}
-{% macro prep_row(p) %}
-<li class="esp-item">
+{# A prep tool or habit, and how it shows on the shot form: one tap to change.
+   `full`: two are on Compare already, and a third is refused. #}
+{% macro prep_row(p, full) %}
+<li class="esp-item stacked prep">
     <strong>{{ p.name }}</strong>
-    <form method="post" action="/espresso/prep" class="esp-row" aria-label="{{ p.name }} on the shot form">
+    <form method="post" action="/espresso/prep" class="esp-seg" aria-label="{{ p.name }} on the shot form">
         <input type="hidden" name="id" value="{{ p.id }}">
-        {% for state, text in (('usual', 'Usual'), ('sometimes', 'Sometimes'), ('off', 'Off')) %}
-        <button type="submit" name="state" value="{{ state }}" class="esp-chip small{% if p.state == state %} on{% endif %}" aria-pressed="{{ 'true' if p.state == state else 'false' }}">{{ text }}</button>
+        {% for state, text in (('usual', 'Usual'), ('sometimes', 'Sometimes'), ('compare', 'Compare'), ('off', 'Off')) %}
+        <button type="submit" name="state" value="{{ state }}" aria-pressed="{{ 'true' if p.state == state else 'false' }}"{% if full and state == 'compare' and p.state != state %} disabled title="Two at a time"{% endif %}>{{ text }}</button>
         {% endfor %}
     </form>
 </li>
+{% endmacro %}
+
+{# How often a kind of upkeep comes round: "Every 7 days or 50 shots". #}
+{% macro every(k) %}
+{% set each = [('day' if k.every_days == 1 else k.every_days ~ ' days') if k.every_days, ('shot' if k.every_shots == 1 else k.every_shots ~ ' shots') if k.every_shots]|select|list %}
+{% if each %}. Every {{ each|join(' or ') }}{% endif %}
+{% endmacro %}
+
+{# A kind of upkeep: when it was last done, and one tap to say it was today.
+   The grinder re-zero asks how far the numbers moved. #}
+{% macro upkeep_row(k) %}
+<li class="esp-item asks">
+    <div>
+        <strong>{{ k.name }}</strong>{% if k.state and k.state.due %} <strong class="esp-warn">Due</strong>{% endif %}
+        <div class="esp-note">
+            {%- if not k.state %}Not logged yet
+            {%- elif k.state.days == 0 %}Today
+            {%- else %}{{ k.state.last|espresso_day }}, {{ days(k.state.days) }} and {{ k.state.shots }} shot{{ '' if k.state.shots == 1 else 's' }} ago
+            {%- endif %}{{ every(k)|trim }}</div>
+        {% if k.pending %}<div class="esp-note">The next shot starts the grind numbers over.</div>{% endif %}
+    </div>
+    {% if k.pending %}
+    <form method="post" action="/espresso/upkeep">
+        <input type="hidden" name="id" value="{{ k.pending }}">
+        <button type="submit" name="delete" value="1" class="esp-chip small">Undo</button>
+    </form>
+    {% elif k.rezero %}
+    <button type="button" class="esp-chip small" id="esp-rezero-ask" aria-expanded="false" aria-controls="esp-rezero">Done just now</button>
+    <form method="post" action="/espresso/upkeep" class="esp-box" id="esp-rezero" onsubmit="return confirm('Re-zeroed the grinder just now?')" hidden>
+        <input type="hidden" name="kind_id" value="{{ k.id }}">
+        <div class="esp-moved">
+            <label for="esp-moved-from">What was</label>
+            <input type="number" name="moved_from" id="esp-moved-from" class="esp-input" inputmode="decimal" min="0" max="50" step="0.1">
+            <label for="esp-moved-to">is now</label>
+            <input type="number" name="moved_to" id="esp-moved-to" class="esp-input" inputmode="decimal" min="0" max="50" step="0.1">
+        </div>
+        <p class="esp-note">If you know. With the burrs touching, read the number at the calibrate mark before you move the ring: what was that is now 0. A number up near 50 means it moved the other way: at 48, what was 0 is now 2.</p>
+        <p class="esp-note">With it, the next suggestion moves the grind to match. Without it, the suggestions have to find the new numbers.</p>
+        <label class="esp-label" for="esp-rezero-notes" style="margin-top: 10px">Note, if any</label>
+        <input type="text" name="notes" id="esp-rezero-notes" class="esp-input" maxlength="255">
+        <button type="submit" class="esp-save">I re-zeroed the grinder</button>
+    </form>
+    {% else %}
+    <form method="post" action="/espresso/upkeep">
+        <input type="hidden" name="kind_id" value="{{ k.id }}">
+        <button type="submit" class="esp-chip small">Done today</button>
+    </form>
+    {% endif %}
+</li>
+{% endmacro %}
+
+{% macro kind_fields(key, k) %}
+<div class="esp-grid">
+    <div class="wide">
+        <label class="esp-label" for="esp-kind-{{ key }}">Name</label>
+        <input type="text" name="name" id="esp-kind-{{ key }}" class="esp-input" maxlength="40" required value="{{ k.name if k else '' }}">
+    </div>
+    <div>
+        <label class="esp-label" for="esp-days-{{ key }}">Every so many days</label>
+        <input type="number" name="every_days" id="esp-days-{{ key }}" class="esp-input" inputmode="numeric" min="1" max="999" value="{{ k.every_days or '' if k else '' }}">
+    </div>
+    <div>
+        <label class="esp-label" for="esp-shots-{{ key }}">Or so many shots</label>
+        <input type="number" name="every_shots" id="esp-shots-{{ key }}" class="esp-input" inputmode="numeric" min="1" max="9999" value="{{ k.every_shots or '' if k else '' }}">
+    </div>
+</div>
 {% endmacro %}
 
 {% macro profile_row(p) %}
@@ -98,7 +165,16 @@
 {% block content %}
 {{ styles() }}
 <style>
-.esp-list { margin: 0; padding: 0; list-style: none; }
+/* A bag lasts a week or more, so its form is out of the way till then. */
+.esp .esp-new > summary { font-size: 17px; font-weight: 700; }
+.esp .esp-new:not([open]) > summary { background: #ffd700; }
+.esp .esp-new { scroll-margin-top: 10px; }
+.esp-new:not([open]) { border-color: #ffd700; }
+.esp-bag { padding: 14px; }
+
+.esp-group + .esp-group { margin-top: 14px; padding-top: 12px; border-top: 1px solid #cfe0e0; }
+.esp .esp-group h3 { margin: 0 0 8px; font-size: 15px; color: #02484d; }
+.esp .esp-group .esp-check { padding-bottom: 0; }
 
 .esp-item {
     display: flex;
@@ -112,13 +188,26 @@
 
 .esp-item form { margin: 0; }
 .esp-item .esp-row { flex: none; }
-/* Three buttons leave the words too little room beside them on a phone. */
-.esp-item.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
+/* Two or more buttons leave the words too little room beside them on a phone. */
+@media (max-width: 559px) {
+    .esp-item.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
+}
+@media (min-width: 560px) {
+    .esp-item.prep .esp-seg { flex: 0 0 350px; }
+}
+@media (max-width: 600px) { .esp-item .esp-row { gap: 8px; } }
+.esp-item > form:only-child { flex: 1; }
+.esp-age { font-size: 14px; }
 .esp-item .esp-note { margin: 2px 0 0; }
+/* What a row asks for goes under it, as wide as the page. */
+.esp-item.asks { flex-wrap: wrap; }
+.esp-item.asks > div { flex: 1; min-width: 0; }
+.esp .esp-item .esp-box { flex: 1 0 100%; box-sizing: border-box; }
+.esp-moved { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 8px; align-items: center; font-size: 15px; }
 .esp .esp-grid.esp-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .esp .esp-warn { color: #b42318; }
-.esp .esp-try { margin: 12px 0 4px; }
-.esp .esp-try h3 { margin: 0 0 4px; font-size: 15px; color: #02484d; }
+.esp-try > .esp-in { padding-bottom: 12px; }
+.esp .esp-try h3 { margin: 14px 0 0; font-size: 15px; color: #02484d; }
 .esp .esp-try p { margin: 0; font-size: 14px; line-height: 1.45; }
 .esp .esp-try .esp-table { width: auto; margin: 8px 0; }
 .esp .esp-try .esp-table :is(th, td) { padding: 3px 16px 3px 0; }
@@ -126,10 +215,7 @@
 </style>
 
 <div class="esp">
-    {{ top('Espresso Setup', 'Setup', saved) }}
-    {% if to_try and to_try.first %}
-    <p class="esp-row"><a href="#try" class="esp-chip small">A profile to try</a></p>
-    {% endif %}
+    {{ top('Espresso Setup', 'Setup') }}
     {% set unfinished = bags|selectattr('finished', 'none')|list %}
     {% set open = unfinished|selectattr('opened')|list %}
     {% set sealed = unfinished|rejectattr('opened')|list %}
@@ -137,35 +223,51 @@
     {% set thawing = sealed|selectattr('thawed')|list %}
     {% set freezer = sealed|rejectattr('thawed')|list %}
     {% set done = bags|rejectattr('finished', 'none')|list %}
+    {% set due = upkeep|selectattr('state.due')|list|length %}
+    {% set compared = prep|selectattr('state', 'equalto', 'compare')|list|length %}
+    {% set full = compared > 1 %}
+    {% set prep_on = prep|rejectattr('state', 'equalto', 'off')|list|length %}
+    {% set offered = to_try and to_try.first %}
 
-    <h2>Open bags</h2>
-    <ul class="esp-list">
-        {% for b in open %}{{ bag_row(b) }}{% else %}<li class="esp-note">None. Add one below.</li>{% endfor %}
-    </ul>
+    {# Bags, while one is being changed, is also the way out of that. #}
+    {{ parts('Parts of Setup', [
+        ('bags', 'Bags', '%d open'|format(open|length), False, '/espresso/setup' if edit else ''),
+        ('upkeep', 'Upkeep', '%d due'|format(due) if due else 'None due', due > 0),
+        ('prep', 'Prep', 'Comparing %d'|format(compared) if compared else '%d in use'|format(prep_on)),
+        ('profiles', 'Profiles', '1 to try' if offered else '%d on'|format(profiles|selectattr('active')|list|length))],
+        {'bag': 'bags', 'thawing': 'bags', 'freezer': 'bags'}) }}
+    {% if saved %}<p class="esp-flash" role="status">{{ saved }}</p>{% endif %}
 
-    {% if thawing %}
-    <h2 id="thawing">Out of the freezer</h2>
-    <ul class="esp-list">{% for b in thawing %}{{ freezer_row(b) }}{% endfor %}</ul>
+    <section class="esp-part" id="bags" aria-label="Bags">
+    {# A bag being opened or changed has the part to itself. #}
+    {% if edit %}
+    <div class="esp-card" id="bag">
+    <div class="esp-head">
+        <h2>{{ 'Open ' if opening else 'Change ' }}{{ edit.title }}</h2>
+        <a href="/espresso/setup" class="esp-chip small">Cancel</a>
+    </div>
+    {% else %}
+    <div class="esp-card">
+        <h2>Open bags</h2>
+        <ul class="esp-list esp-in">
+            {% for b in open %}{{ bag_row(b) }}{% else %}<li class="esp-item">None.</li>{% endfor %}
+        </ul>
+    </div>
+    <details class="esp-card esp-fold esp-new" id="bag">
+    <summary>New bag</summary>
     {% endif %}
-
-    {% if freezer %}
-    <h2 id="freezer">In the freezer</h2>
-    <ul class="esp-list">{% for b in freezer %}{{ freezer_row(b) }}{% endfor %}</ul>
-    {% endif %}
-
-    <h2 id="bag">{{ 'Open ' ~ edit.title if opening else ('Change ' ~ edit.title if edit else 'New bag') }}</h2>
-    <form method="post" action="/espresso/bag" class="esp-box">
+    <form method="post" action="/espresso/bag" class="esp-bag">
         {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
         {% if opening %}<input type="hidden" name="opening" value="1">{% endif %}
-        <div class="esp-grid">
+        <div class="esp-group">
             {% if not edit %}
-            <div class="wide esp-row" role="group" aria-label="Where it's going">
-                <button type="button" class="esp-chip small on" data-where="open" aria-pressed="true">Opening it now</button>
-                <button type="button" class="esp-chip small" data-where="freezer" aria-pressed="false">Into the freezer</button>
+            <div class="esp-seg" role="group" aria-label="Where it's going">
+                <button type="button" data-where="open" aria-pressed="true">Opening it now</button>
+                <button type="button" data-where="freezer" aria-pressed="false">Into the freezer</button>
             </div>
             {% endif %}
             {% if not edit and beans %}
-            <div class="wide">
+            <div style="margin-top: 12px">
                 <label class="esp-label" for="esp-again">Had it before?</label>
                 <select id="esp-again" class="esp-input">
                     <option value="">No, it's new</option>
@@ -175,136 +277,237 @@
                 </select>
             </div>
             {% endif %}
-            <div class="wide">
-                <label class="esp-check"><input type="checkbox" id="esp-self"{% if edit and edit.roaster == 'Self' %} checked{% endif %}> I roasted it myself</label>
-            </div>
-            <div>
-                <label class="esp-label" for="esp-roaster">Roaster</label>
-                <input type="text" name="roaster" id="esp-roaster" class="esp-input" maxlength="60" required value="{{ edit.roaster if edit else '' }}">
-            </div>
-            <div>
-                <label class="esp-label" for="esp-name">Name</label>
-                <input type="text" name="name" id="esp-name" class="esp-input" maxlength="80" required value="{{ edit.name if edit else '' }}">
-            </div>
-            <div>
-                <label class="esp-label" for="esp-roast">Roast, by eye</label>
-                <select name="roast" id="esp-roast" class="esp-input" required>
-                    {% if not edit %}<option value="" selected>Pick one</option>{% endif %}
-                    {% for r in roasts %}<option{% if edit and r == edit.roast %} selected{% endif %}>{{ r }}</option>{% endfor %}
-                </select>
-            </div>
-            <div>
-                <label class="esp-label" for="esp-size">Size, g</label>
-                <input type="number" name="size_g" id="esp-size" class="esp-input" inputmode="numeric" min="1" max="5000" value="{{ edit.size_g or '' if edit else '' }}">
-            </div>
-            <div class="wide" data-roasting hidden>
-                <div class="esp-grid esp-three">
-                    <div>
-                        <label class="esp-label" for="esp-green">Green, g</label>
-                        <input type="number" name="green_g" id="esp-green" class="esp-input" inputmode="numeric" min="1" max="5000" value="{{ edit.green_g or '' if edit else '' }}">
-                    </div>
-                    {% for name, text, seconds in (('first_crack', 'First crack', edit.first_crack_s if edit else None), ('roast_time', 'Total roast', edit.roast_s if edit else None)) %}
-                    <div>
-                        <label class="esp-label" for="esp-{{ name }}">{{ text }}</label>
-                        <input type="text" name="{{ name }}" id="esp-{{ name }}" class="esp-input" inputmode="numeric" placeholder="min:sec" pattern="[0-9]{1,2}:[0-5][0-9]" title="Minutes and seconds, like 8:30" value="{{ seconds|espresso_time }}">
-                    </div>
-                    {% endfor %}
+            <label class="esp-check"><input type="checkbox" id="esp-self"{% if edit and edit.roaster == 'Self' %} checked{% endif %}> I roasted it myself</label>
+        </div>
+        <div class="esp-group">
+            <h3>The beans</h3>
+            <div class="esp-grid">
+                <div>
+                    <label class="esp-label" for="esp-roaster">Roaster</label>
+                    <input type="text" name="roaster" id="esp-roaster" class="esp-input" maxlength="60" required value="{{ edit.roaster if edit else '' }}">
+                </div>
+                <div>
+                    <label class="esp-label" for="esp-name">Name</label>
+                    <input type="text" name="name" id="esp-name" class="esp-input" maxlength="80" required value="{{ edit.name if edit else '' }}">
+                </div>
+                <div>
+                    <label class="esp-label" for="esp-roast">Roast, by eye</label>
+                    <select name="roast" id="esp-roast" class="esp-input" required>
+                        {% if not edit %}<option value="" selected>Pick one</option>{% endif %}
+                        {% for r in roasts %}<option{% if edit and r == edit.roast %} selected{% endif %}>{{ r }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="esp-label" for="esp-size">Size, g</label>
+                    <input type="number" name="size_g" id="esp-size" class="esp-input" inputmode="numeric" min="1" max="5000" value="{{ edit.size_g or '' if edit else '' }}">
                 </div>
             </div>
-            <div>
-                <label class="esp-label" for="esp-roasted">Roast date</label>
-                <input type="date" name="roast_date" id="esp-roasted" class="esp-input" value="{{ edit.roast_date or '' if edit else '' }}">
+            <label class="esp-check"><input type="checkbox" name="decaf" id="esp-decaf" value="1"{% if edit and edit.decaf %} checked{% endif %}> Decaf</label>
+        </div>
+        <div class="esp-group" data-roasting hidden>
+            <h3>Your roast</h3>
+            <div class="esp-grid esp-three">
+                <div>
+                    <label class="esp-label" for="esp-green">Green, g</label>
+                    <input type="number" name="green_g" id="esp-green" class="esp-input" inputmode="numeric" min="1" max="5000" value="{{ edit.green_g or '' if edit else '' }}">
+                </div>
+                {% for name, text, seconds in (('first_crack', 'First crack', edit.first_crack_s if edit else None), ('roast_time', 'Total roast', edit.roast_s if edit else None)) %}
+                <div>
+                    <label class="esp-label" for="esp-{{ name }}">{{ text }}</label>
+                    <input type="text" name="{{ name }}" id="esp-{{ name }}" class="esp-input" inputmode="numeric" placeholder="min:sec" pattern="[0-9]{1,2}:[0-5][0-9]" title="Minutes and seconds, like 8:30" value="{{ seconds|espresso_time }}">
+                </div>
+                {% endfor %}
             </div>
-            {# Opened is left blank while a bag waits in the freezer. #}
-            {% set waiting = edit and edit.frozen and not edit.opened and not opening %}
-            <div data-opened>
-                <label class="esp-label" for="esp-opened">Opened</label>
-                <input type="date" name="opened" id="esp-opened" class="esp-input"{% if not waiting %} required{% endif %} value="{{ (edit.opened or (today if opening else '')) if edit else today }}">
-            </div>
-            {% if not edit %}
-            <div class="wide" data-was-frozen>
-                <label class="esp-check"><input type="checkbox" id="esp-was-frozen"> It was in the freezer</label>
-            </div>
-            {% endif %}
-            <div data-frozen>
-                <label class="esp-label" for="esp-frozen">Frozen</label>
-                <input type="date" name="frozen" id="esp-frozen" class="esp-input"{% if opening %} required{% endif %} value="{{ edit.frozen or '' if edit else '' }}">
-            </div>
-            <div data-thawed>
-                <label class="esp-label" for="esp-thawed">Out of the freezer</label>
-                <input type="date" name="thawed" id="esp-thawed" class="esp-input"{% if opening %} required{% endif %} value="{{ (edit.thawed or (today if opening else '')) if edit else '' }}">
-            </div>
-            <div class="wide" data-roasting hidden>
-                <label class="esp-label" for="esp-roast-notes">Roast Notes</label>
-                <input type="text" name="roast_notes" id="esp-roast-notes" class="esp-input" maxlength="255" value="{{ edit.roast_notes if edit else '' }}">
-            </div>
-            {# Whatever the label says, as it says it. Earlier answers are
-               offered as you type; anything else goes too. #}
-            <p class="wide esp-note" style="margin: 6px 0 -4px">What the label says, if it does</p>
-            {% for k, text in (('origin', 'Origin'), ('process', 'Process'), ('variety', 'Variety'), ('altitude', 'Altitude'), ('roast_label', 'Roast, as labeled')) %}
-            <div>
-                <label class="esp-label" for="esp-{{ k }}">{{ text }}</label>
-                <input type="text" name="{{ k }}" id="esp-{{ k }}" class="esp-input" maxlength="{{ widths[k] }}"{% if said.get(k) %} list="esp-said-{{ k }}"{% endif %} autocomplete="off" value="{{ edit[k] if edit else '' }}">
-                {% if said.get(k) %}<datalist id="esp-said-{{ k }}">{% for v in said.get(k) %}<option value="{{ v }}">{% endfor %}</datalist>{% endif %}
-            </div>
-            {% endfor %}
-            <div class="wide">
-                <label class="esp-label" for="esp-notes">Tasting Notes</label>
-                <input type="text" name="notes" id="esp-notes" class="esp-input" maxlength="255" value="{{ edit.notes if edit else '' }}">
-            </div>
-            <div class="wide">
-                <label class="esp-label" for="esp-general-notes">General Notes</label>
-                <input type="text" name="general_notes" id="esp-general-notes" class="esp-input" maxlength="255" value="{{ edit.general_notes if edit else '' }}">
+            <label class="esp-label" for="esp-roast-notes" style="margin-top: 12px">Roast Notes</label>
+            <input type="text" name="roast_notes" id="esp-roast-notes" class="esp-input" maxlength="255" value="{{ edit.roast_notes if edit else '' }}">
+        </div>
+        <div class="esp-group">
+            <h3>Dates</h3>
+            <div class="esp-grid">
+                <div>
+                    <label class="esp-label" for="esp-roasted">Roast date</label>
+                    <input type="date" name="roast_date" id="esp-roasted" class="esp-input" value="{{ edit.roast_date or '' if edit else '' }}">
+                </div>
+                {# Opened is left blank while a bag waits in the freezer. #}
+                {% set waiting = edit and edit.frozen and not edit.opened and not opening %}
+                <div data-opened>
+                    <label class="esp-label" for="esp-opened">Opened</label>
+                    <input type="date" name="opened" id="esp-opened" class="esp-input"{% if not waiting %} required{% endif %} value="{{ (edit.opened or (today if opening else '')) if edit else today }}">
+                </div>
+                {% if not edit %}
+                <div class="wide" data-was-frozen>
+                    <label class="esp-check"><input type="checkbox" id="esp-was-frozen"> It was in the freezer</label>
+                </div>
+                {% endif %}
+                <div data-frozen>
+                    <label class="esp-label" for="esp-frozen">Frozen</label>
+                    <input type="date" name="frozen" id="esp-frozen" class="esp-input"{% if opening %} required{% endif %} value="{{ edit.frozen or '' if edit else '' }}">
+                </div>
+                <div data-thawed>
+                    <label class="esp-label" for="esp-thawed">Out of the freezer</label>
+                    <input type="date" name="thawed" id="esp-thawed" class="esp-input"{% if opening %} required{% endif %} value="{{ (edit.thawed or (today if opening else '')) if edit else '' }}">
+                </div>
             </div>
         </div>
-        <label class="esp-check"><input type="checkbox" name="decaf" id="esp-decaf" value="1"{% if edit and edit.decaf %} checked{% endif %}> Decaf</label>
-        {% if not edit or opening %}
-        <div data-finish>
+        {# Whatever the label says, as it says it. Earlier answers are offered as
+           you type; anything else goes too. #}
+        <div class="esp-group">
+            <h3>What the label says, if it does</h3>
+            <div class="esp-grid">
+                {% for k, text in (('origin', 'Origin'), ('process', 'Process'), ('variety', 'Variety'), ('altitude', 'Altitude'), ('roast_label', 'Roast, as labeled')) %}
+                <div>
+                    <label class="esp-label" for="esp-{{ k }}">{{ text }}</label>
+                    <input type="text" name="{{ k }}" id="esp-{{ k }}" class="esp-input" maxlength="{{ widths[k] }}"{% if said.get(k) %} list="esp-said-{{ k }}"{% endif %} autocomplete="off" value="{{ edit[k] if edit else '' }}">
+                    {% if said.get(k) %}<datalist id="esp-said-{{ k }}">{% for v in said.get(k) %}<option value="{{ v }}">{% endfor %}</datalist>{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        <div class="esp-group">
+            <h3>Notes</h3>
+            <div class="esp-grid">
+                <div class="wide">
+                    <label class="esp-label" for="esp-notes">Tasting Notes</label>
+                    <input type="text" name="notes" id="esp-notes" class="esp-input" maxlength="255" value="{{ edit.notes if edit else '' }}">
+                </div>
+                <div class="wide">
+                    <label class="esp-label" for="esp-general-notes">General Notes</label>
+                    <input type="text" name="general_notes" id="esp-general-notes" class="esp-input" maxlength="255" value="{{ edit.general_notes if edit else '' }}">
+                </div>
+            </div>
+        </div>
+        {% if open and (not edit or opening) %}
+        <div class="esp-group" data-finish>
+            <h3>Which are finished?</h3>
             {% for b in open %}
-            <label class="esp-check"><input type="checkbox" name="finish" value="{{ b.id }}"{% if not b.decaf %} checked{% endif %}> {{ b.title }} is finished (Opened {{ b.opened.month }}/{{ b.opened.day }})</label>
+            <label class="esp-check"><input type="checkbox" name="finish" value="{{ b.id }}"{% if not b.decaf %} checked{% endif %}> {{ b.title }} (Opened {{ b.opened.month }}/{{ b.opened.day }})</label>
             {% endfor %}
         </div>
         {% endif %}
         <button type="submit" class="esp-save">{{ 'Save changes' if edit and not opening else 'Open this bag' }}</button>
         {% if edit %}<p class="esp-row" style="margin-top: 10px"><a href="/espresso/setup" class="esp-chip small">Cancel</a></p>{% endif %}
     </form>
+    {% if edit %}</div>{% else %}</details>{% endif %}
 
-    {% if done %}
-    <details>
-        <summary>{{ done|length }} finished bags</summary>
-        <ul class="esp-list">{% for b in done %}{{ bag_row(b) }}{% endfor %}</ul>
-    </details>
-    {% endif %}
-
-    <h2 id="grinder">Grinder</h2>
-    {% if rezero_pending %}
-    <div class="esp-row">
-        <p class="esp-note" style="margin: 0">Re-zeroed {{ day(last_zeroed) }}. The next shot starts the grind numbers over.</p>
-        <form method="post" action="/espresso/rezero">
-            <input type="hidden" name="undo" value="1">
-            <button type="submit" class="esp-chip small">Undo</button>
-        </form>
+    {% if not edit %}
+    {% if thawing %}
+    <div class="esp-card" id="thawing">
+        <h2>Out of the freezer</h2>
+        <ul class="esp-list esp-in">{% for b in thawing %}{{ freezer_row(b) }}{% endfor %}</ul>
     </div>
-    {% else %}
-    <p class="esp-note">{% if last_zeroed %}Last re-zeroed {{ day(last_zeroed) }}.{% else %}No re-zero logged yet.{% endif %} Grinds from before a re-zero mean nothing after it, so the suggestions start over from there.</p>
-    <details>
-        <summary>Re-zeroed it?</summary>
-        <form method="post" action="/espresso/rezero" class="esp-box" onsubmit="return confirm('Re-zeroed the grinder just now?')">
-            <label class="esp-label" for="esp-rezero-notes">Note, if any</label>
-            <input type="text" name="notes" id="esp-rezero-notes" class="esp-input" maxlength="255">
-            <button type="submit" class="esp-save">I re-zeroed the grinder</button>
-        </form>
-    </details>
+    {% endif %}
+    {% if freezer %}
+    <div class="esp-card" id="freezer">
+        <h2>In the freezer</h2>
+        <ul class="esp-list esp-in">{% for b in freezer %}{{ freezer_row(b) }}{% endfor %}</ul>
+    </div>
+    {% endif %}
     {% endif %}
 
-    <h2 id="prep">Prep</h2>
-    <p class="esp-note">What a shot can say it used. Usual ones start ticked on the shot form, Sometimes ones unticked.</p>
-    <ul class="esp-list">
-        {% for p in prep if p.state != 'off' %}{{ prep_row(p) }}{% else %}<li class="esp-note">None yet.</li>{% endfor %}
-    </ul>
-    <details>
-        <summary>Add one</summary>
-        <form method="post" action="/espresso/prep" class="esp-box">
+    {% if done and not edit %}
+    <div class="esp-folds">
+    <details class="esp-fold">
+        <summary>{{ done|length }} finished bag{{ '' if done|length == 1 else 's' }}</summary>
+        <ul class="esp-list esp-in rows">{% for b in done %}{{ bag_row(b) }}{% endfor %}</ul>
+    </details>
+    </div>
+    {% endif %}
+    </section>
+
+    <section class="esp-part" id="upkeep" aria-label="Upkeep">
+    <div class="esp-card">
+        <h2>Last done</h2>
+        <ul class="esp-list esp-in">
+            {% for k in upkeep %}{{ upkeep_row(k) }}{% endfor %}
+        </ul>
+    </div>
+    <div class="esp-folds">
+    <details class="esp-fold">
+        <summary>Done another day, or with a note</summary>
+        <form method="post" action="/espresso/upkeep" class="esp-in">
+            <div class="esp-grid">
+                <div>
+                    <label class="esp-label" for="esp-done-kind">What</label>
+                    <select name="kind_id" id="esp-done-kind" class="esp-input" required>
+                        {% for k in upkeep if not k.rezero %}<option value="{{ k.id }}">{{ k.name }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="esp-label" for="esp-done-day">Day</label>
+                    <input type="date" name="day" id="esp-done-day" class="esp-input" max="{{ today }}" value="{{ today }}" required>
+                </div>
+                <div class="wide">
+                    <label class="esp-label" for="esp-done-notes">Note, if any</label>
+                    <input type="text" name="notes" id="esp-done-notes" class="esp-input" maxlength="255">
+                </div>
+            </div>
+            <button type="submit" class="esp-save">Add it</button>
+        </form>
+    </details>
+    {% if done_lately %}
+    <details class="esp-fold">
+        <summary>What was done lately</summary>
+        <div class="esp-in rows">
+        <ul class="esp-list">
+            {% for u in done_lately %}
+            <li class="esp-item">
+                <div>
+                    <strong>{{ u.name }}</strong>, {{ u.done_at|espresso_day }}
+                    {% if u.moved is not none %}<div class="esp-note">Grind numbers {{ ('down ' if u.moved > 0 else 'up ') ~ (u.moved|abs|espresso_num) if u.moved else 'stayed the same' }}</div>{% endif %}
+                    {% if u.notes %}<div class="esp-note">{{ u.notes }}</div>{% endif %}
+                </div>
+                {% if not u.kept %}
+                <form method="post" action="/espresso/upkeep" onsubmit="return confirm('Delete this?')">
+                    <input type="hidden" name="id" value="{{ u.id }}">
+                    <button type="submit" name="delete" value="1" class="esp-chip small danger">Delete</button>
+                </form>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% if done_lately|selectattr('kept')|list %}<p class="esp-note" style="margin: 0 0 10px">A re-zero stays once a shot has been logged after it.</p>{% endif %}
+        </div>
+    </details>
+    {% endif %}
+    <details class="esp-fold">
+        <summary>Add a kind of upkeep</summary>
+        <form method="post" action="/espresso/upkeep_kind" class="esp-in">{{ kind_fields('new', None) }}<button type="submit" class="esp-save">Add it</button></form>
+    </details>
+    <details class="esp-fold">
+        <summary>Change a kind, or turn it off</summary>
+        <ul class="esp-list esp-in rows">
+            {% for k in kinds %}
+            <li class="esp-item">
+                <form method="post" action="/espresso/upkeep_kind">
+                    <input type="hidden" name="id" value="{{ k.id }}">
+                    {{ kind_fields(k.id, k) }}
+                    <div class="esp-row" style="margin-top: 6px">
+                        {% if k.rezero %}<input type="hidden" name="active" value="1">
+                        {% else %}<label class="esp-check"><input type="checkbox" name="active" value="1"{% if k.active %} checked{% endif %}> On the list</label>{% endif %}
+                        <button type="submit" class="esp-chip small">Save {{ k.name }}</button>
+                    </div>
+                </form>
+            </li>
+            {% endfor %}
+        </ul>
+    </details>
+    </div>
+    </section>
+
+    <section class="esp-part" id="prep" aria-label="Prep">
+    <div class="esp-card">
+        <h2>On the shot form</h2>
+        <div class="esp-in">
+        <p class="esp-note">Usual starts ticked, Sometimes unticked. Put two on Compare to see which makes steadier shots.</p>
+        <ul class="esp-list">
+            {% for p in prep if p.state != 'off' %}{{ prep_row(p, full) }}{% else %}<li class="esp-item">{{ 'None on.' if prep else 'None yet.' }}</li>{% endfor %}
+        </ul>
+        </div>
+    </div>
+    <div class="esp-folds">
+    <details class="esp-fold">
+        <summary>Add a prep tool</summary>
+        <form method="post" action="/espresso/prep" class="esp-in">
             <label class="esp-label" for="esp-prep-name">Name</label>
             <input type="text" name="name" id="esp-prep-name" class="esp-input" maxlength="40" required>
             <label class="esp-check"><input type="checkbox" name="state" value="usual"> I usually use it: start it ticked</label>
@@ -313,21 +516,20 @@
     </details>
     {% set off = prep|selectattr('state', 'equalto', 'off')|list %}
     {% if off %}
-    <details>
+    <details class="esp-fold">
         <summary>Prep that's off</summary>
-        <ul class="esp-list">{% for p in off %}{{ prep_row(p) }}{% endfor %}</ul>
+        <ul class="esp-list esp-in rows">{% for p in off %}{{ prep_row(p, full) }}{% endfor %}</ul>
     </details>
     {% endif %}
+    </div>
+    </section>
 
-    <h2 id="profiles">Profiles on the machine</h2>
-    <p class="esp-note">Only these are suggested. Turn off any you don't want to pull.</p>
-    <ul class="esp-list">
-        {% for p in profiles if p.active %}{{ profile_row(p) }}{% else %}<li class="esp-note">None.</li>{% endfor %}
-    </ul>
-    {% if to_try and to_try.first %}
+    <section class="esp-part" id="profiles" aria-label="Profiles">
+    {% if offered %}
     {% set new, old = to_try.first, to_try.replaces %}
-    <div class="esp-box esp-try" id="try">
-        <h3>A profile to try: {{ new.label }}</h3>
+    <details class="esp-card esp-fold esp-try" id="try">
+        <summary>A profile to try: {{ new.label }}</summary>
+        <div class="esp-in">
         <p>{{ new.why }} Of the ones you've pulled it's most like {{ to_try.like.version }}, which averages {{ '%.1f'|format(to_try.like_average) }} over {{ to_try.like_n }} shot{{ '' if to_try.like_n == 1 else 's' }}. Worth trying, but your shots can't say it will taste better.</p>
         <table class="esp-table">
             <tr><th>Step</th><th class="num">Seconds</th><th class="num">Bar</th></tr>
@@ -336,8 +538,7 @@
         <p>Program it into slot {{ to_try.letter }}{% if not old %}, which has nothing on{% elif old.drops_off is not none %}, over {{ old.version }}, whose pump drops off early{% else %}, over {{ old.version }}, the one expected to taste worst{% endif %}. Then save it here:</p>
         <div class="esp-row" style="margin-top: 8px">{{ fill_in(new) }}</div>
         {% if to_try.others %}
-        <details>
-            <summary>Others on the list</summary>
+        <h3>Others on the list</h3>
             <ul class="esp-list">
                 {% for c in to_try.others %}
                 <li class="esp-item">
@@ -350,15 +551,26 @@
                 </li>
                 {% endfor %}
             </ul>
-        </details>
         {% endif %}
-    </div>
-    {% elif to_try %}
-    <p class="esp-note">Another profile to try shows here once {{ to_try.waiting.version }} has {{ fair_try }} scored shots ({{ to_try.tried }} so far), or is turned off.</p>
+        </div>
+    </details>
     {% endif %}
-    <details id="esp-programmed">
-        <summary>Programmed a new one?</summary>
-        <form method="post" action="/espresso/profile" class="esp-box" id="esp-profile-form">
+    <div class="esp-card">
+        <h2>On the machine</h2>
+        <div class="esp-in">
+        <p class="esp-note">Only these are suggested. Turn off any you don't want to pull.</p>
+        <ul class="esp-list">
+            {% for p in profiles if p.active %}{{ profile_row(p) }}{% else %}<li class="esp-item">None.</li>{% endfor %}
+        </ul>
+        {% if to_try and not offered %}
+        <p class="esp-note" style="margin: 0 0 10px">Another profile to try shows here once {{ to_try.waiting.version }} has {{ fair_try }} scored shots ({{ to_try.tried }} so far), or is turned off.</p>
+        {% endif %}
+        </div>
+    </div>
+    <div class="esp-folds">
+    <details class="esp-fold" id="esp-programmed">
+        <summary>Save a profile you programmed</summary>
+        <form method="post" action="/espresso/profile" class="esp-in" id="esp-profile-form">
             <div class="esp-grid">
                 <div>
                     <label class="esp-label" for="esp-letter">Into letter</label>
@@ -382,10 +594,14 @@
             <button type="submit" class="esp-save">Save profile</button>
         </form>
     </details>
-    <details>
+    {% if profiles|rejectattr('active')|list %}
+    <details class="esp-fold">
         <summary>Profiles that are off</summary>
-        <ul class="esp-list">{% for p in profiles if not p.active %}{{ profile_row(p) }}{% endfor %}</ul>
+        <ul class="esp-list esp-in rows">{% for p in profiles if not p.active %}{{ profile_row(p) }}{% endfor %}</ul>
     </details>
+    {% endif %}
+    </div>
+    </section>
 </div>
 
 <script>
@@ -447,16 +663,23 @@
     if (where.length) {
         where.forEach(function (button) {
             button.addEventListener('click', function () {
-                where.forEach(b => {
-                    b.setAttribute('aria-pressed', b === button);
-                    b.classList.toggle('on', b === button);
-                });
+                where.forEach(b => b.setAttribute('aria-pressed', b === button));
                 going();
             });
         });
         wasFrozen.addEventListener('change', going);
         going();
     }
+
+    // Back from a page that refused the bag, what was typed is still there but
+    // the form is folded away, its parts as they started.
+    addEventListener('pageshow', function () {
+        const fold = form.closest('details');
+        if (!fold || !field.roaster.value) return;
+        fold.open = true;
+        roasted();
+        going();
+    });
 
     // A phone's number pad has no colon: typing 830 makes 8:30.
     for (const time of [field.first_crack, field.roast_time]) time.addEventListener('input', function () {
@@ -475,6 +698,23 @@
         self.checked = bag.roaster === 'Self';
         if (self.checked) field.size_g.value = '';   // each roast yields its own
         mine();
+    });
+})();
+
+// A link to the New bag form (the Log page has one) opens it.
+if (location.hash === '#bag') {
+    const bag = document.getElementById('bag');
+    bag.open = true;
+    bag.scrollIntoView();
+}
+
+// The re-zero's button opens its questions.
+(function () {
+    const ask = document.getElementById('esp-rezero-ask');
+    if (ask) ask.addEventListener('click', function () {
+        const form = document.getElementById('esp-rezero');
+        form.hidden = !form.hidden;
+        ask.setAttribute('aria-expanded', !form.hidden);
     });
 })();
 

@@ -1,4 +1,5 @@
-{# What the three espresso pages share: their styles and the top of the page. #}
+{# What the three espresso pages share: their styles, the top of the page, the
+   tabs (Setup and History) and how a shot is listed (Log and History). #}
 
 {% macro styles() %}
 <style>
@@ -13,7 +14,8 @@
 .esp h2 {
     font-size: 16px;
     color: #02484d;
-    margin: 22px 0 8px;
+    margin: 0;
+    padding: 9px 14px;
 }
 
 .esp-top {
@@ -41,7 +43,10 @@
 
 /* Small buttons and links that look like buttons. */
 .esp .esp-chip {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
     padding: 8px 14px;
     font-family: inherit;
     font-size: 14px;
@@ -50,7 +55,7 @@
     color: #02484d;
     background: white;
     border: 1px solid #02484d;
-    border-radius: 999px;
+    border-radius: 8px;
     white-space: nowrap;
     text-decoration: none;
     cursor: pointer;
@@ -63,8 +68,9 @@
 .esp [hidden] { display: none; }
 
 @media (max-width: 600px) {
-    /* Big enough to tap, and the nav says which page it is. */
-    .esp .esp-chip.small { padding: 9px 12px; }
+    /* Big enough for a wet thumb, and the nav says which page it is. */
+    .esp .esp-chip, .esp .esp-chip.small { min-height: 44px; padding: 8px 15px; }
+    .esp .esp-top .esp-chip { min-height: 36px; padding: 8px 12px; }
     .esp-top h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
@@ -135,7 +141,7 @@
     color: #111;
     background: white;
     border: 1px solid #9fb8ba;
-    border-radius: 8px;
+    border-radius: 10px;
     box-sizing: border-box;
 }
 
@@ -184,6 +190,155 @@
 
 .esp .esp-table th { color: #6b7280; font-weight: 600; }
 .esp .esp-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* A page's parts, one at a time, a tab each (the parts macro). */
+.esp-parts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    margin: 0 0 14px;
+    border-bottom: 2px solid #02484d;
+}
+
+.esp .esp-parts a {
+    padding: 9px 0 8px;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
+    text-decoration: none;
+    color: #02484d;
+    background: #e6f3f2;
+    border: 1px solid #cfe0e0;
+    border-bottom: none;
+    border-radius: 10px 10px 0 0;
+}
+
+.esp-parts small { display: block; white-space: nowrap; font-size: 12px; font-weight: 500; color: #4b5563; }
+.esp-parts small.esp-warn { font-weight: 700; }
+.esp .esp-parts a[aria-current] { color: white; background: #02484d; border-color: #02484d; }
+.esp .esp-parts a[aria-current] small { color: white; }
+
+.esp-part { overflow-wrap: anywhere; scroll-margin-top: 300px; }   /* so opening one doesn't scroll the tabs away */
+.esp[data-part] .esp-part { display: none; }
+
+.esp-list { margin: 0; padding: 0; list-style: none; }
+
+/* A list, under its name. */
+.esp-card {
+    margin: 0 0 14px;
+    background: white;
+    border: 1px solid #9fb8ba;
+    border-radius: 12px;
+    overflow: hidden;
+    scroll-margin-top: 40vh;
+}
+
+.esp-card > h2, .esp-head { background: #e6f3f2; border-bottom: 1px solid #cfe0e0; }
+.esp-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 0; }
+
+.esp-in { padding: 2px 14px 14px; }
+.esp-card > .esp-in { padding-bottom: 4px; }
+.esp-in > .esp-list > :last-child, [data-rows] > .esp-list > :last-child { border-bottom: none; }
+
+/* A line that opens, and one that goes to another page. Those used now and
+   then share one box under the cards. */
+.esp .esp-fold > summary,
+.esp .esp-go {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 46px;
+    padding: 0 16px 0 14px;
+    font-size: 15px;
+    font-weight: 600;
+    list-style: none;
+    text-decoration: none;
+}
+
+.esp-fold > summary::-webkit-details-marker { display: none; }
+
+.esp-fold > summary::after,
+.esp-go::after {
+    content: '';
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-top: -4px;
+    border: solid;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+
+.esp-go::after { margin: 0; transform: rotate(-45deg); }
+.esp-fold > summary:focus-visible { outline: 2px solid #c9920e; outline-offset: -3px; }
+.esp-fold[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.esp-fold[open] > summary { background: #e6f3f2; }
+.esp-fold > .esp-in { padding-top: 12px; }
+.esp-fold > .esp-in.rows { padding: 2px 14px 4px; }
+.esp-folds { background: white; border: 1px solid #9fb8ba; border-radius: 12px; overflow: hidden; }
+.esp-folds > .esp-fold + .esp-fold { border-top: 1px solid #cfe0e0; }
+
+/* Whose shots, and what's beside that. */
+.esp-for { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.esp-for .esp-seg { min-width: 170px; }
+.esp .esp-for .esp-chip { min-height: 42px; margin-left: auto; }   /* as tall as the names */
+
+/* Buttons that are one choice, joined up. */
+.esp-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid #02484d; border-radius: 10px; overflow: hidden; }
+.esp-seg.down { grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
+
+.esp .esp-seg > :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 2px;
+    text-decoration: none;
+    white-space: nowrap;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: #02484d;
+    background: white;
+    border: none;
+    border-radius: 0;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.esp .esp-seg > :is(a, button) + :is(a, button) { border-left: 1px solid #9fb8ba; }
+.esp .esp-seg.down > :is(a, button) + :is(a, button) { border-left: none; border-top: 1px solid #9fb8ba; }
+.esp .esp-seg > :hover { background: #eef4f4; }
+.esp .esp-seg > :is([aria-pressed=true], [aria-selected=true], [aria-current]) { color: white; background: #02484d; }
+.esp .esp-seg > :disabled { color: #9ca3af; background: #f3f4f6; cursor: default; }
+.esp .esp-seg > :focus-visible { outline: 2px solid #c9920e; outline-offset: -3px; }
+
+/* A shot in a list. */
+.esp-shot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    margin: 0;
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.esp-shot-taste {
+    flex: none;
+    width: 46px;
+    font-size: 22px;
+    font-weight: 700;
+    text-align: center;
+    color: #02484d;
+}
+
+.esp-shot.bad .esp-shot-taste { color: #9ca3af; text-decoration: line-through; }
+.esp-shot-about { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.esp-shot-about div { color: #6b7280; font-size: 13px; }
+
+@media (max-width: 600px) { .esp .esp-seg > :is(a, button) { min-height: 44px; } }
 </style>
 {% endmacro %}
 
@@ -199,4 +354,66 @@
 {% if saved %}<p class="esp-flash esp-around" role="status">{{ saved }}</p>{% endif %}
 {% endmacro %}
 
-{% macro day(date) %}{% if date %}{{ date.strftime('%b') }} {{ date.day }}, {{ date.year }}{% endif %}{% endmacro %}
+{# A page in parts, one at a time, a tab each: (its id, its name, how it
+   stands), then if need be whether that's a warning, and the page's address
+   for a tab that leaves this one. `within` is {something a link may point at:
+   the part it's in}. Links marked data-keep stay on the part that's open. #}
+{% macro parts(label, tabs, within={}) %}
+<style>{% for tab in tabs %}.esp[data-part={{ tab[0] }}] #{{ tab[0] }}{{ ', ' if not loop.last }}{% endfor %} { display: block; }</style>
+<nav class="esp-parts" aria-label="{{ label }}">
+    {% for tab in tabs %}
+    <a href="{{ tab[4] }}#{{ tab[0] }}">{{ tab[1] }}<small{% if tab[3] %} class="esp-warn"{% endif %}>{{ tab[2] }}</small></a>
+    {% endfor %}
+</nav>
+<script>
+// The part that's open is kept in the address (#upkeep), so a link to it, or
+// to something in it, opens it. Up here so the rest never shows first. With no
+// script the tabs are links down the page.
+(function () {
+    const page = document.currentScript.closest('.esp'), tabs = page.querySelectorAll('.esp-parts a');
+    const within = {{ within|tojson }};
+    function show() {
+        const at = location.hash.slice(1), part = '#' + (within[at] || at);
+        const open = [...tabs].find(tab => tab.hash === part) || tabs[0];
+        page.dataset.part = open.hash.slice(1);
+        tabs.forEach(tab => tab === open ? tab.setAttribute('aria-current', 'true') : tab.removeAttribute('aria-current'));
+        page.querySelectorAll('[data-keep] a').forEach(a => { a.hash = open.hash; });
+    }
+    show();
+    addEventListener('hashchange', function () {
+        show();
+        const said = page.querySelector('.esp-flash');   // about the part it was on
+        if (said) said.remove();
+    });
+})();
+</script>
+{% endmacro %}
+
+{# Whose shots a page is on, one tap to switch; nothing with one taster.
+   `keep` stays on the tab that's open; anything more goes in the links. #}
+{% macro whose(tasters, who, page, keep=False) %}
+{% if tasters|length > 1 %}
+<span>For</span>
+<nav class="esp-seg" aria-label="Whose shots"{% if keep %} data-keep{% endif %}>
+    {% for name in tasters %}
+    <a href="{{ url_for(page, who=name, **kwargs) }}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
+    {% endfor %}
+</nav>
+{% endif %}
+{% endmacro %}
+
+{# A shot, on the Log page and History. `who` tasted it, if that needs saying;
+   `history`: on History, so say whether it was a suggestion, and come back
+   there from Edit. #}
+{% macro shot_row(s, who=None, history=False, more=False) %}
+<li class="esp-shot{% if s.bad %} bad{% endif %}{% if more %} more{% endif %}">
+    <div class="esp-shot-taste">{{ s.taste|espresso_num or '-' }}</div>
+    <div class="esp-shot-about">
+        <strong>{{ s.pulled_at|espresso_day }}</strong> {{ s.title }}{% if who %}, {{ who }}{% endif %}
+        <div>{{ s.version }}, grind {{ s.grind|espresso_num }}, {{ s.dose_g|espresso_num }} to {{ s.out_g|espresso_num }}&nbsp;g, {{ s.temp_f|espresso_num }}&deg;{% if s.total_s %}, {{ s.total_s|espresso_num }}&nbsp;s{% if s.flow_s %} ({{ s.flow_s|espresso_num }}&nbsp;flowing){% endif %}{% endif %}</div>
+        {% set said = [{'next': 'Suggested', 'safe': 'Suggested, safe pick', '': 'Own pick'}.get(s.pick) if history, s|espresso_sour_bitter, 'Bad shot' if s.bad else '', s.notes]|select|join('. ') %}
+        {% if said %}<div>{{ said }}</div>{% endif %}
+    </div>
+    <a href="/espresso?edit={{ s.id }}{{ '&from=history' if history }}" class="esp-chip small">Edit</a>
+</li>
+{% endmacro %}
