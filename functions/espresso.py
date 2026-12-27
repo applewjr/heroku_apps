@@ -37,11 +37,13 @@ scripts/backtest_espresso.py tests all this. Run it before and after any
 change to the model.
 """
 
+import json
 import math
 import random
 import re
 from collections import defaultdict, namedtuple
 from datetime import datetime
+from itertools import combinations
 
 import numpy as np
 
@@ -183,6 +185,21 @@ def _flow(shot):
     """A shot's seconds of flow, as the scale would have them."""
     flow = shot['flow_s']
     return flow + SCALE_RAN_ON if flow and shot['pulled_at'] >= TAPPED_SINCE else flow
+
+
+# A first drip tapped less than this many seconds before the machine went off
+# was missed, and the tap meant the machine: no real shot flows for so little.
+DRIP_MISSED = 5
+
+
+def first_drip(shot):
+    """The second its first drip fell, or None if it wasn't timed. Before
+    TAPPED_SINCE the flow is the scale's, which ran on after the machine
+    stopped."""
+    if not shot['total_s'] or not shot['flow_s']:
+        return None
+    ran_on = SCALE_RAN_ON if shot['pulled_at'] < TAPPED_SINCE else 0
+    return max(0, shot['total_s'] - shot['flow_s'] + ran_on)
 
 
 def _usual(shots):
@@ -385,6 +402,20 @@ class Times:
 
 ##### the taste to expect #####
 
+def _own_doubts(spread):
+    """How far out each of these scores could be by itself, given how they
+    vary together (their covariance). What moves them all at once, like how
+    strictly he scores, is left out: any two of these, squared and added, make
+    the doubt about the gap between those two, as near as can be."""
+    n = len(spread)
+    pairs = list(combinations(range(n), 2))
+    if not pairs:
+        return np.zeros(n)
+    gaps = [spread[i, i] + spread[j, j] - 2 * spread[i, j] for i, j in pairs]
+    ends = [[float(k in pair) for k in range(n)] for pair in pairs]
+    return np.sqrt(np.maximum(np.linalg.lstsq(np.array(ends), np.array(gaps), rcond=None)[0], 0))
+
+
 class Taste:
     """The taste to expect from a setting that takes so long. `shots` are one
     taster's scored ones, at least one; `times` is Times() of everyone's.
@@ -456,17 +487,33 @@ class Taste:
             out[bean] = usual + float(alike @ self.weights), math.sqrt(max(left, 0))
         return out
 
-    def flavors(self, families, base):
-        """{family: (how much better it tastes than `base`, how far out that
-        could be)}, all else equal. `families` says which each shot's coffee
-        is in, in words. Nothing to say if none is in `base`."""
-        if base not in families:
-            return {}
-        names = [base] + sorted(set(families) - {base})
-        x = np.array([[1.0] + [float(f == name) for name in names[1:]] for f in families])
+    def flavors(self, families):
+        """{family: (what a coffee in it should score, how far out that could
+        be)}, on the taster's usual recipe and in a usual month, so it can sit
+        beside plain averages. `families` says which each shot's coffee is in,
+        in words."""
+        names = [name for name in FAMILIES if name in families]
+        x = np.array([[float(f == name) for name in names] for f in families])
         spread = np.linalg.inv(x.T @ self.inverse @ x)
-        better = spread @ x.T @ self.inverse @ self.taste
-        return {name: (float(better[i]), math.sqrt(spread[i, i])) for i, name in enumerate(names) if i}
+        score = spread @ x.T @ self.inverse @ self.taste
+        # What the recipe, profile and month did for each shot, which `score`
+        # leaves out: put back as it was on average, each coffee counting once.
+        no_bean = np.array([''] * len(self.beans))
+        shared = self._alike(self.x, np.zeros(len(no_bean)), no_bean, self.profiles)[0] + self._lately(self.days)
+        did = shared @ self.inverse @ (self.taste - x @ score)
+        usual = np.mean([did[self.beans == bean].mean() for bean in sorted(set(self.beans))])
+        return {name: (float(at + usual), float(out)) for name, at, out in zip(names, score, _own_doubts(spread))}
+
+    def profile_doubts(self, setting, log_seconds, profile_ids):
+        """{profile id: how far out its score at this setting could be, next
+        to the others'}."""
+        n = len(profile_ids)
+        settings = [{**setting, 'profile_id': p} for p in profile_ids]
+        places = self._places(settings)
+        alike = (self._alike(self._x([log_seconds] * n, settings), np.zeros(n), np.array([''] * n), places)[0]
+                 + self._lately(np.full(n, self.now)))
+        spread = FROM_PROFILE * self.curves_alike[places][:, places] - alike @ self.inverse @ alike.T
+        return dict(zip(profile_ids, map(float, _own_doubts(spread))))
 
     @staticmethod
     def settings_say(unsure):
@@ -710,19 +757,34 @@ SETTINGS = (*CHANGE_WITHIN, 'profile_id')
 # set before the shot has to match: the same grind, profile and water temp,
 # and a dose short of the smallest change a suggestion makes (0.5 g). Grams
 # out is where the shot stopped, which the page doesn't let you choose, so
-# only missing it by more than the biggest change a suggestion makes (0.4 x
-# the dose, about 7 g) counts as going your own way. That's a guess until
-# there are real misses to look at: each shot keeps the suggestions it was
-# shown (routes/espresso.py), so this can be set from them later and every
-# shot labelled again.
-FOLLOW_WITHIN = {'grind': 0.01, 'dose_g': 0.41, 'temp_f': 0.51}
+# only missing it by more than 4 g counts as going your own way: about as far
+# as a shot runs on. Each shot keeps the suggestions it was shown
+# (routes/espresso.py), so if this changes every shot can be labelled again.
+FOLLOW_WITHIN = {'grind': 0.01, 'dose_g': 0.41, 'temp_f': 0.51, 'out_g': 4.01}
 
 
 def followed(shot, suggestion):
     """Was this shot pulled the way the suggestion said?"""
     return (shot['profile_id'] == suggestion['profile_id']
-            and all(abs(shot[k] - suggestion[k]) <= by for k, by in FOLLOW_WITHIN.items())
-            and abs(shot['out_g'] - suggestion['out_g']) <= max(KNOBS['ratio'].moves) * shot['dose_g'] + 0.01)
+            and all(abs(shot[k] - suggestion[k]) <= by for k, by in FOLLOW_WITHIN.items()))
+
+
+# Grams that still land in the cup after the number the page says to stop at:
+# what the first shots averaged, counted as this many until there are more.
+RUN_ON, RUN_ON_AS = 1.6, 5
+
+
+def run_on(shots):
+    """How many grams shots run on by, from the newest 30 pulled on a
+    suggestion. Each keeps what it was shown, as JSON in `shown`: 'stop_g' is
+    the number it was told to stop at, and before there was one, 'out_g' was.
+    Measured from the grams it was meant to make, this would learn its own
+    allowance away."""
+    over = []
+    for s in [s for s in shots if s['pick'] and s['shown'] and not s['bad']][-30:]:
+        said = json.loads(s['shown'])[s['pick']]
+        over.append(s['out_g'] - said.get('stop_g', said['out_g']))
+    return _clip((RUN_ON * RUN_ON_AS + sum(over)) / (RUN_ON_AS + len(over)), 0, 4)
 
 
 ##### a profile to try #####
@@ -855,26 +917,30 @@ def prep_sides(used, compared):
 ##### coffees, profiles and flavors, judged alike #####
 
 # The words on a bag that put it in a flavor family.
-SWEET = re.compile('choc|cocoa|cacao|nut|almond|hazel|pecan|caramel|toffee|brown sugar|molasses|praline|fudge')
+SWEET = re.compile('choc|cocoa|cacao|nut|almond|hazel|pecan|caramel|toffee|brown sugar|molasses|praline|fudge'
+                   '|brownie')
 FRUIT = re.compile('berry|berries|fruit|citrus|lemon|lime|orange|peach|apricot|plum|cherry|grape|floral|jasmine|apple'
                    '|melon|mango|currant|tangerine|wine|tropical|hibiscus|bergamot')
-FRUITY = 'Fruit or floral'     # what the other families are held against
+FAMILIES = ('Chocolate, nut or caramel', 'Chocolate and fruit', 'Fruit or floral', 'Neither')
+LIKELY = 1.96     # doubts each side of a score that hold the true one 19 times in 20
 
 
 def flavor_family(notes):
     """What a bag's tasting notes promise, in words for the History page."""
     sweet, fruit = SWEET.search(notes.lower()), FRUIT.search(notes.lower())
-    return 'Both' if sweet and fruit else 'Chocolate, nut or caramel' if sweet else FRUITY if fruit else 'Neither'
+    return FAMILIES[1 if sweet and fruit else 0 if sweet else 2 if fruit else 3]
 
 
-def fair_scores(shots, profiles, notes, now, taster):
+def fair_scores(shots, profiles, notes, now, taster, beside=()):
     """What each coffee and each profile should score for this taster today,
     all on one recipe: the safe pick for a new bag, taking as long as that
     should. And how each flavor family does. `notes` is {bag id: its tasting
-    notes}. None with nothing scored or no profile on; else {'coffees': {bean:
-    (score, how far out what's its own could be)}, 'profiles': {id: score},
-    'flavors': [(family, its bags, its scored shots, how much better than
-    FRUITY, how far out that could be)], the best first}."""
+    notes}; `beside` is the profiles to hold against each other. None with
+    nothing scored or no profile on; else {'coffees': {bean: (score, how far
+    out what's its own could be)}, 'profiles': {id: score}, 'beside': {id: how
+    far out that could be, next to the others there}, 'flavors': [{'name',
+    'score', 'doubt', 'coffees': [(bean, average, scored shots)]}]}, the
+    families in one order."""
     on = [p['id'] for p in profiles if p['active']]
     known = scored(s for s in shots if s['taster'] == taster)[-MODEL_SHOTS:]
     if not on or not known:
@@ -882,15 +948,19 @@ def fair_scores(shots, profiles, notes, now, taster):
     curves = curves_of(profiles)
     recipe = suggest(shots, {'id': 0, 'bean': ''}, on, curves, now, taster)['safe']
     model = Taste(known, Times([s for s in shots if not s['bad']][-MODEL_SHOTS:], curves), curves, now)
-    pulled, took = sorted({s['profile_id'] for s in known}), np.log(recipe['seconds'])
+    pulled, took = sorted({s['profile_id'] for s in known} | set(beside)), np.log(recipe['seconds'])
     scores, _doubt, _near = model.predict([{**recipe, 'profile_id': p} for p in pulled], None,
                                           np.full(len(pulled), took), np.zeros(len(pulled)))
-    families = [flavor_family(notes.get(s['bag_id']) or '') for s in known]
-    better = {FRUITY: (0.0, 0.0), **model.flavors(families, FRUITY)}
-    bags = {name: {s['bag_id'] for s, family in zip(known, families) if family == name} for name in better}
-    flavors = [(name, len(bags[name]), families.count(name), *better[name]) for name in better if len(better) > 1]
+    # A coffee is in one family, by what all its bags say.
+    said = {bean: ' '.join(notes.get(bag) or '' for bag in sorted(bags))
+            for bean, bags in bags_of(known, lambda s: s['bean']).items()}
+    family = {bean: flavor_family(text) for bean, text in said.items()}
+    coffees = averages(known, lambda s: s['bean'])
+    flavors = [{'name': name, 'score': score, 'doubt': doubt,
+                'coffees': [(bean, average, n) for bean, n, average, _best in coffees if family[bean] == name]}
+               for name, (score, doubt) in model.flavors([family[s['bean']] for s in known]).items()]
     return {'coffees': model.coffees(recipe, took), 'profiles': dict(zip(pulled, map(float, scores))),
-            'flavors': sorted(flavors, key=lambda row: -row[3])}
+            'beside': model.profile_doubts(recipe, took, list(beside)) if beside else {}, 'flavors': flavors}
 
 
 ##### upkeep #####

@@ -1,304 +1,532 @@
 {% extends 'base.html' %}
-{% from '_espresso.html' import styles, top, parts, whose, shot_row %}
+{% from '_espresso.html' import styles, top, parts, whose, score, shot_rows, drawing %}
 
 {% block title %}Espresso History{% endblock %}
 
+{% macro count(n, thing) %}{{ n }} {{ thing }}{{ 's' if n != 1 }}{% endmacro %}
+
+{# The charts take the width they're given with their text one size: places in
+   them are percents, and what's drawn there is in pixels. `line` is the only
+   part that stretches. #}
 {% macro axes(c) %}
 {% for y, label in c.ys %}
-<line x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ y }}" y2="{{ y }}" class="grid"/>
-<text x="{{ chart.left - 6 }}" y="{{ y + 4 }}" text-anchor="end">{{ label }}</text>
-{% endfor %}
-{% for x, label in c.xs %}
-<text x="{{ x }}" y="{{ chart.bottom + 20 }}" text-anchor="{{ 'middle' if c.xs|length == 1 else ('start' if loop.first else ('end' if loop.last else 'middle')) }}">{{ label }}</text>
+<line x1="-6" x2="100%" y1="{{ y }}%" y2="{{ y }}%" class="grid"/>
+<text x="-11" y="{{ y }}%" dy="4" text-anchor="end">{{ label }}</text>
 {% endfor %}
 {% endmacro %}
 
-{# Greyed on few shots. #}
-{% macro few(n) %}{% if n < few_shots %} class="few"{% endif %}{% endmacro %}
+{% macro line(c) %}<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><polyline points="{{ c.line }}" class="line" vector-effect="non-scaling-stroke"/></svg>{% endmacro %}
+
+{% macro ends(c) %}<div class="esp-ends">{% for x in c.xs %}<span>{{ x }}</span>{% endfor %}</div>{% endmacro %}
+
+{# Taste shot by shot. #}
+{% macro taste_chart(c) %}
+<div class="esp-chart" data-span="{{ c.n }}">
+    <div class="esp-plot tall{% if c.n > 120 %} many{% endif %}">
+        <svg role="img" aria-label="Taste of {{ c.n }} shots, with a running average. The Shots tab has the numbers.">
+            {{ axes(c) }}
+            {% for g in c.away %}<line x1="{{ g.x }}%" x2="{{ g.x }}%" y1="0" y2="100%" class="away"/>{% if g.x > 25 %}<text x="{{ g.x }}%" dx="-6" y="12" text-anchor="end">{{ g.before }}</text>{% endif %}{% if g.x < 75 %}<text x="{{ g.x }}%" dx="6" y="12">{{ g.after }}</text>{% endif %}{% endfor %}
+            {% for d in c.dots %}<circle cx="{{ d.x }}%" cy="{{ d.y }}%" r="{{ 3.4 if c.n > 120 else 4.2 }}" class="dot{% if d.picked %} picked{% endif %}" data-shot="{{ d.id }}"/>{% endfor %}
+            {{ line(c) }}
+            {# Just under the chart, pointing at the gap it was done in. #}
+            {% for m in c.marks %}<svg x="{{ m.x }}%" y="100%" width="1" height="1" overflow="visible"><path d="M0 3l5 8h-10z" class="mark" data-tip="{{ m.tip }}"/></svg>{% endfor %}
+        </svg>
+    </div>
+    <div class="esp-hopper" aria-hidden="true">
+        {% for b in c.coffees %}<span style="left: {{ b.x }}%; width: {{ b.wide }}%" data-tip="{{ b.title }}, {{ b.roast|lower }} roast"><i data-roast="{{ b.roast }}"></i><small>{{ b.name }}</small></span>{% endfor %}
+    </div>
+    {{ ends(c) }}
+    <p class="esp-tip" aria-live="polite">Tap a dot to see the shot. The band underneath is the coffee, in the color of its roast.</p>
+</div>
+{% endmacro %}
+
+{# Taste against one setting. #}
+{% macro knob_chart(c, name) %}
+<div class="esp-chart">
+    <div class="esp-plot" style="height: 150px">
+        <svg role="img" aria-label="Taste, above or below the bag's average, against {{ name }}.">
+            {{ axes(c) }}
+            {% for d in c.dots %}<circle cx="{{ d.x }}%" cy="{{ d.y }}%" r="3.6" class="dot faint" data-shot="{{ d.id }}"/>{% endfor %}
+            {% if c.bands|length > 1 %}{{ line(c) }}{% endif %}
+            {% for d in c.bands %}<circle cx="{{ d.x }}%" cy="{{ d.y }}%" r="6" class="band" data-tip="{{ d.tip }}"/>{% endfor %}
+        </svg>
+    </div>
+    {{ ends(c) }}
+    <p class="esp-tip" aria-live="polite"></p>
+</div>
+{% endmacro %}
+
+{# What coffees scored, in columns: a dot each, and in gold what one like that
+   should score, with its likely range. #}
+{% macro column_chart(c, label, said) %}
+<div class="esp-chart esp-columns">
+    <p class="esp-key">
+        <span><svg viewBox="0 0 16 12"><circle cx="8" cy="6" r="4.2" class="dot faint"/></svg>A coffee</span>
+        <span><svg viewBox="0 0 16 12"><circle cx="8" cy="6" r="4.2" class="dot few"/></svg>Under {{ few_shots }} shots</span>
+        {% if fair %}<span><svg viewBox="0 0 16 12"><path d="M8 0v12" class="line"/><circle cx="8" cy="6" r="3" class="band" style="stroke: none"/></svg>Likely score</span>{% endif %}
+    </p>
+    <div class="esp-plot" style="height: {{ c.tall }}px">
+        <svg role="img" aria-label="{{ label }}">
+            {{ axes(c) }}
+            {% for col in c.columns %}
+            <svg x="{{ '%.2f'|format((loop.index0 + 0.5) / c.columns|length * 100) }}%" y="0" width="1" height="100%" overflow="visible">
+                <g{% if col.said %} class="left"{% endif %}>{% for d in col.dots %}<circle cx="{{ d.x }}" cy="{{ d.y }}%" r="4.2" style="--x: {{ d.x }}" class="dot {{ 'few' if d.few else 'faint' }}" data-tip="{{ d.tip }}"/>{% endfor %}</g>
+                {% if col.said %}<g class="right"><line x1="0" x2="0" y1="{{ col.said.from }}%" y2="{{ col.said.to }}%" class="line" data-tip="{{ col.said.tip }}"/><circle cx="0" cy="{{ col.said.y }}%" r="6" class="band" data-tip="{{ col.said.tip }}"/><text x="8" y="{{ col.said.y }}%" dy="5" class="said">{{ col.said.text }}</text></g>{% endif %}
+            </svg>
+            {% endfor %}
+        </svg>
+    </div>
+    <div class="esp-names">
+        {% for col in c.columns %}<div>{% if col.profile %}<svg class="esp-curve" viewBox="0 0 64 24" data-p="{{ col.profile }}" aria-hidden="true"></svg>{% endif %}<b>{{ col.name }}</b><small>{{ col.under }}</small></div>{% endfor %}
+    </div>
+    <p class="esp-tip" aria-live="polite">{{ said }}</p>
+</div>
+{% endmacro %}
 
 {# Shows the rows past the first few. #}
-{% macro show_all(rows, first, less) %}{% if rows|length > first %}
-<button type="button" class="esp-chip small esp-more" data-more="Show all {{ rows|length }}" data-less="{{ less }}" aria-expanded="false">Show all {{ rows|length }}</button>
+{% macro show_all(rows, first) %}{% if rows|length > first %}
+<button type="button" class="esp-chip esp-more" data-more="Show all {{ rows|length }}" data-less="Show the top {{ first }}" aria-expanded="false">Show all {{ rows|length }}</button>
 {% endif %}{% endmacro %}
 
-{% macro count(n, thing) %}{{ n }} {{ thing }}{{ 's' if n != 1 }}{% endmacro %}
-
-{# One of the Best coffee lists, a row each like a shot's: what it scored, its
-   name, the rest. #}
-{% macro best_by(tab, rows) %}
-<div data-rows id="esp-by-{{ tab }}"{% if tab != 'roaster' %} hidden{% endif %}>
-    <ul class="esp-list">
+{# One of the Best coffee lists: what each scored, where that is on a line from
+   1 to 10, and a way to its shots. #}
+{% macro best_by(tab, name, rows) %}
+<div data-rows id="esp-by-{{ tab }}"{% if tab != 'coffee' %} hidden{% endif %}>
+    <table class="esp-table esp-best">
+        <thead><tr><th>Score</th><th>{{ name }}</th><th class="esp-range"><span>1</span><span>10</span></th><th class="num">Average</th><th class="num">Best</th>{% if tab != 'bag' %}<th class="num">Bags</th>{% endif %}<th class="num">{{ 'Opened' if tab == 'bag' else 'Last opened' }}</th><th></th></tr></thead>
+        <tbody>
         {% for r in rows %}
-        <li class="esp-shot{% if loop.index > best_shown %} more{% endif %}{% if r.n < few_shots %} few{% endif %}">
-            <div class="esp-shot-taste">{{ '%.1f'|format(r.fair[0] if r.fair else r.average) }}<small>{{ '+/- %.1f'|format(r.fair[1]) if r.fair else 'average' }}</small></div>
-            <div class="esp-shot-about">
-                <strong>{{ r.newest.roaster if tab == 'roaster' else r.newest.title }}</strong>
-                <div>{{ [
-                    'Average %.1f, best %s'|format(r.average, r.best|espresso_num) if r.fair else 'Best ' ~ r.best|espresso_num,
-                    count(r.n, 'shot'),
-                    count(r.bags, 'bag') if tab != 'bag',
-                    r.newest.roast|lower ~ ' roast' if tab != 'roaster' and r.newest.roast,
-                    '%.1f%% weight lost'|format(r.newest.lost) if tab == 'bag' and r.newest.lost,
-                    '%.0f%% development'|format(r.newest.developed) if tab == 'bag' and r.newest.developed,
-                    ('opened ' if tab == 'bag' else 'last opened ') ~ r.newest.opened|espresso_day if r.newest.opened]|select|join(', ') }}</div>
-            </div>
-        </li>
+        {% set title = r.newest.roaster if tab == 'roaster' else r.newest.title %}
+        <tr class="esp-row-best{% if loop.index > best_shown %} more{% endif %}{% if r.n < few_shots %} few{% endif %}">
+            <td class="esp-taste">{{ score(r.score, '%.1f') }}</td>
+            <td class="esp-title">{{ title }}{% if tab == 'bag' and (r.newest.lost or r.newest.developed) %}<div class="esp-note">{{ [('%.1f%% weight lost'|format(r.newest.lost) if r.newest.lost), ('%.0f%% development'|format(r.newest.developed) if r.newest.developed)]|select|join(', ') }}</div>{% endif %}</td>
+            <td class="esp-range"><svg role="img" aria-label="{% if r.half %}Likely between {{ '%.1f'|format([r.score - r.half, 1]|max) }} and {{ '%.1f'|format([r.score + r.half, 10]|min) }}{% else %}{{ '%.1f'|format(r.score) }}{% endif %}"><line x1="0" x2="100%" y1="7" y2="7" class="grid"/>{% if r.half %}<line x1="{{ r.range[0] }}%" x2="{{ r.range[2] }}%" y1="7" y2="7" class="line"/>{% endif %}<circle cx="{{ r.range[1] }}%" cy="7" r="5" class="{{ 'band' if r.half else 'dot picked' }}"/></svg></td>
+            <td class="phone esp-about">{{ ['Average %.1f'|format(r.average) if r.fair, 'best ' ~ r.best|espresso_num, count(r.bags, 'bag') if tab != 'bag', 'opened ' ~ r.newest.opened|espresso_day if r.newest.opened]|select|join(', ') }}</td>
+            <td class="pc num">{{ '%.1f'|format(r.average) }}</td>
+            <td class="pc num">{{ r.best|espresso_num }}</td>
+            {% if tab != 'bag' %}<td class="pc num">{{ r.bags }}</td>{% endif %}
+            <td class="pc num">{{ r.newest.opened|espresso_day }}</td>
+            <td class="esp-end"><a href="#shots" class="esp-chip" data-find="{{ title }}" aria-label="{{ count(r.n, 'shot') }} of {{ title }}">{{ count(r.n, 'shot') }}</a></td>
+        </tr>
         {% endfor %}
-    </ul>
-    {{ show_all(rows, best_shown, 'Show the top %d'|format(best_shown)) }}
-    {% if tab == 'coffee' and fair %}<p class="esp-note">The score is what each should get today on the same recipe, so one you pulled badly isn't marked down for it. Few shots pull a coffee toward the middle.</p>{% endif %}
+        </tbody>
+    </table>
+    <div class="esp-between esp-foot">
+        <p class="esp-note">{% if tab == 'coffee' and fair %}The score is what each should get today on the same recipe, and the line is its likely range. {% else %}The score is the average. {% endif %}Gray scores have under {{ few_shots }} shots, which can be luck.</p>
+        {{ show_all(rows, best_shown) }}
+    </div>
 </div>
 {% endmacro %}
 
 {% block content %}
 {{ styles() }}
 <style>
-.esp-tiles {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-}
+.esp-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+.esp-tiles > div { padding: 10px; background: #f8fbfb; border: 1px solid var(--mint-line); border-radius: 12px; }
+.esp-tile-value { font-size: 25px; font-weight: 700; line-height: 1.2; color: var(--teal); font-variant-numeric: tabular-nums; }
+.esp-tile-label { font-size: 12.5px; line-height: 1.25; color: var(--soft); }
 
-@media (min-width: 560px) {
-    .esp-tiles { grid-template-columns: repeat(4, 1fr); }
-}
-
-.esp-tile-value { font-size: 26px; font-weight: 700; color: #02484d; }
-.esp-tile-label { font-size: 13px; color: #6b7280; }
-.esp-chart { position: relative; max-width: 560px; }
-.esp-chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
-@media (max-width: 600px) { .esp-chart svg { width: calc(100% + 16px); margin: 0 -8px; } }   /* its numbers, big enough to read */
-.esp-chart text { font-size: 11px; fill: #6b7280; }
-.esp-chart .grid { stroke: #e5e7eb; stroke-width: 1; }
-.esp-chart .line { fill: none; stroke: #c9920e; stroke-width: 2; stroke-linejoin: round; }
-.esp-chart .dot { fill: white; stroke: #02484d; stroke-width: 1.5; }
-.esp-chart .dot.picked { fill: #02484d; }
-.esp-chart .dot.faint { fill: #02484d; stroke: none; opacity: 0.22; }
-.esp-chart .band { fill: #c9920e; stroke: white; stroke-width: 2; }
-.esp-chart .mark { fill: #b42318; stroke: white; stroke-width: 1; }
-.esp-chart .mark.at { stroke: #c9920e; stroke-width: 2; }
-.esp-chart .dot.at, .esp-chart .band.at { stroke: #c9920e; stroke-width: 3; opacity: 1; }
-
-.esp-tip {
-    min-height: 2.7em;
-    margin: 4px 0 0;
-    font-size: 13px;
-    line-height: 1.35;
-    color: #4b5563;
-}
-
-.esp-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: #4b5563; margin: 0 0 4px; }
+.esp-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: #4b5563; }
+.esp .esp-key { margin-bottom: 14px; }
 .esp-key span { display: inline-flex; align-items: center; gap: 5px; }
-.esp-key svg { width: 18px; height: 12px; }
+.esp-key svg { width: 16px; height: 12px; }
+.esp-plot { position: relative; margin: 0 8px 0 40px; touch-action: pan-y; }
+.esp-columns .esp-plot, .esp-columns .esp-names { margin: 0 0 0 20px; }
+.esp-columns .left { transform: translateX(-14px); }
+.esp-columns .right { transform: translateX(13px); }
+.esp-plot > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.esp-plot text { font-size: 12.5px; fill: var(--soft); }
+.esp-plot .tall, .esp-plot.tall { height: 200px; }
+.esp .grid { stroke: var(--line); stroke-width: 1; }
+.esp .line { fill: none; stroke: var(--gold); stroke-width: 2; stroke-linejoin: round; }
+.esp .away { stroke: var(--edge); stroke-dasharray: 4 4; }
+.esp .dot { fill: white; stroke: var(--teal); stroke-width: 1.5; }
+.esp .dot.picked { fill: var(--teal); }
+.esp .dot.faint { fill: var(--teal); stroke: none; opacity: 0.25; }
+.esp .dot.few { stroke-width: 1.2; opacity: 0.6; }
+.esp .band { fill: var(--gold); stroke: white; stroke-width: 2; }
+.esp .mark { fill: var(--red); }
+.esp :is(.dot, .band, .mark).at { stroke: var(--gold); stroke-width: 3; opacity: 1; }
+.esp .line.at { stroke-width: 4; }
+.esp-plot .said { font-size: 15px; font-weight: 700; fill: var(--teal); paint-order: stroke; stroke: white; stroke-width: 3px; }
+.esp-ends { display: flex; justify-content: space-between; margin: 5px 8px 0 40px; font-size: 12.5px; color: var(--soft); }
+.esp-names { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); font-size: 12.5px; line-height: 1.25; text-align: center; }
+.esp .esp-names { padding-top: 10px; }
+.esp-names > div { padding: 0 2px; }
+.esp-names b { display: block; font-weight: 600; }
+.esp-names small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--soft); }
+.esp-names svg { display: block; width: 100%; max-width: 64px; height: 24px; margin: 0 auto 4px; }
+.esp .esp-tip { min-height: 2.9em; margin-top: 8px; font-size: 13px; line-height: 1.45; color: #4b5563; }
 
-.esp .esp-tiles { margin-bottom: 14px; }
-.esp-card > .esp-in { padding: 10px 14px 14px; }   /* more room than Setup's lists need */
-.esp-by { margin-bottom: 6px; }
+/* What was in the hopper, under the taste chart. */
+.esp-hopper { position: relative; height: 8px; margin: 14px 8px 0 40px; }
+.esp-hopper span { position: absolute; padding: 0 1px; container-type: inline-size; }
+.esp-hopper i { display: block; height: 6px; }
+.esp-hopper small { display: none; padding-top: 4px; font-size: 12.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--soft); }
+
+.esp-multi { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 32px; }
+.esp .esp-multi h3 { margin-bottom: 10px; }
+.esp .esp-multi .esp-tip:empty { min-height: 1.6em; }
+
+.esp-profiles li { display: flex; align-items: center; gap: 10px; min-height: 46px; }
+.esp-profiles .esp-curve { flex: none; width: 64px; height: 28px; }
+.esp-profiles div { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px; padding: 4px 0; line-height: 1.3; }
+.esp .esp-profiles small { font-size: 13.5px; color: var(--soft); }
+.esp-profiles .esp-score { flex: none; width: 40px; }
+
+.esp .esp-best .esp-title { font-weight: 600; line-height: 1.25; }
+.esp .esp-best .esp-title .esp-note { font-weight: 400; }
+.esp-best .esp-range svg { display: block; width: 100%; height: 14px; overflow: visible; }
+.esp-best .esp-range .grid { stroke-width: 2; }
+.esp-best .esp-range .line { stroke-width: 3; }
+.esp-foot { padding-top: 8px; align-items: flex-start; }
+.esp-foot p { max-width: 70ch; }
+.esp-by { min-width: 210px; }
+.esp-spans { min-width: 150px; }
 .esp [data-rows]:not(.all) .more { display: none; }
-.esp .esp-more { margin-top: 10px; }
-.esp .esp-table tr.few td { color: #6b7280; }
-.esp-shot.few :is(.esp-shot-taste, strong) { color: #6b7280; }
-.esp-month { padding: 12px 0 4px; font-size: 13px; font-weight: 600; color: #6b7280; border-bottom: 1px solid #e5e7eb; }
-.esp-shot-taste small { display: block; font-size: 11px; font-weight: 400; white-space: nowrap; color: #6b7280; }
-/* The names wrap between words, so the numbers beside them fit on a phone. */
-.esp .esp-table { overflow-wrap: break-word; }
-.esp .esp-table :is(th, td):first-child { padding-left: 0; white-space: normal; }
-.esp .esp-table :is(th, td):last-child { padding-right: 0; }
+.esp-find { flex: 1; }
+.esp-found { flex: none; text-align: right; }
+.esp-found b { font-size: 16px; color: var(--ink); }
+
+/* The shot picked on the taste chart: as in the list on a phone, a column of
+   its own beside the chart on a PC. */
+@media (max-width: 899px) {
+    .esp-hero .esp-picked { border-top: 1px solid var(--line); }
+    .esp .many .dot { r: 2.2px; stroke-width: 1.2; }
+    .esp .esp-best, .esp .esp-best tbody { display: block; }
+    .esp .esp-best thead { display: none; }
+    .esp .esp-best tr { display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+    .esp .esp-best tbody > tr:last-child { border-bottom: 0; }
+    .esp .esp-best td { display: block; min-width: 0; padding: 0; border: 0; }
+    .esp .esp-best td:is(.esp-title, .esp-range, .esp-about) { grid-column: 2; }
+    .esp .esp-best .esp-taste { grid-row: 1 / span 3; }
+    .esp .esp-best .esp-end { grid-column: 3; grid-row: 1 / span 3; }
+    .esp .esp-best .esp-chip { padding: 0 11px; }
+    .esp-best .esp-about { font-size: 13.5px; line-height: 1.35; color: var(--soft); }
+    .esp-head h2 { flex: none; }
+    .esp .esp-found { max-width: 96px; padding-right: 6px; line-height: 1.25; }
+}
+
+/* A narrower phone: the columns draw in, so no number touches the next one's dots. */
+@media (max-width: 399px) {
+    .esp-tiles > div { padding: 10px 7px; }
+    .esp-columns .esp-plot .dot { cx: calc(var(--x) * 0.8px); }
+    .esp-columns .left { transform: translateX(-13px); }
+    .esp-columns .right { transform: translateX(10px); }
+    .esp-columns .said { font-size: 13px; }
+}
+
+@media (min-width: 900px) {
+    .esp-tiles { gap: 14px; }
+    .esp-tiles > div { padding: 12px 16px; }
+    .esp-tile-value { font-size: 32px; }
+    .esp-tile-label { font-size: 13px; }
+    .esp-hero { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 0 28px; align-items: start; }
+    .esp-plot.tall { height: clamp(320px, calc(100vh - 505px), 760px); }
+    .esp-hopper { height: 26px; }
+    @container (min-width: 44px) { .esp-hopper small { display: block; } }
+    .esp-multi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .esp .esp-best th.esp-range { width: 20%; }
+    .esp th.esp-range span:last-child { float: right; }
+    .esp-find { max-width: 340px; margin-right: auto; }
+    .esp-found { padding-right: 8px; white-space: nowrap; }
+
+    .esp .esp-picked tr { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; }
+    .esp .esp-picked thead { display: none; }
+    .esp .esp-picked tbody tr:hover > td { background: none; }
+    .esp .esp-picked tbody > tr:last-child > td { display: flex; justify-content: space-between; align-items: baseline; grid-column: 1 / -1; padding: 5px 0; font-weight: 700; color: var(--teal); white-space: normal; border-bottom: 1px solid var(--line); }
+    .esp .esp-picked td[data-l]::before { content: attr(data-l); font-weight: 400; color: var(--soft); }
+    .esp .esp-picked tbody > tr:last-child > td:is(.esp-taste, .esp-title, .esp-took, .esp-said, .esp-end) { border: 0; }
+    .esp .esp-picked tbody > tr:last-child > .esp-taste { grid-column: 1; }
+    .esp .esp-picked tbody > tr:last-child > .esp-title { grid-column: 2; line-height: 1.3; color: var(--ink); }
+    .esp .esp-picked .esp-title::before { display: none; }
+    .esp .esp-picked .esp-taste, .esp .esp-picked .esp-title { grid-row: 1; }
+    .esp .esp-picked .esp-took { grid-row: 2; padding: 8px 0; }
+    .esp .esp-picked .esp-shape { width: 100%; height: 92px; }
+    .esp .esp-picked tbody > tr:last-child > .esp-said { font-weight: 400; color: var(--soft); }
+    .esp .esp-picked .esp-end { width: auto; }
+    .esp .esp-picked .esp-chip { width: 100%; min-height: 38px; }
+}
+
+@media (min-width: 1200px) {
+    .esp .esp-best th.esp-range { width: 34%; }
+    .esp-columns .left { transform: translateX(-18px); }
+    .esp-columns .right { transform: translateX(20px); }
+}
+
+@media (min-width: 1800px) {
+    .esp-multi { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 24px; }
+    .esp-duo { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0 14px; align-items: start; }
+    .esp-duo .esp-two { display: block; }
+}
 </style>
 
 <div class="esp">
-    {{ top('Espresso History', 'History', saved) }}
-
-    {% if tasters|length > 1 %}<div class="esp-for">{{ whose(tasters, who, 'espresso.espresso_history', keep=True, knob=request.args.get('knob')) }}</div>{% endif %}
+    {{ top('Espresso History', 'History', saved, due, whose(tasters, who, 'espresso.espresso_history', keep=True)) }}
 
     {% if not shots %}
     <p>No shots logged yet.</p>
     {% else %}
+    <div class="esp-page">
     {{ parts('Parts of History', [
         ('taste', 'Taste', '%.1f lately'|format(summary.last_10) if summary.last_10 is not none else 'None yet'),
-        ('settings', 'Settings', '%d profile%s'|format(by_profile|length, '' if by_profile|length == 1 else 's')),
-        ('coffee', 'Coffee', '%d coffee%s'|format(by_coffee|length, '' if by_coffee|length == 1 else 's')),
-        ('shots', 'Shots', '%d logged'|format(shots|length))], {'against': 'settings'}) }}
+        ('settings', 'Settings', count(by_profile|length, 'profile')),
+        ('coffee', 'Coffee', count(by_coffee|length, 'coffee')),
+        ('shots', 'Shots', '%d logged'|format(shots|length))]) }}
+    <div>
 
     <section class="esp-part" id="taste" aria-label="Taste">
         <div class="esp-tiles">
             {% for value, label in [
-                (summary.last_10, 'Last 10 shots'),
-                (summary['all'], 'All shots'),
-                (summary.taken, 'Suggested shots (%d)'|format(summary.taken_n)),
-                (summary.own, 'Own picks since (%d)'|format(summary.own_n))] %}
-            <div class="esp-box">
+                (summary.last_10, 'last 10 shots'),
+                (summary['all'], 'all %d scored'|format(scored)),
+                (summary.taken, '%d suggested'|format(summary.taken_n)),
+                (summary.own, '%d own pick%s since'|format(summary.own_n, '' if summary.own_n == 1 else 's'))] %}
+            <div>
                 <div class="esp-tile-value">{{ '%.1f'|format(value) if value is not none else '-' }}</div>
                 <div class="esp-tile-label">{{ label }}</div>
             </div>
             {% endfor %}
         </div>
 
-        {% if taste %}
+        {% if charts %}
         <div class="esp-card">
-            <h2>Last {{ taste.dots|length }} shots</h2>
+            {% if charts|length > 1 %}
+            <div class="esp-head">
+                <h2>Shot by shot</h2>
+                <div class="esp-seg esp-spans" role="group" aria-label="How many shots">
+                    {% for c in charts %}<button type="button" data-span="{{ c.n }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ 'Last %d'|format(c.n) if loop.first else 'All' }}</button>{% endfor %}
+                </div>
+            </div>
+            {% else %}
+            <h2>Shot by shot</h2>
+            {% endif %}
             <div class="esp-in">
                 <p class="esp-key">
-                    <span><svg viewBox="0 0 18 12"><circle cx="9" cy="6" r="4" fill="white" stroke="#02484d" stroke-width="1.5"/></svg>Your own pick</span>
-                    <span><svg viewBox="0 0 18 12"><circle cx="9" cy="6" r="4.5" fill="#02484d"/></svg>Suggested</span>
-                    <span><svg viewBox="0 0 18 12"><line x1="0" x2="18" y1="6" y2="6" stroke="#c9920e" stroke-width="2"/></svg>Average of 10</span>
-                    {% if taste.marks %}<span><svg viewBox="0 0 18 12"><path d="M9 2l5 8h-10z" fill="#b42318"/></svg>Upkeep</span>{% endif %}
+                    <span><svg viewBox="0 0 16 12"><circle cx="8" cy="6" r="4.4" class="dot picked"/></svg>Suggested</span>
+                    <span><svg viewBox="0 0 16 12"><circle cx="8" cy="6" r="4.4" class="dot"/></svg>Own pick</span>
+                    <span><svg viewBox="0 0 16 12"><line x1="0" x2="16" y1="6" y2="6" class="line"/></svg>Average of 10</span>
+                    {% if charts[-1].marks %}<span><svg viewBox="0 0 16 12"><path d="M8 2l5 8h-10z" class="mark"/></svg>Upkeep</span>{% endif %}
                 </p>
-                <div class="esp-chart">
-                    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Taste of each shot, with a running average. The Shots tab has the numbers.">
-                        {{ axes(taste) }}
-                        {% for d in taste.dots %}<circle cx="{{ d.x }}" cy="{{ d.y }}" r="4" class="dot{% if d.picked %} picked{% endif %}" data-tip="{{ d.tip }}"/>{% endfor %}
-                        <polyline points="{{ taste.line }}" class="line"/>
-                        {# Just under the chart, pointing at the gap it was done in. #}
-                        {% for m in taste.marks %}<path d="M{{ m.x }} {{ chart.bottom + 1 }}l5 8h-10z" class="mark" data-tip="{{ m.tip }}"/>{% endfor %}
-                    </svg>
-                    <p class="esp-tip" aria-live="polite">Tap a dot to see the shot.</p>
+                <div class="esp-hero">
+                    <div id="esp-taste">{% for c in charts %}{{ taste_chart(c) }}{% endfor %}</div>
+                    <table class="esp-table esp-shots esp-picked"><tbody id="esp-picked"></tbody></table>
                 </div>
             </div>
         </div>
+        <script>
+        // The newest shots on a phone, all of them where there's room.
+        (function () {
+            const box = document.getElementById('esp-taste'), charts = [...box.children], buttons = document.querySelectorAll('.esp-spans button');
+            function span(n) {
+                charts.forEach(c => { c.hidden = c.dataset.span !== n; });
+                buttons.forEach(b => b.setAttribute('aria-pressed', b.dataset.span === n));
+            }
+            buttons.forEach(b => b.addEventListener('click', () => span(b.dataset.span)));
+            span((matchMedia('(min-width: 900px)').matches ? charts[charts.length - 1] : charts[0]).dataset.span);
+        })();
+        </script>
         {% endif %}
     </section>
 
     <section class="esp-part" id="settings" aria-label="Settings">
-        <div class="esp-card" id="against">
+        <div class="esp-card">
             <h2>What taste goes with</h2>
             <div class="esp-in">
-                <form method="get" action="#against">
-                    <input type="hidden" name="who" value="{{ who }}">
-                    <label class="esp-label" for="esp-knob">Taste against</label>
-                    <select name="knob" id="esp-knob" class="esp-input" onchange="this.form.submit()">
-                        {% for key, plot in plots.items() %}
-                        <option value="{{ key }}"{% if key == knob %} selected{% endif %}>{{ plot[0] }}</option>
-                        {% endfor %}
-                    </select>
-                </form>
-                {% if against %}
-                <div class="esp-chart" style="margin-top: 10px">
-                    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Taste, above or below the bag's average, against {{ plots[knob][0] }}.">
-                        {{ axes(against) }}
-                        {% for d in against.dots %}<circle cx="{{ d.x }}" cy="{{ d.y }}" r="4" class="dot faint" data-tip="{{ d.tip }}"/>{% endfor %}
-                        {% if against.bands|length > 1 %}<polyline points="{{ against.line }}" class="line"/>{% endif %}
-                        {% for d in against.bands %}<circle cx="{{ d.x }}" cy="{{ d.y }}" r="5.5" class="band" data-tip="{{ d.tip }}"/>{% endfor %}
-                    </svg>
-                    <p class="esp-tip" aria-live="polite">Tap a dot to see the shot.</p>
+                {% if knobs|selectattr(1)|list %}
+                <p class="esp-note" style="margin-bottom: 14px; max-width: 80ch">Each faint dot is a shot, above or below its own bag's average. Gold is the average of at least 3 shots. Tap a dot to see the shot.</p>
+                <div class="esp-multi">
+                    {% for name, c in knobs %}
+                    <figure><h3>{{ name }}</h3>{% if c %}{{ knob_chart(c, name) }}{% else %}<p class="esp-note">Not enough shots yet: it takes a bag with at least 3.</p>{% endif %}</figure>
+                    {% endfor %}
                 </div>
-                <p class="esp-note">Each faint dot is a shot, above or below its own bag's average. The gold dots are averages of at least 3 shots.</p>
                 {% else %}
                 <p class="esp-note">Not enough shots yet: it takes a bag with at least 3.</p>
                 {% endif %}
             </div>
         </div>
         {% if by_profile %}
-        <div class="esp-card">
+        <div class="esp-two">
+        <div class="esp-card" id="by-profile">
             <h2>By profile</h2>
             <div class="esp-in">
-                <div class="esp-scroll">
-                    <table class="esp-table">
-                        <tr><th>Profile</th>{% if fair %}<th class="num">Fair</th>{% endif %}<th class="num">Average</th><th class="num">Best</th><th class="num">Shots</th></tr>
-                        {% for r in by_profile %}
-                        <tr{{ few(r.n) }}><td>{{ r.name }}</td>{% if fair %}<td class="num">{{ '%.1f'|format(r.fair) if r.fair is not none else '-' }}</td>{% endif %}<td class="num">{{ '%.1f'|format(r.average) }}</td><td class="num">{{ r.best|espresso_num }}</td><td class="num">{{ r.n }}</td></tr>
-                        {% endfor %}
-                    </table>
-                </div>
-                <p class="esp-note">{% if fair %}Fair is what each should score today on the same recipe. {% endif %}Grey rows have under {{ few_shots }} shots.</p>
+                {% if profile_chart %}
+                {{ column_chart(profile_chart, 'What each coffee averaged on each profile', "A dot is a coffee's average on that profile." ~ (' Gold is what the profile should score on the same coffee and recipe, with its likely range.' if fair)) }}
+                {% if not_drawn %}<p class="esp-note">Left out, with fewer shots: {{ not_drawn|join(', ') }}.</p>{% endif %}
+                {% else %}
+                <p class="esp-note">Not enough shots yet: it takes two profiles with at least {{ few_shots }} each.</p>
+                {% endif %}
             </div>
+        </div>
+        <div class="esp-card">
+            <h2>Every profile pulled</h2>
+            <div class="esp-in">
+                <p class="esp-note">{% if fair %}Best first, going by what each should score on the same coffee. The number is its plain average{% else %}Best average first{% endif %}, gray under {{ few_shots }} shots.</p>
+                <ul class="esp-list esp-profiles">
+                    {% for r in by_profile %}
+                    <li{% if r.n < few_shots %} class="few"{% endif %}><svg class="esp-curve" viewBox="0 0 64 28" data-p="{{ r.id }}" aria-hidden="true"></svg><div><span>{{ r.name }}</span><small>{{ count(r.n, 'shot') }}, best {{ r.best|espresso_num }}</small></div>{{ score(r.average, '%.1f') }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
         </div>
         {% endif %}
         {% if compared %}
         <div class="esp-card">
             <h2>Prep being compared</h2>
             <div class="esp-in">
-                <div class="esp-scroll">
-                    <table class="esp-table">
-                        <tr><th>Prep</th><th class="num">Shots</th><th class="num">Times vary by</th></tr>
-                        {% for name, n, vary in compared.rows %}
-                        <tr><td>{{ name }}</td><td class="num">{{ n }}</td><td class="num">{{ '%.0f%%'|format(100 * vary) if vary is not none else '-' }}</td></tr>
-                        {% endfor %}
-                    </table>
-                </div>
-                <p>{{ compared.said }}</p>
-                <p class="esp-note">How far each shot's time lands from what the others say it should have been, so steadier is smaller. Everyone's shots count, not only yours. Keep the rest of your prep the same while it runs.</p>
+                <table class="esp-table" style="max-width: 560px">
+                    <tr><th>Prep</th><th class="num">Shots</th><th class="num">Times vary by</th></tr>
+                    {% for name, n, vary in compared.rows %}
+                    <tr><td>{{ name }}</td><td class="num">{{ n }}</td><td class="num">{{ '%.0f%%'|format(100 * vary) if vary is not none else '-' }}</td></tr>
+                    {% endfor %}
+                </table>
+                <p style="margin: 10px 0 6px">{{ compared.said }}</p>
+                <p class="esp-note" style="max-width: 80ch">How far each shot's time lands from what the others say it should have been, so steadier is smaller. Everyone's shots count, not only yours. Keep the rest of your prep the same while it runs.</p>
             </div>
         </div>
         {% endif %}
     </section>
 
     <section class="esp-part" id="coffee" aria-label="Coffee">
+        <div class="esp-duo">
         <div class="esp-card">
-            <h2>Best coffee</h2>
-            <div class="esp-in">
+            <div class="esp-head">
+                <h2>Best coffee</h2>
                 <div class="esp-seg esp-by" role="group" aria-label="Best coffee by">
                     {% for key, name in [('roaster', 'Roaster'), ('coffee', 'Coffee'), ('bag', 'Bag')] %}
-                    <button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}" aria-controls="esp-by-{{ key }}" data-tab="{{ key }}">{{ name }}</button>
+                    <button type="button" aria-pressed="{{ 'true' if key == 'coffee' else 'false' }}" aria-controls="esp-by-{{ key }}" data-tab="{{ key }}">{{ name }}</button>
                     {% endfor %}
                 </div>
-                {{ best_by('roaster', by_roaster) }}
-                {{ best_by('coffee', by_coffee) }}
-                {{ best_by('bag', by_bag) }}
-                <p class="esp-note">Best first. Grey rows have under {{ few_shots }} shots, which can be luck: the same settings on the same bag move the taste by about 1.2 points.</p>
+            </div>
+            <div class="esp-in">
+                {{ best_by('roaster', 'Roaster', by_roaster) }}
+                {{ best_by('coffee', 'Coffee', by_coffee) }}
+                {{ best_by('bag', 'Bag', by_bag) }}
             </div>
         </div>
         {% if flavors %}
-        <div class="esp-card">
+        <div class="esp-two">
+        <div class="esp-card" id="says">
             <h2>What the bag says</h2>
             <div class="esp-in">
-                <div class="esp-scroll">
-                    <table class="esp-table">
-                        <tr><th>Tasting notes</th><th class="num">Better by</th><th class="num">Bags</th><th class="num">Shots</th></tr>
-                        {% for name, bags, n, better, unsure in flavors %}
-                        <tr><td>{{ name }}</td><td class="num">{{ '%+.1f +/- %.1f'|format(better, unsure) if unsure else '-' }}</td><td class="num">{{ bags }}</td><td class="num">{{ n }}</td></tr>
-                        {% endfor %}
-                    </table>
-                </div>
-                <p class="esp-note">Against bags that say only fruit or floral, all else equal. A lead smaller than twice its +/- can be luck.</p>
+                {{ column_chart(flavors, 'What coffees averaged, by the tasting notes on their bags', "A dot is a coffee's average. Gold is what a coffee like that should score, with its likely range.") }}
             </div>
         </div>
+        <div class="esp-card pc">
+            <h2>Which coffees those are</h2>
+            <ul class="esp-list esp-in">
+                {% for col in flavors.columns %}<li style="padding: 8px 0"><b>{{ col.name }}</b><p class="esp-note">{% for name, average, _n in col.coffees %}{{ name }} {{ '%.1f'|format(average) }}{{ ', ' if not loop.last }}{% endfor %}</p></li>{% endfor %}
+            </ul>
+        </div>
+        </div>
         {% endif %}
+        </div>
     </section>
 
     <section class="esp-part" id="shots" aria-label="Shots">
         <div class="esp-card">
-            <h2>Shots, newest first</h2>
-            <div class="esp-in" data-rows id="esp-every">
-                <ul class="esp-list">
-                    {% for s in shots %}
-                    {% set more = loop.index > shots_shown %}
-                    {% if loop.changed(s.pulled_at.strftime('%B %Y')) %}<li class="esp-month{% if more %} more{% endif %}">{{ s.pulled_at.strftime('%B %Y') }}</li>{% endif %}
-                    {{ shot_row(s, history=True, more=more) }}
-                    {% endfor %}
-                </ul>
-                {{ show_all(shots, shots_shown, 'Show the newest %d'|format(shots_shown)) }}
+            <div class="esp-head">
+                <h2>Shots</h2>
+                <input type="search" id="esp-find" class="esp-input esp-find" placeholder="Coffee, profile or note" value="{{ request.args.get('find', '') }}" aria-label="Find shots" autocomplete="off" enterkeyhint="search">
+                <p class="esp-note esp-found" id="esp-found" aria-live="polite">{{ count(shots|length, 'shot') }}</p>
+            </div>
+            <div class="esp-in" id="esp-every">
+                {{ shot_rows(shots, who, history=True) }}
+                <p style="padding-top: 10px" hidden><button type="button" class="esp-chip" id="esp-all"></button></p>
             </div>
         </div>
+        <script>
+        // The list, newest first: the first of them, or every one, and only
+        // those that say what's typed. Kept with the page, so the way back
+        // from a shot finds it as it was.
+        (function () {
+            const el = id => document.getElementById(id), find = el('esp-find'), all = el('esp-all');
+            const rows = [...el('esp-every').querySelectorAll('.esp-shot')], months = el('esp-every').querySelectorAll('[data-month]');
+            const words = rows.map(row => row.textContent.toLowerCase().replace(/\s+/g, ' '));
+            const first = matchMedia('(min-width: 900px)').matches ? {{ shots_shown.pc }} : {{ shots_shown.phone }};
+            let every = false;
+            function show() {
+                const wanted = find.value.trim().toLowerCase().replace(/\s+/g, ' ');
+                const hits = rows.filter((row, i) => words[i].includes(wanted)), shown = new Set(every ? hits : hits.slice(0, first));
+                rows.forEach(row => { row.hidden = !shown.has(row); });
+                months.forEach(month => {
+                    let row = month.nextElementSibling;
+                    while (row && !row.matches('[data-month]') && row.hidden) row = row.nextElementSibling;
+                    month.hidden = !row || row.matches('[data-month]');
+                });
+                const scores = hits.filter(row => !row.matches('.bad')).map(row => parseFloat(row.querySelector('.esp-score').textContent)).filter(n => n);
+                el('esp-found').innerHTML = `${hits.length} shot${hits.length === 1 ? '' : 's'}` + (wanted && scores.length ? `, <b>${(scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1)}</b> average` : '');
+                all.textContent = every ? `Show the newest ${first}` : `Show all ${hits.length}`;
+                all.parentNode.hidden = hits.length <= first;
+            }
+            function keep() { history.replaceState({ ...history.state, find: find.value, every }, ''); }
+            find.addEventListener('input', () => { every = false; show(); keep(); });
+            find.addEventListener('keydown', e => { if (e.key === 'Enter') find.blur(); });
+            all.addEventListener('click', () => { every = !every; show(); keep(); });
+            document.addEventListener('click', function (e) {
+                const link = e.target.closest('[data-find]');
+                if (!link) return;
+                find.value = link.dataset.find;
+                every = false;
+                show();
+                setTimeout(() => { keep(); scrollTo(0, 0); });      // on the entry the link makes
+            });
+            if (history.state && 'find' in history.state) ({ find: find.value, every } = history.state);
+            show();
+        })();
+        </script>
     </section>
+    </div>
+    </div>
     {% endif %}
 </div>
-
+{% if shots %}
+{{ drawing(curves) }}
 <script>
-// Pointing at or tapping a chart names the dot nearest to it.
-document.querySelectorAll('.esp-chart').forEach(function (box) {
-    const svg = box.querySelector('svg'), tip = box.querySelector('.esp-tip');
-    const dots = [...svg.querySelectorAll('[data-tip]')];
-    let at = null;
-    function point(e) {
-        let best = null, least = 24;
-        for (const dot of dots) {
-            const r = dot.getBoundingClientRect();
-            const away = Math.hypot(r.x + r.width / 2 - e.clientX, r.y + r.height / 2 - e.clientY);
-            if (away < least || (away === least && dot.classList.contains('band'))) { best = dot; least = away; }
+// Pointing at or tapping a chart picks the dot nearest to it: the line under
+// it says what it is, and the taste chart shows the shot as the Shots tab does.
+(function () {
+    const picked = document.getElementById('esp-picked');
+    function pick(id) {
+        const row = document.getElementById('shot-' + id).cloneNode(true);
+        row.removeAttribute('id');
+        row.hidden = false;
+        const shape = row.querySelector('.esp-shape'), wide = matchMedia('(min-width: 900px)').matches;
+        if (wide) {
+            shape.setAttribute('viewBox', '0 0 280 92');
+            shape.dataset.span = Math.max(60, +shape.dataset.t);
         }
-        if (!best || best === at) return;
-        if (at) at.classList.remove('at');
-        at = best;
-        at.classList.add('at');
-        tip.textContent = at.dataset.tip;
+        espDraw.shape(shape);
+        picked.replaceChildren(row);
     }
-    svg.addEventListener('pointermove', point);
-    svg.addEventListener('pointerdown', point);
-});
+    document.querySelectorAll('.esp-chart').forEach(function (chart) {
+        const tip = chart.querySelector('.esp-tip'), dots = [...chart.querySelectorAll('[data-shot], [data-tip]')];
+        let at = null;
+        function point(e) {
+            if (e.target.closest('.esp-tip')) return;
+            let best = null, least = 26;
+            for (const dot of dots) {
+                const r = dot.getBoundingClientRect();
+                const away = Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom));
+                if (away < least || (away === least && dot.classList.contains('band'))) { best = dot; least = away; }
+            }
+            if (!best || best === at) return;
+            if (at) at.classList.remove('at');
+            at = best;
+            at.classList.add('at');
+            if (at.dataset.tip) tip.textContent = at.dataset.tip;
+            else if (chart.closest('#esp-taste')) pick(at.dataset.shot);
+            else tip.textContent = document.getElementById('shot-' + at.dataset.shot).dataset.line;
+        }
+        chart.addEventListener('pointermove', point);
+        chart.addEventListener('pointerdown', point);
+    });
+    const dots = document.querySelectorAll('#esp-taste [data-shot]');
+    if (picked && dots.length) pick(dots[dots.length - 1].dataset.shot);
+})();
 
-// The Best coffee buttons switch in place, and the one last open comes back
-// (the Taste against list reloads the page).
+// The Best coffee buttons switch in place, and the one last open comes back.
 (function () {
     const buttons = [...document.querySelectorAll('.esp-by button')];
     function open(key) {
@@ -310,28 +538,21 @@ document.querySelectorAll('.esp-chart').forEach(function (box) {
     }
     buttons.forEach(button => button.addEventListener('click', () => {
         open(button.dataset.tab);
-        try { localStorage.setItem('espBestTab', button.dataset.tab); } catch (_) {}
+        try { localStorage.setItem('espBestBy', button.dataset.tab); } catch (_) {}
     }));
     let saved = null;
-    try { saved = localStorage.getItem('espBestTab'); } catch (_) {}
+    try { saved = localStorage.getItem('espBestBy'); } catch (_) {}
     if (buttons.some(button => button.dataset.tab === saved)) open(saved);
 })();
 
-// Every row, or only the first of them: kept with the page, so the way back
-// from a shot finds the list, and the place in it, as they were.
 document.querySelectorAll('.esp-more').forEach(function (button) {
     const rows = button.closest('[data-rows]');
-    function show(all) {
-        rows.classList.toggle('all', all);
+    button.addEventListener('click', function () {
+        const all = rows.classList.toggle('all');
         button.textContent = all ? button.dataset.less : button.dataset.more;
         button.setAttribute('aria-expanded', all);
-    }
-    button.addEventListener('click', function () {
-        const all = !rows.classList.contains('all');
-        show(all);
-        history.replaceState({ ...history.state, [rows.id]: all }, '');
     });
-    if (history.state && history.state[rows.id]) show(true);
 });
 </script>
+{% endif %}
 {% endblock %}

@@ -584,7 +584,7 @@ def test_a_profile_is_judged_apart_from_the_coffees_it_was_pulled_on():
 
 
 @pytest.mark.parametrize('notes, family', [('Milk Chocolate, Toasted Almond', 'Chocolate, nut or caramel'), ('blackberry & lime', 'Fruit or floral'),
-                                           ('Cherry, cocoa', 'Both'), ('Balanced', 'Neither'), ('', 'Neither')])
+                                           ('Cherry, cocoa', 'Chocolate and fruit'), ('Balanced', 'Neither'), ('', 'Neither')])
 def test_a_bags_notes_put_it_in_a_flavor_family(notes, family):
     assert esp.flavor_family(notes) == family
 
@@ -594,11 +594,18 @@ def test_the_flavors_he_likes_show_once_enough_bags_say_so():
     shots = [_ran(days=200 - i, bag_id=i // 8, bean=f'bean {i // 8}', taste=float(np.clip(round(6.5 - 1.5 * (i // 8 % 2) + rng.normal()), 1, 10)))
              for i in range(160)]
     notes = {bag: 'Lemon, jasmine' if bag % 2 else 'Dark chocolate' for bag in range(20)}
-    (best, bags, n, better, unsure), base = esp.fair_scores(shots, PROFILES, notes, NOW, 'James')['flavors']
-    assert (best, bags, n) == ('Chocolate, nut or caramel', 10, 80) and 0.7 < better < 2.3 and 0.1 < unsure < 0.6
-    assert base == (esp.FRUITY, 10, 80, 0.0, 0.0)
-    # With nothing to hold them against, there's nothing to say.
-    assert esp.fair_scores(shots, PROFILES, {}, NOW, 'James')['flavors'] == []
+    sweet, fruity = esp.fair_scores(shots, PROFILES, notes, NOW, 'James')['flavors']
+    assert (sweet['name'], fruity['name']) == ('Chocolate, nut or caramel', 'Fruit or floral')
+    assert 0.7 < sweet['score'] - fruity['score'] < 2.3
+    for flavor, usual in ((sweet, 6.5), (fruity, 5.0)):
+        # Two standard errors hold the truth, and ten coffees say it to a point or so.
+        assert abs(flavor['score'] - usual) < 2 * flavor['doubt'] and 0.1 < flavor['doubt'] < 0.6
+        # Each of its coffees, with its own plain average.
+        assert len(flavor['coffees']) == 10 and all(n == 8 and abs(average - usual) < 1.5 for _bean, average, n in flavor['coffees'])
+    # Two bags of one coffee are one coffee.
+    again = [{**s, 'bean': 'bean 0'} if s['bag_id'] == 2 else s for s in shots]
+    sweet = esp.fair_scores(again, PROFILES, notes, NOW, 'James')['flavors'][0]
+    assert len(sweet['coffees']) == 9 and max(n for _bean, _average, n in sweet['coffees']) == 16
 
 
 @pytest.mark.parametrize('every_days, every_shots, due', [(7, None, True), (8, None, False), (None, 3, True), (None, 4, False),
@@ -622,14 +629,32 @@ def test_the_known_curves_can_be_programmed_and_hold_pressure():
 
 def test_a_suggestion_counts_as_followed_when_what_was_set_matches():
     pick = {'grind': 13.0, 'dose_g': 18.0, 'out_g': 38, 'temp_f': 200.0, 'profile_id': 1}
-    # A little more coffee, and a shot that ran on a few grams past the
-    # target: still following it.
+    # A little more coffee, and a shot stopped a few grams off the target
+    # either way: still following it.
     assert esp.followed(_shot(dose_g=18.4, out_g=42.0), pick)
-    assert esp.followed(_shot(out_g=31.0), pick)
+    assert esp.followed(_shot(out_g=34.0), pick)
     # A setting chosen differently, or a shot nowhere near the target, is not.
     for changed in ({'grind': 13.5}, {'temp_f': 202.0}, {'profile_id': 2}, {'dose_g': 18.5},
-                    {'out_g': 46.0}, {'out_g': 30.0}):
+                    {'out_g': 42.5}, {'out_g': 33.5}):
         assert not esp.followed(_shot(**changed), pick)
+
+
+def test_what_drips_after_the_stop_is_learned_from_the_shots():
+    def pulled(out_g, pick='next', **shown):
+        return _shot(out_g=out_g, pick=pick, shown=json.dumps({'next': {'out_g': 38, **shown}, 'safe': {'out_g': 36, **shown}}))
+    # Before there are any, what the first ones averaged.
+    assert esp.run_on([]) == esp.RUN_ON
+    # Measured from where the page said to stop, whichever pick it was, or
+    # from the target when that's all it said.
+    assert abs(esp.run_on([pulled(39.0, stop_g=36.0)] * 30) - 3) < 0.3
+    assert abs(esp.run_on([pulled(39.0, pick='safe')] * 30) - 3) < 0.3
+    # Told to stop sooner and landing on the target, it goes on saying so.
+    assert abs(esp.run_on([pulled(38.0, stop_g=35.5)] * 60) - 2.5) < 0.2
+    # Shots on his own settings, and bad ones, say nothing about it.
+    others = [_shot(out_g=48, pick='', shown=None), _shot(out_g=48, pick=None, shown=None), {**pulled(48.0), 'bad': 1}]
+    assert esp.run_on(others * 30) == esp.RUN_ON
+    # And it's never told to stop after the target, or silly early.
+    assert esp.run_on([pulled(35.0)] * 30) == 0 and esp.run_on([pulled(42.0, stop_g=34.0)] * 30) == 4
 
 
 ##### the pages #####
@@ -657,7 +682,8 @@ class _Tables:
     fails."""
 
     def __init__(self):
-        self.conn = sqlite3.connect(':memory:', detect_types=sqlite3.PARSE_DECLTYPES, isolation_level=None)
+        # Any thread: tests/browser/test_espresso_page.py's server has its own.
+        self.conn = sqlite3.connect(':memory:', detect_types=sqlite3.PARSE_DECLTYPES, isolation_level=None, check_same_thread=False)
         self.fail = None
         for sql in _tables():
             self.conn.execute(sql)
@@ -749,9 +775,6 @@ def test_every_page_opens_with_shots_logged(admin, log):
     for path in GETS + ['/espresso?edit=1', '/espresso?bag=1', '/espresso?bag=99', '/espresso?edit=x',
                         '/espresso/setup?edit=1', '/espresso?who=Nobody', '/espresso/history?who=Nobody']:
         assert admin.get(path).status_code == 200, path
-    for knob in esp.PLOTS:
-        assert admin.get(f'/espresso/history?knob={knob}').status_code == 200, knob
-    assert admin.get("/espresso/history?knob=taste'--").status_code == 400
 
 
 def test_a_shot_is_saved(admin, log):
@@ -789,10 +812,9 @@ def test_a_shot_nobody_tasted_is_saved_and_can_be_tasted_later(admin, log):
     shot = log.shots()[-1]
     # How it ran is kept; sour and bitter, greyed out on the page, aren't.
     assert shot['taste'] is None and (shot['sour'], shot['bitter'], shot['flow_s']) == (None, None, 25)
-    assert 'esp-shot-taste">-<' in _page(admin, '/espresso')
-    assert 'esp-shot-taste">-<' in _page(admin, '/espresso/history')
-    for path in ['/espresso/setup'] + [f'/espresso/history?knob={knob}' for knob in esp.PLOTS]:
-        _page(admin, path)
+    for path in ('/espresso', '/espresso/history'):
+        assert 'title="Not tasted">-<' in _page(admin, path)
+    _page(admin, '/espresso/setup')
     # Changing it shows it untasted, with no half to keep, and it can be
     # given a taste after all.
     edit = _page(admin, f"/espresso?edit={shot['id']}")
@@ -827,7 +849,7 @@ def test_what_a_setting_was_shows_once_when_both_picks_are_the_same(admin, log, 
     assert admin.post('/espresso/log', data={**FORM, 'flow_s': '12', 'taste': '3'}).status_code == 302
     page = _page(admin, '/espresso?bag=1')
     assert _suggested(page)['next'] == _suggested(page)['safe']
-    assert page.count('>was 12.5<') == 1
+    assert len(re.findall(r'(?:finer|coarser), was 12\.5', page)) == 1
 
 
 def test_a_fast_shot_can_drip_on_after_the_machine_stops(admin, log):
@@ -836,9 +858,11 @@ def test_a_fast_shot_can_drip_on_after_the_machine_stops(admin, log):
 
 
 def test_a_form_sent_twice_saves_one_shot(admin, log):
-    for _ in range(2):
-        assert admin.post('/espresso/log', data=FORM).status_code == 302
+    first, again = (admin.post('/espresso/log', data=FORM) for _ in range(2))
     assert len(log.shots()) == 2
+    # Either way the page opens on the shot it saved, and forgets the form.
+    assert first.status_code == again.status_code == 302
+    assert 'shot=2' in first.headers['Location'] and 'shot=2' in again.headers['Location']
 
 
 def _rezeros(db):
@@ -1045,8 +1069,8 @@ def test_due_upkeep_shows_under_the_shot_form_until_its_done(admin, backflush):
     week = (route.pacific_today() - timedelta(days=7)).isoformat()
     admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': week})
     page = _page(admin, '/espresso')
-    assert re.search(r'<a href="/espresso/setup#upkeep" class="esp-go esp-due">Due: Backflush</a>', page)
-    assert page.index('</form>') < page.index('Due:') < page.index('Last shots')
+    assert re.search(r'<a href="/espresso/setup#upkeep"[^>]*>Due: Backflush</a>', page)
+    assert page.index('</form>') < page.index('Due:') < page.index('This bag so far')
     assert '>Due</strong>' in _page(admin, '/espresso/setup')
     admin.post('/espresso/upkeep', data={'kind_id': '2'})
     for path in ('/espresso', '/espresso/setup'):
@@ -1092,10 +1116,18 @@ def test_the_taste_chart_marks_upkeep_between_the_shots_around_it(admin, backflu
         admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': f'2026-12-{day}'})
     # An older re-zero can have a shot's own time: it was done before it.
     backflush.conn.execute("INSERT INTO espresso_upkeep (kind_id, done_at) VALUES (1, '2026-12-06 08:30:00')")
-    marks = re.findall(r'd="M([\d.]+) [\d.]+l5 8h-10z" class="mark" data-tip="([^"]*)"', _page(admin, '/espresso/history'))
+    page = _page(admin, '/espresso/history')
+    marks = re.findall(r'<svg x="([\d.]+)%"[^>]*>\s*<path d="M0 3l5 8h-10z" class="mark" data-tip="([^"]*)"', page)
     assert [tip for _, tip in marks] == ['Dec 2: Backflush. Dec 3: Backflush', 'Dec 6: Grinder re-zero']
-    dots = [float(x) for x in re.findall(r'<circle cx="([\d.]+)"[^>]*class="dot', _page(admin, '/espresso/history'))[:3]]
+    dots = [float(x) for x in re.findall(r'<circle cx="([\d.]+)%"[^>]*class="dot', page)[:3]]
     assert dots[0] < float(marks[0][0]) < dots[1] < float(marks[1][0]) < dots[2]
+
+
+def test_the_taste_chart_starts_again_for_another_roast_of_the_same_coffee():
+    bags = {1: {'roast': 'Light'}, 2: {'roast': 'Light'}, 3: {'roast': 'Dark'}}
+    shots = [{**_shot(bag_id=bag, title='Roaster Beans', name='Beans'), 'id': i} for i, bag in enumerate((1, 1, 2, 3, 3))]
+    coffees = route._taste_chart(shots, [], bags)['coffees']
+    assert [(c['roast'], c['from'], c['to']) for c in coffees] == [('Light', 0, 2), ('Dark', 3, 4)]
 
 
 def test_the_log_knows_which_suggestion_was_pulled(admin, log):
@@ -1138,10 +1170,38 @@ def _suggested(page):
     return json.loads(html.unescape(re.search(r"id=\"esp-suggestions\" value='([^']*)'", page).group(1)))
 
 
-def test_only_the_set_up_screen_says_how_long_the_shot_should_take(admin, log):
-    # Seen while pulling or scoring, he'd score the clock and not the cup.
-    before, after = _page(admin, '/espresso').split('data-part="pull"')
-    assert re.search(r'Expect about \d\.\d, in about \d+ s\.', before) and 'in about' not in after
+def test_what_a_shot_should_taste_like_is_said_only_once_its_scored(admin, log):
+    # Seen before then, he'd score what it said, or the clock, and not the cup.
+    page = _page(admin, '/espresso')
+    said = re.sub(r'<script.*?</script>|<[^>]*>', ' ', page, flags=re.S)
+    assert not re.search(r'expect|\btakes? about', said, re.I)
+    shown = _suggested(page)
+    form = {**FORM, **{k: shown['next'][k] for k in esp.SETTINGS}, 'suggestions': json.dumps(shown)}
+    saved = _page(admin, admin.post('/espresso/log', data=form).headers['Location'])
+    assert f"Expected about {shown['next']['expect']:.1f}. Took 34 s, {shown['next']['seconds']} expected." in saved
+    # Changed later, it still says so, until it's no longer what was suggested.
+    note = {**form, 'id': '2', 'notes': 'late', 'pulled_at': ''}
+    for change, said in (({}, True), ({'grind': shown['next']['grind'] + 5}, False)):
+        admin.post('/espresso/log', data={**note, **change})
+        assert ('Expected about' in _page(admin, '/espresso?bag=1&shot=2')) == said
+    # A shot on his own settings had nothing expected of it.
+    own = {**form, 'grind': shown['next']['grind'] + 5, 'form_id': 'own'}
+    assert 'expected.' not in _page(admin, admin.post('/espresso/log', data=own).headers['Location'])
+
+
+def test_the_page_says_to_stop_before_the_target_and_the_log_keeps_where(admin, log):
+    shown = _suggested(_page(admin, '/espresso'))
+    for pick in ('next', 'safe'):
+        assert shown[pick]['stop_g'] == shown[pick]['out_g'] - 1.5     # 1.6 g to the half gram
+    form = {**FORM, **{k: shown['next'][k] for k in esp.SETTINGS}, 'suggestions': json.dumps(shown)}
+    admin.post('/espresso/log', data=form)
+    # A page left open from before it said so, or one sending junk there.
+    old = {name: {k: shown[name][k] for k in esp.SETTINGS} for name in ('next', 'safe')}
+    admin.post('/espresso/log', data={**form, 'form_id': 'old', 'suggestions': json.dumps(old)})
+    junk = {**shown, 'next': {**shown['next'], 'stop_g': 'soon'}}
+    admin.post('/espresso/log', data={**form, 'form_id': 'junk', 'suggestions': json.dumps(junk)})
+    kept = [json.loads(s['shown'])['next'].get('stop_g') if s['shown'] else None for s in log.shots()]
+    assert kept == [None, shown['next']['stop_g'], None, None] and [s['pick'] for s in log.shots()] == [None, 'next', 'next', '']
 
 
 def test_a_shot_is_james_unless_it_says_otherwise(admin, sam):
@@ -1149,7 +1209,7 @@ def test_a_shot_is_james_unless_it_says_otherwise(admin, sam):
         assert admin.post('/espresso/log', data={**FORM, 'form_id': f'form{i}', **extra}).status_code == 302
     assert [s['taster'] for s in sam.shots()] == ['James', 'Sam', 'James', 'Sam', 'James']
     # One put down to the wrong taster can be changed.
-    assert 'value="Sam" selected' in _page(admin, '/espresso?edit=4')
+    assert 'name="taster" value="Sam" checked' in _page(admin, '/espresso?edit=4')
     assert admin.post('/espresso/log', data={**FORM, 'id': '4', 'taster': 'James'}).status_code == 302
     assert sam.shots()[3]['taster'] == 'James'
 
@@ -1158,17 +1218,17 @@ def test_each_taster_has_their_own_pages(admin, sam):
     james, theirs = _page(admin, '/espresso'), _page(admin, '/espresso?who=Sam')
     assert _suggested(james)['next'] != _suggested(theirs)['next']
     # Whose suggestion it is stays with the form, so it's who a shot is saved for.
-    assert 'value="James" selected' in james and 'value="Sam" selected' in theirs
+    assert 'name="taster" value="James" checked' in james and 'name="taster" value="Sam" checked' in theirs
     tiles = [re.findall(r'esp-tile-value">([^<]*)<', _page(admin, f'/espresso/history?who={who}'))[1]
              for who in ('James', 'Sam')]
     assert tiles == ['6.0', '9.0']
 
 
 def _best(page, tab):
-    """A Best coffee list on History: each row's (classes past its first, score, name, facts...)."""
-    panel = re.search(rf'id="esp-by-{tab}".*?</ul>', page, re.S).group(0)
+    """A Best coffee list on History: each row's (classes past its first, score, name, facts..., how many shots)."""
+    panel = re.search(rf'id="esp-by-{tab}".*?</table>', page, re.S).group(0)
     return [(classes.strip(), *re.findall(r'>\s*([^<>]*[^<>\s])\s*<', row))
-            for classes, row in re.findall(r'<li class="esp-shot([^"]*)"(>.*?</li>)', panel, re.S)]
+            for classes, row in re.findall(r'<tr class="esp-row-best([^"]*)"(>.*?</tr>)', panel, re.S)]
 
 
 def test_history_ranks_roasters_and_coffees_as_well_as_bags(admin, db, monkeypatch):
@@ -1194,41 +1254,79 @@ def test_history_ranks_roasters_and_coffees_as_well_as_bags(admin, db, monkeypat
     # Best average first, over each scored shot; named and dated by the
     # newest bag; under FEW_SHOTS greyed.
     assert _best(page, 'roaster') == [
-        ('', '8.2', 'average', 'Other', 'Best 9, 5 shots, 1 bag, last opened Nov 20'),
-        ('', '7.6', 'average', 'onyx', 'Best 9, 7 shots, 3 bags, last opened Dec 1')]
-    # Coffees go by their fair score, its give or take under it.
+        ('', '8.2', 'Other', 'best 9, 1 bag, opened Nov 20', '8.2', '9', '1', 'Nov 20', '5 shots'),
+        ('', '7.6', 'onyx', 'best 9, 3 bags, opened Dec 1', '7.6', '9', '3', 'Dec 1', '7 shots')]
+    # Coffees go by their fair score, with its likely range.
     coffees = _best(page, 'coffee')
-    assert [(row[0], *row[3:]) for row in coffees] == [
-        ('', 'Other Blend', 'Average 8.2, best 9, 5 shots, 1 bag, medium roast, last opened Nov 20'),
-        ('', 'onyx Geometry', 'Average 8.0, best 9, 6 shots, 2 bags, light roast, last opened Dec 1'),
-        ('more few', 'Onyx Southern', 'Average 5.0, best 5, 1 shot, 1 bag, dark roast, last opened Nov 15')]
+    assert [(row[0], *row[2:]) for row in coffees] == [
+        ('', 'Other Blend', 'Average 8.2, best 9, 1 bag, opened Nov 20', '8.2', '9', '1', 'Nov 20', '5 shots'),
+        ('', 'onyx Geometry', 'Average 8.0, best 9, 2 bags, opened Dec 1', '8.0', '9', '2', 'Dec 1', '6 shots'),
+        ('more few', 'Onyx Southern', 'Average 5.0, best 5, 1 bag, opened Nov 15', '5.0', '5', '1', 'Nov 15', '1 shot')]
     fair = [row[1] for row in coffees]
-    assert fair == sorted(fair, reverse=True) and all(re.fullmatch(r'\+/- \d\.\d', row[2]) for row in coffees)
+    assert fair == sorted(fair, reverse=True) and page.count('aria-label="Likely between') == len(coffees)
     assert [row[1:] for row in _best(page, 'bag')][:2] == [
-        ('8.8', 'average', 'onyx Geometry', 'Best 9, 4 shots, light roast, opened Dec 1'),
-        ('8.2', 'average', 'Other Blend', 'Best 9, 5 shots, medium roast, opened Nov 20')]
-    assert [row[3] for row in _best(page, 'bag')][2:] == ['Onyx Geometry', 'Onyx Southern']
+        ('8.8', 'onyx Geometry', 'best 9, opened Dec 1', '8.8', '9', 'Dec 1', '4 shots'),
+        ('8.2', 'Other Blend', 'best 9, opened Nov 20', '8.2', '9', 'Nov 20', '5 shots')]
+    assert [row[2] for row in _best(page, 'bag')][2:] == ['Onyx Geometry', 'Onyx Southern']
     # Past BEST_SHOWN rows wait for Show all; the roasters all fit.
     assert page.count('data-more="Show all') == 2 and 'Show all 4' in page and 'Show all 3' in page
     # Each taster's own.
     assert _best(_page(admin, '/espresso/history?who=Sam'), 'roaster') == [
-        ('few', '10.0', 'average', 'Onyx', 'Best 10, 1 shot, 1 bag, last opened Nov 15')]
+        ('few', '10.0', 'Onyx', 'best 10, 1 bag, opened Nov 15', '10.0', '10', '1', 'Nov 15', '1 shot')]
 
 
 def test_history_is_as_it_was_with_no_fair_scores_to_give(admin, log):
-    assert '>Fair</th>' in _page(admin, '/espresso/history')
+    assert 'aria-label="Likely between' in _page(admin, '/espresso/history')
     # None with no profile on, nor with nothing scored.
     log.conn.execute('UPDATE espresso_profiles SET active = 0')
     page = _page(admin, '/espresso/history')
-    assert '>Fair</th>' not in page and _best(page, 'coffee')[0][2] == 'average'
+    assert 'aria-label="Likely between' not in page and _best(page, 'coffee')[0][1] == '6.0'
     log.conn.executescript('UPDATE espresso_profiles SET active = 1; UPDATE espresso_shots SET taste = NULL')
-    assert '>Fair</th>' not in _page(admin, '/espresso/history')
+    assert 'aria-label="Likely between' not in _page(admin, '/espresso/history')
 
 
-def test_flavors_show_with_enough_bags_of_fruit_or_floral_to_hold_them_against():
-    base, sweet, both = (esp.FRUITY, 3, 20, 0.0, 0.0), ('Chocolate, nut or caramel', 5, 40, 1.0, 0.4), ('Both', 2, 9, 0.5, 0.6)
-    assert route._flavors([sweet, both, base]) == [sweet, base]
-    assert route._flavors([sweet, both, (esp.FRUITY, 2, 20, 0.0, 0.0)]) == route._flavors([both, base]) == route._flavors([]) == []
+def _flavor(name, coffees, score=5.0):
+    return {'name': name, 'score': score, 'doubt': 0.3, 'coffees': [(f'{name} {i}', score, 6) for i in range(coffees)]}
+
+
+def test_a_flavor_is_drawn_once_it_has_enough_coffees_and_another_beside_it():
+    flavors = [_flavor('Sweet', 5), _flavor('Both', 2), _flavor('Fruity', 3, 4.0)]
+    names = {bean: bean.title() for f in flavors for bean, _average, _n in f['coffees']}
+    chart = route._flavor_chart(flavors, names)
+    assert [(c['name'], len(c['dots'])) for c in chart['columns']] == [('Sweet', 5), ('Fruity', 3)]
+    assert chart['columns'][0]['said']['tip'] == 'Sweet: 5.0, likely between 4.4 and 5.6'
+    # Coffees that scored the same are all to be seen, none over another.
+    assert len({(d['x'], d['y']) for d in chart['columns'][0]['dots']}) == 5
+    for too_few in (flavors[:2], flavors[1:], []):
+        assert route._flavor_chart(too_few, names) is None
+
+
+def test_the_profiles_drawn_are_the_most_pulled_with_enough_shots():
+    def pulled(counts):
+        return [_shot(profile_id=p) for p, n in counts.items() for _ in range(n)]
+    profiles = [{'id': i} for i in range(1, 9)]
+    few = route.FEW_SHOTS
+    assert route._profiles_beside(pulled({1: few, 2: few - 1}), profiles) == [1]
+    # Five fit, in the order of their names; the least pulled is left out.
+    assert route._profiles_beside(pulled({8: 12, 7: 11, 1: 10, 6: 9, 3: 8, 2: 7}), profiles) == [1, 3, 6, 7, 8]
+    # A shot nobody tasted, or a bad one, doesn't help one get there.
+    others = [_shot(profile_id=2, taste=None)] * 9 + [_shot(profile_id=2, bad=1)] * 9
+    assert route._profiles_beside(others + pulled({1: few}), profiles) == [1]
+
+
+def test_profiles_are_drawn_beside_each_other_with_or_without_a_likely_score(admin, log):
+    for i in range(2 * route.FEW_SHOTS):
+        form = {**FORM, 'profile_id': str(2 + i % 2), 'taste': str(5 + i % 3), 'form_id': f'form{i}'}
+        assert admin.post('/espresso/log', data=form).status_code == 302
+    page = _page(admin, '/espresso/history')
+    assert re.search(r'A2: \d\.\d, likely between \d\.\d and \d', page) and 'Roaster Beans: 5.8 average, 5 shots' in page
+    # One that's off has a score to expect like the others, with any on.
+    log.conn.execute('UPDATE espresso_profiles SET active = 0 WHERE id = 2')
+    assert re.search(r'A2: \d\.\d, likely between', _page(admin, '/espresso/history'))
+    # With no profile on there's no telling what each should score: dots alone.
+    log.conn.execute('UPDATE espresso_profiles SET active = 0')
+    page = _page(admin, '/espresso/history')
+    assert 'likely between' not in page and 'Roaster Beans: 5.8 average, 5 shots' in page
 
 
 def test_someone_elses_suggestion_doesnt_count_as_followed_or_not(admin, sam):
@@ -1255,7 +1353,7 @@ def test_a_shot_opened_from_history_goes_back_there(admin, sam):
     shot = next(s for s in sam.shots() if s['taster'] == 'Sam')
     assert f'/espresso?edit={shot["id"]}&amp;from=history' in _page(admin, '/espresso/history?who=Sam')
     page = _page(admin, f'/espresso?edit={shot["id"]}&from=history')
-    assert '<a href="/espresso/history?who=Sam#shots" class="esp-chip small">Cancel</a>' in page
+    assert re.search(r'<a href="/espresso/history\?who=Sam#shots"[^>]*>Cancel</a>', page)
     assert page.count('name="from" value="history"') == 2   # the form to save, and the one to delete
     form = {**FORM, 'id': shot['id'], 'taster': 'Sam', 'from': 'history', 'form_id': 'another'}
     assert admin.post('/espresso/log', data=form).location == '/espresso/history?who=Sam&saved=Saved.#shots'

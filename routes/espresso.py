@@ -24,6 +24,7 @@ import math
 import re
 import secrets
 from bisect import bisect_left
+from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -37,8 +38,7 @@ from helpers import (PACIFIC, ValidationError, fit_text, pacific_today, parse_ch
 
 bp = Blueprint('espresso', __name__)
 
-RECENT_SHOTS = 5
-CHART_SHOTS = 60
+BAG_SHOTS = 12                        # of the bag in use, listed beside the form
 JAMES = 'James'                       # whose shot it is, unless the form says
 SHOWN_MAX = 500                       # espresso_shots.shown's width
 NOT_TASTED = 'none'                   # the taste answer for a shot nobody tasted
@@ -114,7 +114,7 @@ ORDER BY id
 
 SHOTS_SQL = """
 SELECT s.id, s.pulled_at, s.bag_id, s.profile_id, s.grind, s.grind_era, s.dose_g, s.out_g, s.temp_f
-      ,s.total_s, s.flow_s, s.taster, s.taste, s.sour, s.bitter, s.bad, s.prep, s.pick, s.notes
+      ,s.total_s, s.flow_s, s.taster, s.taste, s.sour, s.bitter, s.bad, s.prep, s.pick, s.shown, s.notes
       ,g.roaster, g.name, v.version
 FROM espresso_shots s
 INNER JOIN espresso_bags g ON g.id = s.bag_id
@@ -160,6 +160,7 @@ def read_shots(cursor):
     for shot in shots:
         shot['bean'] = _bean(shot)
         shot['title'] = f"{shot['roaster']} {shot['name']}"
+        shot['drip'] = esp.first_drip(shot)
     return shots
 
 
@@ -210,6 +211,17 @@ def _upkeep(kinds, done, shots):
     is everyone's every shot."""
     now, by_kind = _now(), {k['id']: [u['done_at'] for u in done if u['kind_id'] == k['id']] for k in kinds}
     return [{**k, 'state': esp.upkeep_state(k, by_kind[k['id']], shots, now)} for k in kinds if k['active']]
+
+
+def _due(kinds, done, shots):
+    """The names of what's due. The tab to Setup has a dot while anything is."""
+    return [k['name'] for k in _upkeep(kinds, done, shots) if k['state'] and k['state']['due']]
+
+
+def _curves(profiles):
+    """{profile id: its steps}, for the page to draw them and the shots pulled
+    on them."""
+    return {p['id']: esp.steps_of(p) for p in profiles}
 
 
 def _prep_used(shot):
@@ -324,21 +336,45 @@ def _open_bags(bags, shots):
     return sorted((b for b in bags if b['opened'] and b['finished'] is None), key=lambda b: -last.get(b['id'], -1))
 
 
-def _card(pick, last):
+# Which way a setting moved, in words: down, up.
+WAYS = {'grind': ('finer', 'coarser'), 'dose_g': ('less', 'more'), 'temp_f': ('cooler', 'hotter'),
+        'out_g': ('shorter', 'longer')}
+
+
+def _card(pick, last, run_on):
     """A pick as the page shows it: its settings, what each was on the bag's
-    last shot where that's different, and what to expect."""
+    last shot where that's different, and how much it's going on. What to
+    expect goes with the settings but isn't said until the shot is scored
+    (_after): known before, he'd score that and not the cup."""
     was = {}
     if last:
-        was = {k: f'{last[k]:g}' for k, by in esp.CHANGE_WITHIN.items() if abs(last[k] - pick[k]) > by}
+        was = {k: f'{WAYS[k][pick[k] > last[k]]}, was {last[k]:g}' for k, by in esp.CHANGE_WITHIN.items()
+               if abs(last[k] - pick[k]) > by}
         if last['profile_id'] != pick['profile_id']:
-            was['profile_id'] = last['version']
-    why = f"It should take about {pick['seconds']:.0f} s."
+            was['profile_id'] = f"was {last['version']}"
+    why = ''
     if pick['expect'] is not None:
         near = round(pick['near'])
-        why = (f"Expect about {pick['expect']:.1f}, in about {pick['seconds']:.0f} s. "
-               + ('None of your shots were close to this yet.' if near == 0
-                  else f"About {near} of your shots {'was' if near == 1 else 'were'} close to this."))
-    return {'was': was, 'why': why, 'set': {k: pick[k] for k in esp.SETTINGS}}
+        why = ('None of your shots were close to this yet.' if near == 0
+               else f"About {near} of your shots {'was' if near == 1 else 'were'} close to this.")
+    return {'was': was, 'why': why, 'set': {
+        **{k: pick[k] for k in esp.SETTINGS},
+        'stop_g': round(2 * (pick['out_g'] - run_on)) / 2,       # to the half gram, sooner by what still drips
+        'expect': None if pick['expect'] is None else round(float(pick['expect']), 2), 'seconds': round(float(pick['seconds']))}}
+
+
+def _after(shot):
+    """What a shot just saved was expected to be, if it followed a
+    suggestion, by its settings as they are now: they can be changed after."""
+    said, shown = [], json.loads(shot['shown']) if shot['shown'] else None
+    name = _picked(shot, shown)
+    if name:
+        pick = shown[name]
+        if pick.get('expect') and shot['taste'] is not None:
+            said.append(f"Expected about {pick['expect']:.1f}.")
+        if pick.get('seconds') and shot['total_s']:
+            said.append(f"Took {shot['total_s']} s, {pick['seconds']:.0f} expected.")
+    return ' '.join(said)
 
 
 @bp.route('/espresso')
@@ -378,26 +414,35 @@ def espresso_log():
                             who, era=esp.grind_era(shots, zeroed), moved=esp.moved_at(shots, rezeros))
         if picks:
             why = picks.pop('why')
-            cards = {name: _card(pick, last) for name, pick in picks.items()}
+            run_on = esp.run_on(shots)
+            cards = {name: _card(pick, last, run_on) for name, pick in picks.items()}
 
+    here = [s for s in reversed(shots) if bag and s['bag_id'] == bag['id']]
     return render_template(
         'espresso.html', bag=bag, bags=choices, edit=edit, cards=cards, why=why, who=who, tasters=tasters,
         same=bool(cards) and cards['next']['set'] == cards['safe']['set'],
         profiles=[p for p in profiles if p['active'] or (edit and p['id'] == edit['profile_id'])],
-        values=edit or (cards['next']['set'] if cards else {}),
-        form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON,
-        amounts=esp.AMOUNTS, recent=shots[:-RECENT_SHOTS - 1:-1], total=sum(s['taster'] == who for s in shots), saved=request.args.get('saved'),
-        prep=prep, comparing=comparing, not_tasted=NOT_TASTED,
-        due=[k['name'] for k in _upkeep(kinds, done, shots) if k['state'] and k['state']['due']])
+        values=edit or (cards['next']['set'] if cards else {}), curves=_curves(profiles),
+        form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON, missed=esp.DRIP_MISSED,
+        ran_on=esp.SCALE_RAN_ON, tapped_since=esp.TAPPED_SINCE.date(),
+        amounts=esp.AMOUNTS, recent=here[:BAG_SHOTS], total=len(here), saved=request.args.get('saved'),
+        after=next(((s, _after(s)) for s in here if str(s['id']) == request.args.get('shot')), None),
+        prep=prep, comparing=comparing, not_tasted=NOT_TASTED, due=_due(kinds, done, shots))
+
+
+# What a suggestion keeps besides its settings: where it said to stop, and
+# what it expected. A page from before they were asked for has none.
+SHOWN_TOO = ('stop_g', 'expect', 'seconds')
 
 
 def _shown():
     """The suggestions the form was shown with ({'who', 'next', 'safe'}, the
-    settings of each), as the page sent them; None if it sent none, or none
-    that read right. Not worth losing the shot over either way."""
+    settings of each and what it expected), as the page sent them; None if it
+    sent none, or none that read right. Not worth losing the shot over either way."""
     try:
         sent = json.loads(request.form.get('suggestions') or '{}')
-        shown = {name: {k: float(sent[name][k]) for k in esp.SETTINGS} for name in ('next', 'safe')}
+        shown = {name: {k: float(sent[name][k]) for k in (*esp.SETTINGS, *SHOWN_TOO)
+                        if k in esp.SETTINGS or sent[name].get(k) is not None} for name in ('next', 'safe')}
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
     if not all(math.isfinite(v) for pick in shown.values() for v in pick.values()):
@@ -462,7 +507,7 @@ def espresso_save():
         # before it counts (the page clears these and greys them out).
         shot[k] = None if amount is None or shot['taste'] is None else int(amount)
 
-    shot_id, form_id, saved = _id(), _text('form_id', 16), 'Saved.'
+    shot_id, form_id, saved, new_id = _id(), _text('form_id', 16), 'Saved.', None
     with _writing() as cursor:
         if not _known(_rows(cursor, BAGS_SQL), shot['bag_id'], 'That bag')['opened']:
             raise ValidationError('That bag is still in the freezer: open it on Setup first')
@@ -482,8 +527,8 @@ def espresso_save():
                 del shot['pulled_at']   # unchanged, not now
             cursor.execute(f"UPDATE espresso_shots SET {', '.join(f'{k} = %s' for k in shot)} WHERE id = %s",
                            (*shot.values(), shot_id))
-        elif form_id and _rows(cursor, 'SELECT id FROM espresso_shots WHERE form_id = %s', (form_id,)):
-            saved = 'That one was already saved.'   # sent twice, by a double tap or a retry
+        elif sent := form_id and _rows(cursor, 'SELECT id FROM espresso_shots WHERE form_id = %s', (form_id,)):
+            saved, new_id = 'That one was already saved.', sent[0]['id']   # sent twice, by a double tap or a retry
         else:
             # A re-zero logged on Setup since the last shot starts the grind
             # numbers over.
@@ -496,8 +541,11 @@ def espresso_save():
                         shown=kept if kept and len(kept) <= SHOWN_MAX else None, form_id=form_id or None)
             cursor.execute(f"INSERT INTO espresso_shots ({', '.join(shot)}) "
                            f"VALUES ({', '.join(['%s'] * len(shot))})", tuple(shot.values()))
+            new_id = cursor.lastrowid
     # A changed shot may be from a bag long finished: back to the one in use.
-    return _shot_done(saved, shot['taster'], bag=None if shot_id else shot['bag_id'])
+    if shot_id:
+        return _shot_done(saved, shot['taster'])
+    return _shot_done(saved, shot['taster'], bag=shot['bag_id'], shot=new_id)
 
 
 def _shot_done(saved, taster, **log):
@@ -519,87 +567,181 @@ def espresso_delete():
 
 ##### /espresso/history #####
 
-# The charts' drawing area, in SVG units: about a phone's width, so text
-# keeps its size there.
-CHART = {'width': 360, 'height': 220, 'left': 28, 'right': 352, 'top': 10, 'bottom': 192}
-
-# The Best coffee lists show this many rows until Show all.
-BEST_SHOWN = 10
-SHOTS_SHOWN = 20                      # and the list of every shot, this many
+SHOTS_SHOWN = {'phone': 20, 'pc': 40}  # the list of every shot, until Show all
+BEST_SHOWN = 10                       # and each Best coffee list
+CHART_SHOTS = 60                      # the Taste chart's shorter view
 # A row on fewer scored shots than this is greyed: the same settings on the
 # same bag move taste by about 1.2 points, so a few shots can be luck.
 FEW_SHOTS = 5
-# A flavor family on fewer bags than this isn't shown.
-FEW_BAGS = 3
+# A flavor family on fewer coffees than this isn't drawn.
+FEW_COFFEES = 3
+PROFILES_DRAWN = 5                    # as many columns as fit a phone
+# How far above or below its bag's average a shot is drawn on the setting
+# charts. The few further off sit at the edge, so all six read the same.
+REACH = 4
+
+# The charts are as wide as the page gives them, with their text one size, so
+# places on them are in percent: from the left, and from the top.
 
 
-def _scale(low, high, start, end):
-    return lambda v: round(start + (v - low) / ((high - low) or 1) * (end - start), 1)
+AWAY = timedelta(days=70)             # a gap between shots worth marking
 
 
+def _scale(low, high, start=0, end=100):
+    """Where a value goes between two places, never past either."""
+    return lambda v: round(start + min(max((v - low) / ((high - low) or 1), 0), 1) * (end - start), 2)
+
+
+def _long_day(day):
+    return f'{day:%b} {day.day}, {day.year}'
+
+
+@bp.app_template_filter('espresso_line')
 def _shot_line(shot):
-    """A shot in a few words, for a chart's tooltip."""
-    return (f"{shot['pulled_at']:%b} {shot['pulled_at'].day}, {shot['pulled_at'].year}: "
-            f"taste {shot['taste']:g}, {shot['title']}, "
+    """A shot in a few words, for the line under a chart."""
+    return (f"{_long_day(shot['pulled_at'])}: taste {shot['taste'] or 0:g}, {shot['title']}, "
             f"grind {shot['grind']:g}, {shot['dose_g']:g} to {shot['out_g']:g} g, "
-            f"{shot['temp_f']:g}\N{DEGREE SIGN}, {shot['version']}")
+            f"{shot['temp_f']:g}\N{DEGREE SIGN}, {shot['version']}" + (f", {shot['total_s']} s" if shot['total_s'] else ''))
 
 
-def _taste_chart(shots, done):
-    """Taste shot by shot, with the average of the last ten, and a mark for
-    any upkeep `done` between two of them."""
+def _taste_chart(shots, done, bags, most=None):
+    """Taste shot by shot (the newest `most`), with the average of the last
+    ten, a mark for any upkeep `done` between two of them, a gap of months
+    where there is one, and which coffee each was, in the color of its
+    roast: a bag of the same coffee roasted another way starts again."""
     good = esp.scored(shots)
     average = esp.running([s['taste'] for s in good])
-    good, average = good[-CHART_SHOTS:], average[-CHART_SHOTS:]
+    good, average = good[-(most or len(good)):], average[-(most or len(good)):]
     if not good:
         return None
-    x = _scale(0, len(good) - 1, CHART['left'] + 6, CHART['right'] - 6)
-    y = _scale(1, 10, CHART['bottom'], CHART['top'])
-    ends = [(i, good[i]['pulled_at']) for i in sorted({0, len(good) - 1})]
+    x, y = _scale(0, len(good) - 1) if len(good) > 1 else lambda i: 50 + 100 * i, _scale(1, 10, 100, 0)
     # Halfway between the last shot before it and the first after. An older
     # re-zero can have a shot's own time, and was done before it.
     pulled, gaps = [s['pulled_at'] for s in good], {}
     for u in done:
         gaps.setdefault(bisect_left(pulled, u['done_at']), []).append(f"{u['done_at']:%b} {u['done_at'].day}: {u['name']}")
-    marks = [{'x': x(i - 0.5), 'tip': '. '.join(said)} for i, said in gaps.items() if 0 < i < len(good)]
-    return {'marks': marks,
-            'dots': [{'x': x(i), 'y': y(s['taste']), 'picked': bool(s['pick']), 'tip': _shot_line(s)}
-                     for i, s in enumerate(good)],
+    coffees, last = [], None
+    for i, s in enumerate(good):
+        roast = bags[s['bag_id']]['roast']
+        if (s['bean'], roast) != last:
+            coffees.append({'from': i, 'title': s['title'], 'name': s['name'], 'roast': roast})
+            last = s['bean'], roast
+        coffees[-1]['to'] = i
+    return {'n': len(good),
+            'marks': [{'x': x(i - 0.5), 'tip': '. '.join(said)} for i, said in gaps.items() if 0 < i < len(good)],
+            'dots': [{'x': x(i), 'y': y(s['taste']), 'picked': bool(s['pick']), 'id': s['id']} for i, s in enumerate(good)],
             'line': ' '.join(f'{x(i)},{y(a)}' for i, a in enumerate(average)),
+            'away': [{'x': x(i - 0.5), 'before': f'{pulled[i - 1]:%b %Y}', 'after': f'{pulled[i]:%b %Y}'}
+                     for i in range(1, len(good)) if pulled[i] - pulled[i - 1] > AWAY],
+            'coffees': [{**c, 'x': x(c['from'] - 0.5), 'wide': round(x(c['to'] + 0.5) - x(c['from'] - 0.5), 2)} for c in coffees],
             'ys': [(y(v), v) for v in (2, 4, 6, 8, 10)],
-            'xs': [(x(i), f'{day:%b} {day.year}') for i, day in ends]}
+            'xs': [_long_day(good[i]['pulled_at']) for i in sorted({0, len(good) - 1})]}
 
 
 def _knob_chart(shots, knob):
-    """Taste, above or below the bag's average, against a knob."""
+    """Taste, above or below the bag's average, against a knob. The few shots
+    furthest out sit at the edges, or they'd squeeze the rest together."""
     points, bands = esp.against(shots, knob)
     if not points:
         return None
-    low, high = min(p[0] for p in points), max(p[0] for p in points)
-    reach = max(2, max(abs(p[1]) for p in points))
-    x = _scale(low, high, CHART['left'] + 8, CHART['right'] - 8)
-    y = _scale(-reach, reach, CHART['bottom'], CHART['top'])
-    return {'dots': [{'x': x(v), 'y': y(t), 'tip': _shot_line(s)} for v, t, s in points],
-            'bands': [{'x': x(v), 'y': y(t), 'tip': f'{v:.1f}: {t:+.1f} over {n} shots'} for v, t, n in bands],
+    values = sorted(p[0] for p in points)
+    low, high = values[int(len(values) * 0.015)], values[math.ceil(len(values) * 0.985) - 1]
+    x = _scale(low, high) if high > low else lambda v: 50
+    y = _scale(-REACH, REACH, 100, 0)
+    ends = [f'{low:.1f}', f'{high:.1f}'] if high > low else [f'{low:.1f}']
+    if knob == 'grind' and high > low:
+        ends = [f'{low:+.1f}, finer', f'coarser, {high:+.1f}']
+    return {'dots': [{'x': x(v), 'y': y(t), 'id': s['id']} for v, t, s in points],
+            'bands': [{'x': x(v), 'y': y(t), 'tip': f'Around {v:.1f}: {t:+.1f} over {n} shots'} for v, t, n in bands],
             'line': ' '.join(f'{x(v)},{y(t)}' for v, t, _n in bands),
-            'ys': [(y(v), f'{v:+d}' if v else '0') for v in range(-int(reach), int(reach) + 1, 2 if reach >= 4 else 1)],
-            'xs': [(x(v), f'{v:.1f}') for v in ((low, (low + high) / 2, high) if high > low else (low,))]}
+            'ys': [(y(v), f'{v:+d}' if v else '0') for v in range(-REACH, REACH + 1, 2)], 'xs': ends}
+
+
+# In a column chart, for keeping dots off each other: how tall it is, how far
+# apart two dots must be, and how far to a side one can move, all in pixels.
+COLUMNS_TALL, DOT_APART = 200, 9
+DOT_SIDES = {True: (0, 9, -9, 18, -18), False: (0, 9, -9)}     # with room, and five columns on a phone
+
+
+def _column_chart(columns):
+    """A chart of what coffees scored, in columns: a dot each, and beside them
+    the score to expect of one like that with its likely range. Each column is
+    {'name', 'under', 'score' and 'half' (that range each side; both None for
+    just the dots), 'dots': [(name, average, scored shots)]}. None with under
+    two of them."""
+    if len(columns) < 2:
+        return None
+    ends = [v for c in columns for v in ([d[1] for d in c['dots']]
+                                         + ([c['score'] - c['half'], c['score'] + c['half']] if c['score'] is not None else []))]
+    low, high = max(math.floor(min(ends)), 1), min(math.ceil(max(ends)), 10)
+    y = _scale(low, high, 100, 0)
+    out = []
+    for c in columns:
+        dots, put = [], []
+        for name, average, n in sorted(c['dots'], key=lambda d: -d[2]):
+            at = y(average) / 100 * COLUMNS_TALL
+            free = (o for o in DOT_SIDES[len(columns) < 5] if all(math.hypot(o - a, at - b) >= DOT_APART for a, b in put))
+            put.append((next(free, 0), at))
+            dots.append({'x': put[-1][0], 'y': y(average), 'few': n < FEW_SHOTS,
+                         'tip': f"{name}: {average:.1f} average, {n} shot{'' if n == 1 else 's'}"})
+        said = None
+        if c['score'] is not None:
+            low_end, high_end = max(c['score'] - c['half'], 1), min(c['score'] + c['half'], 10)
+            said = {'y': y(c['score']), 'from': y(high_end), 'to': y(low_end), 'text': f"{c['score']:.1f}",
+                    'tip': f"{c['name']}: {c['score']:.1f}, likely between {low_end:.1f} and {high_end:.1f}"}
+        out.append({**c, 'dots': dots, 'said': said, 'coffees': sorted(c['dots'], key=lambda d: -d[1])})
+    return {'columns': out, 'tall': COLUMNS_TALL, 'ys': [(y(v), v) for v in range(low, high + 1)]}
+
+
+def _flavor_chart(flavors, names):
+    """What the bag says: a column for each flavor family with enough
+    coffees."""
+    return _column_chart([
+        {'name': f['name'], 'under': f"{len(f['coffees'])} coffees", 'score': f['score'], 'half': esp.LIKELY * f['doubt'],
+         'dots': [(names[bean], average, n) for bean, average, n in f['coffees']]}
+        for f in flavors if len(f['coffees']) >= FEW_COFFEES])
+
+
+def _profiles_beside(shots, profiles):
+    """The profiles to draw beside each other: the most pulled that have
+    enough scored shots, in the order of their names."""
+    n = {p: n for p, n, _average, _best in esp.averages(shots, lambda s: s['profile_id']) if n >= FEW_SHOTS}
+    most = sorted(n, key=lambda p: -n[p])[:PROFILES_DRAWN]
+    return [p['id'] for p in profiles if p['id'] in most]
+
+
+def _profile_chart(shots, labels, beside, fair, names):
+    """By profile: a column each, a dot per coffee pulled on it. What each
+    should score on the same coffee is moved by one amount for all of them, up
+    to where plain averages are, since scores have run lower or higher of late
+    than over the whole log."""
+    dots = {p: [(names[bean], average, n) for bean, n, average, _best in
+                esp.averages([s for s in shots if s['profile_id'] == p], lambda s: s['bean'])] for p in beside}
+    away = [average - fair['profiles'][p] for p in beside for _name, average, _n in dots[p]] if fair else []
+    return _column_chart([
+        {'name': labels[p].split(' ')[0], 'profile': p, 'under': f"{sum(n for _name, _average, n in dots[p])} shots", 'dots': dots[p],
+         'score': fair['profiles'][p] + sum(away) / len(away) if fair else None,
+         'half': esp.LIKELY * fair['beside'][p] if fair else None}
+        for p in beside])
 
 
 def _best(shots, bags, key, fair=None):
     """One Best coffee list, the best average first: each row {'n' (scored
     shots), 'average', 'best', 'bags' (how many), 'newest' (the newest of
     them, which names the row and gives its roast and when last opened)}.
-    With `fair` ({key: (score, give or take)}), each has its 'fair' too, and
-    the best of those is first.
+    With `fair` ({key: (score, how far out it could be)}), each has its
+    'fair' too, and the best of those is first. 'range' is where its score
+    likely is, in percent of the way from 1 to 10, to draw.
     James asked for roasters and coffees as well as bags, to see which are
     worth buying again (2026-12-15)."""
     ids = esp.bags_of(shots, key)
     rows = []
     for k, n, average, best in esp.averages(shots, key):
         newest = max((bags[i] for i in ids[k]), key=lambda b: (b['opened'] or date.min, b['id']))
-        rows.append({'n': n, 'average': average, 'best': best, 'bags': len(ids[k]), 'newest': newest,
-                     'fair': fair.get(k) if fair else None})
+        mine, at = fair.get(k) if fair else None, _scale(1, 10)
+        score, half = (mine[0], esp.LIKELY * mine[1]) if mine else (average, 0)
+        rows.append({'n': n, 'average': average, 'best': best, 'bags': len(ids[k]), 'newest': newest, 'fair': mine,
+                     'score': score, 'half': half, 'range': (at(score - half), at(score), at(score + half))})
     return sorted(rows, key=lambda r: -r['fair'][0] if r['fair'] else 0)
 
 
@@ -635,43 +777,42 @@ def _comparison(shots, profiles, prep):
     return {'rows': list(zip((first, other or 'Without it'), counts, vary)), 'said': said}
 
 
-def _flavors(found):
-    """The flavor families worth showing: those with enough bags, if fruit or
-    floral, which the rest are held against, is one of them."""
-    rows = [row for row in found if row[1] >= FEW_BAGS]
-    return rows if len(rows) > 1 and esp.FRUITY in {row[0] for row in rows} else []
-
-
 @bp.route('/espresso/history')
 @auth.login_required
 def espresso_history():
-    knob = parse_choice(request.args.get('knob'), 'knob', esp.PLOTS, default='grind')
     with db_cursor() as (_conn, cursor):
         bags, profiles, shots = _read(cursor)
         prep = _rows(cursor, PREP_SQL)
-        done = _rows(cursor, UPKEEP_SQL)
+        kinds, done = _rows(cursor, KINDS_SQL), _rows(cursor, UPKEEP_SQL)
     tasters = _tasters(shots)
     who = _who(tasters)
     # From everyone's shots, which all say how long one takes.
-    compared = _comparison(shots, profiles, prep)
-    fair = esp.fair_scores(shots, profiles, {b['id']: b['notes'] for b in bags}, _now(), who)
-    shots = [s for s in shots if s['taster'] == who]
-    titles = {b['id']: b for b in bags}
+    compared, due = _comparison(shots, profiles, prep), _due(kinds, done, shots)
+    everyones, shots = shots, [s for s in shots if s['taster'] == who]
+    beside = _profiles_beside(shots, profiles)
+    fair = esp.fair_scores(everyones, profiles, {b['id']: b['notes'] for b in bags}, _now(), who, beside)
+    by_id = {b['id']: b for b in bags}
+    names = {b['bean']: b['title'] for b in reversed(bags)}      # as its newest bag has it
     labels = {p['id']: f"{p['version']} {p['label']}" for p in profiles}
-    by_profile = [{'name': labels[p], 'n': n, 'average': average, 'best': best,
+    by_profile = [{'id': p, 'name': labels[p], 'n': n, 'average': average, 'best': best,
                    'fair': fair['profiles'].get(p) if fair else None}
                   for p, n, average, best in esp.averages(shots, lambda s: s['profile_id'])]
     by_profile.sort(key=lambda r: -(r['fair'] or 0))
+    charts = [_taste_chart(shots, done, by_id, CHART_SHOTS)]
+    if charts[0] and charts[0]['n'] < len(esp.scored(shots)):
+        charts.append(_taste_chart(shots, done, by_id))
     return render_template(
-        'espresso_history.html', chart=CHART, summary=esp.summary(shots), shots=shots[::-1],
-        taste=_taste_chart(shots, done), against=_knob_chart(shots, knob), knob=knob, plots=esp.PLOTS,
-        who=who, tasters=tasters, saved=request.args.get('saved'),
+        'espresso_history.html', summary=esp.summary(shots), shots=shots[::-1], scored=len(esp.scored(shots)),
+        charts=charts if charts[0] else [], knobs=[(plot[0], _knob_chart(shots, knob)) for knob, plot in esp.PLOTS.items()],
+        who=who, tasters=tasters, saved=request.args.get('saved'), due=due, curves=_curves(profiles),
         # A roaster is the same whatever its case, like a bean (_bean).
-        by_roaster=_best(shots, titles, lambda s: s['roaster'].lower()),
-        by_coffee=_best(shots, titles, lambda s: s['bean'], fair and fair['coffees']),
-        by_bag=_best(shots, titles, lambda s: s['bag_id']),
+        by_roaster=_best(shots, by_id, lambda s: s['roaster'].lower()),
+        by_coffee=_best(shots, by_id, lambda s: s['bean'], fair and fair['coffees']),
+        by_bag=_best(shots, by_id, lambda s: s['bag_id']),
         best_shown=BEST_SHOWN, shots_shown=SHOTS_SHOWN, few_shots=FEW_SHOTS, by_profile=by_profile, fair=bool(fair),
-        flavors=_flavors(fair['flavors']) if fair else [], compared=compared)
+        profile_chart=_profile_chart(shots, labels, beside, fair, names),
+        not_drawn=[r['name'].split(' ')[0] for r in by_profile if r['id'] not in beside],
+        flavors=_flavor_chart(fair['flavors'], names) if fair else None, compared=compared)
 
 
 ##### /espresso/setup #####
@@ -715,9 +856,17 @@ def espresso_setup():
     beans = {}   # each bean once, its newest bag's details
     for bag in bags:
         beans.setdefault(bag['bean'], bag)
+    # What each bag has done so far: everyone's shots, and James's taste.
+    pulled = Counter(s['bag_id'] for s in shots)
+    tasted = {bag: average for bag, _n, average, _best in esp.averages([s for s in shots if s['taster'] == JAMES],
+                                                                     lambda s: s['bag_id'])}
+    for bag in bags:
+        bag.update(shots=pulled[bag['id']], average=tasted.get(bag['id']))
+    by_profile = {p: (n, average) for p, n, average, _best in esp.averages([s for s in shots if s['taster'] == JAMES],
+                                                                          lambda s: s['profile_id'])}
     return render_template(
         'espresso_setup.html', bags=bags, edit=edit or opening, opening=opening, beans=list(beans.values()),
-        profiles=profiles, to_try=_to_try(shots, profiles), fair_try=esp.FAIR_TRY, roasts=esp.ROASTS,
+        curves=_curves(profiles), by_profile=by_profile, profiles=profiles, to_try=_to_try(shots, profiles), fair_try=esp.FAIR_TRY, roasts=esp.ROASTS,
         letters=esp.LETTERS, steps=esp.STEPS, today=pacific_today(),
         saved=request.args.get('saved'), upkeep=upkeep, kinds=kinds, done_lately=done[:-UPKEEP_LISTED - 1:-1],
         prep=prep, said=said, widths=BAG_SAYS)

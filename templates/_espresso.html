@@ -1,248 +1,226 @@
 {# What the three espresso pages share: their styles, the top of the page, the
-   tabs (Setup and History) and how a shot is listed (Log and History). #}
+   tabs (Setup and History), how shots are listed (Log and History), and the
+   script that draws a shot's pressure.
+
+   One page for both: under 900px wide it's a phone's, over that the same
+   parts fill a PC's width. .phone and .pc show on one only. #}
 
 {% macro styles() %}
 <style>
 .esp {
+    --ink: #374151;
+    --soft: #6b7280;
+    --line: #e5e7eb;
+    --mint: #e6f3f2;
+    --mint-line: #cfe0e0;
+    --edge: #9fb8ba;
+    --teal: #02484d;
+    --gold: #c9920e;
+    --yellow: #ffd700;
+    --red: #b42318;
     max-width: 620px;
     margin: 0 auto;
-    padding: 12px 14px 48px;
+    padding: 10px 14px 48px;
+    line-height: 1.45;
     text-align: left;
-    color: #374151;
+    color: var(--ink);
 }
 
-.esp h2 {
-    font-size: 16px;
-    color: #02484d;
-    margin: 0;
-    padding: 9px 14px;
-}
+.esp *, .esp ::before, .esp ::after { box-sizing: border-box; }
+.esp :is(h2, h3, p, ul, fieldset, figure, dl, dd) { margin: 0; padding: 0; border: 0; }
+.esp :is(ul, li) { margin: 0; list-style: none; }
+.esp :is(h2, h3) { font-size: 16px; line-height: 1.3; color: var(--teal); }
+.esp h3 { font-size: 15px; }
+.esp :is(button, input, select) { font-family: inherit; }
+.esp :is(button, a, label) { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.esp :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.esp [hidden] { display: none !important; }
+.esp .num { font-variant-numeric: tabular-nums; }
+.esp .esp-note { font-size: 13.5px; line-height: 1.45; color: var(--soft); }
+.esp .esp-warn { color: var(--red); }
+.esp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.esp-top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px 12px;
-    margin-bottom: 10px;
-}
+/* ---- the top: where you are, and whose shots ---- */
+.esp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.esp-top h1 { margin: 0; font-size: 22px; line-height: 1.2; color: var(--teal); }
+.esp-nav { display: flex; gap: 6px; }
+.esp-nav i { width: 8px; height: 8px; margin-left: 5px; border-radius: 50%; background: var(--red); }
+.esp-top .esp-seg { min-width: 140px; }
 
-.esp-top h1 {
-    font-size: 22px;
-    line-height: 1.2;
-    color: #02484d;
-    margin: 0;
-}
+.esp-flash { margin: 0 0 10px; padding: 8px 12px; font-weight: 600; color: var(--teal); background: var(--mint); border-radius: 8px; }
 
-.esp-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-}
-
-/* Small buttons and links that look like buttons. */
+/* ---- controls: one shape for each job ---- */
+/* Does something, or goes somewhere. */
 .esp .esp-chip {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    box-sizing: border-box;
-    padding: 8px 14px;
-    font-family: inherit;
+    min-height: 44px;
+    padding: 0 14px;
     font-size: 14px;
     font-weight: 600;
-    line-height: 1.2;
-    color: #02484d;
-    background: white;
-    border: 1px solid #02484d;
-    border-radius: 8px;
-    white-space: nowrap;
+    line-height: 1.15;
     text-decoration: none;
+    white-space: nowrap;
+    color: var(--teal);
+    background: white;
+    border: 1px solid var(--teal);
+    border-radius: 8px;
     cursor: pointer;
 }
 
 .esp .esp-chip:hover { background: #eef4f4; }
-.esp .esp-chip.on { background: #02484d; color: white; }
-.esp .esp-chip.small { padding: 5px 11px; font-size: 13px; }
-.esp .esp-chip.danger { color: #b42318; border-color: #e3b5b0; }
-.esp [hidden] { display: none; }
+.esp .esp-chip.on { color: white; background: var(--teal); }
+.esp .esp-chip.main { background: var(--yellow); border-color: var(--yellow); }
+.esp .esp-chip.danger { color: var(--red); border-color: #e3b5b0; }
+.esp .esp-nav .esp-chip { min-width: 34px; min-height: 40px; padding: 0 9px; font-size: 13px; }
 
-@media (max-width: 600px) {
-    /* Big enough for a wet thumb, and the nav says which page it is. */
-    .esp .esp-chip, .esp .esp-chip.small { min-height: 44px; padding: 8px 15px; }
-    .esp .esp-top .esp-chip { min-height: 36px; padding: 8px 12px; }
-    .esp-top h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-}
-
+/* The one thing to do next. */
 .esp .esp-save {
     width: 100%;
-    margin-top: 18px;
-    padding: 14px;
-    font-family: inherit;
-    font-size: 17px;
+    min-height: 54px;
+    padding: 0 12px;
+    font-size: 18px;
     font-weight: 700;
     line-height: 1.2;
-    color: #02484d;
-    background: #ffd700;
+    color: var(--teal);
+    background: var(--yellow);
     border: none;
     border-radius: 10px;
     cursor: pointer;
 }
 
-.esp .esp-save:hover { background: #f0d97a; color: #02484d; }
+.esp .esp-save:hover { background: #f0d97a; }
 .esp .esp-save:disabled { opacity: 0.6; }
 
-.esp-flash {
-    padding: 8px 12px;
-    margin: 0 0 10px;
+/* Pick one: joined up. */
+.esp-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 1px solid var(--teal); border-radius: 10px; overflow: hidden; }
+
+.esp .esp-seg > :is(a, button),
+.esp .esp-seg > label > span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 2px;
+    font-size: 14px;
     font-weight: 600;
-    color: #02484d;
-    background: #e6f3f2;
-    border-radius: 8px;
+    line-height: 1.15;
+    text-align: center;
+    text-decoration: none;
+    color: var(--teal);
+    background: white;
+    border: none;
+    border-radius: 0;
+    cursor: pointer;
 }
 
-.esp-box {
-    padding: 14px;
-    background: #f8fbfb;
-    border: 1px solid #cfe0e0;
-    border-radius: 12px;
+.esp .esp-seg > :is(a, button, label) + * { border-left: 1px solid var(--edge); }
+.esp .esp-seg > :is(a, button):hover,
+.esp .esp-seg > label:hover > span { background: #eef4f4; }
+.esp .esp-seg > :is([aria-pressed=true], [aria-current]),
+.esp .esp-seg > label > :checked + span { color: white; background: var(--teal); }
+.esp .esp-seg > :disabled { color: #9ca3af; background: #f3f4f6; cursor: default; }
+.esp .esp-seg > :focus-visible,
+.esp .esp-seg > label > :focus-visible + span { outline: 2px solid var(--gold); outline-offset: -3px; }
+.esp .esp-top .esp-seg > a { min-height: 38px; }
+
+/* A radio button or a checkbox under its label, which shows for it. */
+.esp-seg > label, .esp-choice { position: relative; display: grid; }
+
+.esp .esp-seg > label > input,
+.esp .esp-choice > input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
 }
 
-.esp-note {
-    font-size: 13px;
-    color: #6b7280;
-    margin: 6px 0 0;
-}
-
-/* Form fields. Two classes each, to outrank base.html's input rules. */
-.esp .esp-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));   /* no wider than the box, whatever's in them */
-    gap: 12px;
-}
-
-.esp .esp-grid .wide { grid-column: 1 / -1; }
-
-.esp .esp-label {
-    display: block;
-    margin-bottom: 4px;
-    font-size: 13px;
+/* Tick any: separate, each with its box. */
+.esp-tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 12px 4px 10px;
+    font-size: 14px;
     font-weight: 600;
-    color: #4b5563;
+    line-height: 1.15;
+    color: var(--teal);
+    background: white;
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    cursor: pointer;
 }
+
+.esp .esp-tick > input {
+    flex: none;
+    appearance: none;
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    background: white center / 14px no-repeat;
+    border: 1px solid var(--soft);
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.esp .esp-tick > input:checked {
+    background-color: var(--teal);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 7.5l3.4 3.4L12 3.6' fill='none' stroke='white' stroke-width='2.2'/%3E%3C/svg%3E");
+    border-color: var(--teal);
+}
+
+.esp-tick small { display: block; margin-top: 1px; font-size: 12.5px; font-weight: 500; line-height: 1.1; color: var(--soft); }
+.esp-ticks { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Something typed in. Two classes each, to outrank base.html's rules. */
+.esp .esp-label { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 600; line-height: 1.3; color: #4b5563; }
 
 .esp .esp-input {
+    display: block;
     width: 100%;
+    min-width: 0;
     min-height: 46px;
-    padding: 8px 10px;
-    font-family: inherit;
+    padding: 0 10px;
     font-size: 16px;
     line-height: 1.3;
     color: #111;
     background: white;
-    border: 1px solid #9fb8ba;
+    border: 1px solid var(--edge);
     border-radius: 10px;
-    box-sizing: border-box;
 }
+
+.esp .esp-input::placeholder { color: var(--soft); opacity: 1; }
+.esp input[type=number] { appearance: textfield; -moz-appearance: textfield; }
+.esp input::-webkit-inner-spin-button { display: none; }
 
 /* An iPhone sizes and centers dates its own way, wider than the box they're
    in, unless told it isn't styling them. */
-.esp .esp-input[type^=date] { -webkit-appearance: none; appearance: none; min-width: 0; }
+.esp .esp-input[type^=date] { -webkit-appearance: none; appearance: none; padding: 11px 10px; }
 .esp .esp-input::-webkit-date-and-time-value { margin: 0; min-height: 1.3em; text-align: left; }
 
-.esp .esp-check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 0;
-    font-size: 15px;
-}
+.esp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.esp-grid > .wide { grid-column: 1 / -1; }
+.esp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.esp-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
-.esp .esp-check input { width: 20px; height: 20px; flex: none; accent-color: #02484d; }
+/* ---- a card: a list or a chart, under its name ---- */
+.esp-card { margin: 0 0 14px; background: white; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; }
+.esp-card > h2, .esp-head { min-height: 42px; padding: 9px 14px; background: var(--mint); border-bottom: 1px solid var(--mint-line); }
+.esp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 49px; padding: 5px 6px 5px 14px; }
+.esp .esp-head :is(.esp-chip, .esp-seg > button, .esp-input) { min-height: 38px; }
+.esp .esp-in { padding: 10px 14px; }
+.esp-list > li { border-bottom: 1px solid var(--line); }
+.esp-list > li:last-child { border-bottom: 0; }
 
-.esp details > summary {
-    padding: 8px 0;
-    color: #02484d;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.esp .esp-scroll { overflow-x: auto; }
-
-.esp .esp-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 14px;
-}
-
-.esp .esp-table,
-.esp .esp-table th,
-.esp .esp-table td { border: none; }
-
-.esp .esp-table th,
-.esp .esp-table td {
-    width: auto;
-    padding: 7px 8px;
-    text-align: left;
-    white-space: nowrap;
-    border-bottom: 1px solid #e5e7eb;
-}
-
-.esp .esp-table th { color: #6b7280; font-weight: 600; }
-.esp .esp-table .num { text-align: right; font-variant-numeric: tabular-nums; }
-
-/* A page's parts, one at a time, a tab each (the parts macro). */
-.esp-parts {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    margin: 0 0 14px;
-    border-bottom: 2px solid #02484d;
-}
-
-.esp .esp-parts a {
-    padding: 9px 0 8px;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 1.25;
-    text-align: center;
-    text-decoration: none;
-    color: #02484d;
-    background: #e6f3f2;
-    border: 1px solid #cfe0e0;
-    border-bottom: none;
-    border-radius: 10px 10px 0 0;
-}
-
-.esp-parts small { display: block; white-space: nowrap; font-size: 12px; font-weight: 500; color: #4b5563; }
-.esp-parts small.esp-warn { font-weight: 700; }
-.esp .esp-parts a[aria-current] { color: white; background: #02484d; border-color: #02484d; }
-.esp .esp-parts a[aria-current] small { color: white; }
-
-.esp-part { overflow-wrap: anywhere; scroll-margin-top: 300px; }   /* so opening one doesn't scroll the tabs away */
-.esp[data-part] .esp-part { display: none; }
-
-.esp-list { margin: 0; padding: 0; list-style: none; }
-
-/* A list, under its name. */
-.esp-card {
-    margin: 0 0 14px;
-    background: white;
-    border: 1px solid #9fb8ba;
-    border-radius: 12px;
-    overflow: hidden;
-    scroll-margin-top: 40vh;
-}
-
-.esp-card > h2, .esp-head { background: #e6f3f2; border-bottom: 1px solid #cfe0e0; }
-.esp-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 0; }
-
-.esp-in { padding: 2px 14px 14px; }
-.esp-card > .esp-in { padding-bottom: 4px; }
-.esp-in > .esp-list > :last-child, [data-rows] > .esp-list > :last-child { border-bottom: none; }
-
-/* A line that opens, and one that goes to another page. Those used now and
-   then share one box under the cards. */
+/* A line that opens. */
+.esp-fold { margin-bottom: 10px; background: white; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; }
 .esp .esp-fold > summary,
 .esp .esp-go {
     display: flex;
@@ -253,8 +231,10 @@
     padding: 0 16px 0 14px;
     font-size: 15px;
     font-weight: 600;
-    list-style: none;
     text-decoration: none;
+    color: var(--teal);
+    cursor: pointer;
+    list-style: none;
 }
 
 .esp-fold > summary::-webkit-details-marker { display: none; }
@@ -272,84 +252,127 @@
 }
 
 .esp-go::after { margin: 0; transform: rotate(-45deg); }
-.esp-fold > summary:focus-visible { outline: 2px solid #c9920e; outline-offset: -3px; }
+.esp .esp-fold > summary:focus-visible { outline-offset: -3px; }
+.esp-fold[open] > summary { background: var(--mint); border-bottom: 1px solid var(--mint-line); }
 .esp-fold[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
-.esp-fold[open] > summary { background: #e6f3f2; }
-.esp-fold > .esp-in { padding-top: 12px; }
-.esp-fold > .esp-in.rows { padding: 2px 14px 4px; }
-.esp-folds { background: white; border: 1px solid #9fb8ba; border-radius: 12px; overflow: hidden; }
-.esp-folds > .esp-fold + .esp-fold { border-top: 1px solid #cfe0e0; }
 
-/* Whose shots, and what's beside that. */
-.esp-for { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.esp-for .esp-seg { min-width: 170px; }
-.esp .esp-for .esp-chip { min-height: 42px; margin-left: auto; }   /* as tall as the names */
+/* ---- tables. A list on a phone, a table on a PC, from the same rows. ---- */
+.esp .esp-table, .esp .esp-table :is(tr, th, td) { width: auto; margin: 0; border: none; }
+.esp .esp-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.esp .esp-table :is(th, td) { padding: 7px 14px 7px 0; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--line); }
+.esp .esp-table :is(th, td):last-child { padding-right: 0; }
+.esp .esp-table :where(tbody:last-child > tr:last-child) > td { border-bottom: 0; }
+.esp .esp-table th { font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--soft); }
+.esp .esp-table .num { text-align: right; white-space: nowrap; }
 
-/* Buttons that are one choice, joined up. */
-.esp-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid #02484d; border-radius: 10px; overflow: hidden; }
-.esp-seg.down { grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
+.esp-score { display: block; font-size: 22px; font-weight: 700; line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums; color: var(--teal); }
+.esp-score.none, .esp .few .esp-score { color: var(--soft); }
+.bad .esp-score { color: var(--soft); text-decoration: line-through; }
+.esp-shape { display: block; width: 76px; height: 30px; }
 
-.esp .esp-seg > :is(a, button) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 40px;
-    padding: 0 2px;
-    text-decoration: none;
-    white-space: nowrap;
-    font-family: inherit;
-    font-size: 14px;
-    font-weight: 600;
-    color: #02484d;
-    background: white;
-    border: none;
-    border-radius: 0;
-    cursor: pointer;
-    touch-action: manipulation;
-}
+/* A bean's color. */
+.esp i[data-roast] { background: #8d5a34; }
+.esp i[data-roast=Light] { background: #b98350; }
+.esp i[data-roast="Medium Dark"] { background: #633c22; }
+.esp i[data-roast=Dark] { background: #3d2415; }
 
-.esp .esp-seg > :is(a, button) + :is(a, button) { border-left: 1px solid #9fb8ba; }
-.esp .esp-seg.down > :is(a, button) + :is(a, button) { border-left: none; border-top: 1px solid #9fb8ba; }
-.esp .esp-seg > :hover { background: #eef4f4; }
-.esp .esp-seg > :is([aria-pressed=true], [aria-selected=true], [aria-current]) { color: white; background: #02484d; }
-.esp .esp-seg > :disabled { color: #9ca3af; background: #f3f4f6; cursor: default; }
-.esp .esp-seg > :focus-visible { outline: 2px solid #c9920e; outline-offset: -3px; }
+/* ---- a page's parts, one at a time, a tab each (the parts macro) ---- */
+.esp-parts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0 0 14px; border-bottom: 2px solid var(--teal); }
 
-/* A shot in a list. */
-.esp-shot {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 0;
-    margin: 0;
-    border-bottom: 1px solid #e5e7eb;
-}
-
-.esp-shot-taste {
-    flex: none;
-    width: 46px;
-    font-size: 22px;
+.esp .esp-parts a {
+    padding: 9px 0 8px;
+    font-size: 16px;
     font-weight: 700;
+    line-height: 1.25;
     text-align: center;
-    color: #02484d;
+    text-decoration: none;
+    color: var(--teal);
+    background: var(--mint);
+    border: 1px solid var(--mint-line);
+    border-bottom: none;
+    border-radius: 10px 10px 0 0;
 }
 
-.esp-shot.bad .esp-shot-taste { color: #9ca3af; text-decoration: line-through; }
-.esp-shot-about { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
-.esp-shot-about div { color: #6b7280; font-size: 13px; }
+.esp-parts small { display: block; font-size: 12px; font-weight: 500; white-space: nowrap; color: #4b5563; }
+.esp .esp-parts small.esp-warn { font-weight: 700; }
+.esp .esp-parts a[aria-current] { color: white; background: var(--teal); border-color: var(--teal); }
+.esp .esp-parts a[aria-current] small { color: white; }
+.esp-part { overflow-wrap: break-word; scroll-margin-top: 300px; }   /* so opening one doesn't scroll the tabs away */
+.esp[data-part] .esp-part { display: none; }
 
-@media (max-width: 600px) { .esp .esp-seg > :is(a, button) { min-height: 44px; } }
+@media (max-width: 899px) {
+    /* A phone at the machine needs the height more than the site's name: JJ
+       is the way back to it. */
+    .jj-navbar { display: none; }
+    .esp .pc { display: none !important; }
+    .esp h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+    .esp .esp-shots, .esp .esp-shots tbody { display: block; }
+    .esp .esp-shots thead { display: none; }
+    .esp .esp-shots tr { display: grid; grid-template-columns: 32px minmax(0, 1fr) 58px auto; gap: 4px 9px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+    .esp .esp-shots tr:last-child { border-bottom: 0; }
+    .esp .esp-shots td { display: block; min-width: 0; padding: 0; border: 0; }
+    .esp .esp-shots .esp-month { display: block; padding: 12px 0 5px; font-size: 13px; font-weight: 600; color: var(--soft); }
+    .esp-shots .esp-about { font-size: 13.5px; line-height: 1.4; color: var(--soft); }
+    .esp-shots .esp-about :is(b, strong) { font-weight: 600; color: var(--ink); }
+    .esp-shots .esp-about strong { display: block; font-size: 15px; }
+    .esp-shots .esp-shape { width: 58px; height: 23px; }
+    .esp .esp-shots .esp-took { font-size: 13px; text-align: center; color: var(--soft); }
+    .esp .esp-shots .esp-chip { padding: 0 11px; }
+}
+
+@media (max-width: 399px) {
+    .esp-nav { gap: 4px; }
+    .esp .esp-nav .esp-chip { padding: 0 7px; }
+    .esp-top .esp-seg { min-width: 116px; }
+    .esp .esp-top .esp-seg > a { font-size: 13px; }
+    .esp .esp-shots tr { grid-template-columns: 30px minmax(0, 1fr) 48px auto; }
+    .esp-shots .esp-shape { width: 48px; height: 19px; }
+}
+
+/* A PC: one left edge and one right edge. The tabs stand in a rail, and the
+   cards beside them fill the width, whole or in halves. */
+@media (min-width: 900px) {
+    .esp { max-width: 2200px; padding: 16px 32px 48px; }
+    .esp .phone { display: none !important; }
+    .esp-top { flex-wrap: nowrap; justify-content: flex-start; gap: 18px; min-height: 40px; margin-bottom: 14px; }
+    .esp-nav { order: 2; margin-left: auto; }
+    .esp .esp-nav .esp-chip { min-height: 34px; padding: 0 13px; }
+    .esp-top .esp-seg { min-width: 180px; }
+    .esp .esp-chip { min-height: 38px; }
+    .esp .esp-head :is(.esp-chip, .esp-seg > button, .esp-input) { min-height: 34px; }
+    .esp-page { display: grid; grid-template-columns: 180px minmax(0, 1fr); column-gap: 24px; align-items: start; }
+    .esp-parts { position: sticky; top: 14px; grid-template-columns: 1fr; gap: 6px; margin: 0; border: 0; }
+    .esp .esp-parts a { padding: 9px 14px; text-align: left; border: 1px solid var(--mint-line); border-radius: 10px; }
+    .esp .esp-parts a:hover { border-color: var(--edge); }
+    .esp-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; align-items: start; }
+    .esp .esp-table .esp-chip { min-height: 34px; padding: 0 11px; font-size: 13px; }
+    .esp .esp-table .esp-end { width: 1%; text-align: right; white-space: nowrap; }
+    .esp .esp-table tbody tr:not(.esp-group):hover > td { background: #f8fbfb; }
+    .esp-table .esp-score { font-size: 19px; }
+    .esp-table .esp-taste { width: 50px; }
+    .esp .esp-shots .esp-month { display: none; }
+    .esp-shots .esp-said { color: var(--soft); }
+}
+
+/* What a narrower PC has no room for. */
+@media (min-width: 900px) and (max-width: 1199px) {
+    .esp .esp-shots:not(.esp-picked) :is([data-l=Water], [data-l=Flowing], [data-l=Picked]) { display: none; }
+}
 </style>
 {% endmacro %}
 
-{% macro top(title, page, saved=None) %}
+{# `due`: what's due, for the dot on Setup. `switch`: whose shots (whose). #}
+{% macro top(title, page, saved=None, due=(), switch='') %}
 <div class="esp-top esp-around">
     <h1>{{ title }}</h1>
-    <nav class="esp-row">
-        {% for path, name in [('/espresso', 'Log'), ('/espresso/setup', 'Setup'), ('/espresso/history', 'History'), ('/jj_admin', 'JJ Admin')] %}
-        <a href="{{ path }}" class="esp-chip small{% if name == page %} on{% endif %}"{% if name == page %} aria-current="page"{% endif %}>{{ name }}</a>
+    <nav class="esp-nav" aria-label="Espresso">
+        {% for path, name in [('/espresso', 'Log'), ('/espresso/setup', 'Setup'), ('/espresso/history', 'History')] %}
+        <a href="{{ path }}" class="esp-chip{% if name == page %} on{% endif %}"{% if name == page %} aria-current="page"{% endif %}>{{ name }}{% if due and name == 'Setup' %}<i role="img" aria-label="{{ due|length }} due"></i>{% endif %}</a>
         {% endfor %}
+        <a href="/jj_admin" class="esp-chip" title="JJ Admin">JJ<span class="pc">&nbsp;Admin</span></a>
     </nav>
+    {{ switch }}
 </div>
 {% if saved %}<p class="esp-flash esp-around" role="status">{{ saved }}</p>{% endif %}
 {% endmacro %}
@@ -376,6 +399,7 @@
         const at = location.hash.slice(1), part = '#' + (within[at] || at);
         const open = [...tabs].find(tab => tab.hash === part) || tabs[0];
         page.dataset.part = open.hash.slice(1);
+        page.dataset.at = at;
         tabs.forEach(tab => tab === open ? tab.setAttribute('aria-current', 'true') : tab.removeAttribute('aria-current'));
         page.querySelectorAll('[data-keep] a').forEach(a => { a.hash = open.hash; });
     }
@@ -393,27 +417,104 @@
    `keep` stays on the tab that's open; anything more goes in the links. #}
 {% macro whose(tasters, who, page, keep=False) %}
 {% if tasters|length > 1 %}
-<span>For</span>
 <nav class="esp-seg" aria-label="Whose shots"{% if keep %} data-keep{% endif %}>
     {% for name in tasters %}
-    <a href="{{ url_for(page, who=name, **kwargs) }}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
+    <a href="{{ url_for(page, who=name, **kwargs) }}" data-who="{{ name }}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
     {% endfor %}
 </nav>
 {% endif %}
 {% endmacro %}
 
-{# A shot, on the Log page and History. `who` tasted it, if that needs saying;
-   `history`: on History, so say whether it was a suggestion, and come back
-   there from Edit. #}
-{% macro shot_row(s, who=None, history=False, more=False) %}
-<li class="esp-shot{% if s.bad %} bad{% endif %}{% if more %} more{% endif %}">
-    <div class="esp-shot-taste">{{ s.taste|espresso_num or '-' }}</div>
-    <div class="esp-shot-about">
-        <strong>{{ s.pulled_at|espresso_day }}</strong> {{ s.title }}{% if who %}, {{ who }}{% endif %}
-        <div>{{ s.version }}, grind {{ s.grind|espresso_num }}, {{ s.dose_g|espresso_num }} to {{ s.out_g|espresso_num }}&nbsp;g, {{ s.temp_f|espresso_num }}&deg;{% if s.total_s %}, {{ s.total_s|espresso_num }}&nbsp;s{% if s.flow_s %} ({{ s.flow_s|espresso_num }}&nbsp;flowing){% endif %}{% endif %}</div>
-        {% set said = [{'next': 'Suggested', 'safe': 'Suggested, safe pick', '': 'Own pick'}.get(s.pick) if history, s|espresso_sour_bitter, 'Bad shot' if s.bad else '', s.notes]|select|join('. ') %}
-        {% if said %}<div>{{ said }}</div>{% endif %}
-    </div>
-    <a href="/espresso?edit={{ s.id }}{{ '&from=history' if history }}" class="esp-chip small">Edit</a>
-</li>
+{# What a shot scored; `bad` strikes it out (its row's class). #}
+{% macro score(taste, how='%g') %}<span class="esp-score{{ ' none' if taste is none }}"{% if taste is none %} title="Not tasted"{% endif %}>{{ how|format(taste) if taste is not none else '-' }}</span>{% endmacro %}
+
+{# Shots, newest first, on the Log page (one bag's) and on History, where each
+   says its coffee and whether it was a suggestion, and Edit comes back there.
+   `who`: whose page it is, so anyone else's shot says so. #}
+{% macro shot_rows(shots, who, history=False, first=0) %}
+<table class="esp-table esp-shots">
+    <thead><tr><th>Taste</th><th>Day</th>{% if history %}<th>Coffee</th>{% endif %}<th class="num">Grind</th><th class="num">Dose</th><th class="num">Out</th>{% if history %}<th class="num" data-l="Water">Water</th>{% endif %}<th>Profile</th><th>The shot</th><th class="num">Time</th><th class="num" data-l="Flowing">Flowing</th>{% if history %}<th data-l="Picked">Picked</th>{% endif %}<th>Tasted</th><th></th></tr></thead>
+    <tbody>
+    {% for s in shots %}
+    {% set picked = {'next': 'Suggested', 'safe': 'Safe pick', '': 'Own pick'}.get(s.pick) %}
+    {% set said = [s.taster if s.taster != who, s|espresso_sour_bitter, 'Bad shot' if s.bad, s.notes]|select|join('. ') %}
+    {% if history and loop.changed(s.pulled_at.strftime('%b %Y')) %}<tr class="esp-month" data-month><td>{{ s.pulled_at.strftime('%B %Y') }}</td></tr>{% endif %}
+    <tr class="esp-shot{% if s.bad %} bad{% endif %}{% if first and loop.index > first %} later{% endif %}" id="shot-{{ s.id }}"{% if history %} data-line="{{ s|espresso_line }}"{% endif %}>
+        <td class="esp-taste">{{ score(s.taste) }}</td>
+        <td class="esp-about phone">{% if history %}<strong>{{ s.title }}</strong>{% endif %}<b>{{ s.grind|espresso_num }}</b> grind, <b>{{ s.dose_g|espresso_num }}</b> to <b>{{ s.out_g|espresso_num }}</b>&nbsp;g<br>{{ s.pulled_at|espresso_day }}, {{ s.version }}, {{ s.temp_f|espresso_num }}&deg;{% if s.flow_s %}, {{ s.flow_s }}&nbsp;s flowing{% endif %}{% if history and picked %}. {{ picked }}{% endif %}{% if said %}. {{ said }}{% endif %}</td>
+        <td class="pc" data-l="Day">{{ s.pulled_at|espresso_day }}</td>
+        {% if history %}<td class="pc esp-title" data-l="Coffee">{{ s.title }}</td>{% endif %}
+        <td class="pc num" data-l="Grind">{{ s.grind|espresso_num }}</td>
+        <td class="pc num" data-l="Dose">{{ '%.1f'|format(s.dose_g) }}</td>
+        <td class="pc num" data-l="Grams out">{{ '%.1f'|format(s.out_g) }}</td>
+        {% if history %}<td class="pc num" data-l="Water">{{ '%.1f'|format(s.temp_f) }}</td>{% endif %}
+        <td class="pc" data-l="Profile">{{ s.version }}</td>
+        <td class="esp-took"><svg class="esp-shape" viewBox="0 0 76 30" data-p="{{ s.profile_id }}" data-t="{{ s.total_s or '' }}" data-w="{{ s.drip if s.drip is not none }}" aria-hidden="true"></svg><span class="phone">{% if s.total_s %}{{ s.total_s }} s{% endif %}</span></td>
+        <td class="pc num" data-l="Time">{% if s.total_s %}{{ s.total_s }} s{% endif %}</td>
+        <td class="pc num" data-l="Flowing">{% if s.flow_s %}{{ s.flow_s }} s{% endif %}</td>
+        {% if history %}<td class="pc" data-l="Picked">{{ picked or '' }}</td>{% endif %}
+        <td class="pc esp-said">{{ said }}</td>
+        <td class="esp-end"><a href="/espresso?edit={{ s.id }}{{ '&from=history' if history }}" class="esp-chip">Edit</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% endmacro %}
+
+{# Draws a shot's pressure over its time (.esp-shape: its profile, how long it
+   ran and when the first drip fell), and a profile's own curve (.esp-curve).
+   Yellow is while coffee flowed. `curves` is {profile id: its steps}. #}
+{% macro drawing(curves) %}
+<script>
+const espDraw = (function () {
+    const curves = {{ curves|tojson }};
+    // The pressure at the top of every drawing, so they compare. The machine
+    // goes to 9 bar; a profile saved with more raises it for all of them.
+    const TOP = Math.max(9.5, ...Object.values(curves).flat().map(([, p]) => p));
+    // Each step is reached over a second or so, and the last is held.
+    function line(steps, until) {
+        const at = [[0, 0]];
+        let second = 0, bar = 0;
+        for (const [s, p] of steps) {
+            if (!s) continue;
+            at.push([second + Math.min(1.2, s), p]);
+            second += s;
+            bar = p;
+            at.push([second, p]);
+        }
+        if (second < until) at.push([until, bar]);
+        return at;
+    }
+    function barAt(points, t) {
+        for (let i = 1; i < points.length; i++) {
+            const [a, p] = points[i - 1], [b, q] = points[i];
+            if (t <= b) return b === a ? q : p + (q - p) * (t - a) / (b - a);
+        }
+        return points[points.length - 1][1];
+    }
+    function area(points, from, to, x, y) {
+        if (to <= from) return '';
+        const top = [[from, barAt(points, from)], ...points.filter(([t]) => t > from && t < to), [to, barAt(points, to)]];
+        return `M${x(from)},${y(0)}` + top.map(([t, p]) => `L${x(t).toFixed(1)},${y(p).toFixed(1)}`).join('') + `L${x(to)},${y(0)}Z`;
+    }
+    function shape(svg) {
+        const { p, t, w, span } = svg.dataset, total = +t, steps = curves[p];
+        const [, , wide, tall] = svg.getAttribute('viewBox').split(' ').map(Number);
+        if (!total || !steps) { svg.innerHTML = ''; return; }
+        const points = line(steps, total), drip = w === '' ? total : +w;
+        const x = s => Math.min(wide, s / (+span || 70) * wide), y = bar => tall - bar / TOP * (tall - 2);
+        svg.innerHTML = `<path d="${area(points, 0, drip, x, y)}" fill="#02484d" opacity=".6"/><path d="${area(points, drip, total, x, y)}" fill="#ffd700"/>`;
+    }
+    function curve(svg, steps = curves[svg.dataset.p]) {
+        const [, , wide, tall] = svg.getAttribute('viewBox').split(' ').map(Number), span = 45;
+        const all = line(steps, span), points = [...all.filter(([t]) => t < span), [span, barAt(all, span)]];
+        const top = Math.max(TOP, ...steps.map(([, p]) => p));   // one being typed isn't in TOP yet
+        const x = s => s / span * wide, y = bar => tall - 2 - bar / top * (tall - 5);
+        svg.innerHTML = `<path d="${area(points, 0, span, x, y)}" fill="#02484d" opacity=".22"/><polyline points="${points.map(([t, bar]) => `${x(t).toFixed(1)},${y(bar).toFixed(1)}`).join(' ')}" fill="none" stroke="#02484d" stroke-width="1.75"/>`;
+    }
+    document.querySelectorAll('.esp-shape').forEach(shape);
+    document.querySelectorAll('.esp-curve[data-p]').forEach(svg => curve(svg));
+    return { shape, curve };
+})();
+</script>
 {% endmacro %}
