@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_espresso.html' import styles, top, shot_row %}
+{% from '_espresso.html' import styles, top, whose, shot_row %}
 
 {% block title %}Espresso{% endblock %}
 
@@ -43,19 +43,19 @@
 
 {# In the links that keep the page for whoever it's for now. #}
 {% set other = who if who != tasters[0] else None %}
+{# Where a shot being changed was opened from, to go back to. #}
+{% set history = edit and request.args.get('from') == 'history' %}
+{% set shots_page = url_for('espresso.espresso_history', who=other, _anchor='shots') %}
+{% set back = shots_page if history else url_for('espresso.espresso_log') %}
 
 {% block content %}
 {{ styles() }}
 <style>
 /* Shots are logged on a phone, at the machine: one thing on screen at a time,
    everything big enough for a wet thumb, the main button always in reach. */
-.esp-for { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.esp-for .esp-seg { width: 170px; }
-.esp .esp-for .esp-chip { display: flex; align-items: center; min-height: 42px; box-sizing: border-box; margin-left: auto; }   /* as tall as the names */
-
 /* The open bags, one under the other: the name, and when it was opened. */
 .esp-bags { margin-bottom: 10px; }
-.esp .esp-bags > a { justify-content: space-between; gap: 10px; padding: 5px 12px; line-height: 1.2; text-align: left; white-space: normal; }
+.esp .esp-bags > a { justify-content: space-between; gap: 10px; padding: 5px 12px; line-height: 1.2; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .esp-bags small { flex: none; font-size: 12px; font-weight: 500; }
 
 .esp-set {
@@ -65,31 +65,11 @@
     border-radius: 12px;
 }
 
-.esp-toggle {
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    margin-bottom: 8px;
-    background: #03282b;
-    border-radius: 10px;
-}
-
-.esp-toggle button {
-    flex: 1;
-    padding: 10px 0;
-    font-family: inherit;
-    font-size: 15px;
-    font-weight: 600;
-    line-height: 1.2;
-    color: white;
-    background: none;
-    border: none;
-    border-radius: 7px;
-    cursor: pointer;
-    touch-action: manipulation;
-}
-
-.esp-toggle button[aria-pressed=true] { color: #02484d; background: white; }
+/* Joined buttons, on the dark card. */
+.esp .esp-toggle { margin-bottom: 8px; border-color: #3d8186; }
+.esp .esp-toggle > button { min-height: 44px; font-size: 15px; color: white; background: #03282b; }
+.esp .esp-toggle > button:hover { background: #03373b; }
+.esp .esp-toggle > button[aria-pressed=true] { color: #02484d; background: white; }
 
 /* A name on the left, what to do with it on the right. */
 .esp-line {
@@ -210,8 +190,11 @@
 
 /* Sour, then bitter, three answers each, with what each tastes like. */
 .esp-axes { display: grid; gap: 12px; margin-top: 16px; }
-.esp-choices.axis { grid-template-columns: repeat(3, 1fr); margin: 0; min-width: 0; }
-.esp-choices.axis .esp-choice span { font-size: 15px; }
+.esp-choices.axis { grid-template-columns: repeat(3, 1fr); column-gap: 0; margin: 0; min-width: 0; }
+.esp-choices.axis .esp-choice span { font-size: 15px; border-radius: 0; }
+.esp-choices.axis .esp-choice + .esp-choice span { border-left-width: 0; }
+.esp-choices.axis .esp-choice:first-of-type span { border-radius: 10px 0 0 10px; }
+.esp-choices.axis .esp-choice:last-of-type span { border-radius: 0 10px 10px 0; }
 .esp-choices legend { grid-column: 1 / -1; padding: 0; }
 .esp-hint { font-weight: 400; color: #6b7280; }
 .esp-choice { position: relative; }
@@ -252,7 +235,7 @@
 .esp-choice.quiet { flex: none; }
 
 .esp-choice.quiet span {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 14px;
     font-size: 13px;
     color: #6b7280;
@@ -299,24 +282,20 @@
 .esp[data-showing=score] .esp-around { display: none; }
 
 .esp-under-card { margin-top: 18px; }
-.esp .esp-due { display: flex; align-items: center; min-height: 44px; padding: 0 14px; margin-top: 14px; font-size: 15px; font-weight: 600; color: #b42318; text-decoration: none; border: 1px solid #e3b5b0; border-radius: 12px; }
+.esp .esp-due { margin-top: 14px; color: #b42318; border: 1px solid #e3b5b0; border-radius: 12px; }
+.esp .esp-all { color: #02484d; border-top: 1px solid #cfe0e0; }
+.esp-changing { margin-bottom: 10px; }
+.esp-changing .esp-head { border-bottom: none; }
 </style>
 
 <div class="esp" id="esp">
     {{ top('Espresso', 'Log', saved) }}
 
     {% if edit %}
-    <div class="esp-for"><strong>Changing the shot from {{ edit.pulled_at|espresso_day }}</strong> <a href="/espresso" class="esp-chip small">Cancel</a></div>
+    <div class="esp-card esp-changing"><div class="esp-head"><h2>Changing the shot from {{ edit.pulled_at|espresso_day }}</h2> <a href="{{ back }}" class="esp-chip small">Cancel</a></div></div>
     {% else %}
     <div class="esp-for esp-around">
-        {% if bag and tasters|length > 1 %}
-        <span>For</span>
-        <nav class="esp-seg" aria-label="Whose shot">
-            {% for name in tasters %}
-            <a href="{{ url_for('espresso.espresso_log', bag=bag.id, who=name) }}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
-            {% endfor %}
-        </nav>
-        {% endif %}
+        {% if bag %}{{ whose(tasters, who, 'espresso.espresso_log', bag=bag.id) }}{% endif %}
         <a href="/espresso/setup#bag" class="esp-chip small">+ New bag</a>
     </div>
     {% if bags %}
@@ -337,6 +316,7 @@
     {% if bag and profiles %}
     <form method="post" action="/espresso/log" id="esp-form" data-home="{{ '' if edit else url_for('espresso.espresso_log', bag=bag.id, who=other) }}">
         {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+        {% if history %}<input type="hidden" name="from" value="history">{% endif %}
         <input type="hidden" name="form_id" value="{{ form_id }}">
         {% if cards %}<input type="hidden" name="suggestions" id="esp-suggestions" value='{{ {"who": who, "next": cards["next"]["set"], "safe": cards["safe"]["set"]}|tojson }}'>{% endif %}
         {% if not edit %}<input type="hidden" name="bag_id" value="{{ bag.id }}">{% endif %}
@@ -345,7 +325,7 @@
         <section data-part="set">
             <div class="esp-set">
                 {% if cards and not same %}
-                <div class="esp-toggle">
+                <div class="esp-seg esp-toggle">
                     <button type="button" data-pick="next" aria-pressed="true">Try next</button>
                     <button type="button" data-pick="safe" aria-pressed="false">Safe pick</button>
                 </div>
@@ -484,17 +464,23 @@
     {% if edit %}
     <form method="post" action="/espresso/delete" class="esp-under" onsubmit="return confirm('Delete this shot?')">
         <input type="hidden" name="id" value="{{ edit.id }}">
+        {% if history %}
+        <input type="hidden" name="from" value="history">
+        <input type="hidden" name="taster" value="{{ who }}">
+        {% endif %}
         <button type="submit" class="esp-chip danger">Delete this shot</button>
     </form>
     {% elif recent %}
     <div class="esp-around">
         {# Down here, since the set-up screen above is full on a phone. #}
-        {% if due %}<a href="/espresso/setup#upkeep" class="esp-due">Due: {{ due|join(', ') }}</a>{% endif %}
+        {% if due %}<a href="/espresso/setup#upkeep" class="esp-go esp-due">Due: {{ due|join(', ') }}</a>{% endif %}
         <div class="esp-card esp-under-card">
             <h2>Last shots</h2>
-            <ul class="esp-list esp-in">{% for s in recent %}{{ shot_row(s, who=s.taster if s.taster != tasters[0]) }}{% endfor %}</ul>
+            <div class="esp-in">
+                <ul class="esp-list">{% for s in recent %}{{ shot_row(s, who=s.taster if s.taster != tasters[0]) }}{% endfor %}</ul>
+            </div>
+            {% if total %}<a href="{{ shots_page }}" class="esp-go esp-all">All {{ total }}{% if tasters|length > 1 %} of {{ who }}'s{% endif %} shots</a>{% endif %}
         </div>
-        <p class="esp-row"><a href="/espresso/history#shots" class="esp-chip small">All {{ total }} shots</a></p>
     </div>
     {% endif %}
 </div>

@@ -3,8 +3,8 @@
 -- grinder re-zero moves in here as one of the kinds.
 --
 -- Run this once, before deploying the code that uses it. It only adds
--- tables, and the code now live never notices. If a re-zero is logged after
--- this and before the deploy, run step 3 again: it copies only what's missing.
+-- tables, and the code now live never notices. If a re-zero is logged or
+-- undone after this and before the deploy, do step 4 last thing before it.
 -- espresso_rezeros stays as it is, and nothing reads it after the deploy.
 
 SET SESSION lock_wait_timeout = 5;
@@ -52,6 +52,19 @@ WHERE NOT EXISTS (
     WHERE u.kind_id = k.id
       AND u.done_at = r.zeroed_at
 );
+
+-- 4. Only if a re-zero was logged or undone in the app since step 3. With
+-- nobody saving in it from here to the deploy, run step 3 again (it copies
+-- only what's missing), then this, which drops a copy whose re-zero was since
+-- undone. Only one with no shot after it can have been. NEVER after the
+-- deploy: re-zeros are logged only here by then, and this would drop them.
+--   DELETE u
+--   FROM espresso_upkeep u
+--   INNER JOIN espresso_upkeep_kinds k ON k.id = u.kind_id
+--   LEFT JOIN espresso_rezeros r ON r.zeroed_at = u.done_at
+--   WHERE k.rezero = 1
+--     AND r.zeroed_at IS NULL
+--     AND NOT EXISTS (SELECT 1 FROM espresso_shots s WHERE s.pulled_at >= u.done_at);
 
 -- Check: these two counts should be the same.
 SELECT (SELECT COUNT(*) FROM espresso_rezeros) AS rezeros

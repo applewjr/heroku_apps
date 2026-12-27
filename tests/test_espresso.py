@@ -1045,7 +1045,7 @@ def test_due_upkeep_shows_under_the_shot_form_until_its_done(admin, backflush):
     week = (route.pacific_today() - timedelta(days=7)).isoformat()
     admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': week})
     page = _page(admin, '/espresso')
-    assert re.search(r'<a href="/espresso/setup#upkeep" class="esp-due">Due: Backflush</a>', page)
+    assert re.search(r'<a href="/espresso/setup#upkeep" class="esp-go esp-due">Due: Backflush</a>', page)
     assert page.index('</form>') < page.index('Due:') < page.index('Last shots')
     assert '>Due</strong>' in _page(admin, '/espresso/setup')
     admin.post('/espresso/upkeep', data={'kind_id': '2'})
@@ -1194,25 +1194,25 @@ def test_history_ranks_roasters_and_coffees_as_well_as_bags(admin, db, monkeypat
     # Best average first, over each scored shot; named and dated by the
     # newest bag; under FEW_SHOTS greyed.
     assert _best(page, 'roaster') == [
-        ('', '8.2', 'Other', 'Best 9, 5 shots, 1 bag', 'Last opened Nov 20'),
-        ('', '7.6', 'onyx', 'Best 9, 7 shots, 3 bags', 'Last opened Dec 1')]
+        ('', '8.2', 'average', 'Other', 'Best 9, 5 shots, 1 bag, last opened Nov 20'),
+        ('', '7.6', 'average', 'onyx', 'Best 9, 7 shots, 3 bags, last opened Dec 1')]
     # Coffees go by their fair score, its give or take under it.
     coffees = _best(page, 'coffee')
     assert [(row[0], *row[3:]) for row in coffees] == [
-        ('', 'Other Blend', 'Average 8.2, best 9, 5 shots, 1 bag', 'Medium, last opened Nov 20'),
-        ('', 'onyx Geometry', 'Average 8.0, best 9, 6 shots, 2 bags', 'Light, last opened Dec 1'),
-        ('more few', 'Onyx Southern', 'Average 5.0, best 5, 1 shot, 1 bag', 'Dark, last opened Nov 15')]
+        ('', 'Other Blend', 'Average 8.2, best 9, 5 shots, 1 bag, medium roast, last opened Nov 20'),
+        ('', 'onyx Geometry', 'Average 8.0, best 9, 6 shots, 2 bags, light roast, last opened Dec 1'),
+        ('more few', 'Onyx Southern', 'Average 5.0, best 5, 1 shot, 1 bag, dark roast, last opened Nov 15')]
     fair = [row[1] for row in coffees]
     assert fair == sorted(fair, reverse=True) and all(re.fullmatch(r'\+/- \d\.\d', row[2]) for row in coffees)
     assert [row[1:] for row in _best(page, 'bag')][:2] == [
-        ('8.8', 'onyx Geometry', 'Best 9, 4 shots', 'Light, opened Dec 1'),
-        ('8.2', 'Other Blend', 'Best 9, 5 shots', 'Medium, opened Nov 20')]
-    assert [row[2] for row in _best(page, 'bag')][2:] == ['Onyx Geometry', 'Onyx Southern']
+        ('8.8', 'average', 'onyx Geometry', 'Best 9, 4 shots, light roast, opened Dec 1'),
+        ('8.2', 'average', 'Other Blend', 'Best 9, 5 shots, medium roast, opened Nov 20')]
+    assert [row[3] for row in _best(page, 'bag')][2:] == ['Onyx Geometry', 'Onyx Southern']
     # Past BEST_SHOWN rows wait for Show all; the roasters all fit.
     assert page.count('data-more="Show all') == 2 and 'Show all 4' in page and 'Show all 3' in page
     # Each taster's own.
     assert _best(_page(admin, '/espresso/history?who=Sam'), 'roaster') == [
-        ('few', '10.0', 'Onyx', 'Best 10, 1 shot, 1 bag', 'Last opened Nov 15')]
+        ('few', '10.0', 'average', 'Onyx', 'Best 10, 1 shot, 1 bag, last opened Nov 15')]
 
 
 def test_history_is_as_it_was_with_no_fair_scores_to_give(admin, log):
@@ -1220,7 +1220,7 @@ def test_history_is_as_it_was_with_no_fair_scores_to_give(admin, log):
     # None with no profile on, nor with nothing scored.
     log.conn.execute('UPDATE espresso_profiles SET active = 0')
     page = _page(admin, '/espresso/history')
-    assert '>Fair</th>' not in page and _best(page, 'coffee')[0][3].startswith('Best')
+    assert '>Fair</th>' not in page and _best(page, 'coffee')[0][2] == 'average'
     log.conn.executescript('UPDATE espresso_profiles SET active = 1; UPDATE espresso_shots SET taste = NULL')
     assert '>Fair</th>' not in _page(admin, '/espresso/history')
 
@@ -1248,6 +1248,27 @@ def test_changing_a_shot_keeps_what_the_form_doesnt_ask(admin, log):
     assert admin.post('/espresso/log', data=form).status_code == 302
     assert log.shots()[-1] == {**before, 'taste': 3, 'bad': 1, 'notes': 'gushed'}
     assert len(log.shots()) == 2
+
+
+def test_a_shot_opened_from_history_goes_back_there(admin, sam):
+    # Sam's shot, from Sam's list: saved, cancelled or deleted, the same list.
+    shot = next(s for s in sam.shots() if s['taster'] == 'Sam')
+    assert f'/espresso?edit={shot["id"]}&amp;from=history' in _page(admin, '/espresso/history?who=Sam')
+    page = _page(admin, f'/espresso?edit={shot["id"]}&from=history')
+    assert '<a href="/espresso/history?who=Sam#shots" class="esp-chip small">Cancel</a>' in page
+    assert page.count('name="from" value="history"') == 2   # the form to save, and the one to delete
+    form = {**FORM, 'id': shot['id'], 'taster': 'Sam', 'from': 'history', 'form_id': 'another'}
+    assert admin.post('/espresso/log', data=form).location == '/espresso/history?who=Sam&saved=Saved.#shots'
+    assert admin.post('/espresso/delete', data=form).location == '/espresso/history?who=Sam&saved=Deleted.#shots'
+    # From the Log page, back to it.
+    assert 'name="from"' not in _page(admin, '/espresso?edit=1')
+
+
+def test_a_finished_bag_with_no_opened_date_doesnt_break_setup(admin, log):
+    # The form allows it: a finished bag given a frozen date, and Opened cleared.
+    log.conn.execute("UPDATE espresso_bags SET opened = NULL, frozen = '2026-11-01', finished = '2026-12-01'")
+    for path in ('/espresso/setup', '/espresso/history'):
+        _page(admin, path)
 
 
 def test_deleting_a_shot(admin, log):

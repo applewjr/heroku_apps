@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_espresso.html' import styles, top, parts, shot_row %}
+{% from '_espresso.html' import styles, top, parts, whose, shot_row %}
 
 {% block title %}Espresso History{% endblock %}
 
@@ -26,18 +26,21 @@
 {# One of the Best coffee lists, a row each like a shot's: what it scored, its
    name, the rest. #}
 {% macro best_by(tab, rows) %}
-<div role="tabpanel" data-rows id="esp-by-{{ tab }}" aria-labelledby="esp-tab-{{ tab }}"{% if tab != 'roaster' %} hidden{% endif %}>
+<div data-rows id="esp-by-{{ tab }}"{% if tab != 'roaster' %} hidden{% endif %}>
     <ul class="esp-list">
         {% for r in rows %}
         <li class="esp-shot{% if loop.index > best_shown %} more{% endif %}{% if r.n < few_shots %} few{% endif %}">
-            <div class="esp-shot-taste">{{ '%.1f'|format(r.fair[0] if r.fair else r.average) }}{% if r.fair %}<small>+/- {{ '%.1f'|format(r.fair[1]) }}</small>{% endif %}</div>
+            <div class="esp-shot-taste">{{ '%.1f'|format(r.fair[0] if r.fair else r.average) }}<small>{{ '+/- %.1f'|format(r.fair[1]) if r.fair else 'average' }}</small></div>
             <div class="esp-shot-about">
                 <strong>{{ r.newest.roaster if tab == 'roaster' else r.newest.title }}</strong>
-                <div>{% if r.fair %}Average {{ '%.1f'|format(r.average) }}, best{% else %}Best{% endif %} {{ r.best|espresso_num }}, {{ count(r.n, 'shot') }}{% if tab != 'bag' %}, {{ count(r.bags, 'bag') }}{% endif %}</div>
-                <div>{{ [r.newest.roast if tab != 'roaster', ('opened ' if tab == 'bag' else ('last opened ' if tab == 'coffee' else 'Last opened ')) ~ r.newest.opened|espresso_day if r.newest.opened]|select|join(', ') }}</div>
-                {% if tab == 'bag' and (r.newest.lost or r.newest.developed) %}
-                <div>{{ ['%.1f%% weight lost'|format(r.newest.lost) if r.newest.lost, '%.0f%% development'|format(r.newest.developed) if r.newest.developed]|select|join(', ') }}</div>
-                {% endif %}
+                <div>{{ [
+                    'Average %.1f, best %s'|format(r.average, r.best|espresso_num) if r.fair else 'Best ' ~ r.best|espresso_num,
+                    count(r.n, 'shot'),
+                    count(r.bags, 'bag') if tab != 'bag',
+                    r.newest.roast|lower ~ ' roast' if tab != 'roaster' and r.newest.roast,
+                    '%.1f%% weight lost'|format(r.newest.lost) if tab == 'bag' and r.newest.lost,
+                    '%.0f%% development'|format(r.newest.developed) if tab == 'bag' and r.newest.developed,
+                    ('opened ' if tab == 'bag' else 'last opened ') ~ r.newest.opened|espresso_day if r.newest.opened]|select|join(', ') }}</div>
             </div>
         </li>
         {% endfor %}
@@ -64,6 +67,7 @@
 .esp-tile-label { font-size: 13px; color: #6b7280; }
 .esp-chart { position: relative; max-width: 560px; }
 .esp-chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
+@media (max-width: 600px) { .esp-chart svg { width: calc(100% + 16px); margin: 0 -8px; } }   /* its numbers, big enough to read */
 .esp-chart text { font-size: 11px; fill: #6b7280; }
 .esp-chart .grid { stroke: #e5e7eb; stroke-width: 1; }
 .esp-chart .line { fill: none; stroke: #c9920e; stroke-width: 2; stroke-linejoin: round; }
@@ -87,14 +91,14 @@
 .esp-key span { display: inline-flex; align-items: center; gap: 5px; }
 .esp-key svg { width: 18px; height: 12px; }
 
-.esp-whose { width: 220px; margin-bottom: 10px; }
 .esp .esp-tiles { margin-bottom: 14px; }
-.esp-card > .esp-in { padding: 10px 14px 14px; }
+.esp-card > .esp-in { padding: 10px 14px 14px; }   /* more room than Setup's lists need */
 .esp-by { margin-bottom: 6px; }
 .esp [data-rows]:not(.all) .more { display: none; }
 .esp .esp-more { margin-top: 10px; }
 .esp .esp-table tr.few td { color: #6b7280; }
 .esp-shot.few :is(.esp-shot-taste, strong) { color: #6b7280; }
+.esp-month { padding: 12px 0 4px; font-size: 13px; font-weight: 600; color: #6b7280; border-bottom: 1px solid #e5e7eb; }
 .esp-shot-taste small { display: block; font-size: 11px; font-weight: 400; white-space: nowrap; color: #6b7280; }
 /* The names wrap between words, so the numbers beside them fit on a phone. */
 .esp .esp-table { overflow-wrap: break-word; }
@@ -103,15 +107,9 @@
 </style>
 
 <div class="esp">
-    {{ top('Espresso History', 'History') }}
+    {{ top('Espresso History', 'History', saved) }}
 
-    {% if tasters|length > 1 %}
-    <nav class="esp-seg esp-whose" aria-label="Whose shots" data-keep>
-        {% for name in tasters %}
-        <a href="{{ url_for('espresso.espresso_history', who=name) }}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
-        {% endfor %}
-    </nav>
-    {% endif %}
+    {% if tasters|length > 1 %}<div class="esp-for">{{ whose(tasters, who, 'espresso.espresso_history', keep=True, knob=request.args.get('knob')) }}</div>{% endif %}
 
     {% if not shots %}
     <p>No shots logged yet.</p>
@@ -202,6 +200,7 @@
                         {% endfor %}
                     </table>
                 </div>
+                <p class="esp-note">{% if fair %}Fair is what each should score today on the same recipe. {% endif %}Grey rows have under {{ few_shots }} shots.</p>
             </div>
         </div>
         {% endif %}
@@ -228,9 +227,9 @@
         <div class="esp-card">
             <h2>Best coffee</h2>
             <div class="esp-in">
-                <div class="esp-seg esp-by" role="tablist" aria-label="Best coffee by">
+                <div class="esp-seg esp-by" role="group" aria-label="Best coffee by">
                     {% for key, name in [('roaster', 'Roaster'), ('coffee', 'Coffee'), ('bag', 'Bag')] %}
-                    <button type="button" role="tab" id="esp-tab-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="esp-by-{{ key }}" data-tab="{{ key }}">{{ name }}</button>
+                    <button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}" aria-controls="esp-by-{{ key }}" data-tab="{{ key }}">{{ name }}</button>
                     {% endfor %}
                 </div>
                 {{ best_by('roaster', by_roaster) }}
@@ -258,10 +257,16 @@
     </section>
 
     <section class="esp-part" id="shots" aria-label="Shots">
-        <div class="esp-card" data-rows>
+        <div class="esp-card">
             <h2>Shots, newest first</h2>
-            <div class="esp-in">
-                <ul class="esp-list">{% for s in shots %}{{ shot_row(s, picked=True, more=loop.index > shots_shown) }}{% endfor %}</ul>
+            <div class="esp-in" data-rows id="esp-every">
+                <ul class="esp-list">
+                    {% for s in shots %}
+                    {% set more = loop.index > shots_shown %}
+                    {% if loop.changed(s.pulled_at.strftime('%B %Y')) %}<li class="esp-month{% if more %} more{% endif %}">{{ s.pulled_at.strftime('%B %Y') }}</li>{% endif %}
+                    {{ shot_row(s, history=True, more=more) }}
+                    {% endfor %}
+                </ul>
                 {{ show_all(shots, shots_shown, 'Show the newest %d'|format(shots_shown)) }}
             </div>
         </div>
@@ -292,29 +297,41 @@ document.querySelectorAll('.esp-chart').forEach(function (box) {
     svg.addEventListener('pointerdown', point);
 });
 
-// The Best coffee tabs switch in place, and the one last open comes back
+// The Best coffee buttons switch in place, and the one last open comes back
 // (the Taste against list reloads the page).
 (function () {
-    const tabs = [...document.querySelectorAll('.esp-by [role=tab]')];
+    const buttons = [...document.querySelectorAll('.esp-by button')];
     function open(key) {
-        for (const tab of tabs) {
-            const on = tab.dataset.tab === key;
-            tab.setAttribute('aria-selected', on);
-            document.getElementById(tab.getAttribute('aria-controls')).hidden = !on;
+        for (const button of buttons) {
+            const on = button.dataset.tab === key;
+            button.setAttribute('aria-pressed', on);
+            document.getElementById(button.getAttribute('aria-controls')).hidden = !on;
         }
     }
-    tabs.forEach(tab => tab.addEventListener('click', () => {
-        open(tab.dataset.tab);
-        try { localStorage.setItem('espBestTab', tab.dataset.tab); } catch (_) {}
+    buttons.forEach(button => button.addEventListener('click', () => {
+        open(button.dataset.tab);
+        try { localStorage.setItem('espBestTab', button.dataset.tab); } catch (_) {}
     }));
     let saved = null;
     try { saved = localStorage.getItem('espBestTab'); } catch (_) {}
-    if (tabs.some(tab => tab.dataset.tab === saved)) open(saved);
-    document.querySelectorAll('.esp-more').forEach(button => button.addEventListener('click', () => {
-        const all = button.closest('[data-rows]').classList.toggle('all');
+    if (buttons.some(button => button.dataset.tab === saved)) open(saved);
+})();
+
+// Every row, or only the first of them: kept with the page, so the way back
+// from a shot finds the list, and the place in it, as they were.
+document.querySelectorAll('.esp-more').forEach(function (button) {
+    const rows = button.closest('[data-rows]');
+    function show(all) {
+        rows.classList.toggle('all', all);
         button.textContent = all ? button.dataset.less : button.dataset.more;
         button.setAttribute('aria-expanded', all);
-    }));
-})();
+    }
+    button.addEventListener('click', function () {
+        const all = !rows.classList.contains('all');
+        show(all);
+        history.replaceState({ ...history.state, [rows.id]: all }, '');
+    });
+    if (history.state && history.state[rows.id]) show(true);
+});
 </script>
 {% endblock %}

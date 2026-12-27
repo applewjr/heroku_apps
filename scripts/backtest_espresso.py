@@ -46,6 +46,7 @@ FIRST = 80                # scored shots to learn from before the first forecast
 WORLDS = 40
 BAGS, SHOTS = 8, 8        # new bags in each world, and shots from each
 WORKERS = max((os.cpu_count() or 2) // 2, 1)
+GRINDS_FROM = 3           # the grind era of December 2026, whose numbers the grinds below are in
 
 ##### the log #####
 
@@ -59,7 +60,13 @@ class Log:
         self.on = [p['id'] for p in profiles if p['active']]
         self.ran = [s for s in shots if not s['bad']]
         self.usual = esp._usuals(self.ran)
-        self.scored = [s for s in esp.scored(shots) if s['taster'] == JAMES and s['total_s']]
+        self.scored = [s for s in esp.scored(shots) if s['taster'] == JAMES]
+        self.timed = [s for s in self.scored if s['total_s']]     # all a world can be bent to
+        # What the next shot's grind is in, as the page works it out: the next
+        # era already, if the grinder was re-zeroed since the last shot.
+        self.era = esp.grind_era(shots, [z['zeroed_at'] for z in rezeros])
+        self.moved = esp.moved_at(shots, rezeros)
+        self.renumbered = sum(steps for era, steps in self.moved.items() if era > GRINDS_FROM)
         waits = esp._groups([s for s in self.ran if s['total_s'] and s['flow_s']], lambda s: s['profile_id'])
         self.waits = {p: float(np.median([max(s['total_s'] - s['flow_s'], 0) for s in group])) for p, group in waits.items()}
 
@@ -173,7 +180,7 @@ class World:
     def __init__(self, seed, log, kind):
         rng = self.rng = np.random.default_rng(seed)
         self.log, self.kind, self.of = log, kind, KINDS[kind]
-        shots = log.scored
+        shots = log.timed
         taste = np.array([s['taste'] for s in shots], float)
         self.apart = np.array(self.of['apart'])
         self.x = np.array([self._x(np.log(s['total_s']) if kind == 'shot time' else s['grind'] - log.usual[s['bean'], s['grind_era']], s)
@@ -209,7 +216,7 @@ class World:
         self.bend = np.linalg.solve(alike + self.of['cup'] * np.eye(n), taste - drawn - cups)
         self.mean += 4 * self.bend.sum()
         self.lately = lately[n:] + near[n:, :n] @ self.bend
-        self.grinds = rng.normal(8.6, 1.3, BAGS)       # the new beans' usual, about as they were in December 2026
+        self.grinds = rng.normal(8.6 - log.renumbered, 1.3, BAGS)   # the new beans' usual, about as they were in December 2026
 
     def _x(self, first, s):
         return np.array([first, s['out_g'] / s['dose_g'], s['temp_f'], s['dose_g']]) / self.apart
@@ -239,7 +246,7 @@ def same_recipe(shots, bag, log, _now):
     """What to beat: the recipe that did best in the log, on every bag, with
     the grind moved a step after a fast or slow shot and nothing else."""
     last = shots[-1] if shots[-1]['bag_id'] == bag['id'] else None
-    s = {'grind': 8.5, 'dose_g': 19.0, 'out_g': 35.0, 'temp_f': 199.9, 'profile_id': log.on[-1]}
+    s = {'grind': 8.5 - log.renumbered, 'dose_g': 19.0, 'out_g': 35.0, 'temp_f': 199.9, 'profile_id': log.on[-1]}
     if last:
         flow = esp._flow(last)
         s['grind'] = last['grind'] + (flow > esp.FLOW_SLOW) - (flow < esp.FLOW_FAST)
@@ -254,8 +261,7 @@ class Suggested:
         self.which = which
 
     def __call__(self, shots, bag, log, now):
-        era = max(s['grind_era'] for s in shots)
-        pick = esp.suggest(shots, bag, log.on, log.curves, now, JAMES, era)[self.which]
+        pick = esp.suggest(shots, bag, log.on, log.curves, now, JAMES, log.era, log.moved)[self.which]
         return {k: pick[k] for k in esp.SETTINGS}
 
 
@@ -270,7 +276,7 @@ def _pull(job):
     name, seed, kind = job
     world, rng = World(seed, LOG, kind), np.random.default_rng(seed + 1000)
     shots, real = list(LOG.shots), []
-    now, era = shots[-1]['pulled_at'], max(s['grind_era'] for s in shots)
+    now = shots[-1]['pulled_at']
     points, weights = np.polynomial.hermite_e.hermegauss(7)
     for i in range(BAGS * SHOTS):
         b = i // SHOTS
@@ -284,7 +290,7 @@ def _pull(job):
         real.append(weights @ world.taste(s, b, middle + points * TIME_SCATTER) / weights.sum())
         cup = world.taste(s, b, np.array([took]))[0] + world.liking[b] + world.lately[i] + rng.normal() * math.sqrt(world.of['cup'])
         total = float(np.clip(math.exp(took), 10, 110))
-        shots.append({**s, 'bag_id': bag['id'], 'bean': bag['bean'], 'grind_era': era, 'pulled_at': now, 'total_s': total,
+        shots.append({**s, 'bag_id': bag['id'], 'bean': bag['bean'], 'grind_era': LOG.era, 'pulled_at': now, 'total_s': total,
                       'flow_s': max(total - LOG.waits.get(s['profile_id'], 10), 2), 'taste': float(np.clip(round(cup), 1, 10)),
                       'sour': None, 'bitter': None, 'bad': 0, 'taster': JAMES})
     return name, real

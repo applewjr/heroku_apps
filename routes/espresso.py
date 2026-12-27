@@ -239,7 +239,9 @@ def _num(value):
 
 @bp.app_template_filter('espresso_day')
 def _short_day(day):
-    """Dec 26, with the year when it isn't this one."""
+    """Dec 26, with the year when it isn't this one; '' for no day."""
+    if day is None:
+        return ''
     return f'{day:%b} {day.day}' + (f', {day.year}' if day.year != pacific_today().year else '')
 
 
@@ -384,7 +386,7 @@ def espresso_log():
         profiles=[p for p in profiles if p['active'] or (edit and p['id'] == edit['profile_id'])],
         values=edit or (cards['next']['set'] if cards else {}),
         form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON,
-        amounts=esp.AMOUNTS, recent=shots[:-RECENT_SHOTS - 1:-1], total=len(shots), saved=request.args.get('saved'),
+        amounts=esp.AMOUNTS, recent=shots[:-RECENT_SHOTS - 1:-1], total=sum(s['taster'] == who for s in shots), saved=request.args.get('saved'),
         prep=prep, comparing=comparing, not_tasted=NOT_TASTED,
         due=[k['name'] for k in _upkeep(kinds, done, shots) if k['state'] and k['state']['due']])
 
@@ -495,7 +497,16 @@ def espresso_save():
             cursor.execute(f"INSERT INTO espresso_shots ({', '.join(shot)}) "
                            f"VALUES ({', '.join(['%s'] * len(shot))})", tuple(shot.values()))
     # A changed shot may be from a bag long finished: back to the one in use.
-    return redirect(url_for('espresso.espresso_log', bag=None if shot_id else shot['bag_id'], saved=saved))
+    return _shot_done(saved, shot['taster'], bag=None if shot_id else shot['bag_id'])
+
+
+def _shot_done(saved, taster, **log):
+    """Back to the list on History if a changed shot was opened from it, or to
+    the Log page."""
+    if request.form.get('from') == 'history':
+        return redirect(url_for('espresso.espresso_history', who=None if taster == JAMES else taster,
+                                saved=saved, _anchor='shots'))
+    return redirect(url_for('espresso.espresso_log', **log, saved=saved))
 
 
 @bp.route('/espresso/delete', methods=['POST'])
@@ -503,7 +514,7 @@ def espresso_save():
 def espresso_delete():
     with _writing() as cursor:
         cursor.execute('DELETE FROM espresso_shots WHERE id = %s', (_id(),))
-    return redirect(url_for('espresso.espresso_log', saved='Deleted.'))
+    return _shot_done('Deleted.', _text('taster', 20))
 
 
 ##### /espresso/history #####
@@ -512,7 +523,7 @@ def espresso_delete():
 # keeps its size there.
 CHART = {'width': 360, 'height': 220, 'left': 28, 'right': 352, 'top': 10, 'bottom': 192}
 
-# The Best coffee tables show this many rows until Show all.
+# The Best coffee lists show this many rows until Show all.
 BEST_SHOWN = 10
 SHOTS_SHOWN = 20                      # and the list of every shot, this many
 # A row on fewer scored shots than this is greyed: the same settings on the
@@ -654,7 +665,7 @@ def espresso_history():
     return render_template(
         'espresso_history.html', chart=CHART, summary=esp.summary(shots), shots=shots[::-1],
         taste=_taste_chart(shots, done), against=_knob_chart(shots, knob), knob=knob, plots=esp.PLOTS,
-        chart_shots=CHART_SHOTS, who=who, tasters=tasters,
+        who=who, tasters=tasters, saved=request.args.get('saved'),
         # A roaster is the same whatever its case, like a bean (_bean).
         by_roaster=_best(shots, titles, lambda s: s['roaster'].lower()),
         by_coffee=_best(shots, titles, lambda s: s['bean'], fair and fair['coffees']),

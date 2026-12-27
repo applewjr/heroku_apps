@@ -21,7 +21,7 @@
     <div>
         <strong>{{ b.title }}</strong>
         {% if not b.finished %}{{ off_roast(b) }}{% endif %}
-        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}, opened {{ b.opened|espresso_day }}{% if b.finished %}, finished {{ b.finished|espresso_day }}{% endif %}{% if b.roast_date %}, roasted {{ b.roast_date|espresso_day }}{% endif %}{% if b.frozen %}, frozen {{ b.frozen|espresso_day }}{% if b.thawed %} to {{ b.thawed|espresso_day }}{% endif %}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
+        <div class="esp-note">{{ b.roast }}{% if b.decaf %} decaf{% endif %}{% if b.opened %}, opened {{ b.opened|espresso_day }}{% endif %}{% if b.finished %}, finished {{ b.finished|espresso_day }}{% endif %}{% if b.roast_date %}, roasted {{ b.roast_date|espresso_day }}{% endif %}{% if b.frozen %}, frozen {{ b.frozen|espresso_day }}{% if b.thawed %} to {{ b.thawed|espresso_day }}{% endif %}{% endif %}{% if b.notes %}. {{ b.notes }}{% endif %}</div>
         {{ label_said(b) }}
         {% if b.lost or b.developed %}
         <div class="esp-note">{{ [('%.1f%% of its weight lost'|format(b.lost) if b.lost), ('%.0f%% development'|format(b.developed) if b.developed)]|select|join(', ') }}</div>
@@ -459,7 +459,7 @@
                 {% if not u.kept %}
                 <form method="post" action="/espresso/upkeep" onsubmit="return confirm('Delete this?')">
                     <input type="hidden" name="id" value="{{ u.id }}">
-                    <button type="submit" name="delete" value="1" class="esp-chip small">Delete</button>
+                    <button type="submit" name="delete" value="1" class="esp-chip small danger">Delete</button>
                 </form>
                 {% endif %}
             </li>
