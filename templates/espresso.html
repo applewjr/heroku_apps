@@ -296,6 +296,7 @@
 .esp[data-showing=pull] .esp-around,
 .esp[data-showing=score] .esp-around { display: none; }
 
+.esp-due { margin: 14px 0 0; font-size: 15px; font-weight: 600; color: #b42318; }
 .esp-shots { margin: 0; padding: 0; list-style: none; }
 
 .esp-shot {
@@ -389,7 +390,7 @@
             {% if prep %}
             <input type="hidden" name="prep_asked" value="1">
             <fieldset class="esp-choices prep">
-                <legend class="esp-label">Prep{% if not edit %} <span class="esp-hint">Your usual is ticked.</span>{% endif %}</legend>
+                <legend class="esp-label">Prep{% if not edit %} <span class="esp-hint">{% if comparing %}Comparing: {{ comparing }} this time.{% else %}Your usual is ticked.{% endif %}</span>{% endif %}</legend>
                 {% for p in prep %}
                 <label class="esp-choice text"><input type="checkbox" name="prep" value="{{ p.id }}"{% if p.ticked %} checked{% endif %}><span>{{ p.name }}</span></label>
                 {% endfor %}
@@ -476,7 +477,7 @@
             <input type="text" name="notes" id="esp-notes" class="esp-input" enterkeyhint="done" maxlength="255" value="{{ edit.notes if edit else '' }}">
 
             <details{% if edit %} open{% endif %}>
-                <summary>{{ 'Time, bag' if edit else 'Time, grinder re-zeroed' }}</summary>
+                <summary>{{ 'Time, bag' if edit else 'Time' }}</summary>
                 <label class="esp-label" for="esp-when">When{% if not edit %}, if not just now{% endif %}</label>
                 <input type="datetime-local" name="pulled_at" id="esp-when" class="esp-input" step="1" value="{{ edit.pulled_at.strftime('%Y-%m-%dT%H:%M:%S') if edit else '' }}">
                 {% if edit %}
@@ -486,11 +487,6 @@
                     <option value="{{ b.id }}"{% if b.id == edit.bag_id %} selected{% endif %}>{{ b.title }}, opened {{ day(b.opened) }}</option>
                     {% endfor %}
                 </select>
-                {% elif rezeroed %}
-                <p class="esp-note">The grinder was re-zeroed on {{ day(rezeroed) }} (on Setup), so this shot starts the grind numbers over.</p>
-                {% else %}
-                <label class="esp-check"><input type="checkbox" name="rezeroed" value="1"> I re-zeroed the grinder before this shot</label>
-                <p class="esp-note">Re-zeroed earlier? Say so on <a href="/espresso/setup#grinder"><u>Setup</u></a>, so the suggestion knows too.</p>
                 {% endif %}
             </details>
             <div class="esp-bar"><button type="submit" class="esp-save" id="esp-save">{{ 'Save changes' if edit else 'Save shot' }}</button></div>
@@ -505,6 +501,8 @@
     </form>
     {% elif recent %}
     <div class="esp-around">
+        {# Down here, since the set-up screen above is full on a phone. #}
+        {% if due %}<p class="esp-due">Due: <a href="/espresso/setup#upkeep"><u>{{ due|join(', ') }}</u></a></p>{% endif %}
         <h2>Last shots</h2>
         <ul class="esp-shots">
             {% for s in recent %}

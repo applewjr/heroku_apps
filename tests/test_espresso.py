@@ -13,6 +13,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import numpy as np
@@ -50,13 +51,21 @@ PROFILES = [_profile(1, 'A', (30, 9)), _profile(2, 'B', (9, 2), (30, 6)), _profi
 CURVES = esp.curves_of(PROFILES)
 
 
-def _suggest(shots, bag=BAG, profiles=(1, 2, 3), taster='James', era=None):
-    return esp.suggest(shots, bag, list(profiles), CURVES, NOW, taster, era=era)
+def _suggest(shots, bag=BAG, profiles=(1, 2, 3), taster='James', **kwargs):
+    return esp.suggest(shots, bag, list(profiles), CURVES, NOW, taster, **kwargs)
 
 
 def _picks(*args, **kwargs):
     out = _suggest(*args, **kwargs)
     return out['next'], out['safe']
+
+
+def _ran(usual=13.0, days=1, **changes):
+    """A shot that took as long as its grind and dose say it should, on beans
+    whose usual grind is `usual`: 15% longer a step finer, 9% a gram more."""
+    s = _shot(pulled_at=NOW - timedelta(days=days), **changes)
+    total = changes.get('total_s') or 33 * np.exp(-0.15 * (s['grind'] - usual) + 0.09 * (s['dose_g'] - 18))
+    return {**s, 'total_s': round(total), 'flow_s': max(round(total - 10), 2)}
 
 
 def test_no_suggestion_ever_leaves_the_limits():
@@ -90,13 +99,17 @@ def test_a_suggestion_is_never_far_from_the_last_shot():
         assert abs(pick['out_g'] - 30) <= 0.4 * 18 + 0.6
 
 
-@pytest.mark.parametrize('flow, grind', [(12, 11), (16, 12), (38, 14), (45, 15)])
-def test_a_shot_that_ran_fast_or_slow_fixes_the_grind_first(flow, grind):
-    after, safe = _picks([_shot()] * 5 + [_shot(flow_s=flow)])
-    assert after == safe
-    assert (after['grind'], after['out_g'], after['temp_f'], after['profile_id']) == (grind, 38, 200, 1)
-    # Not when it tasted good anyway.
-    assert esp._grind_fix(_shot(flow_s=flow, taste=8.0)) is None
+@pytest.mark.parametrize('total, finer', [(20, True), (24, True), (55, False), (70, False)])
+def test_a_shot_that_ran_fast_or_slow_moves_the_grind_the_right_way(total, finer):
+    # Whoever pulled it: the grinder and the beans are everyone's.
+    for whose in ({}, {'taster': 'Sam', 'taste': None}):
+        shots = [_ran(days=30 - i, bag_id=2 + i % 3, bean=f'bean {i % 3}', grind=12.5 + i % 3 / 2) for i in range(20)]
+        shots += [_ran(days=2), _ran(days=1, total_s=total, taste=4.0) | whose]
+        for pick in _picks(shots):
+            assert (pick['grind'] < 13) is finer and abs(pick['grind'] - 13) <= 2
+    # Not when it tasted good anyway, unless that was to someone else.
+    fix = esp._grind_fix(_ran(total_s=total, taste=8.0), mine=False)
+    assert fix[0] == (-1 if finer else 1) and esp._grind_fix(_ran(total_s=total, taste=8.0)) is None
 
 
 def test_flows_tapped_on_the_page_compare_with_the_scales():
@@ -108,14 +121,10 @@ def test_flows_tapped_on_the_page_compare_with_the_scales():
     assert move > 0 and '40 s' in ran   # what was timed, not what it's taken as
 
 
-@pytest.mark.parametrize('grind, flow, forced', [(8, 12, 6), (5, 12, 4), (4, 12, None), (23, 45, 24), (24, 45, None)])
-def test_a_grind_already_at_its_limit_isnt_the_whole_suggestion(grind, flow, forced):
-    out = _suggest([_shot(grind=grind)] * 5 + [_shot(grind=grind, flow_s=flow)])
-    if forced:
-        assert out['next'] == out['safe'] and out['next']['grind'] == forced
-    else:
-        # There's no finer (or coarser) to go, so it looks for something else.
-        assert 'limit' in out['why'] and out['next'] != out['safe']
+def test_a_grind_at_the_end_of_the_dial_still_gets_a_suggestion():
+    for grind, total in ((4, 20), (24, 70)):
+        out = _suggest([_ran(days=9 - i, grind=grind, usual=grind) for i in range(5)] + [_ran(grind=grind, total_s=total)])
+        assert 'at its limit' in out['why'] and 4 <= out['next']['grind'] <= 24
 
 
 @pytest.mark.parametrize('temp_f, reset', [(188, True), (193, False), (200, False)])
@@ -127,11 +136,9 @@ def test_a_shot_far_outside_the_limits_says_to_reset(temp_f, reset):
             assert abs(pick['temp_f'] - temp_f) <= 4.5
 
 
-def test_a_grind_outside_the_limits_is_stepped_back_from_where_it_was():
-    # The usual is about 11.2, so 13 is as coarse as it goes: one step from
-    # 14, where 12 would be two.
-    for pick in _picks([_shot(grind=11)] * 12 + [_shot(grind=14)]):
-        assert pick['grind'] == 13
+def test_a_grind_outside_the_usual_range_is_stepped_from_where_it_was():
+    for pick in _picks([_ran(days=20 - i, grind=11, usual=11) for i in range(12)] + [_ran(grind=15, usual=11)]):
+        assert 13 <= pick['grind'] < 15
 
 
 def test_a_retired_profile_changes_only_the_profile():
@@ -145,11 +152,13 @@ def test_a_retired_profile_changes_only_the_profile():
 
 
 def test_the_taste_to_expect_is_of_the_numbers_shown():
-    shots = [_shot(dose_g=18.2, out_g=36.4 + i, taste=5.0 + i) for i in range(4)]
-    model, usual = esp.Model(shots, NOW, esp._usuals(shots), CURVES), esp.usual_grind(shots, BAG['bean'], 1)
+    shots = [_ran(days=9 - i, dose_g=18.2, out_g=36.4 + i, taste=5.0 + i) for i in range(4)]
+    times = esp.Times(shots, CURVES)
+    model = esp.Taste(shots, times, CURVES, NOW)
     for pick in _picks(shots):
-        shown = {**pick, 'ratio': pick['out_g'] / pick['dose_g']}
-        assert pick['expect'] == pytest.approx(model.predict([shown], BAG['bean'], usual)[0][0])
+        at, unsure = times.predict([pick], BAG, 1, NOW)
+        assert pick['ratio'] == pick['out_g'] / pick['dose_g'] and pick['seconds'] == pytest.approx(np.exp(at[0]))
+        assert pick['expect'] == pytest.approx(model.predict([pick], BAG['bean'], at, unsure)[0][0])
 
 
 @pytest.mark.parametrize('sour, bitter, out_g', [(1, 0, 39), (0, 1, 38)])
@@ -162,10 +171,10 @@ def test_rounding_the_grams_out_never_makes_a_shot_worse(sour, bitter, out_g):
 
 
 def test_the_model_learns_from_the_newest_shots_only(monkeypatch):
-    # Its memory grows with the square of them: 64 MB at 1,230.
-    learned, real = [], esp.Model
-    monkeypatch.setattr(esp, 'Model', lambda shots, *args: learned.append(shots) or real(shots, *args))
-    shots = [_shot(id=i) for i in range(esp.MODEL_SHOTS + 50)]
+    # Its memory grows with the square of them: 104 MB at 1,230.
+    learned, real = [], esp.Taste
+    monkeypatch.setattr(esp, 'Taste', lambda shots, *args: learned.append(shots) or real(shots, *args))
+    shots = [_ran(days=600 - i, id=i) for i in range(esp.MODEL_SHOTS + 50)]
     _picks(shots)
     assert learned == [shots[50:]]
 
@@ -184,28 +193,27 @@ def test_a_sour_or_bitter_shot_is_never_made_worse(sour, bitter):
 
 
 def test_a_shot_both_sour_and_bitter_points_to_the_puck_not_one_knob():
-    # Moving one knob would only trade one taste for the other.
-    both = _shot(sour=1, bitter=1, taste=4.0)
-    assert esp._way(both) == 0
-    assert esp.UNEVEN in _suggest([_shot()] * 5 + [both])['why']
-    # Said too when it ran fast and the grind comes first.
-    fast = _suggest([_shot()] * 5 + [_shot(sour=2, bitter=1, flow_s=12, taste=3.0)])
-    assert fast['next'] == fast['safe'] and esp.UNEVEN in fast['why']
+    before = [_ran(days=9 - i) for i in range(5)]
+    assert esp.UNEVEN in _suggest(before + [_ran(sour=1, bitter=1, taste=4.0)])['why']
+    # Said too when it ran fast, after that.
+    why = _suggest(before + [_ran(sour=2, bitter=1, total_s=20, taste=3.0)])['why']
+    assert why.startswith('Your last shot from this bag ran fast') and why.endswith(esp.UNEVEN)
     # Not after a shot that went wrong anyway, nor one that was only sour.
-    for last in (_shot(sour=1, bitter=1, bad=1), _shot(sour=2, bitter=0)):
-        assert esp.UNEVEN not in (_suggest([_shot()] * 5 + [last])['why'] or '')
+    for changes in ({'sour': 1, 'bitter': 1, 'bad': 1}, {'sour': 2, 'bitter': 0}):
+        assert esp.UNEVEN not in (_suggest(before + [_ran(**changes)])['why'] or '')
 
 
 def test_a_new_bag_of_a_known_bean_starts_from_its_best_shots():
-    shots = ([_shot(bag_id=1, grind=12, taste=9.0)] * 6 + [_shot(bag_id=1, grind=14, taste=4.0)] * 6)
+    shots = [_ran(days=30 - i, grind=12 if i % 2 else 14, taste=9.0 if i % 2 else 4.0) for i in range(12)]
     _, safe = _picks(shots, {**BAG, 'id': 2})
     assert safe['grind'] <= 12.5
 
 
 def test_a_new_bean_starts_from_the_grind_of_late():
-    shots = [_shot(bag_id=1, bean='long gone', grind=18, taste=9.0)] * 20 + [_shot(bag_id=2, grind=11)] * 10
+    shots = ([_ran(days=400 - i, usual=18, grind=18, bean='long gone', taste=9.0) for i in range(20)]
+             + [_ran(days=12 - i, usual=11, grind=11, bag_id=2, bean='another') for i in range(10)])
     for pick in _picks(shots, {'id': 3, 'bean': 'never pulled'}):
-        assert abs(pick['grind'] - 11) <= esp.GRIND_FROM_USUAL
+        assert abs(pick['grind'] - 11) <= 2.5
 
 
 def test_the_first_shot_ever_gets_a_suggestion():
@@ -217,7 +225,7 @@ def test_the_first_shot_ever_gets_a_suggestion():
 @pytest.mark.parametrize('grind, flow, usual', [(6.5, 45, 8.5), (12, 10, 10)])
 def test_one_wild_shot_moves_the_usual_grind_two_steps_at_most(grind, flow, usual):
     wild = _shot(grind=grind, flow_s=flow)
-    assert esp.usual_grind([wild], BAG['bean'], 1) == usual
+    assert esp._usual([wild]) == usual
     # So Sam, who hasn't pulled from this bag, starts near the fix and not
     # far past it (6.5 choking once gave a 12).
     sams = [_shot(bag_id=2, bean='another', grind=9, taster='Sam')] * 5
@@ -233,15 +241,13 @@ def test_following_the_suggestions_doesnt_walk_the_grind_away():
         pick = _suggest(shots, profiles=[1])['next']
         shots.append(_shot(pulled_at=NOW - timedelta(days=99 - i), taste=6.0,
                            flow_s=round(23 + 2.3 * (13 - pick['grind'])), **{k: pick[k] for k in esp.SETTINGS}))
-    assert abs(esp.usual_grind(shots, BAG['bean'], 1) - 13) < 1
+    assert abs(esp._usual(shots) - 13) < 1 and abs(pick['grind'] - 13) <= 2
 
 
 def test_grind_numbers_from_before_a_re_zero_are_not_used():
     old = [_shot(grind=20, grind_era=1, taste=10.0)] * 10
     for pick in _picks(old + [_shot(grind=12, grind_era=2)] * 2):
         assert abs(pick['grind'] - 12) <= 1
-    # Nor when the only shot since went wrong.
-    assert esp.usual_grind(old, BAG['bean'], 2) == esp.START['grind']
 
 
 def test_a_re_zero_said_between_shots_starts_the_next_one_over():
@@ -254,14 +260,8 @@ def test_a_re_zero_said_between_shots_starts_the_next_one_over():
     assert esp.grind_era(shots, [NOW - 2 * hour, NOW - hour]) == 3
     assert esp.grind_era(shots, [NOW - timedelta(days=3)]) == 2
     assert esp.grind_era(shots, [NOW - hour], at=NOW - 2 * hour) == 2
-    # The suggestion made right after it already leaves the old grinds behind.
-    old = [_shot(grind=20, taste=10.0)] * 10
-    for pick in _picks(old):
-        assert abs(pick['grind'] - 20) <= 1
-    after = _suggest(old, era=2)
-    for pick in (after['next'], after['safe']):
-        assert abs(pick['grind'] - esp.START['grind']) <= 1
-    assert 're-zeroed' in after['why']
+    # The suggestion made right after it says so.
+    assert 're-zeroed' in _suggest([_shot(grind=20)] * 10, era=2)['why']
 
 
 def test_days_in_the_freezer_dont_count_toward_days_off_roast():
@@ -281,70 +281,57 @@ def test_a_bad_shot_teaches_it_nothing():
 
 
 def test_each_taster_gets_suggestions_from_their_own_taste():
-    james = [_shot(temp_f=198, taste=9.0)] * 8 + [_shot(temp_f=202, taste=3.0)] * 8
-    # Someone who likes the opposite, and whose last shot was bitter.
-    sam = [_shot(temp_f=202, taste=9.0, taster='Sam')] * 8 + [_shot(temp_f=198, taste=3.0, taster='Sam')] * 8
-    bitter = _shot(temp_f=202, taste=8.0, bitter=2, taster='Sam')
-    assert _picks(james + sam + [bitter]) == _picks(james)
-    assert _picks(sam + james, taster='Sam') == _picks(sam, taster='Sam')
-    assert _picks(james)[1]['temp_f'] < 200 < _picks(sam, taster='Sam')[1]['temp_f']
-    # A bean's usual grind is the machine's doing, so that's everyone's.
-    finer = [_shot(grind=10, taster='Sam')] * 10
-    assert _picks([_shot(bag_id=2, bean='another', grind=18)] + finer)[1]['grind'] <= 12
-    # And a first shot is suggested without anyone else's taste.
+    james = [_ran(days=60 - i, temp_f=198 + 4 * (i % 2), taste=9.0 - 6 * (i % 2)) for i in range(16)]
+    sam = [_ran(days=60 - i, temp_f=202 - 4 * (i % 2), taste=9.0 - 6 * (i % 2), taster='Sam') for i in range(16)]
+    assert _picks(james + sam)[1]['temp_f'] < 200 < _picks(james + sam, taster='Sam')[1]['temp_f']
+    # A first shot is suggested without anyone else's taste, on the grind
+    # everyone's shots say.
     after, safe = _picks(james, taster='Sam')
-    assert after == safe and after['expect'] is None
+    assert after == safe and after['expect'] is None and abs(after['grind'] - 13) <= 1
 
 
-@pytest.mark.parametrize('flow, grinds', [(12, (8, 11)), (15, (8, 12)), (38, (14, 24)), (45, (15, 24))])
-def test_a_shot_that_ran_fast_or_slow_for_someone_else_limits_your_grind(flow, grinds):
-    # The grinder and the beans are everyone's, so it would run the same for
-    # James, however it tasted to Sam.
-    james = [_shot()] * 5
-    sams = _shot(flow_s=flow, taste=9.0, taster='Sam')
-    out = _suggest(james + [sams])
+@pytest.mark.parametrize('total, sour, bitter', [(20, 0, 2), (20, 0, 1), (55, 2, 0), (70, 1, 0)])
+def test_a_fast_shot_goes_finer_though_it_was_bitter_and_the_rest_is_made_no_worse(total, sour, bitter):
+    # Finer pulls toward bitter, but nothing else can fix how it ran.
+    way = 1 if bitter else -1       # which way is finer, cooler and shorter
+    out = _suggest([_ran(days=20 - i) for i in range(8)] + [_ran(total_s=total, sour=sour, bitter=bitter, taste=4.0)])
+    assert 'limit' not in out['why']
     for pick in (out['next'], out['safe']):
-        assert grinds[0] <= pick['grind'] <= grinds[1]
-        assert (pick['dose_g'], pick['temp_f']) == (18, 200)   # the rest is still James's own
-    assert out['why'].startswith(f"Sam's last shot from this bag, at grind 13, ran {'fast' if flow < 23 else 'slow'}")
-    # Also on a bag James hasn't pulled from yet, and for someone with no
-    # shots at all.
-    elsewhere = [_shot(bag_id=2)] * 5
-    for pick in _picks(elsewhere + [sams]) + _picks([{**sams, 'taster': 'James'}], taster='Sam'):
-        assert grinds[0] <= pick['grind'] <= grinds[1]
-    # Not once James has pulled from it since, nor from a shot that gushed,
+        assert (13 - pick['grind']) * way > 0
+        assert (200 - pick['temp_f']) * way >= 0 and (38 / 18 - pick['ratio']) * way > -1e-9
+
+
+def test_someone_elses_fast_shot_counts_however_far_it_was_from_yours():
+    james = [_ran(days=20 - i) for i in range(8)]
+    sams = _ran(grind=8, total_s=20, taster='Sam')
+    for shots in (james + [sams], [sams], [{**s, 'taste': None} for s in james] + [sams]):
+        out = _suggest(shots)
+        assert out['why'].startswith("Sam's last shot from this bag ran fast (10 s), so this one is ground finer.")
+        assert all(4 <= pick['grind'] < 8 for pick in (out['next'], out['safe']))
+
+
+def test_only_the_newest_good_shot_from_the_bag_moves_the_grind():
+    james = [_ran(days=20 - i) for i in range(6)]
+    sams = _ran(total_s=20, taste=9.0, taster='Sam')
+    said = "Sam's last shot from this bag ran fast (10 s), so this one is ground finer."
+    assert _suggest(james + [sams])['why'] == said
+    # On a bag James hasn't pulled from yet, too.
+    assert _suggest([{**s, 'bag_id': 2} for s in james] + [sams])['why'] == said
+    # Not once someone has pulled from it since, nor from a shot that gushed,
     # nor one from another bag.
-    assert 'Sam' not in (_suggest(james + [sams, _shot()])['why'] or '')
-    assert _picks(james + [{**sams, 'bad': 1}]) == _picks(james)
-    assert 'Sam' not in (_suggest(james + [{**sams, 'bag_id': 2}])['why'] or '')
+    for after in ([sams, _ran(days=0)], [{**sams, 'bad': 1}], [{**sams, 'bag_id': 2}]):
+        assert _suggest(james + after)['why'] is None
 
 
-def test_your_own_fast_shot_still_counts_after_someone_elses():
-    out = _suggest([_shot()] * 5 + [_shot(flow_s=12, taste=3.0), _shot(taster='Sam')])
-    assert out['next'] == out['safe'] and out['next']['grind'] == 11
-    assert out['why'] == 'Your last shot ran fast (12 s), so grind finer first.'
-    # And someone else's since can hold it back further.
-    out = _suggest([_shot()] * 5 + [_shot(flow_s=15, taste=3.0), _shot(grind=11, flow_s=12, taster='Sam')])
-    assert out['next']['grind'] == 9 and out['why'].startswith("Sam's last shot")
-
-
-def test_a_shot_nobody_tasted_says_how_the_beans_ran_but_not_how_they_taste():
-    tasted = [_shot(taste=5.0), _shot(grind=14, taste=6.0), _shot(temp_f=202, taste=7.0)]
-    # Its settings teach the model nothing.
-    elsewhere = _shot(bag_id=9, bean='other beans', grind=16, temp_f=195, taste=None)
-    assert _picks([elsewhere] + tasted) == _picks(tasted)
-    # One that ran fast still fixes the grind, as one that tasted bad would;
-    # one that tasted good is let off.
-    out = _suggest([_shot()] * 5 + [_shot(flow_s=12, taste=None)])
-    assert out['next'] == out['safe'] and out['next']['grind'] == 11
-    assert out['why'] == 'The last shot ran fast (12 s), so grind finer first.'
-    assert 'fast' not in (_suggest([_shot()] * 5 + [_shot(flow_s=12, taste=9.0)])['why'] or '')
-    # Someone else's limits your grind, and counts toward the bean's usual grind.
-    james = [_shot()] * 5
-    for pick in _picks(james + [_shot(flow_s=12, taste=None, taster='Sam')]):
-        assert 8 <= pick['grind'] <= 11
-    finer = [_shot(grind=10, taster='Sam', taste=None)] * 10
-    assert _picks([_shot(bag_id=2, bean='another', grind=18)] + finer)[1]['grind'] <= 12
+def test_a_shot_nobody_tasted_says_how_the_beans_ran_but_not_how_they_taste(monkeypatch):
+    learned, real = [], esp.Taste
+    monkeypatch.setattr(esp, 'Taste', lambda shots, *args: learned.append(shots) or real(shots, *args))
+    tasted = [_ran(days=9 - i, taste=5.0 + i % 3) for i in range(6)]
+    out = _suggest(tasted + [_ran(total_s=20, taste=None)])
+    assert learned == [tasted]
+    # One that ran fast still moves the grind; one that tasted good is let off.
+    assert out['why'] == 'Your last shot from this bag ran fast (10 s), so this one is ground finer.'
+    assert out['next']['grind'] < 13 and _suggest(tasted + [_ran(total_s=20, taste=9.0)])['why'] is None
     # Someone who has only ever had untasted shots starts from the standard.
     out = _suggest([_shot(taster='Sam', taste=None)], taster='Sam')
     assert out['next']['expect'] is None and out['why'] == 'Nothing tasted yet, so this is a standard starting point.'
@@ -363,8 +350,11 @@ def test_versions_of_a_profile_teach_each_other():
     profiles = [_profile(1, 'E', (15, 1), (4, 3), (30, 9)), _profile(2, 'E', (12.5, 1), (4, 3), (30, 9)),
                 _profile(3, 'B', (3, 2), (6, 6), (30, 9)), _profile(4, 'B', (4, 2), (6, 6), (30, 9))]
     shots = [_shot(profile_id=1, taste=9.0)] * 5 + [_shot(profile_id=3, taste=3.0)] * 5
-    model = esp.Model(shots, NOW, esp._usuals(shots), esp.curves_of(profiles))
-    expected, _doubt, near = model.predict([{**esp._of_shot(shots[0]), 'profile_id': i} for i in (1, 2, 3, 4)], BAG['bean'], 13)
+    curves = esp.curves_of(profiles)
+    settings = [{**esp._of_shot(shots[0]), 'profile_id': i} for i in (1, 2, 3, 4)]
+    # All taking as long, so only the curve differs.
+    expected, _doubt, near = esp.Taste(shots, esp.Times(shots, curves), curves, NOW).predict(
+        settings, BAG['bean'], np.full(4, np.log(33)), np.zeros(4))
     assert expected[0] > expected[1] > 6 > expected[3] > expected[2]
     assert 0 < near[1] < near[0]
 
@@ -422,6 +412,205 @@ def test_a_profile_to_try_goes_where_it_costs_least():
     assert _to_try(tried, best)['replaces']['id'] == 2
 
 
+def _seconds(shots, bag=BAG, era=1, moved=None, **setting):
+    """What Times expects of a shot: (seconds, how far out in log seconds)."""
+    at, spread = esp.Times(shots, CURVES, moved=moved).predict([_shot(**setting)], bag, era, NOW)
+    return float(np.exp(at[0])), float(np.sqrt(spread[0]))
+
+
+def test_finer_and_fuller_shots_take_longer():
+    shots = [_ran(days=40 - i, grind=12 + i % 4 / 2) for i in range(12)]
+    usual, _ = _seconds(shots)
+    assert _seconds(shots, grind=12)[0] > usual * 1.08 > usual > _seconds(shots, grind=14)[0] * 1.08
+    assert _seconds(shots, dose_g=19)[0] > usual * 1.04
+
+
+def test_a_bag_that_runs_slow_is_known_after_two_shots():
+    others = [_ran(days=60 - i, bag_id=2 + i % 3, bean=f'bean {i % 3}') for i in range(30)]
+    slow = [_ran(days=2 - i, usual=15) for i in range(2)]      # it takes 45 s at 13, not 33
+    before, unsure = _seconds(others)
+    after, surer = _seconds(others + slow)
+    assert before < 36 and after > 39 and surer < unsure
+    # And only these beans: another new bag starts from the rest.
+    assert _seconds(others + slow, {'id': 9, 'bean': 'never pulled'})[0] < after - 2
+
+
+def test_every_shot_says_how_the_beans_run_whoever_tasted_it():
+    sams = [_ran(days=3, usual=15, taster='Sam', taste=None)] * 3
+    assert _seconds(sams)[0] > 37
+
+
+def test_nothing_logged_or_timed_still_gives_a_time():
+    for shots in ([], [_shot(total_s=None, flow_s=None)]):
+        seconds, unsure = _seconds(shots)
+        assert 25 < seconds < 40 and unsure > 0.3
+
+
+def test_after_a_re_zero_the_beans_still_differ_as_they_did():
+    old = [_ran(days=60 - i, usual=15 if i % 2 else 12, bag_id=1 + i % 2, bean=f'bean {i % 2}') for i in range(40)]
+    new = [_ran(days=9 - i, usual=8, grind=8, grind_era=2, bag_id=5, bean='another') for i in range(8)]
+    slow, fast = (_seconds(old + new, {'id': 7 + i, 'bean': f'bean {i}'}, era=2, grind=8)[0] for i in (1, 0))
+    assert slow > fast * 1.15
+
+
+def test_how_far_the_numbers_moved_at_a_re_zero_gives_the_first_grind_after_it():
+    old = [_ran(days=40 - i) for i in range(20)]
+    # The old 13 is 8.5 now, so a shot at 8.5 should run as 13 did.
+    assert _seconds(old, era=2, moved={2: 4.5}, grind=8.5)[0] == pytest.approx(_seconds(old)[0], rel=0.12)
+    told = _suggest(old, era=2, moved={2: 4.5})
+    assert abs(told['safe']['grind'] - 8.5) <= 1.5 and 'in the new numbers' in told['why']
+    assert "don't count" in _suggest(old, era=2)['why']
+
+
+def test_a_re_zero_belongs_to_the_shots_after_it():
+    shots = [_ran(days=9), _ran(days=5, grind_era=2), _ran(days=4, grind_era=2)]
+    day = timedelta(days=1)
+    rezeros = [{'zeroed_at': shots[1]['pulled_at'], 'moved': 4.5},      # at that shot's own time
+               {'zeroed_at': NOW - 2 * day, 'moved': 1.0}, {'zeroed_at': NOW - day, 'moved': -0.5},   # both since the last shot
+               {'zeroed_at': NOW - 8 * day, 'moved': None}]
+    assert esp.moved_at(shots, rezeros) == {2: 4.5, 3: 0.5}
+
+
+def test_two_re_zeros_with_only_a_gusher_between_them_still_get_a_suggestion():
+    # No good shot is in either of the last two eras.
+    out = _suggest([_ran(days=40 - i) for i in range(10)] + [_ran(days=2, grind_era=2, bad=1)], era=3)
+    assert 're-zeroed' in out['why'] and 4 <= out['next']['grind'] <= 24
+
+
+def test_the_grind_for_a_time_takes_that_time():
+    shots = [_ran(days=40 - i, grind=12 + i % 4 / 2) for i in range(12)]
+    times = esp.Times(shots, CURVES)
+    grinds = times.grinds_for(np.log([30, 45]), [_shot(), _shot(dose_g=19)], BAG, 1, NOW)
+    at, _ = times.predict([_shot(grind=grinds[0]), _shot(grind=grinds[1], dose_g=19)], BAG, 1, NOW)
+    assert np.exp(at) == pytest.approx([30, 45])
+
+
+def test_it_learns_the_time_that_tastes_best_not_the_number_on_the_dial():
+    # On one bean 40 s is grind 12, on another 15. Each tastes best there.
+    shots = []
+    for i in range(36):
+        usual, bean = ((13.3, 'a'), (16.3, 'b'))[i % 2]
+        shot = _ran(days=40 - i, usual=usual, grind=usual - 1.3 + (i // 2 % 5 - 2), bag_id=2 + i % 2, bean=bean)
+        shots.append({**shot, 'taste': 8.0 - 12 * abs(np.log(shot['total_s'] / 40))})
+    shots += [_ran(days=2, usual=10.3, grind=10.3, taste=6.0)] * 3      # a third bean: 33 s at 10.3, so 40 s is 9
+    pick = _suggest(shots, profiles=[1])['safe']
+    assert 36 <= pick['seconds'] <= 45 and 8.5 <= pick['grind'] <= 9.5
+
+
+def test_a_run_of_low_scores_lowers_what_to_expect_and_keeps_what_was_learned():
+    good = [_ran(days=700 - i, temp_f=198 + 4 * (i % 2), taste=8.0 - 3 * (i % 2)) for i in range(40)]
+    low = [_ran(days=20 - i, temp_f=200, taste=3.0, bag_id=2, bean='another') for i in range(15)]
+    pick = _suggest(good + low, {'id': 3, 'bean': 'never pulled'}, profiles=[1])['safe']
+    assert pick['expect'] < 5.5 and pick['temp_f'] < 200
+
+
+def test_a_shot_that_wasnt_timed_still_teaches_taste():
+    shots = [_ran(days=30 - i, temp_f=198 + 4 * (i % 2), taste=9.0 - 5 * (i % 2)) for i in range(16)]
+    shots = [{**s, 'total_s': None, 'flow_s': None} for s in shots]
+    assert _suggest(shots, profiles=[1])['safe']['temp_f'] < 200
+
+
+def test_not_knowing_the_time_makes_it_less_sure_of_the_taste():
+    shots = [_ran(days=30 - i, taste=6.0 + i % 2) for i in range(20)]
+    model = esp.Taste(shots, esp.Times(shots, CURVES), CURVES, NOW)
+    at = np.log([33.0, 33.0])
+    expected, doubt, near = model.predict([{**_shot(), 'ratio': 38 / 18}] * 2, BAG['bean'], at, np.array([0.0, 0.1]))
+    assert near[0] > near[1] and expected[0] == pytest.approx(expected[1], abs=0.3) and (doubt > 0).all()
+
+
+def _varied(seed, with_it, without):
+    """120 shots on six bags, every other one with the tool, varying by these."""
+    rng = np.random.default_rng(seed)
+    shots = [_ran(days=120 - i, grind=12.5 + i % 3 / 2, bag_id=i // 20, bean=f'bean {i // 20}', usual=12 + i // 20 / 2) for i in range(120)]
+    return [{**s, 'total_s': s['total_s'] * np.exp(rng.normal(0, without if i % 2 else with_it))} for i, s in enumerate(shots)]
+
+
+def test_a_tool_that_steadies_shots_shows_and_one_that_doesnt_says_so():
+    used = [i % 2 == 0 for i in range(120)]
+    better = [esp.steadiness(esp.Times(_varied(seed, 0.08, 0.16), CURVES), used) for seed in range(20)]
+    same = [esp.steadiness(esp.Times(_varied(seed, 0.145, 0.145), CURVES), used) for seed in range(20)]
+    assert sum(s['high'] < 1 for s in better) >= 18 and sum(s['low'] > 1 for s in better) == 0
+    assert sum(s['high'] < 1 or s['low'] > 1 for s in same) <= 8      # 1 in 5 by luck
+    assert np.mean([s['with'] for s in better]) < 0.11 < 0.13 < np.mean([s['without'] for s in better])
+    assert abs(np.mean([s['longer'] for s in same])) < 0.03
+
+
+def test_a_tool_with_too_few_shots_has_no_verdict():
+    times = esp.Times([_ran(days=9 - i) for i in range(8)], CURVES)
+    assert esp.steadiness(times, [True] + [False] * 6 + [None]) is None
+
+
+def test_two_shots_alike_to_the_second_give_no_verdict_rather_than_an_error():
+    times = SimpleNamespace(inverse=np.eye(4), weights=np.array([0.1, 0.3, 0.2, 0.2]))
+    assert esp.steadiness(times, [True, True, False, False]) is None
+    assert esp.steadiness(times, [False, False, True, True])['ratio'] == 0
+
+
+def test_compared_tools_take_turns_in_pairs_in_no_set_order():
+    for compared, both in (([4, 7], {4, 7}), ([4], {4, None})):
+        turns = [esp.prep_turn(compared, n) for n in range(200)]
+        assert all(set(turns[i:i + 2]) == both for i in range(0, 200, 2))
+        assert 35 <= sum(turns[i] == 4 for i in range(0, 200, 2)) <= 65      # which goes first is a coin toss
+
+
+def test_only_shots_from_when_both_were_in_use_are_compared():
+    used = [{1}, None, {1}, {1, 2}, {2, 9}, {1}, set(), {2}]
+    assert esp.prep_sides(used, [2, 1]) == [None, None, None, None, True, False, None, True]
+    assert esp.prep_sides(used, [2]) == [None, None, None, True, True, False, False, True]
+    assert esp.prep_sides(used[:3], [2, 1]) == [None] * 3 == esp.prep_sides(used[:3], [2])
+
+
+def test_a_coffee_is_judged_on_the_same_recipe_and_by_how_many_shots_it_had():
+    # Beans a and b taste the same, but b was pulled far too fast.
+    shots = [_ran(days=60 - i, bean='ab'[i % 2], bag_id=i % 2, total_s=33 if i % 2 == 0 else 18, taste=7.0 if i % 2 == 0 else 4.0) for i in range(30)]
+    shots += [_ran(days=90 - i, bean='c', bag_id=3, total_s=33 if i % 2 else 18, taste=7.0 if i % 2 else 4.0) for i in range(20)]
+    shots += [_ran(days=2, bean='lucky', bag_id=4, taste=10.0)]
+    coffees = esp.fair_scores(shots, PROFILES, {}, NOW, 'James')['coffees']
+    assert coffees['a'][0] - coffees['b'][0] < 1.0          # not the 3 their averages say
+    assert coffees['lucky'][0] < 8.5 and coffees['lucky'][1] > coffees['a'][1]
+
+
+def test_a_profile_is_judged_apart_from_the_coffees_it_was_pulled_on():
+    # Profile 1 got the good beans, 2 the poor ones, and both were pulled on c,
+    # where 2 did better.
+    def shots(bean, bag, profile, taste):
+        return [_ran(days=60 - i, bean=bean, bag_id=bag, profile_id=profile, taste=taste) for i in range(12)]
+    log = shots('a', 1, 1, 9.0) + shots('b', 2, 2, 5.0) + shots('c', 3, 1, 5.0) + shots('c', 3, 2, 7.0)
+    raw = {p: average for p, _n, average, _best in esp.averages(log, lambda s: s['profile_id'])}
+    fair = esp.fair_scores(log, PROFILES, {}, NOW, 'James')['profiles']
+    assert raw[1] - raw[2] == 1.0 and fair[1] - fair[2] < 0.5
+    assert esp.fair_scores([_ran(taste=None)], PROFILES, {}, NOW, 'James') is None
+    assert esp.fair_scores(log, [{**p, 'active': 0} for p in PROFILES], {}, NOW, 'James') is None
+
+
+@pytest.mark.parametrize('notes, family', [('Milk Chocolate, Toasted Almond', 'Chocolate, nut or caramel'), ('blackberry & lime', 'Fruit or floral'),
+                                           ('Cherry, cocoa', 'Both'), ('Balanced', 'Neither'), ('', 'Neither')])
+def test_a_bags_notes_put_it_in_a_flavor_family(notes, family):
+    assert esp.flavor_family(notes) == family
+
+
+def test_the_flavors_he_likes_show_once_enough_bags_say_so():
+    rng = np.random.default_rng(3)
+    shots = [_ran(days=200 - i, bag_id=i // 8, bean=f'bean {i // 8}', taste=float(np.clip(round(6.5 - 1.5 * (i // 8 % 2) + rng.normal()), 1, 10)))
+             for i in range(160)]
+    notes = {bag: 'Lemon, jasmine' if bag % 2 else 'Dark chocolate' for bag in range(20)}
+    (best, bags, n, better, unsure), base = esp.fair_scores(shots, PROFILES, notes, NOW, 'James')['flavors']
+    assert (best, bags, n) == ('Chocolate, nut or caramel', 10, 80) and 0.7 < better < 2.3 and 0.1 < unsure < 0.6
+    assert base == (esp.FRUITY, 10, 80, 0.0, 0.0)
+    # With nothing to hold them against, there's nothing to say.
+    assert esp.fair_scores(shots, PROFILES, {}, NOW, 'James')['flavors'] == []
+
+
+@pytest.mark.parametrize('every_days, every_shots, due', [(7, None, True), (8, None, False), (None, 3, True), (None, 4, False),
+                                                          (8, 3, True), (None, None, False)])
+def test_upkeep_is_due_by_days_or_shots_whichever_comes_first(every_days, every_shots, due):
+    kind, day = {'every_days': every_days, 'every_shots': every_shots}, timedelta(days=1)
+    shots = [_shot(pulled_at=NOW - n * day) for n in (9, 8, 3, 2, 1)]
+    state = esp.upkeep_state(kind, [NOW - 30 * day, NOW - 7 * day], shots, NOW)
+    assert state == {'last': NOW - 7 * day, 'days': 7, 'shots': 3, 'due': due}
+    assert esp.upkeep_state(kind, [], shots, NOW) is None
+
+
 def test_the_known_curves_can_be_programmed_and_hold_pressure():
     curves = [esp.curve(c.steps) for c in esp.KNOWN_CURVES]
     for known in esp.KNOWN_CURVES:
@@ -455,7 +644,7 @@ def _tables():
         sql = re.sub(r'--.*', '', f.read())
     found = re.findall(r'CREATE TABLE (\w+) \((.*?)\n\) ENGINE', sql, re.S)
     assert [name for name, _ in found] == ['espresso_bags', 'espresso_profiles', 'espresso_shots', 'espresso_rezeros',
-                                           'espresso_prep']
+                                           'espresso_prep', 'espresso_upkeep_kinds', 'espresso_upkeep']
     for name, body in found:
         lines = [line.strip() for line in re.split(r',\s*\n', body)]
         lines = [re.sub(r'^id\s+INT\s+NOT NULL AUTO_INCREMENT', 'id INTEGER', line) for line in lines]
@@ -502,6 +691,7 @@ class _Tables:
 @pytest.fixture
 def db(monkeypatch):
     tables = _Tables()
+    tables.conn.execute("INSERT INTO espresso_upkeep_kinds (id, name, rezero) VALUES (1, 'Grinder re-zero', 1)")
     monkeypatch.setattr(route, 'db_cursor', tables)
     return tables
 
@@ -534,7 +724,7 @@ FORM = {'form_id': 'abcd1234abcd1234', 'bag_id': '1', 'profile_id': '2', 'grind'
 
 GETS = ['/espresso', '/espresso/history', '/espresso/setup']
 POSTS = ['/espresso/log', '/espresso/delete', '/espresso/bag', '/espresso/bag_finish', '/espresso/bag_thaw',
-         '/espresso/rezero', '/espresso/prep', '/espresso/profile', '/espresso/profile_active']
+         '/espresso/upkeep', '/espresso/upkeep_kind', '/espresso/prep', '/espresso/profile', '/espresso/profile_active']
 
 
 def test_nothing_opens_without_the_password(client):
@@ -631,8 +821,9 @@ def test_a_shot_can_be_sour_and_bitter_and_the_form_to_change_it_says_so(admin, 
     assert 'name="sour" value="1" checked' in page and 'name="bitter" value="2" checked' in page
 
 
-def test_what_a_setting_was_shows_once_when_both_picks_are_the_same(admin, log):
-    # A shot that ran fast: both suggestions fix the grind, and are the same.
+def test_what_a_setting_was_shows_once_when_both_picks_are_the_same(admin, log, monkeypatch):
+    # With no credit for doubt, both are the one expected to taste best.
+    monkeypatch.setattr(esp, 'EXPLORE', 0)
     assert admin.post('/espresso/log', data={**FORM, 'flow_s': '12', 'taste': '3'}).status_code == 302
     page = _page(admin, '/espresso?bag=1')
     assert _suggested(page)['next'] == _suggested(page)['safe']
@@ -651,35 +842,34 @@ def test_a_form_sent_twice_saves_one_shot(admin, log):
 
 
 def _rezeros(db):
-    return db.rows('SELECT * FROM espresso_rezeros')
+    return db.rows('SELECT * FROM espresso_upkeep WHERE kind_id = 1')
 
 
-def test_re_zeroing_the_grinder_starts_its_numbers_over(admin, log):
-    for form_id, extra in (('a', {}), ('b', {'rezeroed': '1'}), ('c', {})):
-        admin.post('/espresso/log', data={**FORM, 'form_id': form_id, **extra})
-    assert [s['grind_era'] for s in log.shots()] == [2, 2, 3, 3]
-    # Kept, so Setup can say when it was.
-    assert [z['zeroed_at'] for z in _rezeros(log)] == [datetime(2026, 12, 3, 8, 30)]
+def _rezero(admin, **form):
+    return admin.post('/espresso/upkeep', data={'kind_id': '1', **form})
 
 
 def test_a_re_zero_said_on_setup_starts_the_next_shot_over_once(admin, log):
-    assert admin.post('/espresso/rezero', data={'notes': 'burrs cleaned'}).status_code == 302
-    assert admin.post('/espresso/rezero', data={}).status_code == 302   # a second tap
+    assert _rezero(admin, notes='burrs cleaned').status_code == 302
+    assert _rezero(admin).status_code == 302   # a second tap
     assert [z['notes'] for z in _rezeros(log)] == ['burrs cleaned']
     for path in GETS:
         assert admin.get(path).status_code == 200, path
-    # Ticking the shot's box too doesn't count it twice.
-    for form_id, extra in (('a', {'rezeroed': '1'}), ('b', {})):
-        assert admin.post('/espresso/log', data={**FORM, 'form_id': form_id, 'pulled_at': '', **extra}).status_code == 302
-    assert [s['grind_era'] for s in log.shots()] == [2, 3, 3] and len(_rezeros(log)) == 1
+    # A shot from before it, logged late, is still in the old numbers.
+    for form_id, pulled_at in (('late', FORM['pulled_at']), ('a', ''), ('b', '')):
+        assert admin.post('/espresso/log', data={**FORM, 'form_id': form_id, 'pulled_at': pulled_at}).status_code == 302
+    assert [s['grind_era'] for s in log.shots()] == [2, 2, 3, 3]
     # A shot has its era now, so it's too late to undo.
-    admin.post('/espresso/rezero', data={'undo': '1'})
+    assert 'name="delete"' not in _page(admin, '/espresso/setup')
+    admin.post('/espresso/upkeep', data={'id': _rezeros(log)[0]['id'], 'delete': '1'})
     assert len(_rezeros(log)) == 1
 
 
 def test_a_re_zero_said_by_mistake_can_be_undone_before_the_next_shot(admin, log):
-    admin.post('/espresso/rezero', data={})
-    assert admin.post('/espresso/rezero', data={'undo': '1'}).status_code == 302
+    _rezero(admin)
+    undo = {'id': _rezeros(log)[0]['id'], 'delete': '1'}
+    assert f'name="id" value="{undo["id"]}"' in _page(admin, '/espresso/setup')
+    assert admin.post('/espresso/upkeep', data=undo).status_code == 302
     assert _rezeros(log) == []
     admin.post('/espresso/log', data={**FORM, 'pulled_at': ''})
     assert log.shots()[-1]['grind_era'] == 2
@@ -720,6 +910,67 @@ def test_the_usual_prep_is_ticked_and_each_shot_keeps_what_it_used(admin, log):
     assert [s['prep'] for s in log.shots()][1:3] == ['1,2', '2,3']
 
 
+def test_prep_being_compared_takes_turns(admin, log):
+    _prep_list(admin, ('WDT', 'compare'), ('Blind shaker', 'compare'), ('Puck screen', 'usual'))
+    seen = []
+    for i in range(4):
+        page = _page(admin, '/espresso')
+        offered = _offered(page)
+        assert offered[3] and offered[1] != offered[2]      # exactly one of the two, and the usual ones as ever
+        assert f"Comparing: {'WDT' if offered[1] else 'Blind shaker'} this time." in page
+        seen.append(offered[1])
+        used = [str(p) for p, on in offered.items() if on]
+        assert admin.post('/espresso/log', data={**FORM, 'form_id': f'form{i}', 'prep_asked': '1', 'prep': used}).status_code == 302
+    assert seen[1] != seen[2]      # shots 2 and 3 of the log are a pair
+    # Two at a time, whether it's a new one or one on the list. One already on Compare can be told so again.
+    assert admin.post('/espresso/prep', data={'name': 'Tamper', 'state': 'compare'}).status_code == 400
+    assert admin.post('/espresso/prep', data={'id': '3', 'state': 'compare'}).status_code == 400
+    assert admin.post('/espresso/prep', data={'id': '1', 'state': 'compare'}).status_code == 302
+    # One alone is used every other shot.
+    admin.post('/espresso/prep', data={'id': '1', 'state': 'off'})
+    page = _page(admin, '/espresso')
+    assert f"Comparing: {'' if _offered(page)[2] else 'without '}Blind shaker this time." in page
+    admin.post('/espresso/prep', data={'id': '2', 'state': 'off'})
+    assert 'Your usual is ticked.' in _page(admin, '/espresso')
+
+
+def test_history_opens_with_prep_on_compare_before_anything_else_is_set_up(admin, db):
+    _prep_list(admin, ('WDT', 'compare'))
+    assert 'No shots logged yet.' in _page(admin, '/espresso/history')
+    compared = route._comparison([], [], [{'id': 1, 'name': 'WDT', 'state': 'compare'}])
+    assert compared['rows'] == [('WDT', 0, None), ('Without it', 0, None)] and 'Too early to say' in compared['said']
+
+
+def test_history_compares_prep_only_while_some_is_on_compare(admin, log):
+    _prep_list(admin, ('WDT', 'usual'), ('Blind shaker', 'usual'))
+    for i in range(6):
+        admin.post('/espresso/log', data={**FORM, 'form_id': f'form{i}', 'pulled_at': f'2026-12-03T08:{i + 10}', 'prep_asked': '1',
+                                          'prep': [str(1 + i % 2)], 'total_s': str(30 + i)})
+    assert 'Prep being compared' not in _page(admin, '/espresso/history')
+    for i in ('1', '2'):
+        admin.post('/espresso/prep', data={'id': i, 'state': 'compare'})
+    page = _page(admin, '/espresso/history')
+    assert 'Too early to say: it takes at least 15 shots each way.' in page
+    # From the first shot when both had been used.
+    assert re.findall(r'<tr><td>(WDT|Blind shaker)</td><td class="num">(\d)</td><td class="num">\d+%</td>', page) == [('WDT', '2'), ('Blind shaker', '3')]
+
+
+@pytest.mark.parametrize('n, low, high, longer, other, said', [
+    (14, 0.5, 0.8, 0.1, True, 'Too early to say: it takes at least 15 shots each way.'),
+    (15, 0.5, 0.8, 0.06, True, 'Probably steadier with A. Shots with A take 6% longer.'),
+    (15, 1.2, 1.9, -0.06, True, 'Probably steadier with B. Shots with A take 6% less time.'),
+    (15, 1.2, 1.9, 0, False, 'Probably steadier without A. Shots with A take no longer or shorter.'),
+    (44, 0.8, 1.2, 0.1, True, "Can't tell yet. Shots with A take 10% longer."),
+    (45, 0.8, 1.2, 0.1, True, 'About the same: use whichever you like. Shots with A take 10% longer.')])
+def test_the_verdict_on_prep_waits_for_enough_shots(monkeypatch, n, low, high, longer, other, said):
+    monkeypatch.setattr(esp, 'steadiness', lambda times, used: {'with': 0.1, 'without': 0.14, 'low': low, 'high': high, 'longer': longer})
+    prep = [{'id': 1, 'name': 'A', 'state': 'compare'}, {'id': 2, 'name': 'B', 'state': 'compare' if other else 'usual'}]
+    # The first doesn't count: only one of them had been used by then.
+    shots = [{**_ran(days=200 - i), 'prep': ['1', '2'][i % 2]} for i in range(2 * n + 1)]
+    out = route._comparison(shots, PROFILES, prep)
+    assert out['said'] == said and out['rows'] == [('A', n, 0.1), ('B' if other else 'Without it', n, 0.14)]
+
+
 @pytest.mark.parametrize('form', [{'name': 'wdt'}, {'name': ' '}, {'name': 'New', 'state': 'always'},
                                   {'id': '9', 'state': 'off'}, {'id': '1', 'state': 'gone'}])
 def test_prep_with_a_typo_is_refused(admin, log, form):
@@ -740,8 +991,111 @@ def test_a_re_zero_isnt_taken_while_the_latest_shot_is_logged_after_it(admin, lo
     # after the latest shot, so it would be lost without a word.
     ahead = (route._now() + timedelta(minutes=5)).isoformat(timespec='minutes')
     admin.post('/espresso/log', data={**FORM, 'pulled_at': ahead})
-    assert admin.post('/espresso/rezero', data={}).status_code == 400
+    assert _rezero(admin).status_code == 400
     assert _rezeros(log) == []
+
+
+@pytest.mark.parametrize('was, now, moved', [('13', '8.5', 4.5), ('48', '50', -2), ('', '', None)])
+def test_a_re_zero_keeps_how_far_the_numbers_moved_and_the_next_grind_moves_with_them(admin, log, was, now, moved):
+    before = _suggested(_page(admin, '/espresso'))['safe']['grind']
+    assert _rezero(admin, moved_from=was, moved_to=now).status_code == 302
+    assert _rezeros(log)[0]['moved'] == moved
+    after = _suggested(_page(admin, '/espresso'))['safe']['grind']
+    assert abs(before - after - (moved or 0)) <= 1.5
+
+
+@pytest.mark.parametrize('form', [{'moved_from': '13'}, {'moved_to': '0'}, {'moved_from': '51', 'moved_to': '1'},
+                                  {'moved_from': 'x', 'moved_to': '1'}, {'moved_from': '3', 'moved_to': '-1'},
+                                  {'day': '2026-12-01'}])
+def test_a_re_zero_with_a_typo_or_for_another_day_is_refused(admin, log, form):
+    assert _rezero(admin, **form).status_code == 400
+    assert _rezeros(log) == []
+
+
+@pytest.fixture
+def backflush(log):
+    log.conn.execute("INSERT INTO espresso_upkeep_kinds (id, name, every_days) VALUES (2, 'Backflush', 7)")
+    return log
+
+
+def _done(db):
+    return db.rows('SELECT kind_id, done_at, moved, notes FROM espresso_upkeep ORDER BY id')
+
+
+def test_upkeep_is_logged_today_or_on_another_day_once(admin, backflush):
+    today = route.pacific_today()
+    earlier = today - timedelta(days=3)
+    for day, notes in (('', ''), (today.isoformat(), 'again'), (earlier.isoformat(), 'late'), (earlier.isoformat(), '')):
+        assert admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': day, 'notes': notes}).status_code == 302
+    now, late = _done(backflush)
+    assert abs(now['done_at'] - route._now()) < timedelta(minutes=1) and now['notes'] == ''
+    assert late['done_at'] == datetime(earlier.year, earlier.month, earlier.day, 12) and late['notes'] == 'late'
+    # It says nothing about the grind numbers.
+    admin.post('/espresso/log', data={**FORM, 'pulled_at': ''})
+    assert backflush.shots()[-1]['grind_era'] == 2
+    for form in ({'kind_id': '2', 'day': (today + timedelta(days=1)).isoformat()}, {'kind_id': '2', 'day': 'x'}, {'kind_id': '9'}, {}):
+        assert admin.post('/espresso/upkeep', data=form).status_code == 400
+    admin.post('/espresso/upkeep', data={'id': '1', 'delete': '1'})
+    assert _done(backflush) == [late]
+
+
+def test_due_upkeep_shows_under_the_shot_form_until_its_done(admin, backflush):
+    # Never done, nothing says since when, so it isn't due.
+    assert 'Due:' not in _page(admin, '/espresso')
+    week = (route.pacific_today() - timedelta(days=7)).isoformat()
+    admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': week})
+    page = _page(admin, '/espresso')
+    assert re.search(r'Due: <a href="/espresso/setup#upkeep"><u>Backflush</u>', page)
+    assert page.index('</form>') < page.index('Due:') < page.index('Last shots')
+    assert '>Due</strong>' in _page(admin, '/espresso/setup')
+    admin.post('/espresso/upkeep', data={'kind_id': '2'})
+    for path in ('/espresso', '/espresso/setup'):
+        assert 'Due:' not in _page(admin, path) and '>Due</strong>' not in _page(admin, path)
+
+
+def _kinds(db):
+    return [tuple(k.values()) for k in db.rows('SELECT name, every_days, every_shots, rezero, active FROM espresso_upkeep_kinds ORDER BY id')]
+
+
+def test_a_kind_of_upkeep_is_added_changed_and_turned_off(admin, backflush):
+    first = ('Grinder re-zero', None, None, 1, 1)
+    assert admin.post('/espresso/upkeep_kind', data={'name': 'Descale', 'every_shots': '200', 'rezero': '1'}).status_code == 302
+    assert _kinds(backflush) == [first, ('Backflush', 7, None, 0, 1), ('Descale', None, 200, 0, 1)]
+    admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': '2026-12-01'})
+    assert '>Due</strong>' in _page(admin, '/espresso/setup')
+    # Off, it's not due and not on the list, and what was done is kept.
+    form = {'id': '2', 'name': 'Water backflush', 'every_days': '9', 'every_shots': '30', 'rezero': '1'}
+    assert admin.post('/espresso/upkeep_kind', data=form).status_code == 302
+    assert _kinds(backflush)[1] == ('Water backflush', 9, 30, 0, 0)
+    page = _page(admin, '/espresso/setup')
+    assert '>Due</strong>' not in page and '<strong>Water backflush</strong>, Dec 1, 2026' in page
+    assert admin.post('/espresso/upkeep_kind', data={**form, 'active': '1'}).status_code == 302
+    # The re-zero can have an interval, and stays what it is.
+    assert admin.post('/espresso/upkeep_kind', data={'id': '1', 'name': 'Re-zero', 'every_days': '90', 'active': '1'}).status_code == 302
+    assert _kinds(backflush)[:2] == [('Re-zero', 90, None, 1, 1), ('Water backflush', 9, 30, 0, 1)]
+
+
+@pytest.mark.parametrize('form', [{'name': ' '}, {'name': 'BACKFLUSH'}, {'name': 'New', 'every_days': '0'}, {'name': 'New', 'every_days': '1000'},
+                                  {'name': 'New', 'every_shots': 'x'}, {'name': 'New', 'every_shots': '10000'},
+                                  {'id': '1', 'name': 'Backflush', 'active': '1'}, {'id': '1', 'name': 'Re-zero'}, {'id': '9', 'name': 'New'}])
+def test_a_kind_of_upkeep_with_a_typo_is_refused(admin, backflush, form):
+    before = _kinds(backflush)
+    assert admin.post('/espresso/upkeep_kind', data=form).status_code == 400
+    assert _kinds(backflush) == before
+
+
+def test_the_taste_chart_marks_upkeep_between_the_shots_around_it(admin, backflush):
+    for day in (4, 6):
+        admin.post('/espresso/log', data={**FORM, 'form_id': f'form{day}', 'pulled_at': f'2026-12-0{day}T08:30'})
+    # Before the first shot, twice in one gap, and after the last.
+    for day in ('01', '02', '03', '09'):
+        admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': f'2026-12-{day}'})
+    # An older re-zero can have a shot's own time: it was done before it.
+    backflush.conn.execute("INSERT INTO espresso_upkeep (kind_id, done_at) VALUES (1, '2026-12-06 08:30:00')")
+    marks = re.findall(r'd="M([\d.]+) [\d.]+l5 8h-10z" class="mark" data-tip="([^"]*)"', _page(admin, '/espresso/history'))
+    assert [tip for _, tip in marks] == ['Dec 2: Backflush. Dec 3: Backflush', 'Dec 6: Grinder re-zero']
+    dots = [float(x) for x in re.findall(r'<circle cx="([\d.]+)"[^>]*class="dot', _page(admin, '/espresso/history'))[:3]]
+    assert dots[0] < float(marks[0][0]) < dots[1] < float(marks[1][0]) < dots[2]
 
 
 def test_the_log_knows_which_suggestion_was_pulled(admin, log):
@@ -782,6 +1136,12 @@ def _page(admin, path):
 
 def _suggested(page):
     return json.loads(html.unescape(re.search(r"id=\"esp-suggestions\" value='([^']*)'", page).group(1)))
+
+
+def test_only_the_set_up_screen_says_how_long_the_shot_should_take(admin, log):
+    # Seen while pulling or scoring, he'd score the clock and not the cup.
+    before, after = _page(admin, '/espresso').split('data-part="pull"')
+    assert re.search(r'Expect about \d\.\d, in about \d+ s\.', before) and 'in about' not in after
 
 
 def test_a_shot_is_james_unless_it_says_otherwise(admin, sam):
@@ -835,16 +1195,36 @@ def test_history_ranks_roasters_and_coffees_as_well_as_bags(admin, db, monkeypat
     assert _best(page, 'roaster') == [
         ('', ['Other', '8.2', '9', '1', '5', 'Nov 20, 2026']),
         ('', ['onyx', '7.6', '9', '3', '7', 'Dec 1, 2026'])]
-    assert _best(page, 'coffee') == [
+    # Coffees have a fair score as well, second, and the best of those first.
+    coffees = _best(page, 'coffee')
+    fair = [cells.pop(1) for _, cells in coffees]
+    assert coffees == [
         ('', ['Other Blend', '8.2', '9', '1', '5', 'Medium', 'Nov 20, 2026']),
         ('', ['onyx Geometry', '8.0', '9', '2', '6', 'Light', 'Dec 1, 2026']),
         ('more few', ['Onyx Southern', '5.0', '5', '1', '1', 'Dark', 'Nov 15, 2026'])]
+    assert all(re.fullmatch(r'\d\.\d \+/- \d\.\d', f) for f in fair) and fair == sorted(fair, reverse=True)
     assert [cells[0] for _, cells in _best(page, 'bag')] == ['onyx Geometry', 'Other Blend', 'Onyx Geometry', 'Onyx Southern']
     # Past BEST_SHOWN rows wait for Show all; the roasters all fit.
     assert page.count('data-more="Show all') == 2 and 'Show all 4' in page and 'Show all 3' in page
     # Each taster's own.
     assert _best(_page(admin, '/espresso/history?who=Sam'), 'roaster') == [
         ('few', ['Onyx', '10.0', '10', '1', '1', 'Nov 15, 2026'])]
+
+
+def test_history_is_as_it_was_with_no_fair_scores_to_give(admin, log):
+    assert '>Fair</th>' in _page(admin, '/espresso/history')
+    # None with no profile on, nor with nothing scored.
+    log.conn.execute('UPDATE espresso_profiles SET active = 0')
+    page = _page(admin, '/espresso/history')
+    assert '>Fair</th>' not in page and len(_best(page, 'coffee')[0][1]) == 7
+    log.conn.executescript('UPDATE espresso_profiles SET active = 1; UPDATE espresso_shots SET taste = NULL')
+    assert '>Fair</th>' not in _page(admin, '/espresso/history')
+
+
+def test_flavors_show_with_enough_bags_of_fruit_or_floral_to_hold_them_against():
+    base, sweet, both = (esp.FRUITY, 3, 20, 0.0, 0.0), ('Chocolate, nut or caramel', 5, 40, 1.0, 0.4), ('Both', 2, 9, 0.5, 0.6)
+    assert route._flavors([sweet, both, base]) == [sweet, base]
+    assert route._flavors([sweet, both, (esp.FRUITY, 2, 20, 0.0, 0.0)]) == route._flavors([both, base]) == route._flavors([]) == []
 
 
 def test_someone_elses_suggestion_doesnt_count_as_followed_or_not(admin, sam):
@@ -856,10 +1236,11 @@ def test_someone_elses_suggestion_doesnt_count_as_followed_or_not(admin, sam):
 
 
 def test_changing_a_shot_keeps_what_the_form_doesnt_ask(admin, log):
-    admin.post('/espresso/log', data={**FORM, 'rezeroed': '1'})
+    _rezero(admin)
+    admin.post('/espresso/log', data={**FORM, 'pulled_at': ''})
     before = log.shots()[-1]
-    form = {**FORM, 'id': before['id'], 'taste': '3', 'bad': '1', 'notes': 'gushed', 'pulled_at': '', 'rezeroed': '1',
-            'form_id': 'another'}
+    assert before['grind_era'] == 3
+    form = {**FORM, 'id': before['id'], 'taste': '3', 'bad': '1', 'notes': 'gushed', 'pulled_at': '', 'form_id': 'another'}
     assert admin.post('/espresso/log', data=form).status_code == 302
     assert log.shots()[-1] == {**before, 'taste': 3, 'bad': 1, 'notes': 'gushed'}
     assert len(log.shots()) == 2

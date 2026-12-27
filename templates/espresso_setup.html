@@ -64,15 +64,81 @@
 
 {# A prep tool or habit, and how it shows on the shot form: one tap to change. #}
 {% macro prep_row(p) %}
-<li class="esp-item">
+<li class="esp-item stacked">
     <strong>{{ p.name }}</strong>
     <form method="post" action="/espresso/prep" class="esp-row" aria-label="{{ p.name }} on the shot form">
         <input type="hidden" name="id" value="{{ p.id }}">
-        {% for state, text in (('usual', 'Usual'), ('sometimes', 'Sometimes'), ('off', 'Off')) %}
+        {% for state, text in (('usual', 'Usual'), ('sometimes', 'Sometimes'), ('compare', 'Compare'), ('off', 'Off')) %}
         <button type="submit" name="state" value="{{ state }}" class="esp-chip small{% if p.state == state %} on{% endif %}" aria-pressed="{{ 'true' if p.state == state else 'false' }}">{{ text }}</button>
         {% endfor %}
     </form>
 </li>
+{% endmacro %}
+
+{# How often a kind of upkeep comes round: "Every 7 days or 50 shots". #}
+{% macro every(k) %}
+{% set each = [('day' if k.every_days == 1 else k.every_days ~ ' days') if k.every_days, ('shot' if k.every_shots == 1 else k.every_shots ~ ' shots') if k.every_shots]|select|list %}
+{% if each %}. Every {{ each|join(' or ') }}{% endif %}
+{% endmacro %}
+
+{# A kind of upkeep: when it was last done, and one tap to say it was today.
+   The grinder re-zero asks how far the numbers moved. #}
+{% macro upkeep_row(k) %}
+<li class="esp-item asks">
+    <div>
+        <strong>{{ k.name }}</strong>{% if k.state and k.state.due %} <strong class="esp-warn">Due</strong>{% endif %}
+        <div class="esp-note">
+            {%- if not k.state %}Not logged yet
+            {%- elif k.state.days == 0 %}Today
+            {%- else %}{{ k.state.last.strftime('%b') }} {{ k.state.last.day }}{% if k.state.last.year != today.year %}, {{ k.state.last.year }}{% endif %}, {{ days(k.state.days) }} and {{ k.state.shots }} shot{{ '' if k.state.shots == 1 else 's' }} ago
+            {%- endif %}{{ every(k)|trim }}</div>
+        {% if k.pending %}<div class="esp-note">The next shot starts the grind numbers over.</div>{% endif %}
+    </div>
+    {% if k.pending %}
+    <form method="post" action="/espresso/upkeep">
+        <input type="hidden" name="id" value="{{ k.pending }}">
+        <button type="submit" name="delete" value="1" class="esp-chip small">Undo</button>
+    </form>
+    {% elif k.rezero %}
+    <button type="button" class="esp-chip small" id="esp-rezero-ask" aria-expanded="false" aria-controls="esp-rezero">Done just now</button>
+    <form method="post" action="/espresso/upkeep" class="esp-box" id="esp-rezero" onsubmit="return confirm('Re-zeroed the grinder just now?')" hidden>
+        <input type="hidden" name="kind_id" value="{{ k.id }}">
+        <div class="esp-moved">
+            <label for="esp-moved-from">What was</label>
+            <input type="number" name="moved_from" id="esp-moved-from" class="esp-input" inputmode="decimal" min="0" max="50" step="0.1">
+            <label for="esp-moved-to">is now</label>
+            <input type="number" name="moved_to" id="esp-moved-to" class="esp-input" inputmode="decimal" min="0" max="50" step="0.1">
+        </div>
+        <p class="esp-note">If you know. With the burrs touching, read the number at the calibrate mark before you move the ring: what was that is now 0. A number up near 50 means it moved the other way: at 48, what was 0 is now 2.</p>
+        <p class="esp-note">With it, the next suggestion moves the grind to match. Without it, the suggestions have to find the new numbers.</p>
+        <label class="esp-label" for="esp-rezero-notes" style="margin-top: 10px">Note, if any</label>
+        <input type="text" name="notes" id="esp-rezero-notes" class="esp-input" maxlength="255">
+        <button type="submit" class="esp-save">I re-zeroed the grinder</button>
+    </form>
+    {% else %}
+    <form method="post" action="/espresso/upkeep">
+        <input type="hidden" name="kind_id" value="{{ k.id }}">
+        <button type="submit" class="esp-chip small">Done today</button>
+    </form>
+    {% endif %}
+</li>
+{% endmacro %}
+
+{% macro kind_fields(key, k) %}
+<div class="esp-grid">
+    <div class="wide">
+        <label class="esp-label" for="esp-kind-{{ key }}">Name</label>
+        <input type="text" name="name" id="esp-kind-{{ key }}" class="esp-input" maxlength="40" required value="{{ k.name if k else '' }}">
+    </div>
+    <div>
+        <label class="esp-label" for="esp-days-{{ key }}">Every so many days</label>
+        <input type="number" name="every_days" id="esp-days-{{ key }}" class="esp-input" inputmode="numeric" min="1" max="999" value="{{ k.every_days or '' if k else '' }}">
+    </div>
+    <div>
+        <label class="esp-label" for="esp-shots-{{ key }}">Or so many shots</label>
+        <input type="number" name="every_shots" id="esp-shots-{{ key }}" class="esp-input" inputmode="numeric" min="1" max="9999" value="{{ k.every_shots or '' if k else '' }}">
+    </div>
+</div>
 {% endmacro %}
 
 {% macro profile_row(p) %}
@@ -112,9 +178,14 @@
 
 .esp-item form { margin: 0; }
 .esp-item .esp-row { flex: none; }
-/* Three buttons leave the words too little room beside them on a phone. */
+/* Three or four buttons leave the words too little room beside them on a phone. */
 .esp-item.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
 .esp-item .esp-note { margin: 2px 0 0; }
+/* What a row asks for goes under it, as wide as the page. */
+.esp-item.asks { flex-wrap: wrap; }
+.esp-item.asks > div { flex: 1; min-width: 0; }
+.esp .esp-item .esp-box { flex: 1 0 100%; box-sizing: border-box; }
+.esp-moved { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 8px; align-items: center; font-size: 15px; }
 .esp .esp-grid.esp-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .esp .esp-warn { color: #b42318; }
 .esp .esp-try { margin: 12px 0 4px; }
@@ -276,29 +347,80 @@
     </details>
     {% endif %}
 
-    <h2 id="grinder">Grinder</h2>
-    {% if rezero_pending %}
-    <div class="esp-row">
-        <p class="esp-note" style="margin: 0">Re-zeroed {{ day(last_zeroed) }}. The next shot starts the grind numbers over.</p>
-        <form method="post" action="/espresso/rezero">
-            <input type="hidden" name="undo" value="1">
-            <button type="submit" class="esp-chip small">Undo</button>
-        </form>
-    </div>
-    {% else %}
-    <p class="esp-note">{% if last_zeroed %}Last re-zeroed {{ day(last_zeroed) }}.{% else %}No re-zero logged yet.{% endif %} Grinds from before a re-zero mean nothing after it, so the suggestions start over from there.</p>
+    <h2 id="upkeep">Upkeep</h2>
+    <ul class="esp-list">
+        {% for k in upkeep %}{{ upkeep_row(k) }}{% endfor %}
+    </ul>
     <details>
-        <summary>Re-zeroed it?</summary>
-        <form method="post" action="/espresso/rezero" class="esp-box" onsubmit="return confirm('Re-zeroed the grinder just now?')">
-            <label class="esp-label" for="esp-rezero-notes">Note, if any</label>
-            <input type="text" name="notes" id="esp-rezero-notes" class="esp-input" maxlength="255">
-            <button type="submit" class="esp-save">I re-zeroed the grinder</button>
+        <summary>Done another day, or with a note</summary>
+        <form method="post" action="/espresso/upkeep" class="esp-box">
+            <div class="esp-grid">
+                <div>
+                    <label class="esp-label" for="esp-done-kind">What</label>
+                    <select name="kind_id" id="esp-done-kind" class="esp-input" required>
+                        {% for k in upkeep if not k.rezero %}<option value="{{ k.id }}">{{ k.name }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="esp-label" for="esp-done-day">Day</label>
+                    <input type="date" name="day" id="esp-done-day" class="esp-input" max="{{ today }}" value="{{ today }}" required>
+                </div>
+                <div class="wide">
+                    <label class="esp-label" for="esp-done-notes">Note, if any</label>
+                    <input type="text" name="notes" id="esp-done-notes" class="esp-input" maxlength="255">
+                </div>
+            </div>
+            <button type="submit" class="esp-save">Add it</button>
         </form>
+    </details>
+    <details>
+        <summary>Add a kind</summary>
+        <form method="post" action="/espresso/upkeep_kind" class="esp-box">{{ kind_fields('new', None) }}<button type="submit" class="esp-save">Add it</button></form>
+    </details>
+    <details>
+        <summary>Change a kind, or turn it off</summary>
+        <ul class="esp-list">
+            {% for k in kinds %}
+            <li class="esp-item stacked">
+                <form method="post" action="/espresso/upkeep_kind">
+                    <input type="hidden" name="id" value="{{ k.id }}">
+                    {{ kind_fields(k.id, k) }}
+                    <div class="esp-row" style="margin-top: 6px">
+                        {% if k.rezero %}<input type="hidden" name="active" value="1">
+                        {% else %}<label class="esp-check"><input type="checkbox" name="active" value="1"{% if k.active %} checked{% endif %}> On the list</label>{% endif %}
+                        <button type="submit" class="esp-chip small">Save {{ k.name }}</button>
+                    </div>
+                </form>
+            </li>
+            {% endfor %}
+        </ul>
+    </details>
+    {% if done_lately %}
+    <details>
+        <summary>What was done lately</summary>
+        <ul class="esp-list">
+            {% for u in done_lately %}
+            <li class="esp-item">
+                <div>
+                    <strong>{{ u.name }}</strong>, {{ day(u.done_at) }}
+                    {% if u.moved is not none %}<div class="esp-note">Grind numbers {{ ('down ' if u.moved > 0 else 'up ') ~ (u.moved|abs|espresso_num) if u.moved else 'stayed the same' }}</div>{% endif %}
+                    {% if u.notes %}<div class="esp-note">{{ u.notes }}</div>{% endif %}
+                </div>
+                {% if not u.kept %}
+                <form method="post" action="/espresso/upkeep" onsubmit="return confirm('Delete this?')">
+                    <input type="hidden" name="id" value="{{ u.id }}">
+                    <button type="submit" name="delete" value="1" class="esp-chip small">Delete</button>
+                </form>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% if done_lately|selectattr('kept')|list %}<p class="esp-note">A re-zero stays once a shot has been logged after it.</p>{% endif %}
     </details>
     {% endif %}
 
     <h2 id="prep">Prep</h2>
-    <p class="esp-note">What a shot can say it used. Usual ones start ticked on the shot form, Sometimes ones unticked.</p>
+    <p class="esp-note">What a shot can say it used. Usual ones start ticked on the shot form, Sometimes ones unticked. Put two on Compare to see which makes shots steadier.</p>
     <ul class="esp-list">
         {% for p in prep if p.state != 'off' %}{{ prep_row(p) }}{% else %}<li class="esp-note">None yet.</li>{% endfor %}
     </ul>
@@ -475,6 +597,16 @@
         self.checked = bag.roaster === 'Self';
         if (self.checked) field.size_g.value = '';   // each roast yields its own
         mine();
+    });
+})();
+
+// The re-zero's button opens its questions.
+(function () {
+    const ask = document.getElementById('esp-rezero-ask');
+    if (ask) ask.addEventListener('click', function () {
+        const form = document.getElementById('esp-rezero');
+        form.hidden = !form.hidden;
+        ask.setAttribute('aria-expanded', !form.hidden);
     });
 })();
 

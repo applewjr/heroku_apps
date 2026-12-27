@@ -4,41 +4,42 @@ draws the pages.
 
 How it decides:
 
-1. Every shot is a point: grind (against what that bean usually takes), ratio
-   (g out per g in), water temp, dose, pressure profile and bean. Profiles
-   are compared by their pressure curves, so two versions of one teach each
-   other.
-2. The taste to expect from a setting is an average of the shots so far, the
-   most similar counting most. Few similar shots means it isn't sure, and it
-   says so. (This is a Gaussian process: nearest neighbors, plus a measure of
-   doubt. class Model is all of it.)
-3. From the best setting for the bag, it tries every change of one or two
-   knobs, inside the limits below.
+1. How long will a setting take on this bag? Worked out from everyone's shots,
+   since the grinder and the beans are shared (class Times). The number on the
+   grinder counts only here: the same number is a different shot on another
+   bag, dose or re-zero.
+2. How does a shot that takes that long taste, at this ratio (g out per g in),
+   water temp, dose, pressure profile and bean? An average of the taster's own
+   shots so far, the most similar counting most (class Taste). Few similar
+   shots means it isn't sure, and it says so. Profiles are compared by their
+   pressure curves, so two versions of one teach each other.
+3. From the best shot so far, ground to take as long on this bag as it took
+   then, it tries every change of one or two knobs, inside the limits below.
 4. "Safe pick" is the highest expected taste. "Try next" adds credit for
    doubt, so it keeps trying things rather than repeating what's known.
 
-Two plain rules come before the model: a shot that ran far too fast or slow
-fixes the grind first, and one more sour than bitter (or more bitter than
-sour) is never followed by a change that would make it worse.
+(Both classes are Gaussian processes: nearest neighbors, plus a measure of
+doubt.)
 
-Taste is personal, so each taster's suggestions come from their own shots
-alone. How the beans run is not: the grinder and the bag are everyone's. So a
-bean's usual grind comes from everyone's shots, and someone else's shot that
-ran far too fast or slow since yours limits your grind too (_edge).
+Two plain rules hold whatever the model says. After a shot that ran far too
+fast or slow, whoever pulled it, the grind goes the other way. And a shot more
+sour than bitter (or more bitter than sour) is never followed by a change that
+would make it worse.
 
 A shot can be logged without a taste (pulled for someone who didn't say). It
-still says how the beans ran, so it counts for all of the above, and a fast
-or slow one fixes the grind for its taster's next shot. It teaches the model
-nothing, and no taste average or chart counts it (scored).
+still says how the beans ran. It teaches nothing about taste, and no taste
+average or chart counts it (scored).
 
 Now and then there's a profile to try as well: a known pressure curve to
 program into the machine, never one made up (profile_to_try).
 
-scripts/backtest_espresso.py tests all this and is where the model's numbers
-came from.
+scripts/backtest_espresso.py tests all this. Run it before and after any
+change to the model.
 """
 
 import math
+import random
+import re
 from collections import defaultdict, namedtuple
 from datetime import datetime
 
@@ -71,8 +72,9 @@ def sour_bitter(shot):
 Knob = namedtuple('Knob', 'low high moves')
 KNOBS = {
     # The low was 8 until half the shots after the 12-11 re-zero sat on it,
-    # some still running fast (2026-12-24).
-    'grind': Knob(4, 24, (-1, -0.5, 0.5, 1)),
+    # some still running fast (2026-12-24). It can move two steps at once,
+    # which a gusher or a choke may need.
+    'grind': Knob(4, 24, (-2, -1.5, -1, -0.5, 0.5, 1, 1.5, 2)),
     'ratio': Knob(1.6, 2.8, (-0.4, -0.2, 0.2, 0.4)),
     'temp_f': Knob(195, 205, (-4, -2, 2, 4)),
     'dose_g': Knob(17.5, 19, (-0.5, 0.5)),
@@ -95,18 +97,17 @@ FORM_LIMITS = {
 # outlast its total by a few seconds. Past this, it's a typo.
 DRIPS_ON = 10
 
-# Seconds of flow (first drip to last, see _flow) outside which the grind is fixed
-# before anything else, unless the shot tasted good anyway.
+# Seconds of flow (first drip to last, see _flow) outside which the next grind
+# goes the other way, unless the shot tasted good anyway.
 FLOW_USUAL = 23
-FLOW_FAST, FLOW_VERY_FAST = 17, 14
-FLOW_SLOW, FLOW_VERY_SLOW = 35, 42
+FLOW_FAST, FLOW_SLOW = 17, 35
 TASTED_GOOD = 7
 # About how far the grind is off for each second the flow is off. (One step
 # finer runs 2.3 s longer, but shots vary by more than that on their own.)
 GRIND_PER_SECOND = 0.3
-# The most one shot can say its bean's usual grind is from where it was pulled,
-# as far as the fix after a very fast or slow one goes. Past that its seconds
-# say little: a choke at 6.5 once put a new bag's usual at 13.
+# The most one shot can say its bean's usual grind is from where it was pulled.
+# Past that its seconds say little: a choke at 6.5 once put a new bag's usual
+# at 13.
 MOST_FROM_ONE_SHOT = 2
 # Flows were read off the scale, first drip to last, until they were tapped on
 # the page, where they end as the machine goes off: sooner, by about this.
@@ -118,22 +119,25 @@ SCALE_RAN_ON = 3
 
 ##### the model #####
 
-# How far apart two settings are before one says little about the other, in
-# the order of _x: grind steps, ratio, degrees, grams.
-SPREAD = np.array([1.2, 0.35, 5.0, 0.8])
+# How far apart two shots are before one says little about the other, in the
+# order of Taste._x: log seconds, ratio, degrees, grams.
+SPREAD = np.array([0.25, 0.25, 2.5, 1.8])
 
 # How much of the difference between two shots' tastes each thing explains,
 # in taste points squared.
 FROM_BEAN = 0.2
-FROM_PROFILE = 0.4
-FROM_SETTINGS = 0.5
+FROM_PROFILE = 0.7
+FROM_SETTINGS = 0.8
 # The share of a setting's effect that holds for every bean, not just one.
 ACROSS_BEANS = 0.6
+# How coffee has tasted lately, whatever the settings: his palate, the season's
+# coffees, the state of the machine. Shots share less of it the further apart
+# they are, down to a third at LATELY_DAYS.
+FROM_LATELY = 0.45
+LATELY_DAYS = 150
 # What's left over: the same settings on the same bag move the taste by about
-# 1.1 points, up or down. A shot's doubt grows as it ages, by half for each
-# year, so old shots count for less.
-NOISE = 1.3
-NOISE_PER_YEAR = 0.5
+# 1.1 points, up or down.
+NOISE = 1.2
 
 # How much credit "Try next" gives to doubt.
 EXPLORE = 1.0
@@ -147,7 +151,7 @@ CURVE_APART = 2.0
 CURVE_S = 35
 
 # The newest shots the model learns from. Its memory grows with the square of
-# them, for each page load: 11 MB at 500, 64 MB at 1,230.
+# them, for each page load: 18 MB at 500, 104 MB at 1,230.
 MODEL_SHOTS = 500
 
 START = {'grind': 13.0, 'dose_g': 18.0, 'ratio': 2.0, 'temp_f': 200.0}
@@ -227,18 +231,6 @@ def freezer_days(bag, day):
     return (min(bag['thawed'] or day, day) - bag['frozen']).days
 
 
-def usual_grind(shots, bean, era):
-    """The grind this bean usually takes, from its shots since the grinder was
-    last re-zeroed. For a new bean, what the last ten shots of anything took:
-    on James's history that came within 2.4 steps on average, and the usual
-    for the new bean's roast within 3.3. Grinds from before a re-zero mean
-    nothing after it, so with none since, it's the standard start."""
-    since = [s for s in shots if s['grind_era'] == era]
-    of_bean = [s for s in since if s['bean'] == bean]
-    usual = _usual(of_bean or since[-10:])
-    return START['grind'] if usual is None else usual
-
-
 ##### pressure profiles #####
 
 LETTERS = ('A', 'B', 'C', 'D', 'E')   # the machine's five profile slots
@@ -279,57 +271,207 @@ def drops_off(profile):
     return sum(t for t, _ in steps)
 
 
-class Model:
-    """The taste to expect from a setting. `shots` are one taster's scored
-    ones, at least one; `usual` is _usuals() of everyone's; `curves` is
-    curves_of() every profile in the shots, and any to be asked about."""
+def _day(when):
+    return (when - datetime(2023, 1, 1)).total_seconds() / 86400
 
-    def __init__(self, shots, now, usual, curves):
-        self.curves = curves
-        self.offsets = [s['grind'] - usual[s['bean'], s['grind_era']] for s in shots]
-        self.x = np.array([self._x(offset, s['out_g'] / s['dose_g'], s['temp_f'], s['dose_g'])
-                           for offset, s in zip(self.offsets, shots)])
+
+def _curves_alike(curves):
+    """({profile: its place}, how alike each two profiles' curves are): worked
+    out once, since there are a dozen profiles and hundreds of shots."""
+    bars = np.array(list(curves.values()))
+    apart = ((bars[:, None] - bars[None]) ** 2).mean(2)
+    return {p: i for i, p in enumerate(curves)}, np.exp(-0.5 * apart / CURVE_APART ** 2)
+
+
+##### how long the next shot will take #####
+
+# In log seconds, so a grind step is the same share of a long shot as of a
+# short one. Measured within a bag on one profile: a step finer takes 15%
+# longer (+/- 2), and a gram more 9% longer (+/- 3).
+PER_STEP, PER_GRAM = -0.15, 0.09
+TYPICAL = {'total_s': np.log(30), 'flow_s': np.log(FLOW_USUAL)}
+# How much of the difference between two shots' times each thing explains (log
+# seconds, squared), fitted to the first 150 timed shots and tested on the
+# rest. 'shot' is what's left: the same settings on the same bag vary by 14%.
+TIME_FROM = {'all': 0.04, 'era': 0.036, 'bean': 0.036, 'bag': 0.009, 'profile': 0.025, 'lately': 0.045,
+             'step': 0.0041, 'gram': 0.0015, 'shot': 0.020}
+TIME_DAYS = 42
+
+
+def moved_at(shots, rezeros):
+    """{era: how far the grind numbers moved at the re-zero that started it},
+    for the re-zeros that say. `moved` is the old number less the new one for
+    the same grind: 4.5 when what was 13 is 8.5 now."""
+    moved, latest = {}, max((s['grind_era'] for s in shots), default=1)
+    for z in rezeros:
+        if z['moved'] is not None:
+            era = next((s['grind_era'] for s in shots if s['pulled_at'] >= z['zeroed_at']), latest + 1)
+            moved[era] = moved.get(era, 0) + z['moved']
+    return moved
+
+
+def grind_middles(shots, moved):
+    """{era: a grind in the middle of its shots', which its steps are counted
+    from}. Too few to say, it's the last era's, less how far the numbers moved
+    at that re-zero ({era: steps}) if that was noted."""
+    grinds = _groups(shots, lambda s: s['grind_era'])
+    middles, middle = {}, START['grind']
+    for era in range(1, max([1, *grinds, *moved]) + 2):
+        few = len(grinds[era]) < 5
+        middle = middle - moved.get(era, 0) if few else float(np.median([s['grind'] for s in grinds[era]]))
+        middles[era] = middle
+    return middles
+
+
+class Times:
+    """How long a shot takes on a bag, learned from everyone's shots: tasted
+    or not, each says the same about the beans. It's an average that leans on
+    what's most alike: this bag, then these beans, then lately, then all.
+    After a re-zero the beans still differ from each other as they did."""
+
+    def __init__(self, shots, curves, what='total_s', moved=None):
+        self.what, self.middles = what, grind_middles(shots, moved or {})
+        self.place, self.curves_alike = _curves_alike(curves)
+        self.shots = shots = [s for s in shots if s[what]]
+        if not shots:
+            return
+        self.x = self._x([{**s, 'day': _day(s['pulled_at'])} for s in shots])
+        seconds = [_flow(s) if what == 'flow_s' else s[what] for s in shots]
+        self.inverse = np.linalg.inv(self._alike(self.x, self.x) + TIME_FROM['shot'] * np.eye(len(shots)))
+        self.weights = self.inverse @ (np.log(seconds) - self._by_rule(self.x))
+
+    def _x(self, rows):
+        columns = {'era': 'grind_era', 'bean': 'bean', 'bag': 'bag_id', 'day': 'day'}
+        return {**{name: np.array([r[column] for r in rows]) for name, column in columns.items()},
+                'step': np.array([r['grind'] - self.middles[r['grind_era']] for r in rows]),
+                'gram': np.array([r['dose_g'] - 18.0 for r in rows]),
+                'profile': np.array([self.place[r['profile_id']] for r in rows])}
+
+    def _by_rule(self, x):
+        return TYPICAL[self.what] + PER_STEP * x['step'] + PER_GRAM * x['gram']
+
+    def _alike(self, a, b):
+        same = {k: a[k][:, None] == b[k][None, :] for k in ('era', 'bean', 'bag')}
+        apart = np.abs(a['day'][:, None] - b['day'][None, :])
+        return (TIME_FROM['all'] + sum(TIME_FROM[k] * same[k] for k in same)
+                + TIME_FROM['profile'] * self.curves_alike[a['profile']][:, b['profile']]
+                + TIME_FROM['lately'] * same['era'] * np.exp(-apart / TIME_DAYS)
+                + TIME_FROM['step'] * same['era'] * np.outer(a['step'], b['step'])
+                + TIME_FROM['gram'] * np.outer(a['gram'], b['gram']))
+
+    def predict(self, settings, bag, era, now):
+        """(the log seconds to expect, how far out one shot could be, squared)
+        for each setting on this bag."""
+        there = {'grind_era': era, 'bean': bag['bean'], 'bag_id': bag['id'], 'day': _day(now)}
+        x = self._x([{**s, **there} for s in settings])
+        spread = (sum(TIME_FROM[k] for k in ('all', 'era', 'bean', 'bag', 'profile', 'lately', 'shot'))
+                  + TIME_FROM['step'] * x['step'] ** 2 + TIME_FROM['gram'] * x['gram'] ** 2)
+        if not self.shots:
+            return self._by_rule(x), spread
+        alike = self._alike(x, self.x)
+        spread = np.maximum(spread - (alike @ self.inverse * alike).sum(1), TIME_FROM['shot'])
+        return self._by_rule(x) + alike @ self.weights, spread
+
+    def grinds_for(self, log_seconds, settings, bag, era, now):
+        """The grind at which each of these settings would take that long on
+        this bag. The forecast is a straight line in the grind, so two points
+        on it give the answer."""
+        middle = self.middles[era]
+        at, _ = self.predict([{**s, 'grind': middle} for s in settings], bag, era, now)
+        finer, _ = self.predict([{**settings[0], 'grind': middle - 1}], bag, era, now)
+        per_step = min(at[0] - finer[0], PER_STEP / 3)     # coarser never takes longer
+        return middle + (log_seconds - at) / per_step
+
+
+##### the taste to expect #####
+
+class Taste:
+    """The taste to expect from a setting that takes so long. `shots` are one
+    taster's scored ones, at least one; `times` is Times() of everyone's.
+    One that wasn't timed counts as long as it should have taken."""
+
+    def __init__(self, shots, times, curves, now):
+        self.now = _day(now)
+        self.place, self.curves_alike = _curves_alike(curves)
+        took = [np.log(s['total_s']) if s['total_s'] else
+                times.predict([s], {'id': s['bag_id'], 'bean': s['bean']}, s['grind_era'], s['pulled_at'])[0][0]
+                for s in shots]
+        self.x = self._x(took, [{**s, 'ratio': s['out_g'] / s['dose_g']} for s in shots])
         self.beans = np.array([s['bean'] for s in shots])
-        self.profiles = self._curves_of(shots)
-        taste = np.array([s['taste'] for s in shots])
-        years = np.array([max((now - s['pulled_at']).days, 0) / 365 for s in shots])
-        self.mean = taste.mean()
-        alike = self._alike(self.x, self.beans, self.profiles) + np.diag(NOISE * (1 + NOISE_PER_YEAR * years))
-        self.inverse = np.linalg.inv(alike)
+        self.days = np.array([_day(s['pulled_at']) for s in shots])
+        self.profiles = self._places(shots)
+        self.taste = taste = np.array([s['taste'] for s in shots], float)
+        alike = self._alike(self.x, np.zeros(len(shots)), self.beans, self.profiles)[0] + self._lately(self.days)
+        self.inverse = np.linalg.inv(alike + NOISE * np.eye(len(shots)))
+        # An average that knows 20 shots in one good month aren't 20 good months.
+        share = self.inverse.sum(1)
+        self.mean = share @ taste / share.sum()
         self.weights = self.inverse @ (taste - self.mean)
 
     @staticmethod
-    def _x(grind_offset, ratio, temp_f, dose_g):
-        return np.array([grind_offset, ratio, temp_f, dose_g]) / SPREAD
+    def _x(log_seconds, settings):
+        return np.array([[t, s['ratio'], s['temp_f'], s['dose_g']] for t, s in zip(log_seconds, settings)]) / SPREAD
 
-    @staticmethod
-    def _close(a, b):
-        """1 for two identical settings, falling to 0 as they part."""
-        apart = (a ** 2).sum(1)[:, None] + (b ** 2).sum(1)[None, :] - 2 * a @ b.T
-        return np.exp(-0.5 * np.maximum(apart, 0))
+    def _places(self, settings):
+        return np.array([self.place[s['profile_id']] for s in settings])
 
-    def _curves_of(self, settings):
-        """Their curves, scaled so that _close is how alike two are."""
-        curves = np.array([self.curves[s['profile_id']] for s in settings])
-        return curves / (CURVE_APART * math.sqrt(curves.shape[1]))
+    def _lately(self, days):
+        return FROM_LATELY * np.exp(-np.abs(days[:, None] - self.days[None, :]) / LATELY_DAYS)
 
-    def _alike(self, x, beans, profiles):
-        """How alike each of these settings is to each shot."""
+    def _alike(self, x, unsure, beans, profiles):
+        """(how alike each of these settings is to each shot, about how many
+        shots were like it). `unsure` is how far out its log seconds could be,
+        squared: the likeness is averaged over that, so it's wider and lower."""
+        wide = (1 + unsure / SPREAD[0] ** 2)[:, None]
+        mine, theirs = x[:, 1:], self.x[:, 1:]
+        rest = (mine ** 2).sum(1)[:, None] + (theirs ** 2).sum(1)[None, :] - 2 * mine @ theirs.T
+        settings = np.exp(-0.5 * ((x[:, :1] - self.x[None, :, 0]) ** 2 / wide + np.maximum(rest, 0))) / np.sqrt(wide)
         bean = beans[:, None] == self.beans[None, :]
-        profile = self._close(profiles, self.profiles)
-        settings = self._close(x, self.x) * (ACROSS_BEANS + (1 - ACROSS_BEANS) * bean)
-        return FROM_BEAN * bean + FROM_PROFILE * profile + FROM_SETTINGS * settings
+        curve = self.curves_alike[profiles][:, self.profiles]
+        alike = settings * (ACROSS_BEANS + (1 - ACROSS_BEANS) * bean)
+        return FROM_BEAN * bean + FROM_PROFILE * curve + FROM_SETTINGS * alike, (settings * curve).sum(1)
 
-    def predict(self, settings, bean, usual):
+    def predict(self, settings, bean, log_seconds, unsure):
         """Three numbers for each setting on this bean: the taste to expect,
         how far out that could be, and about how many shots were like it."""
-        x = np.array([self._x(s['grind'] - usual, s['ratio'], s['temp_f'], s['dose_g']) for s in settings])
-        profiles = self._curves_of(settings)
-        alike = self._alike(x, np.array([bean] * len(settings)), profiles)
-        expected = self.mean + alike @ self.weights
-        doubt = FROM_BEAN + FROM_PROFILE + FROM_SETTINGS - (alike @ self.inverse * alike).sum(1)
-        near = (self._close(x, self.x) * self._close(profiles, self.profiles)).sum(1)
-        return expected, np.sqrt(np.maximum(doubt, 0)), near
+        alike, near = self._alike(self._x(log_seconds, settings), unsure, np.array([bean] * len(settings)),
+                                  self._places(settings))
+        alike = alike + self._lately(np.array([self.now]))
+        doubt = FROM_BEAN + FROM_PROFILE + FROM_LATELY + self.settings_say(unsure)
+        doubt = np.sqrt(np.maximum(doubt - (alike @ self.inverse * alike).sum(1), 0))
+        return self.mean + alike @ self.weights, doubt, near
+
+    def coffees(self, setting, log_seconds):
+        """{bean: (the taste to expect of it today at this setting, how far
+        out what's its own could be)}, so each is judged on the same recipe,
+        profile and day. Few shots pull a coffee toward the usual."""
+        x = self._x([log_seconds], [setting])
+        close = np.exp(-0.5 * ((self.x - x) ** 2).sum(1))
+        own = FROM_BEAN + FROM_SETTINGS * (1 - ACROSS_BEANS) * close
+        usual = float(self.predict([setting], None, np.array([log_seconds]), np.zeros(1))[0][0])
+        out = {}
+        for bean in sorted(set(self.beans)):
+            alike = own * (self.beans == bean)
+            left = FROM_BEAN + FROM_SETTINGS * (1 - ACROSS_BEANS) - alike @ self.inverse @ alike
+            out[bean] = usual + float(alike @ self.weights), math.sqrt(max(left, 0))
+        return out
+
+    def flavors(self, families, base):
+        """{family: (how much better it tastes than `base`, how far out that
+        could be)}, all else equal. `families` says which each shot's coffee
+        is in, in words. Nothing to say if none is in `base`."""
+        if base not in families:
+            return {}
+        names = [base] + sorted(set(families) - {base})
+        x = np.array([[1.0] + [float(f == name) for name in names[1:]] for f in families])
+        spread = np.linalg.inv(x.T @ self.inverse @ x)
+        better = spread @ x.T @ self.inverse @ self.taste
+        return {name: (float(better[i]), math.sqrt(spread[i, i])) for i, name in enumerate(names) if i}
+
+    @staticmethod
+    def settings_say(unsure):
+        """FROM_SETTINGS, less what not knowing the time leaves to chance."""
+        return FROM_SETTINGS / np.sqrt(1 + 2 * unsure / SPREAD[0] ** 2)
 
 
 ##### the next shot #####
@@ -404,53 +546,27 @@ def _no_worse(setting, last, way):
 
 
 def _grind_fix(last, mine=True):
-    """How far to move the grind after a shot that ran far too fast or slow,
-    what the shot did ('ran fast (13 s)'), and which way that is; None when it
-    ran all right, or tasted good anyway. Someone else's shot (not `mine`)
-    says how the beans run but not what this taster likes, so tasting good to
-    them doesn't let it off, and nor does one nobody tasted."""
+    """Which way to move the grind after a shot that ran far too fast or slow
+    (-1 finer, 1 coarser), what the shot did ('ran fast (13 s)'), and that way
+    in words; None when it ran all right, or tasted good anyway. Someone
+    else's shot (not `mine`) says how the beans run but not what this taster
+    likes, so tasting good to them doesn't let it off, and nor does one nobody
+    tasted."""
     flow = _flow(last)
     if not flow or (mine and last['taste'] is not None and last['taste'] >= TASTED_GOOD):
         return None
     ran = f"{last['flow_s']:.0f} s"
     if flow < FLOW_FAST:
-        return (-2 if flow < FLOW_VERY_FAST else -1), f'ran fast ({ran})', 'finer'
+        return -1, f'ran fast ({ran})', 'finer'
     if flow > FLOW_SLOW:
-        return (2 if flow > FLOW_VERY_SLOW else 1), f'ran slow ({ran})', 'coarser'
+        return 1, f'ran slow ({ran})', 'coarser'
     return None
 
 
-def _edge(shots, bag, taster, era):
-    """(grind, way, what to say) when the newest good shot from this bag is
-    someone else's and ran far too fast or slow: nothing past `grind` that way
-    (-1 coarser, 1 finer) is suggested, since it would run the same for
-    anyone. Otherwise (None, None, what to say, if anything)."""
-    newest = next((s for s in reversed(shots) if s['bag_id'] == bag['id'] and not s['bad']), None)
-    if not newest or newest['taster'] == taster or newest['grind_era'] != era:
-        return None, None, None
-    fix = _grind_fix(newest, mine=False)
-    if not fix:
-        return None, None, None
-    move, ran, finer = fix
-    shot = f"{newest['taster']}'s last shot from this bag, at grind {newest['grind']:g}, {ran}"
-    grind = _clip(round((newest['grind'] + move) * 2) / 2, KNOBS['grind'].low, KNOBS['grind'].high)
-    if (grind - newest['grind']) * move <= 0:
-        return None, None, f"{shot}, but the grind is at its limit and can't go {finer}."
-    return grind, (move > 0) - (move < 0), f"{shot}, so nothing {'finer' if move > 0 else 'coarser'} than {grind:g}."
-
-
-def _short_of(setting, edge, way):
-    """The setting, with its grind pulled back to the edge if it's past it."""
-    if edge is None or (setting['grind'] - edge) * way >= -1e-9:
-        return setting
-    return {**setting, 'grind': edge}
-
-
-def _say_reset(knobs, but=None):
+def _say_reset(knobs):
     """What to tell James about knobs set too far outside the limits, as a
     list of no sentences or one."""
-    names = [{'grind': 'grind', 'ratio': 'grams out', 'temp_f': 'water temp', 'dose_g': 'dose'}[k]
-             for k in knobs if k != but]
+    names = [{'grind': 'grind', 'ratio': 'grams out', 'temp_f': 'water temp', 'dose_g': 'dose'}[k] for k in knobs]
     return [f"The last shot's {' and '.join(names)} went far outside the limits, so reset to this."] if names else []
 
 
@@ -468,17 +584,19 @@ def _settable(setting, way=0):
             'temp_f': round(setting['temp_f'], 1), 'profile_id': setting['profile_id']}
 
 
-def suggest(shots, bag, profile_ids, curves, now, taster, era=None):
+def suggest(shots, bag, profile_ids, curves, now, taster, era=None, moved=None):
     """What to set for this taster's next shot from this bag: {'next': ...,
     'safe': ..., 'why': ...}, or None with no profile to use.
 
     `shots` is everyone's every shot, oldest first; `bag` has its id and bean;
     `profile_ids` are the profiles on the machine; `curves` is curves_of()
     every profile, on or off; `era` is the grind era the next shot is in
-    (grind_era), the latest shot's unless said. 'next' and
-    'safe' are settings (see _settable), each with the taste to `expect`, how
-    far `out` that could be and how many shots were `near` it, all None where
-    they mean nothing. 'why' is what a rule had to say about them, if one did.
+    (grind_era), the latest shot's unless said; `moved` is {era: how far the
+    grind numbers moved at the re-zero that started it}. 'next' and 'safe' are
+    settings (see _settable), each with the `seconds` it should take, and the
+    taste to `expect`, how far `out` that could be and how many shots were
+    `near` it, all three None where they mean nothing. 'why' is what a rule
+    had to say about them, if one did.
     """
     if not profile_ids:
         return None
@@ -486,76 +604,98 @@ def suggest(shots, bag, profile_ids, curves, now, taster, era=None):
     theirs = [s for s in shots if s['taster'] == taster]
     latest_era = max((s['grind_era'] for s in shots), default=1)
     era = latest_era if era is None else era
-    usual = usual_grind(good, bag['bean'], era)
-    last = next((s for s in reversed(theirs) if s['bag_id'] == bag['id']), None)
-    if last and last['grind_era'] != era:
-        last = None   # its grind can't be set any more
-
+    last = next((s for s in reversed(theirs) if s['bag_id'] == bag['id'] and s['grind_era'] == era), None)
     known = scored(theirs)[-MODEL_SHOTS:]
-    model = Model(known, now, _usuals(good), curves) if known else None
+    # The next shot's era is always in there, though it may be several past the
+    # last good shot's: re-zeroed, a gusher, and re-zeroed again.
+    told = era in (moved or {})
+    moved = {era: 0, **(moved or {})}
+    times, flows = (Times(good[-MODEL_SHOTS:], curves, what, moved) for what in ('total_s', 'flow_s'))
+    model = Taste(known, times, curves, now) if known else None
+
+    # The grind these beans usually take: the one that should flow for the
+    # usual time. No suggestion goes far from it.
+    recent = last or (known[-1] if known else None)
+    on = recent['profile_id'] if recent and recent['profile_id'] in profile_ids else profile_ids[0]
+    start = {**START, 'profile_id': on}
+    usual = float(flows.grinds_for(np.log(FLOW_USUAL), [start], bag, era, now)[0])
+
+    def score(settings):
+        at, unsure = times.predict(settings, bag, era, now)
+        return model.predict(settings, bag['bean'], at, unsure)
 
     def pick(setting):
         expected = doubt = near = None
         if model:
-            expected, doubt, near = (float(v[0]) for v in model.predict([setting], bag['bean'], usual))
+            expected, doubt, near = (float(v[0]) for v in score([setting]))
             expected = _clip(expected, 1, 10)
-        return {**setting, 'expect': expected, 'out': doubt, 'near': near}
+        seconds = float(np.exp(times.predict([setting], bag, era, now)[0][0]))
+        return {**setting, 'expect': expected, 'out': doubt, 'near': near, 'seconds': seconds}
 
     why = []
     if era > latest_era and shots:
-        why.append("The grinder was re-zeroed since the last shot, so grinds from before don't count.")
-    edge, edge_way, said = _edge(shots, bag, taster, era)
-    if said:
-        why.append(said)
-    if last:
-        # What it was, and the nearest to that a suggestion may ask for. A
-        # knob too far outside the limits to step back in goes there at once.
-        logged = _of_shot(last)
-        was = _inside(logged, usual)
-        reset = [k for k in KNOBS if not _reachable({**logged, k: was[k]}, logged)]
-        uneven = [UNEVEN] if not last['bad'] and last['sour'] and last['bitter'] else []
-        fix = _grind_fix(last)
-        if fix:
-            move, ran, finer = fix
-            # "Your" when someone else has pulled from the bag since.
-            newest = next(s for s in reversed(shots) if s['bag_id'] == bag['id'])
-            ran = f"{'The' if newest is last else 'Your'} last shot {ran}"
-            # From where it really was: a grind this far out may be past the
-            # bean's usual range, which is what needs finding.
-            grind = _clip(round((last['grind'] + move) * 2) / 2, KNOBS['grind'].low, KNOBS['grind'].high)
-            if (grind - last['grind']) * move > 0:
-                on = [was['profile_id']] if was['profile_id'] in profile_ids else profile_ids
-                fixed = [_settable(_short_of({**was, 'grind': grind, 'profile_id': p}, edge, edge_way)) for p in on]
-                only = pick(fixed[int(np.argmax(model.predict(fixed, bag['bean'], usual)[0])) if model else 0])
-                return {'next': only, 'safe': only,
-                        'why': ' '.join(why + [f'{ran}, so grind {finer} first.']
-                                        + _say_reset(reset, but='grind') + uneven)}
-            why.append(f"{ran}, but the grind is at its limit and can't go {finer}.")
-        why += _say_reset(reset) + uneven
+        why.append('The grinder was re-zeroed since the last shot, so '
+                   + ('this grind is in the new numbers.' if told else "grinds from before don't count."))
+    # After a shot that ran far too fast or slow, the grind goes the other way
+    # whatever the model says: it may never have seen one like it. Whoever
+    # pulled it, since the grinder and the beans are everyone's.
+    newest = next((s for s in reversed(good) if s['bag_id'] == bag['id'] and s['grind_era'] == era), None)
+    fix = _grind_fix(newest, mine=newest['taster'] == taster) if newest else None
+
+    def fixed(options):
+        """The options that way from it, or if none are, those a step that way."""
+        if not fix:
+            return options
+        move, ran, finer = fix
+        step = _clip(round((newest['grind'] + move) * 2) / 2, KNOBS['grind'].low, KNOBS['grind'].high)
+        whose = 'Your' if newest['taster'] == taster else f"{newest['taster']}'s"
+        ran = f"{whose} last shot from this bag {ran}"
+        if (step - newest['grind']) * move <= 0:
+            why.insert(0, f"{ran}, but the grind is at its limit and can't go {finer}.")
+            return options
+        why.insert(0, f'{ran}, so this one is ground {finer}.')
+        return ([s for s in options if (s['grind'] - newest['grind']) * move > 0]
+                or [{**s, 'grind': step} for s in options])
 
     if not model:
-        only = pick(_settable(_short_of(_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual),
-                                        edge, edge_way)))
+        only = pick(fixed([_settable(_inside({**start, 'grind': usual}, usual))])[0])
         why.append('Nothing tasted yet, so this is a standard starting point.')
         return {'next': only, 'safe': only, 'why': ' '.join(why)}
 
-    # The best setting pulled so far, as it would be on this bean.
-    pulled = [_inside({**_of_shot(s), 'grind': usual + offset}, usual)
-              for s, offset in zip(known, model.offsets) if s['profile_id'] in profile_ids]
-    pulled = pulled or [_inside({**START, 'grind': usual, 'profile_id': profile_ids[0]}, usual)]
-    best = pulled[int(np.argmax(model.predict(pulled, bag['bean'], usual)[0]))]
+    # The best shot pulled so far, as it would be on this bag: ground to take
+    # as long as it took.
+    pulled = [s for s in known if s['profile_id'] in profile_ids and s['total_s']]
+    if pulled:
+        settings = [_of_shot(s) for s in pulled]
+        grinds = times.grinds_for(np.log([s['total_s'] for s in pulled]), settings, bag, era, now)
+        pulled = [_inside({**s, 'grind': g}, usual) for s, g in zip(settings, grinds)]
+    pulled = pulled or [_inside({**start, 'grind': usual}, usual)]
+    best = pulled[int(np.argmax(score(pulled)[0]))]
 
-    options = _around(best, usual, profile_ids)
+    options, way = _around(best, usual, profile_ids), 0
     if last:
-        start = {**logged, **{k: was[k] for k in reset}}
-        # Its own profile may be off the machine by now.
-        options = [s for s in options + _around(was, usual, profile_ids)
-                   if s['profile_id'] in profile_ids and _reachable(s, start)]
-    way = _way(last) if last and not last['bad'] else 0
-    options = [_settable(_short_of(s, edge, edge_way), way) for s in options]
+        # What it was, and the nearest to that a suggestion may ask for. A
+        # knob too far outside the limits to step back in goes there at once.
+        # Its grind may be past these beans' usual range: that's where the
+        # next one is looked for.
+        logged = _of_shot(last)
+        near = _clip(usual, logged['grind'] - GRIND_FROM_USUAL, logged['grind'] + GRIND_FROM_USUAL)
+        was = _inside(logged, near)
+        reset = [k for k in KNOBS if not _reachable({**logged, k: was[k]}, logged)]
+        back = {**logged, **{k: was[k] for k in reset}}
+        options = [s for s in options + _around(was, near, profile_ids)
+                   if s['profile_id'] in profile_ids and _reachable(s, back)]
+        way = _way(last) if not last['bad'] else 0
+        why += _say_reset(reset)
+        if not last['bad'] and last['sour'] and last['bitter']:
+            why.append(UNEVEN)
+    options = [_settable(s, way) for s in options]
     if way:
-        options = [s for s in options if _no_worse(s, was, way)] or options
-    expected, doubt, _near = model.predict(options, bag['bean'], usual)
+        # The rule for a fast or slow shot has the last word on the grind.
+        options = [s for s in options
+                   if _no_worse({**s, 'grind': was['grind']} if fix else s, was, way)] or options
+    options = fixed(options)
+    expected, doubt, _near = score(options)
     return {'next': pick(options[int(np.argmax(expected + EXPLORE * doubt))]),
             'safe': pick(options[int(np.argmax(expected))]),
             'why': ' '.join(why) or None}
@@ -637,13 +777,15 @@ def profile_to_try(shots, profiles, now, taster):
     if not fresh:
         return None
 
-    # Each on the latest shot's bean and settings, so only the curve differs.
-    good = [s for s in shots if not s['bad']]
-    last = known[-1]
-    model = Model(known, now, _usuals(good), {**saved, **fresh})
+    # Each on the latest shot's bean and settings, taking as long as it took,
+    # so only the curve differs.
+    last, curves = known[-1], {**saved, **fresh}
+    times = Times([s for s in shots if not s['bad']][-MODEL_SHOTS:], curves)
+    took = np.log(last['total_s']) if last['total_s'] else TYPICAL['total_s']
     asked = list(fresh) + [p['id'] for p in on]
-    expected, doubt, _near = model.predict([{**_of_shot(last), 'profile_id': key} for key in asked], last['bean'],
-                                           usual_grind(good, last['bean'], last['grind_era']))
+    expected, doubt, _near = Taste(known, times, curves, now).predict(
+        [{**_of_shot(last), 'profile_id': key} for key in asked], last['bean'],
+        np.full(len(asked), took), np.zeros(len(asked)))
     worth = dict(zip(asked, expected + EXPLORE * doubt))
     expected = dict(zip(asked, expected))
     best = sorted(fresh, key=lambda c: -worth[c])
@@ -656,6 +798,114 @@ def profile_to_try(shots, profiles, now, taster):
     pulled = {s['profile_id'] for s in known}
     return {'curves': best, 'letter': free[0] if free else replaces['letter'], 'replaces': replaces,
             'like': min((p for p in profiles if p['id'] in pulled), key=lambda p: _gap(saved[p['id']], fresh[best[0]]))}
+
+
+##### comparing prep tools #####
+
+def steadiness(times, used):
+    """How much shots vary in time on the same settings, with a prep tool and
+    without: {'with': share of the time, 'without': the same, 'ratio': one
+    over the other, 'low' and 'high': where the ratio is, 8 times in 10,
+    'longer': how much longer shots take with it}. `used` says for each of
+    times.shots whether it had the tool; None leaves a shot out.
+
+    Each shot is held against what all the others say it should have taken,
+    so a slow bag or a new grind isn't taken for unsteadiness."""
+    own = np.diag(times.inverse)
+    out = times.weights / own                      # log seconds past what the rest say
+    z = times.weights / np.sqrt(own)               # the same, over how far out that could be
+    used = np.array([-1 if u is None else int(u) for u in used])
+    groups = [z[used == 1], z[used == 0]]
+    if min(map(len, groups)) < 2:
+        return None
+    # About the group's own average: running longer isn't running unsteadily.
+    spread = [math.sqrt(((g - g.mean()) ** 2).sum() / (len(g) - 1)) for g in groups]
+    if not spread[1]:
+        return None     # two or three shots alike to the second: nothing to divide by
+    ratio, reach = spread[0] / spread[1], 1.282 * math.sqrt(sum(1 / (2 * (len(g) - 1)) for g in groups))
+    shot = math.sqrt(TIME_FROM['shot'])
+    return {'with': shot * spread[0], 'without': shot * spread[1], 'ratio': ratio, 'low': ratio * math.exp(-reach),
+            'high': ratio * math.exp(reach), 'longer': math.expm1(out[used == 1].mean() - out[used == 0].mean())}
+
+
+def prep_turn(compared, n):
+    """Which of the prep tools being compared (one or two ids) the next shot
+    uses, n shots into the log: its id, or None for neither. Two take turns,
+    and one alone is used every other shot. Each two shots have one of each,
+    in a random order, so neither gets all of a bag's first shots."""
+    pair, place = divmod(n, 2)
+    return random.Random(pair).sample([*compared, None][:2], 2)[place]
+
+
+def prep_sides(used, compared):
+    """For each shot, True if it used the first tool being compared, False if
+    the other one (or none, for one tool alone), and None if it doesn't count:
+    prep wasn't asked, it used both or neither, or it's from before the two
+    ran side by side. `used` is each shot's set of prep ids, oldest first, or
+    None."""
+    first, other = [*compared, None][:2]
+    sides = [None if ids is None or (other is not None and (first in ids) == (other in ids)) else first in ids
+             for ids in used]
+    if True not in sides or False not in sides:
+        return [None] * len(sides)
+    start = max(sides.index(True), sides.index(False))
+    return [side if i >= start else None for i, side in enumerate(sides)]
+
+
+##### coffees, profiles and flavors, judged alike #####
+
+# The words on a bag that put it in a flavor family.
+SWEET = re.compile('choc|cocoa|cacao|nut|almond|hazel|pecan|caramel|toffee|brown sugar|molasses|praline|fudge')
+FRUIT = re.compile('berry|berries|fruit|citrus|lemon|lime|orange|peach|apricot|plum|cherry|grape|floral|jasmine|apple'
+                   '|melon|mango|currant|tangerine|wine|tropical|hibiscus|bergamot')
+FRUITY = 'Fruit or floral'     # what the other families are held against
+
+
+def flavor_family(notes):
+    """What a bag's tasting notes promise, in words for the History page."""
+    sweet, fruit = SWEET.search(notes.lower()), FRUIT.search(notes.lower())
+    return 'Both' if sweet and fruit else 'Chocolate, nut or caramel' if sweet else FRUITY if fruit else 'Neither'
+
+
+def fair_scores(shots, profiles, notes, now, taster):
+    """What each coffee and each profile should score for this taster today,
+    all on one recipe: the safe pick for a new bag, taking as long as that
+    should. And how each flavor family does. `notes` is {bag id: its tasting
+    notes}. None with nothing scored or no profile on; else {'coffees': {bean:
+    (score, how far out what's its own could be)}, 'profiles': {id: score},
+    'flavors': [(family, its bags, its scored shots, how much better than
+    FRUITY, how far out that could be)], the best first}."""
+    on = [p['id'] for p in profiles if p['active']]
+    known = scored(s for s in shots if s['taster'] == taster)[-MODEL_SHOTS:]
+    if not on or not known:
+        return None
+    curves = curves_of(profiles)
+    recipe = suggest(shots, {'id': 0, 'bean': ''}, on, curves, now, taster)['safe']
+    model = Taste(known, Times([s for s in shots if not s['bad']][-MODEL_SHOTS:], curves), curves, now)
+    pulled, took = sorted({s['profile_id'] for s in known}), np.log(recipe['seconds'])
+    scores, _doubt, _near = model.predict([{**recipe, 'profile_id': p} for p in pulled], None,
+                                          np.full(len(pulled), took), np.zeros(len(pulled)))
+    families = [flavor_family(notes.get(s['bag_id']) or '') for s in known]
+    better = {FRUITY: (0.0, 0.0), **model.flavors(families, FRUITY)}
+    bags = {name: {s['bag_id'] for s, family in zip(known, families) if family == name} for name in better}
+    flavors = [(name, len(bags[name]), families.count(name), *better[name]) for name in better if len(better) > 1]
+    return {'coffees': model.coffees(recipe, took), 'profiles': dict(zip(pulled, map(float, scores))),
+            'flavors': sorted(flavors, key=lambda row: -row[3])}
+
+
+##### upkeep #####
+
+def upkeep_state(kind, done, shots, now):
+    """How this kind of upkeep stands: {'last': when it was last done, 'days'
+    and 'shots': how many since, 'due'}. None if it never was: he may not do
+    it, and nothing says since when. `kind` has every_days and every_shots,
+    either or both None; whichever comes round first makes it due."""
+    if not done:
+        return None
+    last = max(done)
+    days, since = (now.date() - last.date()).days, sum(s['pulled_at'] > last for s in shots)
+    due = any(every and passed >= every for every, passed in ((kind['every_days'], days), (kind['every_shots'], since)))
+    return {'last': last, 'days': days, 'shots': since, 'due': due}
 
 
 ##### how it's going #####

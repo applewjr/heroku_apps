@@ -45,6 +45,8 @@
 .esp-chart .dot.picked { fill: #02484d; }
 .esp-chart .dot.faint { fill: #02484d; stroke: none; opacity: 0.22; }
 .esp-chart .band { fill: #c9920e; stroke: white; stroke-width: 2; }
+.esp-chart .mark { fill: #b42318; stroke: white; stroke-width: 1; }
+.esp-chart .mark.at { stroke: #c9920e; stroke-width: 2; }
 .esp-chart .dot.at, .esp-chart .band.at { stroke: #c9920e; stroke-width: 3; opacity: 1; }
 
 .esp-tip {
@@ -99,12 +101,15 @@
         <span><svg viewBox="0 0 18 12"><circle cx="9" cy="6" r="4" fill="white" stroke="#02484d" stroke-width="1.5"/></svg>Your own pick</span>
         <span><svg viewBox="0 0 18 12"><circle cx="9" cy="6" r="4.5" fill="#02484d"/></svg>Suggested</span>
         <span><svg viewBox="0 0 18 12"><line x1="0" x2="18" y1="6" y2="6" stroke="#c9920e" stroke-width="2"/></svg>Average of 10</span>
+        {% if taste.marks %}<span><svg viewBox="0 0 18 12"><path d="M9 2l5 8h-10z" fill="#b42318"/></svg>Upkeep</span>{% endif %}
     </p>
     <div class="esp-chart">
         <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Taste of each shot, with a running average. The table below has the numbers.">
             {{ axes(taste) }}
             {% for d in taste.dots %}<circle cx="{{ d.x }}" cy="{{ d.y }}" r="4" class="dot{% if d.picked %} picked{% endif %}" data-tip="{{ d.tip }}"/>{% endfor %}
             <polyline points="{{ taste.line }}" class="line"/>
+            {# Just under the chart, pointing at the gap it was done in. #}
+            {% for m in taste.marks %}<path d="M{{ m.x }} {{ chart.bottom + 1 }}l5 8h-10z" class="mark" data-tip="{{ m.tip }}"/>{% endfor %}
         </svg>
         <p class="esp-tip" aria-live="polite">Tap a dot to see the shot.</p>
     </div>
@@ -156,13 +161,14 @@
     <div role="tabpanel" id="esp-by-coffee" aria-labelledby="esp-tab-coffee" hidden>
         <div class="esp-scroll">
             <table class="esp-table">
-                <tr><th>Coffee</th><th class="num">Average</th><th class="num">Best</th><th class="num">Bags</th><th class="num">Shots</th><th>Roast</th><th>Last opened</th></tr>
+                <tr><th>Coffee</th>{% if fair %}<th class="num">Fair</th>{% endif %}<th class="num">Average</th><th class="num">Best</th><th class="num">Bags</th><th class="num">Shots</th><th>Roast</th><th>Last opened</th></tr>
                 {% for r in by_coffee %}
-                <tr{{ row_class(loop.index, r.n) }}><td>{{ r.newest.title }}</td><td class="num">{{ '%.1f'|format(r.average) }}</td><td class="num">{{ r.best|espresso_num }}</td><td class="num">{{ r.bags }}</td><td class="num">{{ r.n }}</td><td>{{ r.newest.roast }}</td><td>{{ day(r.newest.opened) }}</td></tr>
+                <tr{{ row_class(loop.index, r.n) }}><td>{{ r.newest.title }}</td>{% if fair %}<td class="num">{{ '%.1f +/- %.1f'|format(*r.fair) if r.fair else '-' }}</td>{% endif %}<td class="num">{{ '%.1f'|format(r.average) }}</td><td class="num">{{ r.best|espresso_num }}</td><td class="num">{{ r.bags }}</td><td class="num">{{ r.n }}</td><td>{{ r.newest.roast }}</td><td>{{ day(r.newest.opened) }}</td></tr>
                 {% endfor %}
             </table>
         </div>
         {{ show_all(by_coffee) }}
+        {% if fair %}<p class="esp-note">Fair is what each should score today on the same recipe, so one you pulled badly isn't marked down for it. Few shots pull a coffee toward the middle.</p>{% endif %}
     </div>
     <div role="tabpanel" id="esp-by-bag" aria-labelledby="esp-tab-bag" hidden>
         <div class="esp-scroll">
@@ -175,18 +181,45 @@
         </div>
         {{ show_all(by_bag) }}
     </div>
-    <p class="esp-note">Best average first. Grey rows have under {{ few_shots }} shots, which can be luck: the same settings on the same bag move the taste by about 1.2 points.</p>
+    <p class="esp-note">Best first. Grey rows have under {{ few_shots }} shots, which can be luck: the same settings on the same bag move the taste by about 1.2 points.</p>
     </section>
 
     <h2>By profile</h2>
     <div class="esp-scroll">
         <table class="esp-table">
-            <tr><th>Profile</th><th class="num">Average</th><th class="num">Best</th><th class="num">Shots</th></tr>
-            {% for name, n, average, best in by_profile %}
-            <tr><td>{{ name }}</td><td class="num">{{ '%.1f'|format(average) }}</td><td class="num">{{ best|espresso_num }}</td><td class="num">{{ n }}</td></tr>
+            <tr><th>Profile</th>{% if fair %}<th class="num">Fair</th>{% endif %}<th class="num">Average</th><th class="num">Best</th><th class="num">Shots</th></tr>
+            {% for r in by_profile %}
+            <tr{{ row_class(0, r.n) }}><td>{{ r.name }}</td>{% if fair %}<td class="num">{{ '%.1f'|format(r.fair) if r.fair is not none else '-' }}</td>{% endif %}<td class="num">{{ '%.1f'|format(r.average) }}</td><td class="num">{{ r.best|espresso_num }}</td><td class="num">{{ r.n }}</td></tr>
             {% endfor %}
         </table>
     </div>
+
+    {% if flavors %}
+    <h2>What the bag says</h2>
+    <div class="esp-scroll">
+        <table class="esp-table">
+            <tr><th>Tasting notes</th><th class="num">Better by</th><th class="num">Bags</th><th class="num">Shots</th></tr>
+            {% for name, bags, n, better, unsure in flavors %}
+            <tr><td>{{ name }}</td><td class="num">{{ '%+.1f +/- %.1f'|format(better, unsure) if unsure else '-' }}</td><td class="num">{{ bags }}</td><td class="num">{{ n }}</td></tr>
+            {% endfor %}
+        </table>
+    </div>
+    <p class="esp-note">Against bags that say only fruit or floral, all else equal. A lead smaller than twice its +/- can be luck.</p>
+    {% endif %}
+
+    {% if compared %}
+    <h2>Prep being compared</h2>
+    <div class="esp-scroll">
+        <table class="esp-table">
+            <tr><th>Prep</th><th class="num">Shots</th><th class="num">Times vary by</th></tr>
+            {% for name, n, vary in compared.rows %}
+            <tr><td>{{ name }}</td><td class="num">{{ n }}</td><td class="num">{{ '%.0f%%'|format(100 * vary) if vary is not none else '-' }}</td></tr>
+            {% endfor %}
+        </table>
+    </div>
+    <p>{{ compared.said }}</p>
+    <p class="esp-note">How far each shot's time lands from what the others say it should have been, so steadier is smaller. Everyone's shots count, not only yours. Keep the rest of your prep the same while it runs.</p>
+    {% endif %}
 
     <h2 id="shots">All shots</h2>
     <details>

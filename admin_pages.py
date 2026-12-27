@@ -52,7 +52,7 @@ ADMIN_CARDS = {
     '/firsts_admin/board': ('Firsts Board Entry', "Enter a puzzle's board and clues on Firsts' own editor, check its answers, then approve"),
     '/ribbit_dev': ('Ribbit Dev', "Ribbit with Frog Frenzy: the Frenzy word order and the frog tap-order helper, before players get them"),
     '/espresso': ('Espresso', "The next shot's settings, and the form that logs it"),
-    '/espresso/setup': ('Espresso Setup', 'Bags of beans, the freezer, the grinder and pressure profiles'),
+    '/espresso/setup': ('Espresso Setup', 'Bags of beans, the freezer, upkeep and pressure profiles'),
     '/espresso/history': ('Espresso History', 'How taste is going, and which settings it goes with'),
 }
 

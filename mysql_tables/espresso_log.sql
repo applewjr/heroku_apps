@@ -102,8 +102,8 @@ CREATE TABLE espresso_shots (
     KEY ix_pulled_at (pulled_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- One row per time the grinder was re-zeroed. A new shot's grind_era is the
--- last shot's, plus one if the grinder was re-zeroed since that shot.
+-- Not read any more: the re-zeros are in espresso_upkeep, and this stays as it
+-- was. One row per time the grinder was re-zeroed.
 CREATE TABLE espresso_rezeros (
     id              INT           NOT NULL AUTO_INCREMENT,
     zeroed_at       DATETIME      NOT NULL,   -- Pacific time, stamped in Python
@@ -117,9 +117,41 @@ CREATE TABLE espresso_rezeros (
 CREATE TABLE espresso_prep (
     id              INT           NOT NULL AUTO_INCREMENT,
     name            VARCHAR(40)   NOT NULL,
-    state           VARCHAR(9)    NOT NULL DEFAULT 'usual',   -- 'usual': on the shot form, ticked to start; 'sometimes': on it, not ticked; 'off': not on it
+    state           VARCHAR(9)    NOT NULL DEFAULT 'usual',   -- 'usual': on the shot form, ticked to start; 'sometimes': on it, not ticked; 'compare': on it, ticked when it's its turn; 'off': not on it
     PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- The kinds of upkeep for the machine and grinder, listed on Setup. Never
+-- deleted, so what was done keeps its name.
+CREATE TABLE espresso_upkeep_kinds (
+    id              INT           NOT NULL AUTO_INCREMENT,
+    name            VARCHAR(40)   NOT NULL,
+    every_days      SMALLINT      NULL,       -- due this many days after it was last done; NULL: never by days
+    every_shots     SMALLINT      NULL,       -- or this many shots after, whichever comes first; NULL: never by shots
+    rezero          TINYINT       NOT NULL DEFAULT 0,   -- 1 on the grinder re-zero alone: the next shot starts the grind numbers over
+    active          TINYINT       NOT NULL DEFAULT 1,   -- 0: off the list, what was done is kept
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- One row each time something was done. A new shot's grind_era is the last
+-- shot's, plus one if the grinder was re-zeroed since that shot.
+CREATE TABLE espresso_upkeep (
+    id              INT           NOT NULL AUTO_INCREMENT,
+    kind_id         INT           NOT NULL,   -- espresso_upkeep_kinds.id
+    done_at         DATETIME      NOT NULL,   -- Pacific time, stamped in Python; noon when only the day is known
+    moved           DECIMAL(4,1)  NULL,       -- a re-zero only: the old grind number less the new one for the same grind (4.5 when what was 13 is 8.5 now); NULL not said
+    notes           VARCHAR(255)  NOT NULL DEFAULT '',
+    PRIMARY KEY (id),
+    KEY ix_kind_done (kind_id, done_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+INSERT INTO espresso_upkeep_kinds (name, every_days, rezero)
+VALUES ('Backflush', 21, 0)
+      ,('Machine deep clean', 180, 0)
+      ,('Water filter', 90, 0)
+      ,('Grinder deep clean', 180, 0)
+      ,('Grinder re-zero', NULL, 1);
 
 
 -- ---------------------------------------------------------------------------
@@ -195,6 +227,13 @@ WHERE grind_era > 1
 GROUP BY grind_era
 ORDER BY MIN(pulled_at);
 
+INSERT INTO espresso_upkeep (kind_id, done_at, notes)
+SELECT k.id
+      ,r.zeroed_at
+      ,r.notes
+FROM espresso_rezeros r
+INNER JOIN espresso_upkeep_kinds k ON k.rezero = 1;
+
 -- Check it: should say 46, 12, 233, 233, 1.
 SELECT (SELECT COUNT(*) FROM espresso_bags) AS bags
       ,(SELECT COUNT(*) FROM espresso_profiles) AS profiles
@@ -210,6 +249,8 @@ SELECT (SELECT COUNT(*) FROM espresso_bags) AS bags
 -- Rollback (deploy the previous code first; it never reads these). This
 -- loses any shot logged on /espresso since:
 --
+-- DROP TABLE espresso_upkeep;
+-- DROP TABLE espresso_upkeep_kinds;
 -- DROP TABLE espresso_prep;
 -- DROP TABLE espresso_rezeros;
 -- DROP TABLE espresso_shots;
