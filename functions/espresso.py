@@ -229,7 +229,11 @@ def zeroed_since(shots, zeroed, at=None):
 def grind_era(shots, zeroed, at=None):
     """The grind era a shot pulled now (or at `at`) is in: the latest one's,
     or the next if the grinder was re-zeroed since that shot. Its numbers
-    mean nothing next to the ones before a re-zero."""
+    mean nothing next to the ones before a re-zero. One logged late goes by
+    the shots before it, not by any pulled since; with none before it, it's in
+    the first one's."""
+    if at is not None and shots:
+        shots = [s for s in shots if s['pulled_at'] <= at] or [{**shots[0], 'pulled_at': at}]
     return max((s['grind_era'] for s in shots), default=1) + bool(zeroed_since(shots, zeroed, at))
 
 

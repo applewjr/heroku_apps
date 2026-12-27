@@ -260,6 +260,11 @@ def test_a_re_zero_said_between_shots_starts_the_next_one_over():
     assert esp.grind_era(shots, [NOW - 2 * hour, NOW - hour]) == 3
     assert esp.grind_era(shots, [NOW - timedelta(days=3)]) == 2
     assert esp.grind_era(shots, [NOW - hour], at=NOW - 2 * hour) == 2
+    # One logged late is in the era of its own time, not of the newest shot.
+    late = [*shots, _shot(pulled_at=NOW, grind_era=3)]
+    assert esp.grind_era(late, [NOW - hour], at=NOW - 2 * hour) == 2
+    assert esp.grind_era(late, [NOW - 2 * hour], at=NOW - hour) == 3
+    assert esp.grind_era(late, [], at=NOW - timedelta(days=9)) == 1
     # The suggestion made right after it says so.
     assert 're-zeroed' in _suggest([_shot(grind=20)] * 10, era=2)['why']
 
@@ -898,6 +903,26 @@ def test_a_re_zero_said_by_mistake_can_be_undone_before_the_next_shot(admin, log
     assert _rezeros(log) == []
     admin.post('/espresso/log', data={**FORM, 'pulled_at': ''})
     assert log.shots()[-1]['grind_era'] == 2
+
+
+def test_a_shot_is_logged_when_its_timer_stopped(admin, log):
+    # Not when it's saved: scored after a re-zero, it would be in the wrong
+    # era, and those grind numbers mean something else.
+    log.conn.execute('INSERT INTO espresso_upkeep (kind_id, done_at) VALUES (1, ?)', (str(route._now() - timedelta(hours=1)),))
+
+    def saved(form_id, ago, **form):
+        sent = {**FORM, 'pulled_at': '', 'form_id': form_id, 'stopped_ago': ago, **form}
+        assert admin.post('/espresso/log', data=sent).status_code == 302
+        shot = log.rows('SELECT * FROM espresso_shots ORDER BY id DESC LIMIT 1')[0]
+        return shot['pulled_at'], shot['grind_era']
+    when, era = saved('a', '7200')
+    assert abs(when - (route._now() - timedelta(hours=2))) < timedelta(minutes=1) and era == 2
+    # A time typed counts over it.
+    assert saved('b', '7200', pulled_at='2026-12-03T08:30') == (datetime(2026, 12, 3, 8, 30), 2)
+    # One that can't be right isn't worth losing the shot over: it's now.
+    for i, wrong in enumerate(('', 'x', '-5', '9' * 30, '1.5', '172801')):
+        when, era = saved(f'c{i}', wrong)
+        assert abs(when - route._now()) < timedelta(minutes=1) and era == 3, wrong
 
 
 def _prep_list(admin, *items):

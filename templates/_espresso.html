@@ -117,7 +117,7 @@
 }
 
 .esp .esp-seg > :is(a, button, label) + * { border-left: 1px solid var(--edge); }
-.esp .esp-seg > :is(a, button):hover,
+.esp .esp-seg > :is(a, button):not([aria-pressed=true], [aria-current]):hover,
 .esp .esp-seg > label:hover > span { background: #eef4f4; }
 .esp .esp-seg > :is([aria-pressed=true], [aria-current]),
 .esp .esp-seg > label > :checked + span { color: white; background: var(--teal); }

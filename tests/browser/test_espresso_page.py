@@ -3,6 +3,8 @@ way it is at the machine, by tapping. The server's own side is
 tests/test_espresso.py, whose tables and made-up log these use.
 """
 
+from datetime import timedelta
+
 import pytest
 
 import test_espresso as pages
@@ -126,6 +128,132 @@ def test_prep_starts_at_the_usual_until_a_shot_is_started(espresso, log):
     page.wait_for_selector('#esp-tap')
     v.open('/espresso')
     assert ticked() == ['6', '2', '3', '4'] and page.input_value('[name=dose_g]') == '18.3'
+
+
+def _fill_in_a_shot(page):
+    page.click('#esp-skip')
+    page.fill('[name=out_g]', '36.5')
+    page.press('[name=out_g]', 'Enter')
+    for name, value in (('taste', 7), ('sour', 0), ('bitter', 0)):
+        _pick(page, name, value)
+
+
+def test_a_shot_saved_as_the_connection_drops_is_logged_once(espresso, log):
+    # The server has it, but the phone never heard, so it still shows the shot
+    # as waiting. Saving it again mustn't log it again.
+    v = espresso()
+    v.open('/espresso')
+    page = v.page
+    _fill_in_a_shot(page)
+
+    def lose(sent):
+        sent.fetch(max_redirects=0)
+        sent.abort()
+    page.route('**/espresso/log', lose)
+    page.click('#esp-save')
+    page.wait_for_timeout(500)
+    page.unroute('**/espresso/log')
+    assert len(log.shots()) == 2
+    v.open('/espresso')
+    assert page.input_value('[name=out_g]') == '36.5'
+    page.click('#esp-save')
+    page.wait_for_selector('.esp-saved')
+    assert len(log.shots()) == 2
+    # The next one is a new shot.
+    v.open('/espresso')
+    _fill_in_a_shot(page)
+    page.click('#esp-save')
+    page.wait_for_selector('.esp-saved')
+    assert len(log.shots()) == 3
+
+
+def test_going_back_after_a_save_starts_the_next_shot(espresso, log):
+    # Not an empty score, which looks like the shot wasn't saved.
+    v = espresso()
+    v.open('/espresso')
+    page = v.page
+    _fill_in_a_shot(page)
+    page.click('#esp-save')
+    page.wait_for_selector('.esp-saved')
+    page.go_back()
+    page.wait_for_function("location.pathname === '/espresso' && document.readyState === 'complete'")
+    assert page.is_visible('#esp-start') and not page.is_visible('#esp-save')
+
+
+def _pull_a_shot(page):
+    page.click('#esp-start')
+    page.clock.run_for(9000)
+    page.click('#esp-tap')
+    page.clock.run_for(24000)
+    page.click('#esp-tap')
+    page.wait_for_selector('#esp-save')
+    page.clock.run_for(1000)
+
+
+def test_a_shot_waiting_for_its_score_is_found_again(espresso, log):
+    # Whichever bag the page opens on, and the next morning too. Its profile
+    # may have been turned off by then, and it was still pulled on it.
+    log.conn.execute("INSERT INTO espresso_bags (id, roaster, name, roast, opened) VALUES (2, 'Roaster', 'Others', 'Dark', '2026-12-02')")
+    v = espresso()
+    v.page.clock.install()
+    v.open('/espresso?bag=1')
+    page = v.page
+    _pick(page, 'profile_id', 3)
+    _pull_a_shot(page)
+    log.conn.execute('UPDATE espresso_profiles SET active = 0 WHERE id = 3')
+    page.clock.fast_forward(20 * 3600 * 1000)
+    v.open('/espresso?bag=2&saved=Bag+opened.')
+    page.wait_for_selector('#esp-save')
+    page.fill('[name=out_g]', '36.5')
+    page.press('[name=out_g]', 'Enter')
+    for name, value in (('taste', 7), ('sour', 0), ('bitter', 0)):
+        _pick(page, name, value)
+    page.click('#esp-save')
+    page.wait_for_selector('.esp-saved')
+    shot = log.shots()[-1]
+    assert (shot['bag_id'], shot['profile_id'], shot['total_s'], shot['out_g']) == (1, 3, 33, 36.5)
+    ago = pages.route._now() - shot['pulled_at']
+    assert timedelta(hours=19.9) < ago < timedelta(hours=20.1)
+    v.assert_clean()
+
+
+def test_a_grind_changed_by_hand_doesnt_outlive_its_suggestion(espresso, log):
+    # After a re-zero, say, when the old numbers mean something else.
+    v = espresso()
+    v.open('/espresso')
+    page = v.page
+    page.click('.esp-knob:has([name=grind]) [data-step="0.5"]')
+    changed = page.input_value('[name=grind]')
+    v.open('/espresso')
+    assert page.input_value('[name=grind]') == changed
+    log.conn.execute("INSERT INTO espresso_upkeep (kind_id, done_at, moved) VALUES (1, '2026-12-03 08:00:00', 5)")
+    v.open('/espresso')
+    said = page.evaluate("JSON.parse(document.getElementById('esp-suggestions').value).next.grind")
+    assert float(page.input_value('[name=grind]')) == said != float(changed)
+
+
+def test_a_new_pull_keeps_nothing_from_a_score_backed_out_of(espresso, log):
+    # Most of all not its When, which the score of a timed shot doesn't show.
+    v = espresso()
+    v.page.clock.install()
+    v.open('/espresso')
+    page = v.page
+    page.click('#esp-skip')
+    page.fill('[name=pulled_at]', '2026-12-03T07:00')
+    page.fill('[name=notes]', 'the wrong one')
+    page.locator('[name=bad]').click(force=True)
+    _pick(page, 'sour', 2)
+    page.click('#esp-back')
+    _pull_a_shot(page)
+    page.fill('[name=out_g]', '36.5')
+    page.press('[name=out_g]', 'Enter')
+    for name, value in (('taste', 7), ('sour', 0), ('bitter', 0)):
+        _pick(page, name, value)
+    page.click('#esp-save')
+    page.wait_for_selector('.esp-saved')
+    shot = log.shots()[-1]
+    assert (shot['total_s'], shot['sour'], shot['bad'], shot['notes']) == (33, 0, 0, '')
+    assert str(shot['pulled_at'])[:10] != '2026-12-03'
 
 
 def test_prep_is_put_in_order_on_setup(espresso, log):

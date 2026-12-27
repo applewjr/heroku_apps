@@ -527,10 +527,23 @@ def _prep_sent(listed, new):
     return sorted(used)
 
 
+def _stopped_at():
+    """When the page's timer was stopped (it says how many seconds ago), or
+    None. A shot scored later was still pulled then: its grind number is in
+    the era of that time. A number that can't be right isn't worth losing the
+    shot over."""
+    try:
+        ago = int(request.form.get('stopped_ago') or '')
+    except ValueError:
+        return None
+    return _now() - timedelta(seconds=ago) if 0 <= ago <= 2 * 24 * 3600 else None
+
+
 def _pulled_at():
+    """When a shot was pulled: as typed, or when its timer was stopped, or now."""
     value = (request.form.get('pulled_at') or '').strip()
     if not value:
-        return _now()
+        return _stopped_at() or _now()
     try:
         pulled_at = datetime.fromisoformat(value)
     except ValueError:

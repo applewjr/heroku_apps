@@ -65,7 +65,7 @@
 .esp .esp-panel .esp-seg > :is(button, label) + * { border-left-color: #3d8186; }
 .esp .esp-panel .esp-seg > button,
 .esp .esp-panel .esp-seg > label > span { font-size: 15px; color: white; background: #03282b; }
-.esp .esp-panel .esp-seg > button:hover,
+.esp .esp-panel .esp-seg > button:not([aria-pressed=true]):hover,
 .esp .esp-panel .esp-seg > label:hover > span { background: #03373b; }
 .esp .esp-panel .esp-seg > [aria-pressed=true],
 .esp .esp-panel .esp-seg > label > :checked + span { color: var(--teal); background: white; }
@@ -348,6 +348,7 @@
                 <p><b id="esp-took">{{ edit.total_s|espresso_num if timed }} s</b><span id="esp-fell">{{ 'First drip at %g s'|format(edit.drip) if edit and edit.drip is not none else 'First drip not caught' }}</span></p>
                 <button type="button" class="esp-chip" id="esp-fix">Fix</button>
             </div>
+            {% if not edit %}<input type="hidden" name="stopped_at" value=""><input type="hidden" name="stopped_ago" value="">{% endif %}
             <div class="esp-grid" id="esp-times"{% if timed %} hidden{% endif %}>
                 {{ seconds('total_s', 'Total, s') }}
                 {{ seconds('flow_s', 'First drip to off, s') }}
@@ -466,7 +467,9 @@
 
     const picked = name => form.querySelector(`[name=${name}]:checked`);
     function put(name, value) {
-        form.querySelectorAll(`[name="${name}"]`).forEach(function (field) {
+        const fields = [...form.querySelectorAll(`[name="${name}"]`)];
+        if (fields.length && fields.every(f => f.type === 'radio' && f.value !== String(value))) return;   // no such answer now
+        fields.forEach(function (field) {
             if (field.type === 'radio') field.checked = field.value === String(value);
             else if (field.type !== 'checkbox') field.value = value;
         });
@@ -498,17 +501,22 @@
         e.target.blur();
     });
 
-    // Try next / Safe pick: fill in its settings.
+    // Try next / Safe pick: the grams to aim for, and its settings.
     const toggles = form.querySelectorAll('[data-pick]');
+    const told = () => el('esp-suggestions') ? el('esp-suggestions').value : '';
+    function choose(pick) {
+        const set = JSON.parse(told())[pick];
+        toggles.forEach(b => b.setAttribute('aria-pressed', b.dataset.pick === pick));
+        form.querySelectorAll('[data-card]').forEach(c => { c.hidden = c.dataset.card !== pick; });
+        form.querySelectorAll('[data-aim]').forEach(a => { a.textContent = set[a.dataset.aim]; });
+        const first = Math.round(set.out_g) - 2;
+        form.querySelectorAll('[data-whole]').forEach((b, i) => { b.dataset.whole = b.textContent = first + i; });
+        return set;
+    }
     toggles.forEach(function (button) {
         button.addEventListener('click', function () {
-            const set = JSON.parse(el('esp-suggestions').value)[button.dataset.pick];
-            toggles.forEach(b => b.setAttribute('aria-pressed', b === button));
-            form.querySelectorAll('[data-card]').forEach(c => { c.hidden = c.dataset.card !== button.dataset.pick; });
+            const set = choose(button.dataset.pick);
             ['grind', 'dose_g', 'temp_f', 'profile_id'].forEach(name => put(name, set[name]));
-            form.querySelectorAll('[data-aim]').forEach(a => { a.textContent = set[a.dataset.aim]; });
-            const first = Math.round(set.out_g) - 2;
-            form.querySelectorAll('[data-whole]').forEach((b, i) => { b.dataset.whole = b.textContent = first + i; });
             changed();
         });
     });
@@ -643,15 +651,22 @@
     form.addEventListener('input', changed);
 
     // What's been filled in survives the phone dropping the page between
-    // pulling the shot and tasting it. Kept three hours, for this bag and
-    // taster only.
+    // pulling the shot and tasting it. For this bag and taster only: a shot
+    // that's been pulled waits a day, and settings changed by hand three
+    // hours, or until the suggestion they changed is another one.
     const KEY = 'espressoDraft', SKIP = ['form_id', 'suggestions', 'bag_id'];
     function keep(draft) {
         try { localStorage.setItem(KEY, JSON.stringify(draft)); } catch (e) { /* no storage */ }
     }
     function drafted(whose = form.dataset.for, at = home) {
-        const fields = [...new FormData(form)].filter(([name]) => !SKIP.includes(name));
-        return { at: Date.now(), for: whose, home: at, waiting: waiting() || !!timer, fields, timer, part: part() };
+        // A shot under way keeps its form_id, so one saved just as the
+        // connection dropped, and saved again, is still one shot. And the
+        // suggestions it was pulled on, on its own page.
+        const held = waiting() || !!timer, moved = whose !== form.dataset.for;
+        const fields = [...new FormData(form)].filter(([name]) => !SKIP.includes(name) || (held && (name === 'form_id' || (name === 'suggestions' && !moved))));
+        const pick = form.querySelector('[data-pick][aria-pressed=true]'), profile = picked('profile_id');
+        return { at: Date.now(), for: whose, home: at, waiting: held, fields, timer, part: part(), told: told(),
+                 pick: pick && !moved ? pick.dataset.pick : '', profile: profile ? [profile.value, profile.nextElementSibling.textContent] : null };
     }
     function saveDraft() { if (home) keep(drafted()); }
     function dropDraft() {
@@ -701,6 +716,7 @@
         const seconds = from => Math.max(1, Math.round((now - from) / 1000));
         tapped = now;
         total.value = seconds(timer.started);
+        form.elements.stopped_at.value = now;
         // A first drip this close to the end was the machine going off, with
         // the drip's own tap missed.
         flow.value = timer.dripped && seconds(timer.dripped) >= {{ missed }} ? seconds(timer.dripped) : '';
@@ -710,12 +726,25 @@
         location.replace('#score');
     }
 
+    // A new pull starts with an empty score. One backed out of may have left
+    // some, and its When wouldn't even show.
+    function blank() {
+        tenth = null;
+        form.querySelectorAll('[data-part=score] input').forEach(function (field) {
+            if (field.type === 'radio' || field.type === 'checkbox') field.checked = field.defaultChecked;
+            else field.value = field.defaultValue;
+        });
+    }
+
     if (home) {
         addEventListener('hashchange', function () { show(); saveDraft(); });
         el('esp-start').addEventListener('click', function () {
             if (!timer && waiting()) { location.hash = 'score'; return; }
             tapped = Date.now();
-            if (!timer) run({ started: tapped, dripped: 0 });
+            if (!timer) {
+                blank();
+                run({ started: tapped, dripped: 0 });
+            }
             location.hash = 'pull';
         });
         el('esp-tap').addEventListener('click', function () {
@@ -755,22 +784,35 @@
             if (query.has('shot')) dropDraft();
             if (query.has('saved')) history.replaceState(null, '', home);
             const draft = JSON.parse(localStorage.getItem(KEY));
-            const fresh = draft && Date.now() - draft.at < 3 * 3600 * 1000;
-            if (fresh && draft.for === form.dataset.for) {
+            const running = draft && draft.timer && Date.now() - draft.timer.started < 180 * 1000;
+            const held = draft && draft.waiting && (!draft.timer || running);
+            const fresh = draft && Date.now() - draft.at < (held ? 24 : 3) * 3600 * 1000;
+            const pulled = draft && (draft.waiting || draft.part !== 'set');
+            if (fresh && draft.for === form.dataset.for && (pulled || draft.told === told())) {
+                // Its profile may have been turned off since.
+                if (pulled && draft.profile && !form.querySelector(`[name=profile_id][value="${+draft.profile[0]}"]`)) {
+                    const last = form.querySelector('[name=profile_id]').closest('label'), its = last.cloneNode(true), radio = its.querySelector('input');
+                    [radio.value, its.querySelector('span').textContent] = draft.profile;
+                    its.title = '';
+                    radio.setAttribute('aria-label', draft.profile[1]);
+                    last.parentNode.append(its);
+                }
                 // Prep starts at the usual until a shot is under way, or a tick
                 // from one never pulled would hide what Setup says.
-                const pulled = draft.waiting || draft.part !== 'set';
                 const keeps = name => pulled || !name.startsWith('prep');
                 // A box isn't in the draft when it was unticked, and some
                 // start ticked (the usual prep): each is as the draft had it.
                 const had = new Set(draft.fields.map(([name, value]) => name + '=' + value));
                 form.querySelectorAll('input[type=checkbox]').forEach(b => { if (keeps(b.name)) b.checked = had.has(b.name + '=' + b.value); });
                 draft.fields.forEach(([name, value]) => { if (keeps(name)) put(name, value); });
+                if (draft.pick && told()) choose(draft.pick);
                 if (total.value) { timed(); fix(false); }
-                if (draft.timer && Date.now() - draft.timer.started < 180 * 1000) run(draft.timer);
+                if (running) run(draft.timer);
                 history.replaceState(null, '', '#' + draft.part);
-            } else if (fresh && draft.waiting && !location.search) {
+            } else if (fresh && held && location.pathname + location.search !== draft.home) {
                 location.replace(draft.home);   // a shot is waiting on another bag
+            } else if (location.hash) {
+                history.replaceState(null, '', location.pathname + location.search);   // nothing pulled to score
             }
         } catch (e) { /* no storage */ }
         show();
@@ -792,7 +834,12 @@
 
     // One tap, one shot. Coming back to a form that's been sent gets a new
     // one, since the same form saves only once.
-    form.addEventListener('submit', () => { save.disabled = true; });
+    form.addEventListener('submit', function () {
+        save.disabled = true;
+        // How long ago, since this clock and the server's may not agree.
+        const { stopped_at: at, stopped_ago: ago } = form.elements;
+        if (at && at.value) ago.value = Math.round((Date.now() - at.value) / 1000);
+    });
     addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 })();
 </script>
