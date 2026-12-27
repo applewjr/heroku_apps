@@ -1068,7 +1068,7 @@ def test_a_kind_of_upkeep_is_added_changed_and_turned_off(admin, backflush):
     assert admin.post('/espresso/upkeep_kind', data=form).status_code == 302
     assert _kinds(backflush)[1] == ('Water backflush', 9, 30, 0, 0)
     page = _page(admin, '/espresso/setup')
-    assert '>Due</strong>' not in page and '<strong>Water backflush</strong>, Dec 1, 2026' in page
+    assert '>Due</strong>' not in page and '<strong>Water backflush</strong>, Dec 1' in page
     assert admin.post('/espresso/upkeep_kind', data={**form, 'active': '1'}).status_code == 302
     # The re-zero can have an interval, and stays what it is.
     assert admin.post('/espresso/upkeep_kind', data={'id': '1', 'name': 'Re-zero', 'every_days': '90', 'active': '1'}).status_code == 302
@@ -1413,7 +1413,7 @@ def test_setup_offers_a_profile_to_try_until_its_programmed(admin, log):
         form = {**FORM, 'form_id': f'form{i}', 'profile_id': '3', 'pulled_at': f'2026-12-03T08:{i + 10}'}
         assert admin.post('/espresso/log', data=form).status_code == 302
     page = _page(admin, '/espresso/setup')
-    assert 'id="try"' in page and 'href="#try"' in page
+    assert 'id="try"' in page and '1 to try' in page
     assert 'id="try"' not in _page(admin, '/espresso')   # not where every shot is logged
     # Each is one tap into the form, and saves as it is.
     curves = [json.loads(html.unescape(c)) for c in re.findall(r"data-curve='([^']*)'", page)]

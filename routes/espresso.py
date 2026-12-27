@@ -933,7 +933,7 @@ def espresso_profile():
         cursor.execute('UPDATE espresso_profiles SET active = 0 WHERE letter = %s', (letter,))
         cursor.execute(f"INSERT INTO espresso_profiles ({', '.join(profile)}) "
                        f"VALUES ({', '.join(['%s'] * len(profile))})", tuple(profile.values()))
-    return redirect(url_for('espresso.espresso_setup', saved=f"{profile['version']} saved."))
+    return redirect(url_for('espresso.espresso_setup', saved=f"{profile['version']} saved.", _anchor='profiles'))
 
 
 @bp.route('/espresso/profile_active', methods=['POST'])
@@ -947,4 +947,4 @@ def espresso_profile_active():
             cursor.execute('UPDATE espresso_profiles SET active = 1 WHERE id = %s', (profile['id'],))
         else:
             cursor.execute('UPDATE espresso_profiles SET active = 0 WHERE id = %s', (profile['id'],))
-    return redirect(url_for('espresso.espresso_setup', saved='Saved.'))
+    return redirect(url_for('espresso.espresso_setup', saved='Saved.', _anchor='profiles'))
