@@ -51,6 +51,13 @@ def _scramble(rng, grid, moves):
     return board
 
 
+# --- the words ---------------------------------------------------------------------
+
+def test_the_solver_knows_newer_words_neither_list_has(lex):
+    assert wf.NEWER_WORDS and all(len(w) == 5 and w.isalpha() and w.islower() for w in wf.NEWER_WORDS)
+    assert 'WIKIS' in lex.info and lex.zipf('WIKIS') == wf.NEWER_WORDS['wikis'] > 0
+
+
 # --- the board and its colors ------------------------------------------------------
 
 def test_the_made_up_boards_are_what_they_say():

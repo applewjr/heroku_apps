@@ -653,9 +653,10 @@ def fits_board(key, patterns, exclude):
 # --- offensive-term filter ------------------------------------------------
 
 def blocklist_hash(key):
-    """How datasets/phrase_blocklist.txt stores a term: hashed, so the repo
-    doesn't carry the words themselves."""
-    return hashlib.sha256(key.encode()).hexdigest()[:16]
+    """How datasets/phrase_blocklist.txt stores a term: in upper case, then
+    hashed, so the repo doesn't carry the words themselves. The term may come
+    in either case."""
+    return hashlib.sha256(key.upper().encode()).hexdigest()[:16]
 
 
 def load_blocklist(path):

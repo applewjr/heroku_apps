@@ -17,6 +17,9 @@
          added by a script after the page has loaded is counted from its own
          text, so it says line 1 with this page's address: how a program
          running code in a visitor's page shows up.
+       - Nothing past column JS_ERROR_MAX_COL, where no page script reaches:
+         that's minified code a browser put into the page (Brave's ad blocker
+         on iPhone, say), which has the page's address too.
        - A rejected promise counts when a frame of its stack is at this page's
          own address (not when the address only appears in the message, which
          Chrome puts at the top of the stack). A SyntaxError or TypeError with
@@ -33,12 +36,12 @@
     <script>
     (function () {
       var page = location.href.split(/[?#]/)[0], path = location.pathname, left = 3, sent = {},
-          noise = {{ js_error_ignore|tojson }};
+          noise = {{ js_error_ignore|tojson }}, maxCol = {{ js_error_max_col|tojson }};
       function send(kind, message, line, col) {
         var i;
         // As the server does: runs of whitespace to one space, then 200 at most.
         message = String(message || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-        if (left < 1 || line === 1 || !message || sent['m' + message] || !navigator.sendBeacon) return;
+        if (left < 1 || line === 1 || col > maxCol || !message || sent['m' + message] || !navigator.sendBeacon) return;
         for (i = 0; i < noise.length; i++) if (message.indexOf(noise[i]) >= 0) return;
         sent['m' + message] = true;
         left -= 1;

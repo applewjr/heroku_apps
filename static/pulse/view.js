@@ -8,6 +8,7 @@
 (function (P) {
   var DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], NAMES = { m: "MORN", d: "DAY", e: "EVE" };
   var MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], calm = matchMedia("(prefers-reduced-motion: reduce)");
+  var LONG_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   var small = matchMedia("(max-width: 700px)"), $ = function (id) { return document.getElementById(id); }, root = $("root");
   var S = { rows: {}, notes: { text: "", rev: 0 } };     // the list as shown: P.replay(), and a new line not typed in yet
   var view = "week", hist = [], today = P.today();
@@ -186,10 +187,10 @@
   /* Words to nodes: links, bold, a leading time and commands. Never as HTML.
      theirs: a calendar title, which anyone who sends an invitation can write.
      Only a full address is a link there, so it always shows where it goes. */
-  function format(to, raw, day, theirs) {
+  function format(to, raw, theirs) {
     if (!theirs && /^(& )?([A-Z]:\\|\.venv\\)/.test(raw)) { to.append(el("span", "cmd", raw), btn("cp", "copy", "copy", "Copy the whole command")); return; }
-    var time = /^(\**)((?:[01]\d|2[0-3])[0-5]\d(?:-\d{4})?)(?= ?- )/.exec(raw), rest = raw;
-    if (time) { to.append(el("span", "tm" + (day === today && P.late(time[2].slice(0, 4)) < P.clock() ? " late" : ""), time[2])); rest = time[1] + raw.slice(time[0].length); }
+    var time = /^(\**)((?:[01]\d|2[0-3])[0-5]\d(?:-\d{4})? ?-)(?= )/.exec(raw), rest = raw;
+    if (time) { to.append(el("span", "tm", time[2])); rest = time[1] + raw.slice(time[0].length); }
     var re = theirs ? /()()()(https?:\/\/[^\s]+)/g : new RegExp("\\*\\*(.+?)\\*\\*(?!\\*)|" + NAMED + "|(https?:\\/\\/[^\\s]+)", "g"), at = 0, m;
     while ((m = re.exec(rest))) {
       if (m.index > at) to.append(rest.slice(at, m.index));
@@ -251,7 +252,7 @@
     var closed = !!shut[k], head = key(el("div", "dayh"), "h"), more = lines.filter(function (l) { return subs(l).length; }), open = more.some(function (l) { return !isFolded(l.id); });
     head.append(arrow(!closed, name, "shut"), btn("nm", name, "shut", (closed ? "Open " : "Fold ") + name));
     extra.forEach(function (x) { if (x) head.append(x); });
-    if (!closed && more.length) head.append(btn("lnk", open ? "fold lines" : "open lines", "foldall", open ? "Fold every line here" : "Open every line here"));
+    if (!closed && more.length) head.append(btn("lnk", open ? "fold" : "open", "foldall", open ? "Fold every line here" : "Open every line here"));
     to.append(head); return closed;
   }
   function drawLine(to, l, d, day) {
@@ -259,9 +260,11 @@
     var row = key(el("div", "ln" + (d ? " sub" : "") + (l.state === "done" ? " done" : "") + (editing ? " ed" : "") + (sel.ids.indexOf(l.id) >= 0 ? " sel" : "") + (flash === l.id ? " hit" : "")), "l:" + l.id);
     row.style.setProperty("--d", d); row.dataset.id = l.id;
     var gut = el("div", "gut"), body = el("div", "body"), tx = el("span", "tx"), grip = btn("grip", "\u283F", "", "Drag to move");
-    gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), set ? el("span", "box none") : btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
-    if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = touch; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, day, l.cal);
+    if (set) gut.append(grip, more.length ? arrow(open, "this line", "fold") : el("span", "fold"), el("span", "box none"));
+    else gut.append(grip, btn("box", "", "check", l.state === "done" ? "Put back" : "Check off"));
+    if (editing) { tx.textContent = l.text; tx.contentEditable = "plaintext-only"; tx.spellcheck = touch; tx.setAttribute("role", "textbox"); tx.setAttribute("aria-label", "Line"); } else format(tx, l.text, l.cal);
     body.append(tx);
+    if (more.length && !set) body.append(arrow(open, "this line", "fold"));
     if (l.cal) { body.classList.add("cal"); body.title = "From Google Calendar (" + l.cal + ")"; }
     if (day === "later" && d === 0) body.append(el("span", "tag", nice(l.day) + ", " + md(l.day)));
     [d === 0 && day === today && tagOf(l), googles(l)].forEach(function (tag) { if (tag) body.append(el("span", "tag", tag)); });
@@ -276,10 +279,19 @@
     if (open) more.forEach(function (x) { drawLine(to, x, d + 1, day); });
   }
   function drawDay(day) {
-    var to = key(el("div", "panel" + (day === today ? " big" : "")), "d:" + day), d = L.days[day], all = d.a.concat(d.m, d.d, d.e), now = day === today ? P.partAt(day, P.clock()) : "";
+    var to = key(el("div", "panel" + (day === today ? " big" : "") + (day === seen ? " seen" : "")), "d:" + day), d = L.days[day], all = d.a.concat(d.m, d.d, d.e), now = day === today ? P.partAt(day, P.clock()) : "";
     to.dataset.day = day; to.dataset.p = "e"; to.id = "d" + day;
     var holiday = (S.holidays || {})[day];
-    if (drawHead(to, day, nice(day) + (now ? "  Today" : ""), all, [holiday ? el("span", "hol", holiday) : null, el("span", "ct", all.filter(function (l) { return l.state === "open"; }).length + " open")])) return to;
+    var left = all.filter(function (l) { return l.state === "open"; }).length;
+    var closed, about = holiday ? el("span", "hol", holiday) : null;
+    if (!small.matches) {       // for the top row, where it shows while this day is in view
+      closed = drawHead(to, day, nice(day), all, [el("span", "mon", LONG_MONTHS[+day.slice(5, 7) - 1]), about && about.cloneNode(true), el("span", "ct", left + " open")]);
+      var head = key(to.lastChild, "tophead"); head.classList.add("tophead");
+      head.querySelector(".nm").replaceChildren(DAYS[P.dow(day)], el("span", "rest", LONG_DAYS[P.dow(day)].slice(3)), " " + +day.slice(8, 10));       // a narrow window has room for "Sat" only
+    }
+    if (small.matches || !now) closed = drawHead(to, day, nice(day) + (now ? " Today" : ""), all, [about, el("span", "ct", left + (now ? " open" : ""))]);       // today needs no bar
+    to.classList.toggle("shut", closed);
+    if (closed) return to;
     d.a.forEach(function (l) { drawLine(to, l, 0, day); });
     ["m", "d", "e"].forEach(function (p) {
       if (!d[p].length && !(now && "mde".indexOf(p) >= "mde".indexOf(now))) return;
@@ -314,7 +326,7 @@
       right.append(drawNotes(), drawBox("backlog", "Backlog", L.backlog, ", no date", btn("lnk", "+ add", "newline", "Add a line to Backlog")));
       if (L.later.length) right.append(drawBox("later", "Later", L.later, ""));
       week().forEach(function (day) { left.append(drawDay(day)); });
-      if (!small.matches) wrap.append(left, right);
+      if (!small.matches) wrap.append(left, drawSplit(), right);
       fresh.append(wrap);
     }
     var hold = how.hold ? holdStill() : null, on = document.activeElement, inRule = on.closest("[data-rule]");
@@ -365,6 +377,40 @@
     }).filter(Boolean);
     return function () { held.forEach(function (h) { var x = h.c.querySelector('[data-key="' + h.k + '"]'); if (x) h.c.scrollTop += x.getBoundingClientRect().top - h.y; }); };
   }
+  /* The head stays where it is, instead of the list landing a few days on. Folding a
+     repeat folds it on every day, so what's above can get shorter too. */
+  function fromHead(b, change) {
+    var p = b.closest(".panel"), c = b.closest(small.matches ? ".wrap" : ".col"), k = p.dataset.key, y = p.getBoundingClientRect().top, top = c.getBoundingClientRect().top;
+    change(); p = root.querySelector('.panel[data-key="' + k + '"]'); if (p) c.scrollTop += p.getBoundingClientRect().top - Math.max(y, top + (small.matches ? 0 : parseFloat(getComputedStyle(p).scrollMarginTop)));
+  }
+  /* The bar between the days and Notes: drag it, or use the arrow keys on it. A
+     double-click puts it back. A share of the width, kept on this device; how
+     narrow a column may get is in pulse.css, so it holds in any window. */
+  var SHARE = 5 / 9, share = P.read("share") || SHARE;
+  function drawSplit() {
+    var s = key(el("div", "split"), "split"); s.tabIndex = 0; s.title = "Drag to change the widths. Double-click puts them back.";
+    [["role", "separator"], ["aria-orientation", "vertical"], ["aria-label", "Width of the days"], ["aria-valuenow", Math.round(share * 100)]].forEach(function (a) { s.setAttribute(a[0], a[1]); });
+    return s;
+  }
+  function widths() { return Array.from(root.querySelectorAll(".wrap > .col")).map(function (c) { return c.offsetWidth; }); }
+  function setShare(x) {
+    document.documentElement.style.setProperty("--share", share = Math.min(.95, Math.max(.05, x))); var s = root.querySelector(".split"); if (!s) return;
+    var w = widths(); share = w[0] / (w[0] + w[1]); s.setAttribute("aria-valuenow", Math.round(share * 100)); mark();       // what fits, so dragging back starts at once
+  }
+  function keepShare() { P.write("share", share); }
+  document.documentElement.style.setProperty("--share", share);
+  root.addEventListener("pointerdown", function (e) {
+    if (e.button || !e.target.closest(".split")) return;
+    var x = e.clientX, w = widths(); e.preventDefault(); document.body.classList.add("sizing");
+    function move(e) { setShare((w[0] + e.clientX - x) / (w[0] + w[1])); }
+    function done() { document.body.classList.remove("sizing"); removeEventListener("pointermove", move); removeEventListener("pointerup", done); removeEventListener("pointercancel", done); keepShare(); }
+    addEventListener("pointermove", move); addEventListener("pointerup", done); addEventListener("pointercancel", done);
+  });
+  root.addEventListener("dblclick", function (e) { if (e.target.closest(".split")) { setShare(SHARE); P.drop("share"); } });
+  root.addEventListener("keydown", function (e) {
+    if (!e.target.closest(".split") || !/^Arrow(Left|Right)$/.test(e.key)) return;
+    e.preventDefault(); e.stopPropagation(); setShare(share + (e.key === "ArrowLeft" ? -.02 : .02)); keepShare();
+  });
   /* The bars around the list. */
   function drawAround() {
     document.body.classList.toggle("editing", !!edit); document.body.classList.toggle("noting", !!noting); document.body.classList.toggle("set-open", view === "set");
@@ -384,14 +430,16 @@
     $("setb").classList.toggle("on", view === "set");
     sync(); drawPicked(); P.drawOver();
   }
+  var seen = today;                             // the day the top row names (PC)
   var pinned = "";                              // the day just asked for: the line goes straight to it
   function mark() {                             // the day at the top of the list, in the strip
     var c = root.querySelector(small.matches ? ".wrap" : ".col.days"), on = "", at = null;
     if (!c) { underline($("strip").querySelector(".at")); return; }      // Settings: it stays under its day
-    var top = c.getBoundingClientRect().top + 40;
+    var top = c.getBoundingClientRect().top + (small.matches ? 40 : 4);
     week().forEach(function (day) { var x = $("d" + day); if (x && x.getBoundingClientRect().top <= top) on = day; });
     if (week().indexOf(pinned) < 0) pinned = "";          // a new day can leave it behind
     if (pinned) on = pinned;
+    if (on) { seen = on; root.querySelectorAll(".col.days > .panel").forEach(function (x) { x.classList.toggle("seen", x.dataset.day === seen); }); }
     $("strip").childNodes.forEach(function (b) { var is = b.dataset.key === on; b.classList.toggle("at", is); if (is) at = b; });
     underline(at);
   }
@@ -697,7 +745,7 @@
   function picked() {                           // as text and as a list, so a Google Doc, or Pulse itself, gets the levels too
     var plain = [], html = "";
     function depth(id) { var n = 0; for (var r = S.rows[id]; r.parent && sel.ids.indexOf(r.parent) >= 0; r = S.rows[r.parent]) n++; return n; }
-    sel.ids.forEach(function (id) { var d = depth(id), li = el("li"); li.setAttribute("aria-level", d + 1); format(li, S.rows[id].text, "", S.rows[id].cal); li.querySelectorAll("button").forEach(function (b) { b.remove(); }); plain.push("\t".repeat(d) + S.rows[id].text); html += "<ul>".repeat(d + 1) + li.outerHTML + "</ul>".repeat(d + 1); });
+    sel.ids.forEach(function (id) { var d = depth(id), li = el("li"); li.setAttribute("aria-level", d + 1); format(li, S.rows[id].text, S.rows[id].cal); li.querySelectorAll("button").forEach(function (b) { b.remove(); }); plain.push("\t".repeat(d) + S.rows[id].text); html += "<ul>".repeat(d + 1) + li.outerHTML + "</ul>".repeat(d + 1); });
     return { "text/plain": plain.join("\n"), "text/html": html };
   }
   function copyPicked(e) {
@@ -714,7 +762,8 @@
     function move(e) {
       ghost.style.left = e.clientX + 12 + "px"; ghost.style.top = e.clientY + 8 + "px"; to = null; bar.hidden = true;
       var over = document.elementFromPoint(e.clientX, e.clientY), ln = over && over.closest(".ln[data-id]"), part = over && over.closest("[data-day]");
-      if (ln && inside.indexOf(ln.dataset.id) < 0) { var b = ln.getBoundingClientRect(), after = e.clientY > b.top + b.height / 2; to = { line: ln.dataset.id, after: after }; line(b.left + 14, (after ? b.bottom : b.top) - 1, b.width - 14); }
+      if (ln && inside.indexOf(ln.dataset.id) >= 0) return;     // over itself or a line under it: it stays where it is
+      if (ln) { var b = ln.getBoundingClientRect(), after = e.clientY > b.top + b.height / 2; to = { line: ln.dataset.id, after: after }; line(b.left + 14, (after ? b.bottom : b.top) - 1, b.width - 14); }
       else if (part && part.dataset.day !== "later") { var q = part.getBoundingClientRect(); to = { day: part.dataset.day, part: part.dataset.p, end: part.classList.contains("panel") }; line(q.left, q.bottom, q.width); }
     }
     function esc(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); drop(null); } }
@@ -973,10 +1022,10 @@
   var acts = {
     check: function (b, id) { check([id]); },
     fold: function (b, id) { setFold(id, !isFolded(id)); draw(); },
-    shut: function (b) { var k = b.closest(".panel").dataset.key.replace(/^d:/, ""); if (shut[k]) delete shut[k]; else shut[k] = 1; keepFolds(); draw(); },
+    shut: function (b) { var k = b.closest(".panel").dataset.key.replace(/^d:/, ""); if (shut[k]) delete shut[k]; else shut[k] = 1; keepFolds(); fromHead(b, draw); },
     foldall: function (b) {
       var p = b.closest(".panel"), all = Array.from(p.querySelectorAll(".ln:not(.sub)")).filter(function (x) { return x.querySelector("button.fold"); }), open = all.some(function (x) { return !isFolded(x.dataset.id); });
-      all.forEach(function (x) { setFold(x.dataset.id, open); }); draw();
+      all.forEach(function (x) { setFold(x.dataset.id, open); }); fromHead(b, draw);
     },
     copy: function (b, id) { copy(S.rows[id].text, b); },
     tobacklog: function (b, id) { sendTo([id], "backlog"); },
@@ -1066,7 +1115,7 @@
     $(f[0]).form.onsubmit = function (e) { e.preventDefault(); if (view !== "week") show("week"); add($(f[0]).value, $(f[1]).value); $(f[0]).value = ""; $(f[1]).value = today; P.drop("draft"); };
   });
   $("setb").onclick = function () { show(view === "set" ? "week" : "set"); };
-  /* The crystal and the name go back to the list, wherever James is. */
+  /* The crystal goes back to the list, wherever James is. */
   $("brand").onclick = function () { if (view !== "week") show("week"); else jump(today); };
   P.setTheme = function (t) { document.documentElement.dataset.theme = t; P.write("theme", t); P.gem.paint(); };
   $("theme").onclick = function () { P.setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); };

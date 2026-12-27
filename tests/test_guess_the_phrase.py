@@ -14,7 +14,7 @@ import pytest
 import pytz
 
 from functions import phrase_solver as ps
-from support import _admin_headers, _ScriptedDB
+from support import _admin_headers, _ScriptedDB, listed_words
 
 BOARD = "?OTEL CALIFORNIA"
 
@@ -506,6 +506,12 @@ def test_the_shipped_list_finds_a_famous_phrase(shipped):
 def test_the_shipped_blocklist_loads(shipped):
     assert len(shipped.blocklist) > 300
     assert all(len(h) == 16 for h in shipped.blocklist)
+
+
+def test_a_listed_word_is_found_in_either_case(shipped):
+    for word in listed_words():
+        assert ps.is_blocked(word, shipped.blocklist) and ps.is_blocked(word.upper(), shipped.blocklist)
+    assert not ps.is_blocked('hotel', shipped.blocklist)
 
 
 def test_every_category_uses_real_tags():

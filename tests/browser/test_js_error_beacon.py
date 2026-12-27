@@ -88,6 +88,22 @@ def test_code_run_through_an_added_attribute_is_not_reported(visit):
     assert [json.loads(r.post_data)['message'] for r in sent] == ['Uncaught Error: planted 0']
 
 
+def test_minified_code_put_into_the_page_is_not_reported(visit):
+    # A browser's own script (Brave's ad blocker on iPhone, seen 2026-12-27)
+    # runs with the page's address, thousands of characters along one line.
+    # These don't use up the three either.
+    v = visit()
+    sent = reports(v)
+    far = ' ' * 6300
+    with_scripts(v, '/about',
+                 *[far + 'Promise.reject(new TypeError("standardSelectors %d"));' % i for i in range(2)],
+                 *[far + 'throw new Error("standardSelectors %d");' % i for i in (2, 3)],
+                 '\nthrow new Error("planted 0");')      # on a line of its own
+    v.settle()
+    assert sum('standardSelectors' in problem for problem in v.problems) == 4    # they did happen
+    assert [json.loads(r.post_data)['message'] for r in sent] == ['Uncaught Error: planted 0']
+
+
 def test_one_page_load_reports_three_errors_at_most(visit):
     v = visit()
     sent = reports(v)

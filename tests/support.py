@@ -7,6 +7,7 @@ gets (no database, no network) stay in conftest.py, and each game's own data
 and fixtures stay next to its tests.
 """
 
+import os
 from contextlib import contextmanager
 
 import pytest
@@ -250,6 +251,26 @@ def _password_pages(flask_app):
             assert not rule.arguments, f"no way to fill in {rule.rule}"
             pages.add(rule.rule)
     return sorted(pages)
+
+
+# ---------------------------------------------------------------------------
+# The offensive-word list (datasets/phrase_blocklist.txt)
+# ---------------------------------------------------------------------------
+
+def listed_words():
+    """The words of Weaver's list that are on the offensive-word list, lower
+    case, found as the tests run: the repo is public and never spells one
+    out. Hashed here on its own, not by the code under test: the list holds
+    each term in upper case."""
+    import hashlib
+    from data import data_folder
+    with open(os.path.join(data_folder, 'phrase_blocklist.txt'), encoding='utf-8') as fh:
+        listed = {line.strip() for line in fh}
+    with open(os.path.join(data_folder, 'weaver_words.txt'), encoding='ascii') as fh:
+        words = [line.strip() for line in fh if not line.startswith('#')]
+    found = [w for w in words if hashlib.sha256(w.upper().encode()).hexdigest()[:16] in listed]
+    assert found, "no word matches the offensive-word list"
+    return found
 
 
 # ---------------------------------------------------------------------------

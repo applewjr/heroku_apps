@@ -1,23 +1,26 @@
-/* Pulse (templates/pulse.html). Colors are the workbench board's; only the
-   crystal is orange here. Rule for this file: words are never cut off, so no
-   ellipsis and no clipped boxes. Only James folds. */
+/* Pulse (templates/pulse.html). One accent, the crystal's: orange in the dark
+   colors, blue in the light ones. Rule for this file: words are never cut off,
+   so no ellipsis and no clipped boxes. Only James folds. */
 :root {
-  --bg: #f3f4f1; --gap: #cfd4cd; --panel: #ffffff; --panel-2: #f8f9f7; --ink: #1c2220; --sub: #46504b; --muted: #66706b; --faint: #98a19c;
-  --line: #e3e6e2; --line-2: #c8cec8; --ring: #8d9892; --accent: #0f766e; --accent-ink: #fff; --accent-soft: #e0f0ec;
-  --link: #436a93; --link-hover: #0b63c5; --time: #b45309; --late: #b42318; --tag: #a0480b; --tag-bg: #fdf0df; --hover: #f1f4f0;
-  --ok: #05603a; --c-hol: #1c7a52;
-  --glow: rgba(224, 112, 32, .45);
+  --bg: #f3f4f1; --gap: #cfd4cd; --panel: #ffffff; --panel-2: #f8f9f7; --ink: #1d1c19; --sub: #45433d; --muted: #6a675f; --faint: #85817a;
+  --line: #e3e6e2; --line-2: #c8cec8; --ring: #8d9892; --accent: #1f5fbf; --accent-ink: #fff; --accent-soft: #e2ecfa;
+  --link: #436a93; --link-hover: #0b63c5; --time: #1d5cae; --late: #b42318; --tag: #2b5c96; --tag-bg: #e8f0fb; --hover: #f1f4f0;
+  --ok: #05603a; --c-hol: #1c7a52; --warn: #a8500c; --daybar: #e6eaf0;
+  --tm: #0f66dc; --tm-next: #1f6fdc;           /* a time today, and on the coming days */
+  --glow: rgba(40, 110, 220, .45); --hot: rgba(70, 140, 255, .95);
   --shadow: 0 1px 3px rgba(20, 30, 25, .08), 0 4px 12px rgba(20, 30, 25, .035);
   --shadow-lg: 0 12px 30px rgba(20, 30, 25, .18), 0 3px 8px rgba(20, 30, 25, .08);
-  --fs: 13px; --lh: 17px; --ind: 17px; --rowpad: 0px; --gut: 34px;
+  --fs: 13px; --lh: 17px; --ind: 17px; --rowpad: 0px; --gut: 21px; --top: 44px; --edge: max(8px, calc((100% - 2000px) / 2 + 8px));
   --safe: env(safe-area-inset-bottom, 0px); --safe-top: env(safe-area-inset-top, 0px);
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #181818; --gap: #0c0c0d; --panel: #1e1e1e; --panel-2: #252526; --ink: #dcdcdc; --sub: #b2b2b2; --muted: #9d9d9d; --faint: #757575;
-  --line: #303339; --line-2: #484d55; --ring: #7b828c; --accent: #1558b0; --accent-ink: #fff; --accent-soft: #122b49;
-  --link: #86a8c9; --link-hover: #4daafc; --time: #f0a35e; --late: #f48771; --tag: #f0b070; --tag-bg: #35271a; --hover: #27292c;
-  --ok: #89d185; --c-hol: #4fbf8b;
+  --bg: #181818; --gap: #0c0c0d; --panel: #1e1e1e; --panel-2: #252526; --ink: #ebe9e4; --sub: #c0beb7; --muted: #94928b; --faint: #7a7872;
+  --line: #303339; --line-2: #484d55; --ring: #7b828c; --accent: #e8914a; --accent-ink: #1c1207; --accent-soft: #33271b;
+  --link: #86a8c9; --link-hover: #4daafc; --time: #f0a35e; --late: #f48771; --tag: #d8a06a; --tag-bg: #35271a; --hover: #27292c;
+  --ok: #89d185; --c-hol: #4fbf8b; --warn: #f0a35e; --daybar: #2b2d30;
+  --tm: color-mix(in srgb, var(--time) 72%, var(--muted)); --tm-next: color-mix(in srgb, var(--time) 45%, var(--muted));
+  --glow: rgba(224, 112, 32, .45); --hot: rgba(255, 160, 60, .95);
   --shadow: 0 1px 3px rgba(0, 0, 0, .28), 0 4px 12px rgba(0, 0, 0, .12);
   --shadow-lg: 0 12px 30px rgba(0, 0, 0, .5), 0 3px 8px rgba(0, 0, 0, .26);
   color-scheme: dark;
@@ -32,12 +35,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
-/* top bar */
-.top { flex: none; height: calc(42px + var(--safe-top)); display: flex; align-items: center; gap: 10px; padding: var(--safe-top) max(12px, calc((100% - 2000px) / 2 + 10px)) 0; background: var(--panel); border-bottom: 1px solid var(--line); }
-.brand { border: 0; background: none; padding: 0; display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 15px; letter-spacing: .2px; }
+/* The top row. On the PC the day in view has its name in it, next to the crystal
+   (.tophead, further down), so the row itself lets clicks through to that. */
+.top { flex: none; display: flex; align-items: center; }
+@media (min-width: 701px) {
+  .top { position: relative; z-index: 8; height: calc(var(--top) + var(--safe-top)); padding: var(--safe-top) var(--edge) 0; gap: 8px; pointer-events: none; }
+  .top > * { pointer-events: auto; }
+  .top > .grow { pointer-events: none; order: 1; }
+  .top > :not(.brand, .grow) { order: 2; }
+  .brand { margin-left: 6px; }
+  .btn { line-height: 18px; }
+  .strip { margin-right: 10px; }
+  .strip .mo:first-child { display: none; }
+  /* The dot never moves. More than a word goes under it, so nothing in this row makes way. */
+  .sync { position: relative; width: 64px; }
+  .sync:is(.off, .warn) span { position: absolute; right: 0; top: 27px; padding: 3px 11px; border: 1px solid currentColor; border-radius: 12px; background: var(--panel); }
+}
+.brand { border: 0; background: none; padding: 0; display: flex; align-items: center; }
 .brand canvas { width: 25px; height: 32px; filter: drop-shadow(0 0 4px var(--glow)); transition: filter .5s; }
-.brand canvas.hot { filter: drop-shadow(0 0 13px rgba(255, 160, 60, .95)); transition: filter .1s; }
+.brand canvas.hot { filter: drop-shadow(0 0 13px var(--hot)); transition: filter .1s; }
 .qa { position: fixed; z-index: 32; top: 48px; left: 50%; transform: translateX(-50%); width: min(640px, calc(100% - 24px)); display: flex; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
 .qa:focus-within { border-color: var(--accent); }
 .qa input { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 12px; outline: none; font-size: 14px; }
@@ -46,8 +64,8 @@ button { cursor: pointer; }
 .practice { border: 1px solid var(--time); color: var(--time); border-radius: 5px; padding: 0 6px; font-size: 11px; white-space: nowrap; }
 .grow { flex: 1; }
 /* search, and what it finds */
-.find { position: relative; flex: 0 1 300px; min-width: 110px; }
-.find input { width: 100%; border: 1px solid var(--line-2); border-radius: 7px; background: var(--panel-2); padding: 4px 10px; outline: none; }
+.find { position: relative; flex: 0 1 190px; min-width: 90px; }
+.find input { width: 100%; border: 1px solid var(--line-2); border-radius: 7px; background: none; padding: 3px 10px; line-height: 18px; outline: none; }
 .find input:focus { border-color: var(--accent); }
 .hits { position: absolute; z-index: 36; top: calc(100% + 6px); right: 0; width: min(520px, 80vw); max-height: 70vh; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow-lg); padding: 5px; }
 .hits button { display: flex; align-items: baseline; gap: 12px; width: 100%; text-align: left; border: 0; background: none; border-radius: 5px; padding: 4px 9px; }
@@ -72,27 +90,57 @@ button { cursor: pointer; }
 .sync.busy i { background: var(--time); }
 .sync.off i { background: var(--late); }
 .sync.off { color: var(--late); font-weight: 600; }
-.sync.warn i { background: var(--time); }
-.sync.warn { color: var(--time); }
-.btn { border: 1px solid var(--line-2); background: var(--panel); border-radius: 6px; padding: 4px 10px; white-space: nowrap; }
+.sync.warn i { background: var(--warn); }
+.sync.warn { color: var(--warn); }
+.btn { border: 1px solid var(--line-2); background: var(--panel); border-radius: 6px; padding: 3px 9px; white-space: nowrap; }
+.top .btn:not(.on) { background: none; }
 .btn:hover { border-color: var(--accent); }
 .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 /* the page */
-/* days down the left, one under the other; Notes and Backlog on the right */
-.wrap { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 8px; padding: 8px; max-width: 2000px; margin: 0 auto; width: 100%; flex: 1; min-height: 0; }
-.col { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-width: thin; }
-.col.days { padding-bottom: 45vh; }
+/* days down the left, one under the other; Notes and Backlog on the right. How
+   wide each is, is up to James (--share, view.js), within what they need. */
+.wrap { display: grid; grid-template-columns: minmax(0, clamp(340px, (100% - 9px) * var(--share, .5556), 100% - 9px - 250px)) 9px minmax(0, 1fr); padding: 0 5px 8px 8px; max-width: 2000px; margin: 0 auto; width: 100%; flex: 1; min-height: 0; }
+.col { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-width: thin; padding-right: 3px; }      /* a strip of the background between a day and the scroll bar */
+.col.days { padding-bottom: max(45vh, calc(100vh - 200px)); }      /* so the last day can come up to the top as well */
+/* between the columns: a short bar to drag, which lights up under the mouse */
+.split { position: relative; cursor: col-resize; touch-action: none; outline: none; margin-right: -3px; z-index: 3; }
+.split::before { content: ""; position: absolute; left: 3px; top: calc(50% - 22px); width: 3px; height: 44px; border-radius: 2px; background: var(--line-2); transition: background .12s; }
+.split:hover::before, .split:focus-visible::before, .sizing .split::before { background: var(--accent); }
+.sizing .split::before { top: 0; height: 100%; }
+.sizing, .sizing * { cursor: col-resize !important; user-select: none; }
 .panel { flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 0 8px 7px 4px; }
-.dayh { position: sticky; top: 0; z-index: 4; background: var(--panel); border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 5px 0 2px; min-height: 27px; }
-.dayh button.nm { border: 0; background: none; padding: 0; margin-left: -6px; font-weight: 700; font-size: 14px; }
-.dayh button.nm:hover { color: var(--link-hover); }
+.col > .big { padding-top: 5px; }
+.col > .big.shut { border: 0; padding: 0; background: none; box-shadow: none; }      /* its name is in the top row */
+.dayh { position: sticky; top: 0; z-index: 4; background: var(--panel); border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 5px 0 2px 9px; min-height: 27px; }
+.dayh > .fold { order: 1; margin: 0 -3px 0 -5px; }                /* the arrow comes after the name */
+.dayh > :not(.fold, .nm, .mon) { order: 2; }
+.dayh button.nm { border: 0; background: none; padding: 0; margin: 0; font-weight: 700; font-size: 14px; }
+.dayh button.nm:hover { color: var(--accent); }
 .dayh .lnk { border: 1px solid var(--line-2); background: none; border-radius: 5px; padding: 0 7px; font-size: 11px; line-height: 16px; color: var(--muted); }
 .dayh .lnk:hover { color: var(--ink); border-color: var(--accent); }
-.dayh .ct { color: var(--faint); font-size: 11.5px; }
+.dayh .ct { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .dayh .hol { color: var(--c-hol); font-size: 11.5px; }
 .big > .dayh button.nm { font-size: 17px; line-height: 22px; }
-.part { display: flex; align-items: center; gap: 6px; margin: 3px 0 0 8px; font-size: 10.5px; line-height: 15px; font-weight: 700; letter-spacing: .7px; color: var(--muted); }
+/* A day begins with a lighter bar, which goes up into the top row with it. */
+.col.days .panel:not(.big) > .dayh:not(.tophead) { position: static; height: 28px; margin: 0 -8px 3px -4px; padding: 2px 8px 2px 13px; border-radius: 7px 7px 0 0; background: var(--daybar); }
+.col.days .panel:not(.big, .shut) { scroll-margin-top: -32px; }      /* the bar and the space under it: a day picked in the top row starts with its first line */
+.col.days .panel.shut:not(.big) { padding-bottom: 0; }
+.col.days .panel.shut:not(.big) > .dayh:not(.tophead) { margin-bottom: 0; border-radius: 7px; }
+/* The day in view has its name in the top row. When the next day's bar reaches the
+   top of the list, the name before it rolls up out of the row and the new one comes
+   up into its place; scrolling back, the other way round. Days before the one in
+   view wait above, the others below. */
+.tophead { position: absolute; top: var(--safe-top); left: calc(var(--edge) + 44px); height: var(--top); padding: 0 4px; background: none; gap: 7px; overflow: hidden; visibility: hidden; transition: visibility 0s .2s; }
+.seen > .tophead { visibility: visible; transition: none; }
+.tophead > * { transform: translateY(40px); transition: transform .2s cubic-bezier(.25, .7, .25, 1); }
+.panel:has(~ .seen) > .tophead > * { transform: translateY(-40px); }
+.seen > .tophead > * { transform: none; }
+.tophead button.nm { font-size: 20px; line-height: 26px; font-weight: 650; letter-spacing: -.2px; }
+.tophead .mon { font-size: 20px; font-weight: 350; line-height: 26px; margin-left: -2px; color: var(--muted); }
+.tophead .ct, .tophead .hol { font-size: 12.5px; padding-top: 5px; }
+.tophead .lnk { margin-top: 5px; }
+.part { display: flex; align-items: center; gap: 6px; margin: 3px 0 0 9px; font-size: 10.5px; line-height: 15px; font-weight: 700; letter-spacing: .7px; color: var(--muted); }
 .part::after { content: ""; order: 2; flex: 1; border-top: 1px solid var(--line); }
 .part.now { color: var(--time); }
 .part button { order: 1; border: 0; background: none; color: var(--muted); padding: 0 5px; margin-left: -4px; font-size: 14px; line-height: 14px; border-radius: 4px; }
@@ -111,6 +159,8 @@ button { cursor: pointer; }
 button.fold::before { content: ""; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: translateX(-1px) rotate(-45deg); }
 button.fold.open::before { transform: translateY(-1px) rotate(45deg); }
 button.fold:hover::before { border-color: var(--ink); }
+.body > .fold { display: inline-grid; vertical-align: top; width: 20px; margin-left: 1px; border-radius: 3px; }      /* it comes after the words */
+.body > .fold:hover { background: var(--line); }
 .box { border: 0; background: none; padding: 0; width: 14px; height: var(--lh); display: grid; place-items: center; }
 .box::before { content: ""; width: 10px; height: 10px; border: 1.4px solid var(--ring); border-radius: 50%; }
 .box:hover::before { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 35%, transparent); }
@@ -118,11 +168,17 @@ button.fold:hover::before { border-color: var(--ink); }
 .body.cal { cursor: default; }
 .tx { outline: none; }
 .sub > .body > .tx { color: var(--sub); }
+/* the coming days are a step quieter than today */
+.col.days .panel:not(.big) .ln { color: var(--sub); }
+:where(.col.days .panel:not(.big)) .sub > .body > .tx { color: var(--muted); }
 .sub > .gut > .box::before { width: 8px; height: 8px; border-width: 1.2px; }
 .ln.ed .tx { display: block; min-height: var(--lh); background: var(--panel-2); box-shadow: 0 0 0 1px var(--accent); border-radius: 3px; padding: 0 3px; margin: 0 -3px; white-space: pre-wrap; }
 .ln.ed .tag, .ln.ed .kids { display: none; }
+/* A time is a rough aim: a little of the accent, the same once it has gone by. In
+   the light colors a clear blue: mixed with gray it's as dark as the words and links. */
 .tm { color: var(--time); font-weight: 600; font-variant-numeric: tabular-nums; }
-.tm.late { color: var(--late); }
+.ln .tm { color: var(--tm-next); font-weight: 400; }
+.big .ln .tm { color: var(--tm); }
 a { color: var(--link); text-decoration: none; }
 a:hover { color: var(--link-hover); text-decoration: underline; }
 .cmd { font: 11.5px/var(--lh) Consolas, ui-monospace, monospace; vertical-align: top; }
@@ -132,7 +188,7 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .tag { padding: 0 5px; border-radius: 4px; background: var(--tag-bg); color: var(--tag); line-height: calc(var(--lh) - 2px); }
 .kids { margin-left: 5px; color: var(--faint); font-size: 11px; }
 .ln.done .tx { text-decoration: line-through; color: var(--faint); }
-.ln.done .tx * { color: inherit; }
+.wrap .ln.done .tx * { color: inherit; }
 .ln.done > .gut > .box::before { background: var(--ok); border-color: var(--ok); }
 .ln.bye { opacity: 0; transition: opacity .16s; }
 .tools { display: inline-flex; gap: 2px; margin-left: 8px; visibility: hidden; vertical-align: top; }
@@ -145,7 +201,7 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .tob:hover { color: var(--ink); border-color: var(--accent); }
 .drop { position: fixed; height: 2px; background: var(--time); border-radius: 2px; pointer-events: none; z-index: 40; }
 .ghost { position: fixed; z-index: 41; pointer-events: none; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; padding: 1px 8px; box-shadow: var(--shadow-lg); max-width: 420px; }
-.nv, .nt { display: block; width: 100%; min-height: 58px; padding: 0 6px 0 17px; font: 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; tab-size: 26px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.nv, .nt { display: block; width: 100%; min-height: 58px; padding: 0 6px 0 9px; font: 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; tab-size: 26px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
 .nt { border: 0; background: var(--panel-2); border-radius: 5px; box-shadow: 0 0 0 1px var(--accent); resize: none; outline: none; overflow: hidden; field-sizing: content; }
 .nv > div { min-height: 18px; }
 .nv .ph { color: var(--faint); }
@@ -185,7 +241,7 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .over .says { color: var(--late); }
 
 /* settings */
-.set { padding: 12px max(16px, calc((100% - 2000px) / 2 + 10px)) calc(12px + var(--safe)); overflow: auto; flex: 1; min-height: 0; }
+.set { padding: 12px var(--edge) calc(12px + var(--safe)) calc(var(--edge) + 6px); overflow: auto; flex: 1; min-height: 0; }
 .set h2 { font-size: 16px; line-height: 22px; margin: 4px 0 2px; }
 .set p { margin: 0 0 8px; color: var(--muted); max-width: 900px; overflow-wrap: anywhere; }
 .set > .btn { margin: 8px 0 14px; }
@@ -251,26 +307,37 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
    the box or the buttons lie over the days instead */
 .addbar, .keys { display: none; }
 /* half a screen: the days closer together, and only cut when a long "Offline" needs the room */
+@media (min-width: 701px) and (max-width: 1270px) {
+  .tophead .mon, .tophead .rest { display: none; }
+  .find { flex-basis: 130px; }
+  .strip { margin-right: 0; }
+  .strip button { padding: 3px 5px 5px; }
+}
 @media (min-width: 701px) and (max-width: 1100px) {
   .strip { min-width: 0; overflow: hidden; }
-  .strip button { padding: 3px 4px 5px; }
   .find { flex-shrink: 1000; }
   .rule > * { margin: 0 3px; }
   .rule > .cell { margin: 0 2px; }
 }
+@media (min-width: 701px) and (max-width: 1010px) {
+  .tophead .ct, .sync:not(.off, .warn) span { display: none; }
+  .sync { width: 12px; }
+  .find { flex-basis: 90px; }
+  .strip button { padding: 3px 2px 5px; }
+}
 @media (max-width: 899px) { .strip { display: none; } }
 @media (max-width: 700px) {
-  :root { --fs: 15px; --lh: 19px; --ind: 15px; --rowpad: 2.5px; --gut: 40px; }
+  :root { --fs: 15px; --lh: 19px; --ind: 15px; --rowpad: 2.5px; --gut: 26px; }
   :root[data-size="small"] { --fs: 13px; --lh: 16px; --rowpad: 1.5px; --ind: 14px; }
   :root[data-size="large"] { --fs: 17px; --lh: 22px; --rowpad: 4px; --ind: 17px; }
-  .top { height: calc(46px + var(--safe-top)); padding: var(--safe-top) 2px 0 9px; gap: 6px; }
+  .top { height: calc(46px + var(--safe-top)); padding: var(--safe-top) 2px 0 9px; gap: 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
   /* For a Home Screen app added while Pulse still asked to draw under the
      clock: white, so it needs something dark behind it in the light colors too. */
   .top::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: var(--safe-top); background: #1e1e1e; }
-  .qa, .find, .top .grow, .brand span, #theme, .keyhelp { display: none; }
-  #setb { font-size: 0; border: 0; background: none; width: 38px; padding: 0; }
-  #setb::before { content: "\2699\FE0E"; font-size: 21px; line-height: 30px; color: var(--muted); }
-  #setb.on::before { color: var(--time); }
+  .qa, .find, .top .grow, #theme, .keyhelp { display: none; }
+  .btn { padding: 4px 10px; }
+  #setb { border: 0; background: none; width: 38px; padding: 0; font-size: 21px; line-height: 34px; color: var(--muted); }
+  #setb.on { color: var(--time); }
   .sync { position: absolute; left: 32px; top: calc(8px + var(--safe-top)); z-index: 6; }
   .sync i { width: 7px; height: 7px; }
   .sync span { display: none; }
@@ -279,7 +346,7 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .top:has(.practice) { margin-bottom: 16px; }
   .sync.off { left: 50%; top: calc(50px + var(--safe-top)); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--late); }
   .sync.off span { display: inline; }
-  .sync.warn { left: 50%; top: calc(50px + var(--safe-top)); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--time); }
+  .sync.warn { left: 50%; top: calc(50px + var(--safe-top)); transform: translateX(-50%); padding: 3px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--warn); }
   .sync.warn span { display: inline; }
   /* The list and Settings keep their size while typing, whatever lies over them
      (view.js, fit() says why): so the add box is on top of the list, and there's
@@ -288,9 +355,14 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .panel { border-radius: 0; border-width: 0 0 1px; box-shadow: none; padding: 0 6px 5px 0; }
   .wrap > .panel { margin-bottom: 14px; }
   .wrap > .panel:not(.refused) { border: 0; }
-  .dayh { border-radius: 0; padding-left: 2px; }
+  .dayh { border-radius: 0; padding-left: 8px; }
+  .dayh > .fold { width: 24px; height: 24px; margin: 0 -4px 0 -6px; }
+  .wrap > .panel[data-day]:not([data-day="backlog"]) { padding-right: 0; }      /* the bar goes from edge to edge */
+  .wrap > .panel[data-day]:not([data-day="backlog"]) > .dayh { padding: 5px 8px 3px; margin-bottom: 2px; background: var(--daybar); }
+  .wrap > .panel[data-day] > .ln { padding-right: 0; }
+  .wrap > .panel[data-day] > .ln > .body { padding-right: 8px; }      /* room for the arrow's tap area */
   .dayh .lnk { padding: 2px 9px; font-size: 12px; }
-  .nv, .nt { padding: 0 8px 0 18px; font-size: 16px; line-height: 21px; min-height: 48px; }
+  .nv, .nt { padding: 0 8px; font-size: 16px; line-height: 21px; min-height: 48px; }
   .strip { display: flex; flex: 1; align-self: stretch; margin: 0 2px 0 4px; }
   .strip button { flex: 1; min-width: 0; padding: 3px 0 0; font-size: 11px; line-height: 14px; }
   .strip .mo { margin: 0 1px 0 0; padding: 0 2px 0 0; font-size: 9.5px; letter-spacing: 0; }
@@ -298,19 +370,24 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .grip, .tools { display: none !important; }
   .tag, .tob { font-size: 12px; }
   .tob, .cp { position: relative; padding: 0 10px; }
+  .fold + .tag { margin-left: 2px; }
+  .tag + .tob { margin-left: 4px; padding: 0 8px; }
   .tob::after, .cp::after { content: ""; position: absolute; inset: -8px 0; }      /* easier to hit with a thumb */
   .fold { width: 16px; }
+  .body > .fold { width: 22px; margin: 0 0 0 4px; position: relative; }
+  .body > .fold::after { content: ""; position: absolute; inset: -5px -8px -5px 0; }      /* never over the words: a tap there types */
+  .tx:active { cursor: text; }      /* so a finger near the arrow still counts as on the words */
   button.fold::before { width: 7px; height: 7px; }
   .box { width: 22px; }
   .box::before { width: 14px; height: 14px; }
   .sub > .gut > .box::before { width: 11px; height: 11px; }
-  .part { font-size: 11px; margin: 2px 0 0 10px; }
+  .part { font-size: 11px; margin: 2px 0 0 8px; }
   .big > .part { margin-top: 3px; }
   .part button { order: 3; margin: 0; font-size: 19px; line-height: 20px; padding: 0 12px; }
   .addbar { position: absolute; z-index: 5; bottom: 0; left: 0; right: 0; display: flex; padding-bottom: var(--safe) !important; height: calc(52px + var(--safe)); align-items: center; gap: 8px; padding: 0 10px; background: var(--panel); border-top: 1px solid var(--line); }
   .addbar input { flex: 1; min-width: 0; border: 1px solid var(--line-2); border-radius: 18px; background: var(--panel-2); padding: 7px 14px; font-size: 16px; outline: none; }
   .addbar select { width: 78px; border: 1px solid var(--line-2); border-radius: 18px; background: var(--panel-2); padding: 7px 4px 7px 9px; font-size: 14px; color: var(--muted); }
-  .addbar button { border: 0; border-radius: 50%; width: 36px; height: 36px; font-size: 22px; background: var(--accent); color: #fff; }
+  .addbar button { border: 0; border-radius: 50%; width: 36px; height: 36px; font-size: 22px; background: var(--accent); color: var(--accent-ink); }
   .editing .addbar, .noting .addbar, .set-open .addbar { display: none; }
   .kb { --safe: 0px; }
   .noting .keys .line { display: none; }

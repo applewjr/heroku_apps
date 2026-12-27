@@ -1312,6 +1312,12 @@ stores nothing: no database row, no visit.
   attribute's own text, such as a misspelled function name, is dropped too
   (one inside the function it calls still reports). Use `addEventListener`
   where that matters.
+- **Past column 2,000.** Never reported (`JS_ERROR_MAX_COL`): the site's
+  scripts have no line near that long, so it's minified code the browser put
+  into the page. Seen 2026-12-27 on `/smush` at 17:6302, `n.standardSelectors`:
+  Brave's ad blocker on iPhone, which calls itself Safari. Minifying the
+  site's own scripts would silence their errors, so a test keeps their lines
+  shorter.
 - **Deploys.** `js_error` is in `deploy_check.LOG_IGNORE_ALERTS`, so a
   player's error in the minutes after a release never turns the deploy run
   red; the email still comes. Staging never sends one: `browser_check` stubs

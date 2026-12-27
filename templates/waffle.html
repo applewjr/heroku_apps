@@ -249,6 +249,11 @@
 .waf-approve-grids { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; }
 .waf-approve-grids label { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
 .waf-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
+.waf-approve .waf-answer-label { display: block; margin: 12px 0 4px; }
+.waf-approve .waf-answer {
+    display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 8px 10px; border: 1px solid #cdd8d7;
+    border-radius: 6px; font-family: inherit; font-size: 16px; color: #1f2937; background-color: #fff;
+}
 .waf-approve-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .waf-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
 {% endif %}
@@ -308,11 +313,12 @@
 <br>
 <h1 class="waf-h1">{% if approve %}Approve your game's board{% else %}Waffle Answers &amp; Hints{% if is_beta('/waffle') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
 {% if approve %}
-<p class="waf-dev-note">Enter your game's starting board (paste it below and tap Fill the board, or type it), pick its answer, then Approve: it's served to every player who could be on the date you pick. Nothing here counts as a player. <a href="/waffle_admin">Back to Waffle admin</a></p>
+<p class="waf-dev-note">Enter your game's starting board (paste it below and tap Fill the board, or type it), pick its answer (or type it, if the solver doesn't list it), then Approve: it's served to every player who could be on the date you pick. Nothing here counts as a player. <a href="/waffle_admin">Back to Waffle admin</a></p>
 {% if load_error %}<p class="waf-dev-note waf-load-error" role="alert">{{ load_error }}.</p>{% endif %}
 {{ paste_box('waf', 'waf-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d') ~ ", or the game's #number",
     'The 5 rows of letters, one a line (rows 2 and 4 have 3), or all 21 on one line',
-    'Then the 5 rows of colors the same way: g green, y yellow, x grey'], rows=12) }}
+    'Then the 5 rows of colors the same way: g green, y yellow, x grey',
+    'Optional, the answer: its six words, across from the top, then down from the left'], rows=13) }}
 {% endif %}
 {% if data_ok %}
 <p class="waf-sub" id="waf-data-ok">Help with the daily Waffle: hints word by word, or the answer grid and the fewest swaps that solve it.</p>
@@ -505,6 +511,9 @@ function wafShowOffer(boards) {
 <div class="waf-approve" id="waf-approve">
     <p class="waf-approve-title">Your game's answer</p>
     <div class="waf-approve-grids" id="waf-approve-grids"></div>
+    <label class="waf-answer-label" for="waf-answer">Not listed? Type the six words: across from the top, then down from the left</label>
+    <input type="text" class="waf-answer" id="waf-answer" autocomplete="off" autocorrect="off" autocapitalize="characters"
+           spellcheck="false" maxlength="200" placeholder="SMILE AWARD FIELD STAFF IMAGE ENDED">
     <form method="POST" action="/waffle_admin/approve_typed_board" class="waf-approve-form" id="waf-approve-form">
         <label>Date <input type="date" name="played_on" id="waf-approve-date" value="{{ approve_day.strftime('%Y-%m-%d') }}" required></label>
         <input type="hidden" name="letters" id="waf-approve-letters">
@@ -552,7 +561,7 @@ function wafShowOffer(boards) {
 <section id="waf-sources" class="waf-sources">
   <h2>Data sources</h2>
   <p>This helper is not affiliated with or endorsed by Waffle. Its answers come from the public word lists below, never from the game's puzzles or answers. An answer marked Checked was entered by hand for that day's board.</p>
-  <p><strong>Words.</strong> The five-letter words behind this site's <a href="/wordle">Wordle solver</a>, then the rest of the public-domain ENABLE word list.</p>
+  <p><strong>Words.</strong> The five-letter words behind this site's <a href="/wordle">Wordle solver</a>, then the rest of the public-domain ENABLE word list, and a few dozen newer and informal words from <a href="http://wordlist.aspell.net/" target="_blank" rel="noopener noreferrer">SCOWL</a> (Spell Checker Oriented Word Lists). SCOWL is copyright 2000-2018 by Kevin Atkinson; used under its permission notice, which allows any use.</p>
   <p><strong>Word frequencies.</strong> From Peter Norvig's English word counts, with gaps filled from <a href="https://github.com/rspeer/wordfreq" target="_blank" rel="noopener noreferrer">wordfreq</a> by Robyn Speer (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>). When two grids fit, the one with commoner words comes first.</p>
 </section>
 {% endif %}
@@ -786,6 +795,10 @@ document.addEventListener('DOMContentLoaded', () => {
         // grid exactly 10 swaps away goes first.
         const body = {letters: lettersText(), colors: colorsText(), start: APPROVE || boardSource === 'shared', first_solve: firstSolve};
         firstSolve = false;
+        {% if approve %}
+        const typed = typedAnswer();
+        if (typed && typed.grid) body.answer = typed.grid;
+        {% endif %}
         try {
             const resp = await fetch(POST_URL, {
                 method: 'POST',
@@ -1150,11 +1163,65 @@ document.addEventListener('DOMContentLoaded', () => {
     let approveGrid = PRELOAD && typeof PRELOAD.grid === 'string' ? PRELOAD.grid : null;
     let approveSig = PRELOAD && isBoard(PRELOAD) ? PRELOAD.letters + '|' + PRELOAD.colors : '';
 
+    // An answer the solver doesn't list, when it doesn't know one of the
+    // words. The box is read again at every solve, so it stays through a
+    // color fix.
+    const answerBox = document.getElementById('waf-answer');
+    // The 21 letters of an answer typed as its six words (in WORDS' order),
+    // or as the 21 letters row by row: {grid} or {error}.
+    function gridFromText(text) {
+        const chars = text.toUpperCase().replace(/[^A-Z]/g, '');
+        if (chars.length === SIZE) return {grid: chars};
+        if (chars.length !== 30) {
+            return {error: 'An answer is six five-letter words, 30 letters. This one has ' + chars.length + '.'};
+        }
+        const grid = Array(SIZE).fill('');
+        for (let i = 0; i < 30; i++) {
+            const w = Math.floor(i / 5), t = WORDS[w][i % 5];
+            if (grid[t] && grid[t] !== chars[i]) {
+                return {error: chars.slice(w * 5, w * 5 + 5) + " doesn't cross the words across at " + where(t) + ': it has '
+                        + chars[i] + ', they have ' + grid[t] + '.'};
+            }
+            grid[t] = chars[i];
+        }
+        return {grid: grid.join('')};
+    }
+    // The box's answer for the board as it is now: null if it's empty,
+    // {error} if it can't be this board's. The server checks the colors.
+    function typedAnswer() {
+        if (!answerBox.value.trim()) return null;
+        const got = gridFromText(answerBox.value);
+        if (got.error || !ready()) return got;
+        const left = letters.slice();
+        const extra = [...got.grid].filter(ch => {
+            const at = left.indexOf(ch);
+            if (at >= 0) left.splice(at, 1);
+            return at < 0;
+        });
+        return extra.length ? {error: "The typed answer's letters aren't the board's: it has " + extra.join(', ')
+                                      + ' where the board has ' + left.join(', ') + '.'} : got;
+    }
+    // A new answer is picked once the solver has it; until then nothing is.
+    answerBox.addEventListener('input', () => {
+        approveGrid = null;
+        solveSeq++;
+        lastSig = '';
+        renderApprove();
+        scheduleSolve(RESOLVE_AFTER_MS);
+    });
+
     function renderApprove() {
         if (approveSig !== sigOf()) {
             approveSig = sigOf();
             approveGrid = null;
         }
+        const typed = typedAnswer();
+        const problem = !typed ? '' : typed.error ? typed.error
+            : last && lastSig === sigOf() && last.answer_fits === false
+            ? "The typed answer doesn't fit the board's colors. Check the order of the words, then each tile's color." : '';
+        // With the solver down, the typed answer goes as it is: the server
+        // checks it on Approve.
+        if (approveGrid === null && solveFailed && typed && typed.grid) approveGrid = typed.grid;
         const all = last && lastSig === sigOf() && Array.isArray(last.grids) ? last.grids : [];
         if (approveGrid === null || (approveGrid && !all.some(g => g.letters === approveGrid) && all.length)) {
             approveGrid = all.length ? all[0].letters : approveGrid;
@@ -1162,7 +1229,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let html = '';
         all.forEach((g, k) => {
             html += '<label><input type="radio" name="waf-pick" value="' + esc(g.letters) + '"' + (g.letters === approveGrid ? ' checked' : '') + '> ' +
-                esc(g.words.join(' ')) + (g.checked ? ' (yours)' : k === 0 ? " (the solver's first)" : '') + '</label>';
+                esc(g.words.join(' ')) + (typed && typed.grid === g.letters ? ' (typed)' : g.checked ? ' (yours)' : k === 0 ? " (the solver's first)" : '') + '</label>';
         });
         html += '<label><input type="radio" name="waf-pick" value=""' + (approveGrid === '' ? ' checked' : '') + '> No answer: the board alone</label>';
         gridsEl.innerHTML = html;
@@ -1170,9 +1237,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // listed may be another board's.
         // A solve that failed (the solver down) lets the board go alone.
         const waiting = !solveFailed && (!last || lastSig !== sigOf());
-        approveBtn.disabled = !(ready() && colored) || waiting;
+        approveBtn.disabled = !(ready() && colored) || waiting || !!problem;
         approveStatus.textContent = !ready() ? 'Type all 21 letters first.' : !colored ? 'Set the colors, then Solve.'
-            : waiting ? 'Waiting for the solver.' : approveGrid ? 'Ready: the board and the picked answer.' : 'Ready: the board alone.';
+            : problem ? problem : waiting ? 'Waiting for the solver.' : approveGrid ? 'Ready: the board and the picked answer.' : 'Ready: the board alone.';
     }
     gridsEl.addEventListener('change', e => {
         if (e.target && e.target.name === 'waf-pick') { approveGrid = e.target.value; renderApprove(); }
@@ -1209,7 +1276,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const colorCodes = s => s.toLowerCase().replace(/\s+/g, '').replace(/-/g, 'x');
     const ROW_SIZES = [5, 3, 5, 3, 5];
     // Lines: the date; then the 21 letters on one line or 5 rows (5, 3, 5,
-    // 3, 5); then the colors the same way.
+    // 3, 5); then the colors the same way; then, optional, the answer
+    // (gridFromText), on any number of lines.
     function boardFromText(text) {
         const lines = pasteLines(text);
         // The game's number, #N, stands for its date.
@@ -1243,13 +1311,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (ls.error) return ls;
         const cs = read('colors', colorCodes, s => /^[gyx]+$/.test(s));
         if (cs.error) return cs;
-        return {day: day.day, letters: ls.value, colors: cs.value};
+        const answer = lines.slice(at).join(' ');
+        const bad = answer && gridFromText(answer).error;
+        if (bad) return {error: 'Line ' + (at + 1) + ', the answer: ' + bad};
+        return {day: day.day, letters: ls.value, colors: cs.value, answer};
     }
     wirePaste('waf', boardFromText, got => {
+        answerBox.value = got.answer;
+        approveGrid = null;
         loadBoard({letters: got.letters, colors: got.colors}, 'typed', localDay());
         pasteKeepDay(document.getElementById('waf-approve-date'), got.day, ['board']);
         const greens = [...got.colors].filter(c => c === 'g').length;
-        return 'Filled ' + got.day + ': the board, ' + plural(greens, 'green tile', 'green tiles') + '. Check it against your game, then pick its answer and approve it.';
+        return 'Filled ' + got.day + ': the board, ' + plural(greens, 'green tile', 'green tiles') + (got.answer ? ', and its answer' : '')
+            + '. Check it against your game, then ' + (got.answer ? '' : 'pick its answer and ') + 'approve it.';
     });
     {% else %}
     function renderApprove() {}
@@ -1312,6 +1386,7 @@ document.addEventListener('DOMContentLoaded', () => {
         boardSource = 'typed'; loggedSig = ''; boardDay = '';
         last = null; lastSig = '';
         editing = true; colored = false; cursor = 0;
+        {% if approve %}answerBox.value = '';{% endif %}
         try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
         renderBoard();
         renderResults();
