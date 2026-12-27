@@ -95,10 +95,13 @@
 .esp-stepper.fine button { flex: 1 1 0; width: auto; min-width: 0; font-size: 17px; font-weight: 600; }
 .esp .esp-stepper.fine .esp-input { flex: 0 0 31%; font-size: min(23px, 6vw); }
 
-.esp .esp-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.esp .esp-tiles { display: grid; grid-template-columns: repeat(var(--across), minmax(0, 1fr)); gap: 6px; }
 .esp-tiles p { grid-column: 1 / -1; font-size: 14px; line-height: 1.35; color: var(--soft); }
 .esp-tiles b { color: var(--ink); }
 .esp-tiles strong { color: var(--teal); }
+.esp-tiles[style*="4"] .esp-choice > span { padding: 2px 3px; font-size: 13px; }
+/* Linked: one of them on every shot, so they're one control, across. */
+.esp-tiles .esp-linked { grid-column: 1 / -1; background: var(--teal); border-width: 2px; }
 
 /* A tile that fills in when it's picked. */
 .esp-choice > span { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 44px; padding: 2px 6px; font-size: 14px; font-weight: 600; line-height: 1.15; text-align: center; color: var(--teal); background: white; border: 1px solid var(--edge); border-radius: 10px; }
@@ -236,7 +239,9 @@
     {% endif %}
 
     {% if bag and profiles %}
-    <form method="post" action="/espresso/log" id="esp-form"{% if not edit %} data-home="{{ url_for('espresso.espresso_log', bag=bag.id, who=other) }}" data-for="{{ bag.id }}|{{ who }}"{% endif %}>
+    {# autocomplete: the page keeps what's filled in itself (saveDraft), so the
+       browser mustn't put old ticks back after it. #}
+    <form method="post" action="/espresso/log" id="esp-form"{% if not edit %} autocomplete="off" data-home="{{ url_for('espresso.espresso_log', bag=bag.id, who=other) }}" data-for="{{ bag.id }}|{{ who }}"{% endif %}>
         {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
         {% if history %}<input type="hidden" name="from" value="history">{% endif %}
         <input type="hidden" name="form_id" value="{{ form_id }}">
@@ -287,10 +292,15 @@
                on Setup, and all in sight, as a reminder every time (James,
                2026-12-27): on a phone their heading would push the second row
                under the main button. #}
-            {% if prep %}
+            {% if prep or linked %}
             <input type="hidden" name="prep_asked" value="1">
-            <fieldset class="esp-tiles" aria-label="Prep">
+            <fieldset class="esp-tiles" aria-label="Prep" style="--across: {{ 4 if prep|length == 4 else 3 }}">
                 <p{% if edit or not comparing %} class="pc"{% endif %}><b>Prep</b>{% if comparing and not edit %} <strong>Comparing: {{ comparing }} this time.</strong>{% elif not edit %} Your usual is ticked.{% endif %}</p>
+                {% for group in linked %}
+                <div class="esp-seg esp-linked" role="radiogroup" aria-label="{{ group|map(attribute='name')|join(' or ') }}">
+                    {% for p in group %}<label><input type="radio" name="prep_{{ p.linked }}" value="{{ p.id }}"{% if p.ticked %} checked{% endif %}><span>{{ p.name }}</span></label>{% endfor %}
+                </div>
+                {% endfor %}
                 {% for p in prep %}
                 <label class="esp-choice"><input type="checkbox" name="prep" value="{{ p.id }}"{% if p.ticked %} checked{% endif %}><span>{{ p.name }}</span></label>
                 {% endfor %}
@@ -407,7 +417,7 @@
 
             <div class="esp-rest">
                 <label class="esp-tick"><input type="checkbox" name="bad" value="1"{% if edit and edit.bad %} checked{% endif %}><span>Channeled or gushed<small>won't be learned from</small></span></label>
-                <input type="text" name="notes" id="esp-notes" class="esp-input" enterkeyhint="done" maxlength="255" placeholder="Notes" aria-label="Notes" value="{{ edit.notes if edit else '' }}">
+                <input type="text" name="notes" id="esp-notes" class="esp-input" autocomplete="on" enterkeyhint="done" maxlength="255" placeholder="Notes" aria-label="Notes" value="{{ edit.notes if edit else '' }}">
             </div>
 
             <div class="esp-dock">
@@ -747,11 +757,15 @@
             const draft = JSON.parse(localStorage.getItem(KEY));
             const fresh = draft && Date.now() - draft.at < 3 * 3600 * 1000;
             if (fresh && draft.for === form.dataset.for) {
+                // Prep starts at the usual until a shot is under way, or a tick
+                // from one never pulled would hide what Setup says.
+                const pulled = draft.waiting || draft.part !== 'set';
+                const keeps = name => pulled || !name.startsWith('prep');
                 // A box isn't in the draft when it was unticked, and some
                 // start ticked (the usual prep): each is as the draft had it.
                 const had = new Set(draft.fields.map(([name, value]) => name + '=' + value));
-                form.querySelectorAll('input[type=checkbox]').forEach(b => { b.checked = had.has(b.name + '=' + b.value); });
-                draft.fields.forEach(([name, value]) => put(name, value));
+                form.querySelectorAll('input[type=checkbox]').forEach(b => { if (keeps(b.name)) b.checked = had.has(b.name + '=' + b.value); });
+                draft.fields.forEach(([name, value]) => { if (keeps(name)) put(name, value); });
                 if (total.value) { timed(); fix(false); }
                 if (draft.timer && Date.now() - draft.timer.started < 180 * 1000) run(draft.timer);
                 history.replaceState(null, '', '#' + draft.part);

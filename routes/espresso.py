@@ -107,9 +107,9 @@ ORDER BY letter, id
 """
 
 PREP_SQL = """
-SELECT id, name, state
+SELECT id, name, state, linked
 FROM espresso_prep
-ORDER BY id
+ORDER BY place IS NULL, place, id
 """
 
 SHOTS_SQL = """
@@ -229,6 +229,33 @@ def _prep_used(shot):
     if shot['prep'] is None:
         return None
     return {int(i) for i in shot['prep'].split(',') if i}
+
+
+def _compared(prep):
+    """The ids on Compare, in the same order however the form lists them:
+    whose turn it is goes by it."""
+    return sorted(p['id'] for p in prep if p['state'] == 'compare')
+
+
+def _links(prep):
+    """The prep on the shot form that's linked: a shot uses one of them, and
+    never two (James, 2026-12-27: a naked or a 2-spout portafilter). {link:
+    their ids}. One whose others are all off is like any other."""
+    links = {}
+    for p in prep:
+        if p['linked'] and p['state'] != 'off':
+            links.setdefault(p['linked'], []).append(p['id'])
+    return {link: ids for link, ids in links.items() if len(ids) > 1}
+
+
+def _starts_on(ids, usual, compared, turn, shots):
+    """Which of these linked ids a new shot starts on, so there's always one:
+    the one whose turn it is, or the usual one, or the last one used."""
+    if turn in ids:
+        return turn
+    free = [i for i in ids if i not in compared] or ids
+    return next((i for i in free if i in usual),
+                next((i for s in reversed(shots) for i in free if i in (_prep_used(s) or ())), free[0]))
 
 
 @contextmanager
@@ -393,12 +420,20 @@ def espresso_log():
     # The prep on the form: the usual ones ticked, and of any being compared
     # the one whose turn it is. A shot being changed shows what it used, and
     # one from before prep was asked doesn't ask now.
-    names, compared = {p['id']: p['name'] for p in prep}, [p['id'] for p in prep if p['state'] == 'compare']
+    names, compared = {p['id']: p['name'] for p in prep}, _compared(prep)
     turn = esp.prep_turn(compared, len(shots)) if compared else None
     comparing = names[turn] if turn else f'without {names[compared[0]]}' if compared else None
-    used = _prep_used(edit) if edit else {p['id'] for p in prep if p['state'] == 'usual'} | {turn}
-    prep = [] if used is None else [{**p, 'ticked': p['id'] in used} for p in prep
+    if edit:
+        used = _prep_used(edit)
+    else:
+        usual = {p['id'] for p in prep if p['state'] == 'usual'}
+        used = usual | {turn}
+        for ids in _links(prep).values():
+            used = used - set(ids) | {_starts_on(ids, usual, compared, turn, shots)}
+    prep = [] if used is None else [{**p, 'ticked': p['id'] in used, 'state': 'on'} for p in prep
                                     if p['state'] != 'off' or p['id'] in used]
+    links = _links(prep)
+    linked = [[p for p in prep if p['id'] in ids] for ids in links.values()]
 
     # The bag: the one asked for, or the open one last pulled from.
     choices = _open_bags(bags, shots)
@@ -427,7 +462,7 @@ def espresso_log():
         ran_on=esp.SCALE_RAN_ON, tapped_since=esp.TAPPED_SINCE.date(),
         amounts=esp.AMOUNTS, recent=here[:BAG_SHOTS], total=len(here), saved=request.args.get('saved'),
         after=next(((s, _after(s)) for s in here if str(s['id']) == request.args.get('shot')), None),
-        prep=prep, comparing=comparing, not_tasted=NOT_TASTED, due=_due(kinds, done, shots))
+        prep=[p for p in prep if p['linked'] not in links], linked=linked, comparing=comparing, not_tasted=NOT_TASTED, due=_due(kinds, done, shots))
 
 
 # What a suggestion keeps besides its settings: where it said to stop, and
@@ -478,6 +513,20 @@ def _taste():
     return taste
 
 
+def _prep_sent(listed, new):
+    """The prep ids the form says were used, in order. Of prep that's linked,
+    one: never two, and never none on a new shot. (One changed later may be
+    from before they were.)"""
+    links = {p['linked'] for p in listed if p['linked']}
+    sent = request.form.getlist('prep') + [request.form[f'prep_{link}'] for link in links if request.form.get(f'prep_{link}')]
+    used = {_known(listed, parse_int(i, 'Prep', default=0), 'That prep')['id'] for i in sent}
+    for link in links:
+        n = sum(p['linked'] == link and p['id'] in used for p in listed)
+        if n > 1 or (new and not n and link in _links(listed)):
+            raise ValidationError('Pick one: ' + ' or '.join(p['name'] for p in listed if p['linked'] == link))
+    return sorted(used)
+
+
 def _pulled_at():
     value = (request.form.get('pulled_at') or '').strip()
     if not value:
@@ -515,10 +564,7 @@ def espresso_save():
         # Only a form that asked says what prep was used: one that didn't
         # leaves a changed shot's as it was, and a new one's NULL.
         if request.form.get('prep_asked'):
-            listed = _rows(cursor, PREP_SQL)
-            used = sorted({_known(listed, parse_int(i, 'Prep', default=0), 'That prep')['id']
-                           for i in request.form.getlist('prep')})
-            shot['prep'] = ','.join(map(str, used))
+            shot['prep'] = ','.join(map(str, _prep_sent(_rows(cursor, PREP_SQL), new=not shot_id)))
         tasters = _tasters(_rows(cursor, 'SELECT DISTINCT taster FROM espresso_shots'))
         shot['taster'] = parse_choice(request.form.get('taster'), 'Taster', tasters, default=JAMES)
         if shot_id:
@@ -750,7 +796,7 @@ def _comparison(shots, profiles, prep):
     how much their times vary)], 'said': the verdict}; None with none on
     Compare. By how steady the times are, never by taste: whoever scores a
     shot knows which tool it had. Everyone's shots count."""
-    compared = [p['id'] for p in prep if p['state'] == 'compare'][:2]
+    compared = _compared(prep)[:2]
     if not compared:
         return None
     names = {p['id']: p['name'] for p in prep}
@@ -869,7 +915,7 @@ def espresso_setup():
         curves=_curves(profiles), by_profile=by_profile, profiles=profiles, to_try=_to_try(shots, profiles), fair_try=esp.FAIR_TRY, roasts=esp.ROASTS,
         letters=esp.LETTERS, steps=esp.STEPS, today=pacific_today(),
         saved=request.args.get('saved'), upkeep=upkeep, kinds=kinds, done_lately=done[:-UPKEEP_LISTED - 1:-1],
-        prep=prep, said=said, widths=BAG_SAYS)
+        prep=prep, links=_links(prep), said=said, widths=BAG_SAYS)
 
 
 @bp.route('/espresso/bag', methods=['POST'])
@@ -1070,13 +1116,57 @@ def espresso_prep():
         if state == 'compare' and sum(p['state'] == 'compare' and p['id'] != prep_id for p in listed) > 1:
             raise ValidationError('Two at a time: take one of the others off Compare first')
         if prep_id:
-            _known(listed, prep_id, 'That prep')
+            link = _known(listed, prep_id, 'That prep')['linked']
             cursor.execute('UPDATE espresso_prep SET state = %s WHERE id = %s', (state, prep_id))
+            if link and state == 'usual':
+                _one_usual(cursor, [p for p in listed if p['linked'] == link and p['id'] != prep_id])
         else:
             name = _text('name', 40, 'Name')
             if name.casefold() in {p['name'].casefold() for p in listed}:
                 raise ValidationError(f'{name} is on the list already')
             cursor.execute('INSERT INTO espresso_prep (name, state) VALUES (%s, %s)', (name, state))
+    return redirect(url_for('espresso.espresso_setup', saved='Saved.', _anchor='prep'))
+
+
+def _one_usual(cursor, others):
+    """A shot starts on one of the prep that's linked, so only one of them is
+    the usual: these others aren't."""
+    for p in others:
+        if p['state'] == 'usual':
+            cursor.execute("UPDATE espresso_prep SET state = 'sometimes' WHERE id = %s", (p['id'],))
+
+
+@bp.route('/espresso/prep_order', methods=['POST'])
+@auth.login_required
+def espresso_prep_order():
+    """List the prep in this order on the shot form. Any that wasn't sent
+    (it's off) goes after, in the order it was in."""
+    with _writing() as cursor:
+        listed = _rows(cursor, PREP_SQL)
+        sent = [_known(listed, parse_int(i, 'Prep', default=0), 'That prep')['id'] for i in request.form.getlist('ids')]
+        for place, prep_id in enumerate(dict.fromkeys(sent + [p['id'] for p in listed]), 1):
+            cursor.execute('UPDATE espresso_prep SET place = %s WHERE id = %s', (place, prep_id))
+    return redirect(url_for('espresso.espresso_setup', saved='Saved.', _anchor='prep'))
+
+
+@bp.route('/espresso/prep_link', methods=['POST'])
+@auth.login_required
+def espresso_prep_link():
+    """Link two kinds of prep, and any that either is linked to: a shot uses
+    one of them and never two. With `unlink`, each is on its own again."""
+    with _writing() as cursor:
+        if request.form.get('unlink'):
+            cursor.execute('UPDATE espresso_prep SET linked = NULL WHERE linked = %s', (_id('unlink'),))
+        else:
+            listed = _rows(cursor, PREP_SQL)
+            two = [_known(listed, _id(k), 'That prep') for k in ('first', 'other')]
+            if two[0] is two[1]:
+                raise ValidationError('Pick two different ones to link')
+            all_of = [p for p in listed if p in two or (p['linked'] and p['linked'] in (two[0]['linked'], two[1]['linked']))]
+            link = min(p['id'] for p in all_of)
+            for p in all_of:
+                cursor.execute('UPDATE espresso_prep SET linked = %s WHERE id = %s', (link, p['id']))
+            _one_usual(cursor, [p for p in all_of if p['state'] == 'usual'][1:])
     return redirect(url_for('espresso.espresso_setup', saved='Saved.', _anchor='prep'))
 
 

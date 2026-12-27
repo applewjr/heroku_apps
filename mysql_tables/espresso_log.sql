@@ -118,6 +118,8 @@ CREATE TABLE espresso_prep (
     id              INT           NOT NULL AUTO_INCREMENT,
     name            VARCHAR(40)   NOT NULL,
     state           VARCHAR(9)    NOT NULL DEFAULT 'usual',   -- 'usual': on the shot form, ticked to start; 'sometimes': on it, not ticked; 'compare': on it, ticked when it's its turn; 'off': not on it
+    linked          INT           NULL,       -- the same number on prep a shot uses one of and never two (a naked or a spouted portafilter): the lowest of their ids; NULL: on its own
+    place           INT           NULL,       -- where it is on the shot form, 1 first; NULL (never put in order) goes last
     PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 

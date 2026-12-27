@@ -750,7 +750,8 @@ FORM = {'form_id': 'abcd1234abcd1234', 'bag_id': '1', 'profile_id': '2', 'grind'
 
 GETS = ['/espresso', '/espresso/history', '/espresso/setup']
 POSTS = ['/espresso/log', '/espresso/delete', '/espresso/bag', '/espresso/bag_finish', '/espresso/bag_thaw',
-         '/espresso/upkeep', '/espresso/upkeep_kind', '/espresso/prep', '/espresso/profile', '/espresso/profile_active']
+         '/espresso/upkeep', '/espresso/upkeep_kind', '/espresso/prep', '/espresso/prep_link', '/espresso/prep_order',
+         '/espresso/profile', '/espresso/profile_active']
 
 
 def test_nothing_opens_without_the_password(client):
@@ -956,6 +957,126 @@ def test_prep_being_compared_takes_turns(admin, log):
     assert f"Comparing: {'' if _offered(page)[2] else 'without '}Blind shaker this time." in page
     admin.post('/espresso/prep', data={'id': '2', 'state': 'off'})
     assert 'Your usual is ticked.' in _page(admin, '/espresso')
+
+
+@pytest.fixture
+def linked(admin, log):
+    """Two portafilters, a shot uses one of, and a puck screen."""
+    _prep_list(admin, ('Naked', 'usual'), ('Puck screen', 'usual'), ('Spouted', 'usual'))
+    assert admin.post('/espresso/prep_link', data={'first': '3', 'other': '1'}).status_code == 302
+    return log
+
+
+def _one_of(page):
+    """The linked prep on the shot form: {id: picked}."""
+    return {int(i): bool(on) for i, on in re.findall(r'type="radio" name="prep_1" value="(\d+)"( checked)?', page)}
+
+
+def _states(db):
+    return {p['id']: (p['state'], p['linked']) for p in db.rows('SELECT * FROM espresso_prep')}
+
+
+def _pull(admin, form_id, *prep, **form):
+    return admin.post('/espresso/log', data={**FORM, 'form_id': form_id, 'prep_asked': '1', 'prep': list(prep), **form}).status_code
+
+
+def test_a_shot_uses_one_of_linked_prep_and_never_two(admin, linked):
+    # Linked, only one can be the usual, and it's the one a shot starts on.
+    assert _states(linked) == {1: ('usual', 1), 2: ('usual', None), 3: ('sometimes', 1)}
+    page = _page(admin, '/espresso')
+    assert _one_of(page) == {1: True, 3: False} and _offered(page) == {2: True}
+    assert _pull(admin, 'a', '2', prep_1='3') == 302
+    assert linked.shots()[-1]['prep'] == '2,3'
+    # Neither is refused on a new shot, and both on any: here a page left
+    # open from before they were linked, which sends each as a box.
+    before = linked.shots()
+    assert _pull(admin, 'b', '2') == _pull(admin, 'c', '1', '3') == _pull(admin, 'd', '1', prep_1='3') == 400
+    assert _pull(admin, 'e', '1', '3', id='2', pulled_at='') == 400 and linked.shots() == before
+    assert _pull(admin, 'f', '1') == 302 and linked.shots()[-1]['prep'] == '1'
+
+
+def test_a_shot_from_before_prep_was_linked_can_still_be_changed(admin, log):
+    _prep_list(admin, ('Naked', 'usual'), ('Puck screen', 'usual'), ('Spouted', 'sometimes'))
+    assert _pull(admin, 'a', '2') == 302
+    admin.post('/espresso/prep_link', data={'first': '1', 'other': '3'})
+    # It says neither, and saving it says neither still.
+    assert _one_of(_page(admin, '/espresso?edit=2')) == {1: False, 3: False}
+    assert _pull(admin, 'b', '2', id='2', pulled_at='', notes='late') == 302 and log.shots()[-1]['prep'] == '2'
+
+
+def test_which_linked_prep_a_shot_starts_on(admin, linked):
+    def said(prep_id, state):
+        assert admin.post('/espresso/prep', data={'id': str(prep_id), 'state': state}).status_code == 302
+    # A new usual one takes over from the last.
+    said(3, 'usual')
+    assert _states(linked)[1] == ('sometimes', 1) and _one_of(_page(admin, '/espresso')) == {1: False, 3: True}
+    # With no usual one, whichever was used last.
+    said(3, 'sometimes')
+    for form_id, used in (('a', '3'), ('b', '1')):
+        _pull(admin, form_id, prep_1=used)
+        assert [i for i, on in _one_of(_page(admin, '/espresso')).items() if on] == [int(used)]
+    # On Compare, whose turn it is; and one alone takes turns with the other.
+    for compared in ((1, 3), (1,)):
+        said(1, 'compare')
+        said(3, 'compare' if 3 in compared else 'sometimes')
+        seen = set()
+        for i in range(4):
+            page = _page(admin, '/espresso')
+            now = [i for i, on in _one_of(page).items() if on]
+            assert len(now) == 1 and ('Comparing: Naked' in page or 3 in now)
+            seen.update(now)
+            assert _pull(admin, f'{len(compared)}{i}', prep_1=str(now[0])) == 302
+        assert seen == {1, 3}
+    # The other one off, there's nothing to pick between: a box like any other.
+    said(3, 'off')
+    said(1, 'usual')
+    page = _page(admin, '/espresso')
+    assert _one_of(page) == {} and _offered(page) == {1: True, 2: True}
+    assert _pull(admin, 'z', '2') == 302
+
+
+def test_linking_a_third_and_taking_a_link_apart(admin, linked):
+    _prep_list(admin, ('Another', 'usual'))
+    assert admin.post('/espresso/prep_link', data={'first': '4', 'other': '3'}).status_code == 302
+    assert _states(linked) == {1: ('usual', 1), 2: ('usual', None), 3: ('sometimes', 1), 4: ('sometimes', 1)}
+    assert len(_one_of(_page(admin, '/espresso'))) == 3 and 'value="1" class="esp-chip">Unlink' in _page(admin, '/espresso/setup')
+    before = _states(linked)
+    for form in ({'first': '1', 'other': '1'}, {'first': '1', 'other': '9'}, {'first': '1'}, {}):
+        assert admin.post('/espresso/prep_link', data=form).status_code == 400
+    assert _states(linked) == before
+    assert admin.post('/espresso/prep_link', data={'unlink': '1'}).status_code == 302
+    assert {link for _state, link in _states(linked).values()} == {None}
+    assert _offered(_page(admin, '/espresso')) == {1: True, 2: True, 3: False, 4: False}
+
+
+def _order(admin, *ids):
+    return admin.post('/espresso/prep_order', data={'ids': [str(i) for i in ids]}).status_code
+
+
+def test_prep_is_listed_in_the_order_it_was_put_in(admin, log):
+    _prep_list(admin, ('WDT', 'usual'), ('Old tamper', 'off'), ('Puck screen', 'usual'), ('Shaker', 'sometimes'))
+    assert _order(admin, 1, 4, 3) == 302
+    assert list(_offered(_page(admin, '/espresso'))) == [1, 4, 3]
+    # A new one goes last, and so does one that was off when the order was saved.
+    _prep_list(admin, ('Funnel', 'usual'))
+    admin.post('/espresso/prep', data={'id': '2', 'state': 'usual'})
+    assert list(_offered(_page(admin, '/espresso'))) == [1, 4, 3, 2, 5]
+    # One that isn't on the list is refused, and nothing moves.
+    assert _order(admin, 5, 9) == _order(admin, 5, 'x') == 400
+    assert list(_offered(_page(admin, '/espresso'))) == [1, 4, 3, 2, 5]
+
+
+def test_the_order_of_prep_changes_nothing_else(admin, linked):
+    # Whose turn it is on Compare, what a shot says it used, and which of the
+    # linked ones is the usual.
+    _prep_list(admin, ('WDT', 'compare'), ('Shaker', 'compare'))
+    page = _page(admin, '/espresso')
+    before = _offered(page), _one_of(page), _states(linked)
+    assert _order(admin, 5, 4, 3, 2, 1) == 302
+    page = _page(admin, '/espresso')
+    assert (_offered(page), _one_of(page), _states(linked)) == before
+    assert list(_offered(page)) == [5, 4, 2] and list(_one_of(page)) == [3, 1]
+    assert _pull(admin, 'a', '5', '2', prep_1='3') == 302 and linked.shots()[-1]['prep'] == '2,3,5'
 
 
 def test_history_opens_with_prep_on_compare_before_anything_else_is_set_up(admin, db):

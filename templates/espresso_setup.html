@@ -82,6 +82,16 @@
 </div>
 {% endmacro %}
 
+{# Prep, with buttons that move it up or down its list. #}
+{% macro order_row(p) %}
+<li class="esp-order">
+    <input type="hidden" name="ids" value="{{ p.id }}">
+    <strong>{{ p.name }}</strong>
+    <button type="button" class="esp-chip" data-move="-1" aria-label="Move {{ p.name }} up">&uarr;</button>
+    <button type="button" class="esp-chip" data-move="1" aria-label="Move {{ p.name }} down">&darr;</button>
+</li>
+{% endmacro %}
+
 {# A prep tool or habit, and how it shows on the shot form: one tap to change.
    `full`: two are on Compare already, and a third is refused. #}
 {% macro prep_row(p, full) %}
@@ -209,6 +219,13 @@
 .esp-item.asks { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .esp-item.asks > .esp-form { grid-column: 1 / -1; }
 .esp-item > .esp-form .esp-between { justify-content: flex-start; }
+.esp-link { margin: 10px 0 4px; padding: 10px 12px 0; border: 2px solid var(--teal); border-radius: 12px; }
+.esp-link b { color: var(--teal); }
+.esp #esp-order .esp-link { margin-block: 0; padding-block: 0; }
+.esp-order { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 0; }
+.esp .esp-order strong { font-weight: 600; }
+.esp .esp-order .esp-chip { min-width: 48px; font-size: 18px; }
+.esp .esp-order :disabled { color: #9ca3af; background: #f3f4f6; border-color: var(--line); cursor: default; }
 .esp-moved { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 8px; align-items: center; font-size: 15px; }
 .esp-meter { height: 6px; margin-top: 7px; background: #dbe7e7; border-radius: 3px; overflow: hidden; }
 .esp-meter i { display: block; height: 100%; background: var(--teal); border-radius: 3px; }
@@ -238,6 +255,8 @@
 #esp-curve { width: 100%; max-width: 420px; }
 
 @media (max-width: 899px) {
+    .esp-link { margin-inline: -6px; padding-inline: 8px; }
+    .esp .esp-link .esp-seg > button { font-size: min(14px, 3.5vw); }
     .esp .esp-bags, .esp .esp-bags tbody { display: block; }
     .esp .esp-bags thead { display: none; }
     .esp .esp-bags tr { display: block; padding: 11px 0; border-bottom: 1px solid var(--line); }
@@ -520,12 +539,33 @@
 
     <section class="esp-part" id="prep" aria-label="Prep">
     <div class="esp-two">
+    {% set on = prep|rejectattr('state', 'equalto', 'off')|list %}
     <div class="esp-card">
-        <h2>On the shot form</h2>
-        <div class="esp-in">
+        <div class="esp-head">
+            <h2>On the shot form</h2>
+            {% if on|length > 1 %}<button type="button" class="esp-chip" id="esp-order-ask" aria-expanded="false" aria-controls="esp-order">Reorder</button>{% endif %}
+        </div>
+        <form method="post" action="/espresso/prep_order" class="esp-in esp-form" id="esp-order" hidden>
+            {% if links %}<p class="esp-note">Linked ones stay on top.</p>{% endif %}
+            {% for link, ids in links.items() %}
+            <div class="esp-link"><ul class="esp-list">{% for p in on if p.id in ids %}{{ order_row(p) }}{% endfor %}</ul></div>
+            {% endfor %}
+            <ul class="esp-list">{% for p in on if p.linked not in links %}{{ order_row(p) }}{% endfor %}</ul>
+            <button type="submit" class="esp-chip main" style="justify-self: end">Save order</button>
+        </form>
+        <div class="esp-in" id="esp-on-form">
         <p class="esp-note">Usual starts ticked, Sometimes unticked. Put two on Compare to see which makes steadier shots.</p>
+        {% for link, ids in links.items() %}
+        <div class="esp-link">
+            <div class="esp-between">
+                <p class="esp-note"><b>Linked:</b> one of these on every shot, never {{ 'both' if ids|length == 2 else 'two' }}. A shot starts on the usual one, or if none is, on the last one used.</p>
+                <form method="post" action="/espresso/prep_link"><button type="submit" name="unlink" value="{{ link }}" class="esp-chip">Unlink</button></form>
+            </div>
+            <ul class="esp-list">{% for p in prep if p.id in ids %}{{ prep_row(p, full) }}{% endfor %}</ul>
+        </div>
+        {% endfor %}
         <ul class="esp-list">
-            {% for p in prep if p.state != 'off' %}{{ prep_row(p, full) }}{% else %}<li class="esp-item">{{ 'None on.' if prep else 'None yet.' }}</li>{% endfor %}
+            {% for p in prep if p.state != 'off' and p.linked not in links %}{{ prep_row(p, full) }}{% else %}<li class="esp-item">{{ 'No others on.' if links else 'None on.' if prep else 'None yet.' }}</li>{% endfor %}
         </ul>
         </div>
     </div>
@@ -543,6 +583,23 @@
                 </div>
             </form>
         </div>
+        {% if on|length > 1 %}
+        <details class="esp-fold" data-wide>
+            <summary>Link two</summary>
+            <form method="post" action="/espresso/prep_link" class="esp-in esp-form">
+                <p class="esp-note">For when a shot uses one or the other and never both, like two portafilters.</p>
+                <div class="esp-grid">
+                    {% for name, text, at in (('first', 'One', 1), ('other', 'The other', 2)) %}
+                    <div>
+                        <label class="esp-label" for="esp-link-{{ name }}">{{ text }}</label>
+                        <select name="{{ name }}" id="esp-link-{{ name }}" class="esp-input">{% for p in on %}<option value="{{ p.id }}"{% if loop.index == at %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="submit" class="esp-chip" style="justify-self: end">Link them</button>
+            </form>
+        </details>
+        {% endif %}
         {% if off %}
         <details class="esp-fold" data-wide>
             <summary>Prep that's off</summary>
@@ -742,6 +799,37 @@
         self.checked = bag.roaster === 'Self';
         if (self.checked) field.size_g.value = '';   // each roast yields its own
         mine();
+    });
+})();
+
+// Reorder: the prep moves up and down its list, and is saved together.
+(function () {
+    const ask = document.getElementById('esp-order-ask'), form = document.getElementById('esp-order');
+    if (!ask) return;
+    const lists = [...form.querySelectorAll('ul')].map(ul => [ul, [...ul.children]]);
+    function ends() {
+        form.querySelectorAll('[data-move]').forEach(function (button) {
+            const row = button.closest('li');
+            button.disabled = !(button.dataset.move < 0 ? row.previousElementSibling : row.nextElementSibling);
+        });
+    }
+    ask.addEventListener('click', function () {
+        form.hidden = !form.hidden;
+        document.getElementById('esp-on-form').hidden = !form.hidden;
+        ask.setAttribute('aria-expanded', !form.hidden);
+        ask.textContent = form.hidden ? 'Reorder' : 'Cancel';
+        lists.forEach(([ul, rows]) => ul.append(...rows));     // as saved, after a Cancel
+        ends();
+    });
+    form.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-move]');
+        if (!button) return;
+        const row = button.closest('li');
+        if (button.dataset.move < 0) row.previousElementSibling.before(row);
+        else row.nextElementSibling.after(row);
+        ends();
+        // At the end of the list its button goes off, so the other one keeps the focus.
+        (button.disabled ? row.querySelector('[data-move]:enabled') : button).focus();
     });
 })();
 
