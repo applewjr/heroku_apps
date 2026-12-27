@@ -134,6 +134,8 @@
 .esp-ran { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 .esp-ran .esp-shape { width: 88px; height: 40px; }
 .esp .esp-ran p { font-size: 14px; line-height: 1.3; color: var(--soft); }
+.esp-ran p > span { display: block; }
+.esp-ran p > [hidden] { display: none; }
 .esp-ran b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; color: var(--ink); }
 
 .esp-lead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-weight: 600; }
@@ -345,7 +347,7 @@
             {% set timed = edit and edit.total_s %}
             <div class="esp-ran" id="esp-ran"{% if not timed %} hidden{% endif %}>
                 <svg class="esp-shape" id="esp-shape" viewBox="0 0 88 40" data-p="{{ values.profile_id }}" data-t="{{ edit.total_s or '' if edit }}" data-span="{{ edit.total_s or '' if edit }}" data-w="{{ edit.drip if edit and edit.drip is not none }}" aria-hidden="true"></svg>
-                <p><b id="esp-took">{{ edit.total_s|espresso_num if timed }} s</b><span id="esp-fell">{{ 'First drip at %g s'|format(edit.drip) if edit and edit.drip is not none else 'First drip not caught' }}</span></p>
+                <p><b id="esp-took">{{ edit.total_s|espresso_num if timed }} s</b><span id="esp-fell">{{ 'First drip at %g s'|format(edit.drip) if edit and edit.drip is not none else 'First drip not caught' }}</span><span id="esp-since" hidden></span></p>
                 <button type="button" class="esp-chip" id="esp-fix">Fix</button>
             </div>
             {% if not edit %}<input type="hidden" name="stopped_at" value=""><input type="hidden" name="stopped_ago" value="">{% endif %}
@@ -458,9 +460,36 @@
 <script>
 (function () {
     const form = document.getElementById('esp-form');
-    if (!form) return;
     const el = id => document.getElementById(id);
-    const home = form.dataset.home;   // this page's address; none when changing a shot: one long page, no timer
+    const home = form && form.dataset.home;   // this page's address; none when changing a shot: one long page, no timer
+
+    // What's been filled in survives the phone dropping the page between
+    // pulling the shot and tasting it. For this bag and taster only: a shot
+    // that's been pulled waits a week, and settings changed by hand three
+    // hours, or until the suggestion they changed is another one.
+    const KEY = 'espressoDraft', SKIP = ['form_id', 'suggestions', 'bag_id'];
+    const query = new URLSearchParams(location.search);
+    function dropDraft() {
+        try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ }
+    }
+    if (query.has('shot')) dropDraft();       // it's saved
+    let draft = null;
+    try { draft = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* no storage */ }
+    const running = draft && draft.timer && Date.now() - draft.timer.started < 180 * 1000;
+    const held = draft && draft.waiting && (!draft.timer || running);
+    const fresh = draft && Date.now() - draft.at < (held ? 7 * 24 : 3) * 3600 * 1000;
+    // A shot waiting on another page: go there first. `held` has the server
+    // show its bag even if it was finished since. With none waiting, leave
+    // that page, or the next shot goes on a finished bag.
+    if (el('esp').dataset.showing !== 'edit') {
+        const there = fresh && held && draft.home && draft.home + '&held=1';
+        if (there && there !== location.pathname + location.search && !(form && draft.for === form.dataset.for)) {
+            location.replace(there);
+            return;
+        }
+        if (home && query.has('held') && !there) { location.replace(home); return; }
+    }
+    if (!form) return;
     const { total_s: total, flow_s: flow, out_g: out } = form.elements;
     let timer = null;    // while a shot is being pulled: {started, dripped}
     let tapped = 0;      // when a timer button last was
@@ -563,8 +592,9 @@
     // How long it ran, drawn, with the first drip where esp.first_drip puts
     // it: before the timer, the flow was the scale's, which ran on a bit.
     const when = form.elements.pulled_at;
+    const scaled = () => { const day = when.value || when.defaultValue; return !!day && day < '{{ tapped_since }}'; };
     function timed() {
-        const day = when.value || when.defaultValue, ranOn = day && day < '{{ tapped_since }}' ? {{ ran_on }} : 0;
+        const ranOn = scaled() ? {{ ran_on }} : 0;
         const shape = el('esp-shape'), fell = total.value && flow.value ? Math.max(0, total.value - flow.value + ranOn) : '';
         Object.assign(shape.dataset, { t: total.value, span: total.value, w: fell });
         el('esp-took').textContent = total.value + ' s';
@@ -621,8 +651,8 @@
         axes.classList.toggle('untasted', untasted.checked);
         el('esp-scores').classList.toggle('untasted', untasted.checked);
 
-        const over = total.value && flow.value && +flow.value > +total.value + {{ drips_on }};
-        flow.setCustomValidity(over ? "This can't be that far past the total" : '');
+        const over = total.value && flow.value && +flow.value > +total.value + (scaled() ? {{ drips_on }} : 0);
+        flow.setCustomValidity(over ? "This can't be longer than the total" : '');
         const profile = picked('profile_id'), shape = el('esp-shape');
         shape.dataset.p = profile ? profile.value : '';
         espDraw.shape(shape);
@@ -634,8 +664,13 @@
         save.textContent = asked && !must.length && ask.length ? `Save without ${ask.map(([, said]) => said).join(' or ')}` : saves;
 
         if (!home) return;
-        const held = waiting(), toggle = el('esp-toggle');
-        el('esp-panel-name').textContent = held ? 'The shot you pulled' : 'Next shot';
+        const held = waiting(), toggle = el('esp-toggle'), stopped = +form.elements.stopped_at.value;
+        // One that's been waiting a while says from when.
+        const since = held && stopped && !when.value && Date.now() - stopped > 30 * 60 * 1000
+            ? new Date(stopped).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+        el('esp-since').hidden = !since;
+        el('esp-since').textContent = `Pulled ${since}`;
+        el('esp-panel-name').textContent = since ? `Pulled ${since}` : held ? 'The shot you pulled' : 'Next shot';
         el('esp-panel-name').hidden = !!toggle && !held;
         if (toggle) toggle.hidden = held;
         el('esp-recipe').textContent = `Grind ${form.elements.grind.value}, ${form.elements.dose_g.value} g${profile ? ', ' + profile.nextElementSibling.textContent : ''}`;
@@ -644,17 +679,15 @@
         // Another bag or person mid-shot would lose the timer.
         document.querySelectorAll('.esp-shelf, .esp-top .esp-seg').forEach(nav => { nav.inert = !!timer; });
     }
+    const opened = Date.now();
+    let used = document.querySelector('.esp-saved') ? opened : 0;    // when something here last was
     function changed() {
+        used = Date.now();
         stand();
         saveDraft();
     }
     form.addEventListener('input', changed);
 
-    // What's been filled in survives the phone dropping the page between
-    // pulling the shot and tasting it. For this bag and taster only: a shot
-    // that's been pulled waits a day, and settings changed by hand three
-    // hours, or until the suggestion they changed is another one.
-    const KEY = 'espressoDraft', SKIP = ['form_id', 'suggestions', 'bag_id'];
     function keep(draft) {
         try { localStorage.setItem(KEY, JSON.stringify(draft)); } catch (e) { /* no storage */ }
     }
@@ -669,9 +702,6 @@
                  pick: pick && !moved ? pick.dataset.pick : '', profile: profile ? [profile.value, profile.nextElementSibling.textContent] : null };
     }
     function saveDraft() { if (home) keep(drafted()); }
-    function dropDraft() {
-        try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ }
-    }
 
     // One of the three screens at a time, kept in the address (#pull, #score)
     // so the phone's back button goes back a screen.
@@ -758,7 +788,12 @@
         el('esp-missed').addEventListener('click', () => stop(Date.now()));
         el('esp-cancel').addEventListener('click', () => sure(el('esp-under'), true));
         el('esp-under').querySelector('[data-keep]').addEventListener('click', e => { e.stopPropagation(); face(); });
-        el('esp-toss').addEventListener('click', function () { rest(); location.replace('#set'); });
+        el('esp-toss').addEventListener('click', function () {
+            rest();
+            if (!query.has('held')) { location.replace('#set'); return; }
+            dropDraft();
+            location.replace(home);     // the next one may be for another bag
+        });
         el('esp-skip').addEventListener('click', () => { location.hash = 'score'; });
         el('esp-back').addEventListener('click', () => { location.hash = 'set'; });
         el('esp-over').addEventListener('click', e => sure(e.target.parentNode, true));
@@ -766,7 +801,18 @@
             dropDraft();
             location.href = home;
         });
-        document.addEventListener('visibilitychange', () => { if (timer && !document.hidden) keepAwake(); });
+
+        // A page left open doesn't know what's changed since: a bag opened on
+        // Setup, a profile turned off, a shot logged on the other device. So
+        // it's loaded again when you come back to it, unless a shot is under
+        // way or something on it was just tapped (or it says how the last
+        // shot did): then only after half an hour.
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) return;
+            if (timer) keepAwake();
+            else if (!waiting() && part() === 'set' && navigator.onLine
+                     && Date.now() - (used || opened) > (used ? 30 : 1) * 60 * 1000) location.reload();
+        });
 
         // Pulled, and then you see it's on the wrong bag or person: the shot
         // goes along to the right one.
@@ -779,14 +825,8 @@
         }));
 
         try {
-            const query = new URLSearchParams(location.search);
             // Said once: a reload later must not clear the next draft.
-            if (query.has('shot')) dropDraft();
             if (query.has('saved')) history.replaceState(null, '', home);
-            const draft = JSON.parse(localStorage.getItem(KEY));
-            const running = draft && draft.timer && Date.now() - draft.timer.started < 180 * 1000;
-            const held = draft && draft.waiting && (!draft.timer || running);
-            const fresh = draft && Date.now() - draft.at < (held ? 24 : 3) * 3600 * 1000;
             const pulled = draft && (draft.waiting || draft.part !== 'set');
             if (fresh && draft.for === form.dataset.for && (pulled || draft.told === told())) {
                 // Its profile may have been turned off since.
@@ -809,12 +849,10 @@
                 if (total.value) { timed(); fix(false); }
                 if (running) run(draft.timer);
                 history.replaceState(null, '', '#' + draft.part);
-            } else if (fresh && held && location.pathname + location.search !== draft.home) {
-                location.replace(draft.home);   // a shot is waiting on another bag
             } else if (location.hash) {
                 history.replaceState(null, '', location.pathname + location.search);   // nothing pulled to score
             }
-        } catch (e) { /* no storage */ }
+        } catch (e) { /* a draft that doesn't read right */ }
         show();
     } else stand();
 

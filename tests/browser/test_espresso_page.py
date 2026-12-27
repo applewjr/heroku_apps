@@ -217,6 +217,60 @@ def test_a_shot_waiting_for_its_score_is_found_again(espresso, log):
     v.assert_clean()
 
 
+@pytest.mark.parametrize('others', [0, 1])
+def test_a_shot_waiting_on_a_bag_finished_since_goes_on_it_and_the_next_doesnt(espresso, log, others):
+    v = espresso()
+    v.page.clock.install()
+    v.open('/espresso?bag=1')
+    page = v.page
+    _pull_a_shot(page)
+    log.conn.execute("UPDATE espresso_bags SET finished = '2026-12-05' WHERE id = 1")
+    if others:
+        log.conn.execute("INSERT INTO espresso_bags (id, roaster, name, roast, opened) VALUES (2, 'Roaster', 'Others', 'Dark', '2026-12-05')")
+    page.clock.fast_forward(50 * 3600 * 1000)
+    v.open('/espresso')
+    page.wait_for_selector('#esp-save')
+    assert page.is_visible('#esp-since')        # when it was pulled
+    page.fill('[name=out_g]', '36.5')
+    page.press('[name=out_g]', 'Enter')
+    for name, value in (('taste', 7), ('sour', 0), ('bitter', 0)):
+        _pick(page, name, value)
+    page.click('#esp-save')
+    page.wait_for_selector('.esp-saved')
+    shot = log.shots()[-1]
+    assert (shot['bag_id'], shot['out_g']) == (1, 36.5)
+    # Nor does the next one if the page it was scored on is opened again.
+    for path in (None, '/espresso?bag=1&held=1'):
+        if path:
+            v.open(path)
+        page.wait_for_url(lambda url: 'held' not in url)
+        page.wait_for_load_state()
+        assert page.evaluate("[...document.querySelectorAll('#esp-form [name=bag_id]')].map(b => b.value)") == ['2'] * others
+    v.assert_clean()
+
+
+def test_a_page_left_open_is_loaded_again_when_its_come_back_to(espresso, log):
+    # Or a shot goes on yesterday's bag.
+    v = espresso()
+    v.page.clock.install()
+    v.open('/espresso')
+    page = v.page
+
+    def back_after(minutes):
+        page.clock.fast_forward(minutes * 60 * 1000)
+        page.evaluate("window.same = true; document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_timeout(300)
+        page.wait_for_load_state()
+        return not page.evaluate('window.same || false')
+    assert back_after(5)
+    # Not from under a hand that's setting it up.
+    page.click('.esp-knob:has([name=grind]) [data-step="0.5"]')
+    assert not back_after(5) and back_after(40)
+    _pull_a_shot(page)
+    assert not back_after(600) and page.is_visible('#esp-save')
+    v.assert_clean()
+
+
 def test_a_grind_changed_by_hand_doesnt_outlive_its_suggestion(espresso, log):
     # After a re-zero, say, when the old numbers mean something else.
     v = espresso()

@@ -368,15 +368,16 @@ WAYS = {'grind': ('finer', 'coarser'), 'dose_g': ('less', 'more'), 'temp_f': ('c
         'out_g': ('shorter', 'longer')}
 
 
-def _card(pick, last, run_on):
+def _card(pick, last, run_on, era):
     """A pick as the page shows it: its settings, what each was on the bag's
-    last shot where that's different, and how much it's going on. What to
+    last shot where that's different (not a grind number from before a
+    re-zero, which isn't in this `era`), and how much it's going on. What to
     expect goes with the settings but isn't said until the shot is scored
     (_after): known before, he'd score that and not the cup."""
     was = {}
     if last:
         was = {k: f'{WAYS[k][pick[k] > last[k]]}, was {last[k]:g}' for k, by in esp.CHANGE_WITHIN.items()
-               if abs(last[k] - pick[k]) > by}
+               if abs(last[k] - pick[k]) > by and (k != 'grind' or last['grind_era'] == era)}
         if last['profile_id'] != pick['profile_id']:
             was['profile_id'] = f"was {last['version']}"
     why = ''
@@ -435,22 +436,28 @@ def espresso_log():
     links = _links(prep)
     linked = [[p for p in prep if p['id'] in ids] for ids in links.values()]
 
-    # The bag: the one asked for, or the open one last pulled from.
+    # The bag: the one asked for, or the open one last pulled from. A finished
+    # one only for a shot pulled before it was and not scored yet (the page
+    # asks for it with `held`), or every shot after goes on it too.
     choices = _open_bags(bags, shots)
-    wanted = str(edit['bag_id']) if edit else request.args.get('bag')
-    bag = next((b for b in bags if str(b['id']) == wanted and (edit or b['opened'])), choices[0] if choices else None)
+    wanted, late = str(edit['bag_id']) if edit else request.args.get('bag'), edit or request.args.get('held')
+    bag = next((b for b in bags if str(b['id']) == wanted and (edit or b['opened']) and (late or not b['finished'])),
+               choices[0] if choices else None)
+    if edit:
+        choices += [b for b in bags if b['opened'] and b['finished']]
     if bag and bag not in choices:
         choices = [bag] + choices
 
     picks, why, cards = None, None, {}
     if bag and not edit:
         last = next((s for s in reversed(shots) if s['bag_id'] == bag['id']), None)
+        era = esp.grind_era(shots, zeroed)
         picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], esp.curves_of(profiles), _now(),
-                            who, era=esp.grind_era(shots, zeroed), moved=esp.moved_at(shots, rezeros))
+                            who, era=era, moved=esp.moved_at(shots, rezeros))
         if picks:
             why = picks.pop('why')
             run_on = esp.run_on(shots)
-            cards = {name: _card(pick, last, run_on) for name, pick in picks.items()}
+            cards = {name: _card(pick, last, run_on, era) for name, pick in picks.items()}
 
     here = [s for s in reversed(shots) if bag and s['bag_id'] == bag['id']]
     return render_template(
@@ -461,7 +468,7 @@ def espresso_log():
         form_id=secrets.token_hex(8), limits=esp.FORM_LIMITS, drips_on=esp.DRIPS_ON, missed=esp.DRIP_MISSED,
         ran_on=esp.SCALE_RAN_ON, tapped_since=esp.TAPPED_SINCE.date(),
         amounts=esp.AMOUNTS, recent=here[:BAG_SHOTS], total=len(here), saved=request.args.get('saved'),
-        after=next(((s, _after(s)) for s in here if str(s['id']) == request.args.get('shot')), None),
+        after=next(((s, _after(s)) for s in shots if str(s['id']) == request.args.get('shot')), None),
         prep=[p for p in prep if p['linked'] not in links], linked=linked, comparing=comparing, not_tasted=NOT_TASTED, due=_due(kinds, done, shots))
 
 
@@ -530,13 +537,13 @@ def _prep_sent(listed, new):
 def _stopped_at():
     """When the page's timer was stopped (it says how many seconds ago), or
     None. A shot scored later was still pulled then: its grind number is in
-    the era of that time. A number that can't be right isn't worth losing the
-    shot over."""
+    the era of that time. The page keeps one waiting for a week. A number that
+    can't be right isn't worth losing the shot over."""
     try:
         ago = int(request.form.get('stopped_ago') or '')
     except ValueError:
         return None
-    return _now() - timedelta(seconds=ago) if 0 <= ago <= 2 * 24 * 3600 else None
+    return _now() - timedelta(seconds=ago) if 0 <= ago <= 8 * 24 * 3600 else None
 
 
 def _pulled_at():
@@ -553,6 +560,20 @@ def _pulled_at():
     return pulled_at
 
 
+def _changed(cursor, shot_id, shot):
+    """What a changed shot's settings and time decide, worked out again: the
+    era of its grind number, if it's said to have been pulled at another time,
+    and which suggestion it followed."""
+    shots = _rows(cursor, 'SELECT * FROM espresso_shots ORDER BY pulled_at, id')
+    was, out = _known(shots, shot_id, 'That shot'), {}
+    others = [s for s in shots if s['id'] != shot_id]
+    if others and shot.get('pulled_at', was['pulled_at']) != was['pulled_at']:
+        out['grind_era'] = esp.grind_era(others, _zeroed(cursor), at=shot['pulled_at'])
+    if was['shown'] and any(shot[k] != was[k] for k in (*esp.SETTINGS, 'taster')):
+        out['pick'] = _picked(shot, json.loads(was['shown']))
+    return out
+
+
 @bp.route('/espresso/log', methods=['POST'])
 @auth.login_required
 def espresso_save():
@@ -561,8 +582,9 @@ def espresso_save():
             'taste': _taste(), 'bad': int(bool(request.form.get('bad'))), 'notes': _text('notes', 255),
             **{k: _number(k) for k in ('grind', 'dose_g', 'out_g', 'temp_f')},
             **{k: _number(k, needed=False) for k in ('total_s', 'flow_s')}}
-    if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s'] + esp.DRIPS_ON:
-        raise ValidationError("Flow seconds can't be that far past total seconds")
+    past = esp.DRIPS_ON if shot['pulled_at'] < esp.TAPPED_SINCE else 0
+    if shot['total_s'] and shot['flow_s'] and shot['flow_s'] > shot['total_s'] + past:
+        raise ValidationError("First drip to off can't be longer than the total")
     for k in ('sour', 'bitter'):
         amount = parse_choice(request.form.get(k), k.title(), [str(a) for a in esp.AMOUNTS], default=None)
         # Not tasted says nothing of how it tasted, so nothing ticked here
@@ -580,14 +602,19 @@ def espresso_save():
             shot['prep'] = ','.join(map(str, _prep_sent(_rows(cursor, PREP_SQL), new=not shot_id)))
         tasters = _tasters(_rows(cursor, 'SELECT DISTINCT taster FROM espresso_shots'))
         shot['taster'] = parse_choice(request.form.get('taster'), 'Taster', tasters, default=JAMES)
+        sent = _rows(cursor, 'SELECT * FROM espresso_shots WHERE form_id = %s', (form_id,)) if form_id else None
+        if (shot_id or sent) and not request.form.get('pulled_at'):
+            del shot['pulled_at']   # unchanged, not now
         if shot_id:
-            _known(_rows(cursor, 'SELECT id FROM espresso_shots'), shot_id, 'That shot')
-            if not request.form.get('pulled_at'):
-                del shot['pulled_at']   # unchanged, not now
+            shot.update(_changed(cursor, shot_id, shot))
             cursor.execute(f"UPDATE espresso_shots SET {', '.join(f'{k} = %s' for k in shot)} WHERE id = %s",
                            (*shot.values(), shot_id))
-        elif sent := form_id and _rows(cursor, 'SELECT id FROM espresso_shots WHERE form_id = %s', (form_id,)):
-            saved, new_id = 'That one was already saved.', sent[0]['id']   # sent twice, by a double tap or a retry
+        elif sent:
+            # Sent twice, by a double tap, or a retry when the answer to the
+            # first was lost: that one may have had something put right in it.
+            saved, new_id = 'That one was already saved.', sent[0]['id']
+            if any(sent[0][k] != v for k, v in shot.items()):
+                saved = 'That one was already saved, before your last changes: tap Edit to make them.'
         else:
             # A re-zero logged on Setup since the last shot starts the grind
             # numbers over.
@@ -968,7 +995,13 @@ def espresso_bag():
     if thawed and bag['opened'] and thawed > bag['opened']:
         raise ValidationError("It went in the freezer sealed, so it can't be opened before it came out")
     with _writing() as cursor:
-        if new:
+        # The same bag opened twice is a second tap, or Back and the button
+        # again. Two the same in the freezer can be two bags.
+        same = next((b for b in _rows(cursor, BAGS_SQL) if not b['finished'] and all(b[k] == v for k, v in bag.items())),
+                    None) if new and bag['opened'] else None
+        if same:
+            bag_id = same['id']
+        elif new:
             cursor.execute(f"INSERT INTO espresso_bags ({', '.join(bag)}) "
                            f"VALUES ({', '.join(['%s'] * len(bag))})", tuple(bag.values()))
             bag_id = cursor.lastrowid
@@ -976,11 +1009,13 @@ def espresso_bag():
             _known(_rows(cursor, BAGS_SQL), bag_id, 'That bag')
             cursor.execute(f"UPDATE espresso_bags SET {', '.join(f'{k} = %s' for k in bag)} WHERE id = %s",
                            (*bag.values(), bag_id))
-        # The bags it takes over from, once it's open.
+        # The bags it takes over from, once it's open. None was finished before
+        # it was opened itself.
         if bag['opened'] and (new or opening):
             for done in request.form.getlist('finish'):
-                cursor.execute('UPDATE espresso_bags SET finished = %s WHERE id = %s AND id <> %s AND finished IS NULL',
-                               (bag['opened'], parse_int(done, 'finish', default=0), bag_id))
+                cursor.execute('UPDATE espresso_bags SET finished = CASE WHEN opened > %s THEN opened ELSE %s END '
+                               'WHERE id = %s AND id <> %s AND finished IS NULL',
+                               (bag['opened'], bag['opened'], parse_int(done, 'finish', default=0), bag_id))
     if not bag['opened']:
         if bag['thawed']:
             return redirect(url_for('espresso.espresso_setup', saved='Out of the freezer.', _anchor='thawing'))
@@ -1008,7 +1043,8 @@ def espresso_bag_thaw():
 
 def _moved():
     """How far a re-zero moved the grind numbers: what one was, less what it
-    is now. None if not said; one without the other is refused."""
+    is now, the short way round the dial (48 that's now 0 moved by -2). None
+    if not said; one without the other is refused."""
     low, high = esp.FORM_LIMITS['grind']
     was, now = (parse_float(request.form.get(k), 'Each grind number', default=None) for k in ('moved_from', 'moved_to'))
     if was is None and now is None:
@@ -1017,7 +1053,23 @@ def _moved():
         raise ValidationError('Give both numbers, what it was and what it is now, or neither')
     if not (low <= was <= high and low <= now <= high):
         raise ValidationError(f'Each grind number must be {low} to {high}')
-    return round(was - now, 1)
+    moved = was - now
+    if abs(moved) > high / 2:
+        moved -= math.copysign(high, moved)
+    return round(moved, 1)
+
+
+def _already(cursor, done, **said):
+    """This one is noted already, by a second tap. Anything said now that
+    wasn't then is added to it."""
+    said = {k: v for k, v in said.items() if v not in (None, '', done[k])}
+    more = {k: v for k, v in said.items() if done[k] in (None, '')}
+    if more:
+        cursor.execute(f"UPDATE espresso_upkeep SET {', '.join(f'{k} = %s' for k in more)} WHERE id = %s",
+                       (*more.values(), done['id']))
+    if said != more:
+        return 'Already noted, with something else said: take that one back first to change it.'
+    return 'Already noted: this was added to it.' if more else 'Already noted.'
 
 
 def _log_rezero(cursor, kind):
@@ -1027,8 +1079,9 @@ def _log_rezero(cursor, kind):
         raise ValidationError("A re-zero is logged when it's done, not for another day")
     moved, now = _moved(), _now()
     eras = _rows(cursor, ERAS_SQL)
-    if esp.zeroed_since(eras, _zeroed(cursor)):
-        return 'Already noted.'   # a second tap
+    if pending := esp.zeroed_since(eras, _zeroed(cursor)):
+        done = next(z for z in _rows(cursor, REZEROS_SQL) if z['zeroed_at'] == pending[-1])
+        return _already(cursor, done, moved=moved, notes=_text('notes', 255))
     # It only counts if it's after the latest shot (esp.zeroed_since), and a
     # shot's time can be typed up to 10 minutes ahead.
     if eras and eras[-1]['pulled_at'] >= now:
@@ -1047,8 +1100,9 @@ def _log_upkeep(cursor, kind):
         raise ValidationError("Day can't be after today")
     # Another day's time isn't known, so noon.
     done_at = now if day in (None, now.date()) else datetime.combine(day, time(12))
-    if any(u['kind_id'] == kind['id'] and u['done_at'].date() == done_at.date() for u in _rows(cursor, UPKEEP_SQL)):
-        return 'Already noted.'   # a second tap
+    for u in _rows(cursor, UPKEEP_SQL):
+        if u['kind_id'] == kind['id'] and u['done_at'].date() == done_at.date():
+            return _already(cursor, u, notes=_text('notes', 255))
     cursor.execute('INSERT INTO espresso_upkeep (kind_id, done_at, notes) VALUES (%s, %s, %s)',
                    (kind['id'], done_at, _text('notes', 255)))
     return f"{kind['name']} noted."

@@ -920,9 +920,111 @@ def test_a_shot_is_logged_when_its_timer_stopped(admin, log):
     # A time typed counts over it.
     assert saved('b', '7200', pulled_at='2026-12-03T08:30') == (datetime(2026, 12, 3, 8, 30), 2)
     # One that can't be right isn't worth losing the shot over: it's now.
-    for i, wrong in enumerate(('', 'x', '-5', '9' * 30, '1.5', '172801')):
+    for i, wrong in enumerate(('', 'x', '-5', '9' * 30, '1.5', '691201')):
         when, era = saved(f'c{i}', wrong)
         assert abs(when - route._now()) < timedelta(minutes=1) and era == 3, wrong
+
+
+def _last(log):
+    return log.rows('SELECT * FROM espresso_shots ORDER BY id DESC LIMIT 1')[0]
+
+
+def _bag_picked(page):
+    return re.search(r'name="bag_id" value="(\d+)"', page)[1]
+
+
+def test_a_finished_bag_takes_no_new_shot(admin, log):
+    # Every save leaves the address on its bag, and a phone opens that again.
+    log.conn.execute("INSERT INTO espresso_bags (id, roaster, name, roast, opened) VALUES (2, 'Roaster', 'Others', 'Dark', '2026-12-02')")
+    assert _bag_picked(_page(admin, '/espresso?bag=1')) == '1'
+    log.conn.execute("UPDATE espresso_bags SET finished = '2026-12-05' WHERE id = 1")
+    assert _bag_picked(_page(admin, '/espresso?bag=1')) == '2'
+    # But a shot pulled before it was finished still goes on it, and the form
+    # after that is for the open one.
+    assert _bag_picked(_page(admin, '/espresso?bag=1&held=1')) == '1'
+    after = admin.post('/espresso/log', data={**FORM, 'form_id': 'late'}, follow_redirects=True, base_url='https://localhost').get_data(as_text=True)
+    assert _last(log)['bag_id'] == 1 and _bag_picked(after) == '2' and 'class="esp-saved' in after
+
+
+def test_moving_a_shot_past_a_re_zero_moves_its_grind_numbers_too(admin, log):
+    log.conn.execute("INSERT INTO espresso_upkeep (kind_id, done_at) VALUES (1, '2026-12-04 08:00:00')")
+    edit = {**FORM, 'form_id': ''}
+    admin.post('/espresso/log', data={**FORM, 'pulled_at': '2026-12-04T09:00:00'})
+    assert _last(log)['grind_era'] == 3
+    for when, era in (('2026-12-04T09:00:00', 3), ('2026-12-04T07:00:00', 2), ('2026-12-04T10:00:00', 3)):
+        assert admin.post('/espresso/log', data={**edit, 'id': '2', 'pulled_at': when}).status_code == 302
+        assert _last(log)['grind_era'] == era, when
+    # The only shot there is keeps its own: nothing says what it should be.
+    log.conn.execute('DELETE FROM espresso_shots WHERE id = 2')
+    admin.post('/espresso/log', data={**edit, 'id': '1', 'pulled_at': '2026-12-01T10:00:00'})
+    assert _last(log)['grind_era'] == 2
+
+
+def test_a_shot_corrected_later_followed_what_it_did(admin, log):
+    said = {'grind': 12.5, 'dose_g': 18, 'out_g': 40, 'temp_f': 200, 'profile_id': 2}
+    shown = json.dumps({'who': 'James', 'next': said, 'safe': {**said, 'grind': 14}})
+    admin.post('/espresso/log', data={**FORM, 'suggestions': shown})
+    edit = {**FORM, 'form_id': '', 'id': '2'}
+    for change, pick in (({}, 'next'), ({'grind': '9'}, ''), ({'grind': '14'}, 'safe'), ({}, 'next')):
+        admin.post('/espresso/log', data={**edit, **change})
+        assert _last(log)['pick'] == pick, change
+
+
+def test_a_shot_saved_twice_with_changes_says_they_werent_kept(admin, log):
+    def saved(**form):
+        return admin.post('/espresso/log', data={**FORM, **form}).headers['Location']
+    saved()
+    assert 'already+saved.' in saved() and 'Edit' not in saved()
+    assert 'Edit' in saved(notes='another') and _last(log)['notes'] == 'ok'
+
+
+def test_a_flow_longer_than_the_shot_is_refused(admin, log):
+    # The two boxes swapped. Before the timer, the flow was the scale's, which ran on.
+    for when, status in (('2026-12-03T08:30', 302), ('2026-12-12T08:30', 400)):
+        assert admin.post('/espresso/log', data={**FORM, 'form_id': when[:10], 'pulled_at': when, 'total_s': '25', 'flow_s': '32'}).status_code == status
+
+
+def test_the_grind_isnt_compared_with_one_from_before_a_re_zero(admin, log):
+    log.conn.execute('UPDATE espresso_shots SET grind = 20')
+    assert 'finer, was 20<' in _page(admin, '/espresso')
+    log.conn.execute("INSERT INTO espresso_upkeep (kind_id, done_at, moved) VALUES (1, '2026-12-04 08:00:00', 5)")
+    assert 'was 20<' not in _page(admin, '/espresso')
+
+
+def test_a_re_zero_the_other_way_round_the_dial(admin, log):
+    # 48 at the mark is 2 short of 0 on a dial that goes round at 50.
+    kind = {'kind_id': '1', 'moved_from': '48', 'moved_to': '0'}
+    assert admin.post('/espresso/upkeep', data=kind).status_code == 302
+    assert log.rows('SELECT moved FROM espresso_upkeep')[0]['moved'] == -2
+
+
+def test_a_note_for_upkeep_already_done_today_is_kept(admin, log):
+    log.conn.execute("INSERT INTO espresso_upkeep_kinds (id, name) VALUES (2, 'Backflush')")
+    for note in ('', 'with powder', 'again'):
+        assert admin.post('/espresso/upkeep', data={'kind_id': '2', 'notes': note}).status_code == 302
+    assert [u['notes'] for u in log.rows('SELECT notes FROM espresso_upkeep')] == ['with powder']
+    # And how far a re-zero moved the numbers, remembered after the tap.
+    for form in ({}, {'moved_from': '3', 'moved_to': '0'}):
+        assert _rezero(admin, **form).status_code == 302
+    assert [z['moved'] for z in _rezeros(log)] == [3]
+
+
+def test_opening_a_bag_twice_or_dated_back(admin, log):
+    new = {'roaster': 'Roaster', 'name': 'More', 'roast': 'Dark', 'opened': '2026-11-20', 'finish': '1'}
+    for _ in range(2):      # Back, and the button again
+        assert admin.post('/espresso/bag', data=new).status_code == 302
+    bags = log.rows('SELECT id, opened, finished FROM espresso_bags ORDER BY id')
+    assert len(bags) == 2 and str(bags[0]['finished']) == str(bags[0]['opened']) == '2026-12-01'
+    # Two of the same into the freezer are two bags.
+    for _ in range(2):
+        admin.post('/espresso/bag', data={**new, 'name': 'Frozen', 'opened': '', 'frozen': '2026-12-01', 'finish': ''})
+    assert len(log.rows('SELECT id FROM espresso_bags')) == 4
+
+
+def test_a_shot_can_be_moved_to_a_finished_bag(admin, log):
+    log.conn.execute("INSERT INTO espresso_bags (id, roaster, name, roast, opened, finished) VALUES (2, 'Roaster', 'Others', 'Dark', '2026-11-02', '2026-11-30')")
+    page = _page(admin, '/espresso?edit=1')
+    assert '<option value="2">' in page and '<option value="1" selected>' in page
 
 
 def _prep_list(admin, *items):
@@ -1198,7 +1300,7 @@ def test_upkeep_is_logged_today_or_on_another_day_once(admin, backflush):
     for day, notes in (('', ''), (today.isoformat(), 'again'), (earlier.isoformat(), 'late'), (earlier.isoformat(), '')):
         assert admin.post('/espresso/upkeep', data={'kind_id': '2', 'day': day, 'notes': notes}).status_code == 302
     now, late = _done(backflush)
-    assert abs(now['done_at'] - route._now()) < timedelta(minutes=1) and now['notes'] == ''
+    assert abs(now['done_at'] - route._now()) < timedelta(minutes=1) and now['notes'] == 'again'
     assert late['done_at'] == datetime(earlier.year, earlier.month, earlier.day, 12) and late['notes'] == 'late'
     # It says nothing about the grind numbers.
     admin.post('/espresso/log', data={**FORM, 'pulled_at': ''})
