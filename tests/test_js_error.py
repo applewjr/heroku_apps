@@ -167,9 +167,11 @@ def test_a_message_cannot_forge_another_alert_line(client, capsys):
     (SAME_PAGE, {'message': 'TypeError: Load failed'}),
     (SAME_PAGE, {'message': "ReferenceError: Can't find variable: __gCrWeb"}),
     (SAME_PAGE, {'message': 'TypeError: self.1jd430r5fep5 is not a function', 'line': 1, 'col': 70}),
+    (SAME_PAGE, {'kind': 'rejection', 'line': 17, 'col': 6302,      # Brave on iPhone, 2026-12-27
+                 'message': "TypeError: undefined is not an object (evaluating 'n.standardSelectors')"}),
 ], ids=['headless', 'script', 'no-user-agent', 'cross-site', 'other-origin', 'unknown-page', 'static-file',
         'post-only', 'favicon', 'sitemap', 'redirect', 'json', 'no-slash', 'no-path', 'wrong-kind', 'blank-message', 'list-message',
-        'network-failure', 'injected-script', 'line-1'])
+        'network-failure', 'injected-script', 'line-1', 'minified'])
 def test_reports_that_are_not_the_sites_bugs_are_dropped_quietly(client, capsys, headers, fields):
     assert report(client, headers=headers, **fields).status_code == 204
     assert capsys.readouterr().out == ''
@@ -244,4 +246,4 @@ def test_no_script_starts_on_line_1(client):
 
 def test_the_reporter_skips_the_same_noise_the_server_drops(client):
     html = client.get('/about').get_data(as_text=True)
-    assert 'noise = %s;' % json.dumps(list(misc.JS_ERROR_IGNORE)) in html
+    assert 'noise = %s, maxCol = %d;' % (json.dumps(list(misc.JS_ERROR_IGNORE)), misc.JS_ERROR_MAX_COL) in html

@@ -608,10 +608,39 @@ def test_the_board_entry_page_opens_a_board_and_never_logs_or_marks(client, boar
     assert 'No board like that has been logged' in missing
 
 
+def test_james_can_answer_a_board_with_a_word_the_solver_doesnt_know(client, boards, monkeypatch):
+    import routes.waffle as rt
+    known = rt.get_lexicon()
+    monkeypatch.setitem(rt._static, 'lex', wf.Lexicon(
+        [(w, known.tier(w), known.zipf(w)) for w in known.words if w != 'IMAGE']))
+    rt._forget_solves()
+    auth, url = _admin_headers(monkeypatch), '/waffle_admin/board'
+    board = {'letters': BOARD, 'colors': COLORS, 'start': True}
+    try:
+        assert _solve(client, BOARD, COLORS)['status'] == 'none'
+        # Typed on the board entry page, it comes back first, with its swaps.
+        typed = client.post(url, headers=auth, json=dict(board, answer=GRID)).get_json()
+        assert typed['status'] == 'ok' and typed['answer_fits'] is True and typed['start'] is True
+        assert _firsts(typed) == [(GRID, False)] and len(typed['grids'][0]['swaps']) == wf.START_SWAPS
+        # One that can't be this board's is turned down, and nothing is listed.
+        wrong = client.post(url, headers=auth, json=dict(board, answer=OTHER_GRID)).get_json()
+        assert (wrong['status'], wrong['grids'], wrong['answer_fits']) == ('none', [], False)
+        assert client.post(url, headers=auth, json=dict(board, answer='SMILE')).status_code == 400
+        # A player's page takes no answer.
+        assert client.post('/waffle', json=dict(board, answer=GRID)).get_json() == {
+            'status': 'none', 'grids': [], 'start': False}
+        # Approved, players get it as Checked.
+        assert 'success' in _approve(client, auth).headers['Location']
+        assert _firsts(_solve(client, BOARD, COLORS)) == [(GRID, True)]
+    finally:
+        rt._forget_solves()
+
+
 def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
     assert_paste_box(client, _admin_headers(monkeypatch), '/waffle_admin/board', '/waffle', 'waf',
-                     admin_also=('name="grid"', 'action="/waffle_admin/approve_typed_board"'),
-                     players_never=('approve_typed_board',))
+                     admin_also=('name="grid"', 'action="/waffle_admin/approve_typed_board"', 'id="waf-answer"',
+                                 'body.answer = typed.grid'),
+                     players_never=('approve_typed_board', 'waf-answer', 'typedAnswer', 'answerBox'))
 
 
 # --- today's board in the page as it arrives ------------------------------------------

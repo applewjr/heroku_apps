@@ -223,7 +223,7 @@
     var b = key(el("div", "opt panel checked"), "checked"); b.append(el("b", "", "Checked off and deleted lately"));
     if (!checked || !checked.length) { b.append(el("span", "", noneOf(checked))); return b; }
     checked.slice(0, most).forEach(function (x) {
-      var one = el("div", "one"), text = el("span", "words"); P.format(text, x.text, "", x.cal); if (x.under) { var up = el("span", "kids", "under "); P.format(up, x.under, "", x.under_cal); text.append(up); }
+      var one = el("div", "one"), text = el("span", "words"); P.format(text, x.text, x.cal); if (x.under) { var up = el("span", "kids", "under "); P.format(up, x.under, x.under_cal); text.append(up); }
       if (x.kind === "remove") text.append(el("span", "tag", x.repeat ? "stopped repeating" : "deleted"));
       var back = btn("btn", "Put back", "putback"); back.value = x.op;
       one.append(el("span", "at", stamp(x.at)), text, back); b.append(one);
@@ -256,7 +256,7 @@
     if (keys.length) b.append(el("span", "", "Hidden from Pulse:"));
     keys.sort(function (a, c) { return hidden[a].localeCompare(hidden[c]); }).forEach(function (k) {
       var one = el("div", "one"), words = el("span", "words"), show = btn("btn", "Show again", "calshow");
-      P.format(words, hidden[k], "", true); show.value = k; one.append(words, show); b.append(one);
+      P.format(words, hidden[k], true); show.value = k; one.append(words, show); b.append(one);
     });
     return b;
   }

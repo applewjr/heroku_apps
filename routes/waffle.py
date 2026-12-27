@@ -2,9 +2,9 @@
 it" marks, and /waffle_admin.
 
 The solver (functions/waffle.py) finds the six words from the board's
-letters and colors, using the site's five-letter list and ENABLE, and the
-fewest swaps that put them in place. Nothing is fetched at runtime: the
-solver never contacts the game.
+letters and colors, using the site's five-letter list, ENABLE and a few
+dozen newer words, and the fewest swaps that put them in place. Nothing is
+fetched at runtime: the solver never contacts the game.
 
 The game's day. Waffle serves everyone a new daily puzzle at midnight GMT
 by default (4 PM Pacific), and a setting in the game moves a player to
@@ -80,9 +80,9 @@ LOAD_RETRY_SECONDS = 300
 
 def get_lexicon():
     """The solver's words (functions/waffle.py Lexicon): the five-letter
-    list behind /wordle, then the rest of ENABLE's five-letter words, built
-    once per process from lists already in memory (about 1 MB). None if it
-    won't build."""
+    list behind /wordle, the rest of ENABLE's five-letter words and the
+    newer words neither has (NEWER_WORDS), built once per process from lists
+    already in memory (about 1 MB). None if it won't build."""
     if _static['lex'] is not None:
         return _static['lex']
     with _load_lock:
@@ -224,10 +224,14 @@ def _carried_answer(letters, colors, key):
     return None
 
 
-def solve_request(data, live):
+def solve_request(data, live, answer=None):
     """The JSON the page renders: functions/waffle.py solve() for the board,
     with what James and other players have settled about it when `live`.
-    {'status', 'grids': [{'letters', 'words', 'swaps', 'checked'}], 'start'}"""
+    {'status', 'grids': [{'letters', 'words', 'swaps', 'checked'}], 'start'}
+
+    answer -- a grid James typed on /waffle_admin/board. If it fits the board
+    it goes first, even with words the solver doesn't know; the reply's
+    'answer_fits' says whether it did."""
     letters, colors = _board_from(data)
     start = data.get('start') is True
     lex = get_lexicon()
@@ -245,10 +249,16 @@ def solve_request(data, live):
             # doesn't, once this board's players turned it down.
             if carried is not None and (carried[1] or carried[0] not in refused):
                 first, checked = carried
+    fits = answer is not None and wf.colors_ok(letters, colors, answer)
+    if fits and answer != first:
+        first, checked = answer, False
     grids = arrange(lex, letters, colors, result['grids'], first, checked, refused)
     status = 'ok' if grids else result['status']
-    return jsonify(status=status, grids=grids,
-                   start=bool(grids) and len(grids[0]['swaps']) == wf.START_SWAPS)
+    reply = {'status': status, 'grids': grids,
+             'start': bool(grids) and len(grids[0]['swaps']) == wf.START_SWAPS}
+    if answer is not None:
+        reply['answer_fits'] = fits
+    return jsonify(reply)
 
 
 ##### boards: shape and storage #####
@@ -879,8 +889,9 @@ def editor_board(key, day=None):
 @auth.login_required
 def waffle_admin_board():
     """James's board entry: /waffle's own editor and solver, with an Approve
-    bar in place of logging. Its JSON posts are solves and today's boards; it
-    never logs a board or a mark, so nothing here counts as a player. ?board=
+    bar in place of logging. Its JSON posts are solves (with the answer he
+    typed, if any) and today's boards; it never logs a board or a mark, so
+    nothing here counts as a player. ?board=
     (from the Boards tab) starts it with that board, and ?day= is the Approve
     date."""
     if request.method == 'POST':
@@ -889,7 +900,10 @@ def waffle_admin_board():
             if data.get('action') != 'todays_boards':
                 raise ValidationError('only todays_boards here')
             return handle_action(data, serve_dark=True)
-        return solve_request(data, True)
+        answer = data.get('answer')
+        if answer is not None and not _is_grid(answer):
+            raise ValidationError(f'answer must be {wf.SIZE} letters A-Z')
+        return solve_request(data, True, answer)
     preload, load_error = None, None
     key = request.args.get('board', '')
     day = parse_iso_day(request.args.get('day', ''))

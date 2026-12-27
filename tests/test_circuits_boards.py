@@ -13,8 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from functions import circuits as cz
-from functions.phrase_solver import blocklist_hash
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player, assert_paste_box, listed_words
 from test_circuits import PAIRS, ZIPF
 
 DAY = date(2026, 11, 20)
@@ -187,9 +186,11 @@ def test_an_unfinished_or_listed_board_is_never_logged(client, boards, monkeypat
     _log(client, 1, arrows=[a for a in ARROWS if a != [1, 2]])
     assert boards.mine() == []
     # A word on the offensive-word list, on a tile.
-    monkeypatch.setitem(rc._blocklist, 'value', frozenset({blocklist_hash('battle')}))
-    _log(client, 2)
+    monkeypatch.setitem(rc._blocklist, 'value', None)
+    _log(client, 2, cells=[listed_words()[0].upper() if c == 'BATTLE' else c for c in CELLS])
     assert boards.mine() == []
+    _log(client, 2)
+    assert len(boards.mine()) == 1
 
 
 def test_a_loaded_board_keeps_words_but_never_counts(client, boards):

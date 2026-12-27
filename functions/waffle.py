@@ -96,8 +96,22 @@ GRIDS_SHOWN = 5
 # rank grids and in tests, never to drop one.
 VARIANTS = ('per_word', 'reading', 'loose')
 
-# A word's list: the main five-letter list, or the longer one (ENABLE).
+# A word's list: the main five-letter list, or the rest (ENABLE, NEWER_WORDS).
 MAIN, EXTRA = 0, 1
+
+# Words neither list has, newer or informal (popup, wikis), each with its
+# popularity (wordfreq's Zipf value, CC BY-SA 4.0). They come from SCOWL size
+# 60, the list behind /weaver, with the crude ones left out. Copyright
+# 2000-2018 by Kevin Atkinson; the notice in full is in
+# datasets/licenses/SCOWL-Copyright.txt.
+NEWER_WORDS = {word: float(zipf) for word, zipf in (pair.split(':') for pair in """
+    anons:1.98 baccy:1.64 berks:2.74 bevvy:1.59 blags:0 bonce:1.56 certs:2.22 chocs:1.58 ciaos:0 coley:2.4
+    copay:2 dobro:2.02 emoji:3.23 faffs:0 fayer:1.19 frack:2.44 gites:1.04 gunge:1.88 gungy:0 innit:2.74
+    intel:4.07 korma:1.91 lilos:0 logon:2.37 lovey:2.75 lurgy:1.3 manky:1.89 muzak:2.06 niffy:0 nimby:2.07
+    pacey:2.41 paleo:3.24 parky:1.68 phish:2.71 pitta:2.42 popup:2.78 pwned:1.91 pzazz:0 ragga:1.88 regex:2.18
+    rejig:1.52 reorg:1.6 resat:0 resit:1.89 sames:1.66 samey:1.76 sangs:1.37 spams:2.32 swizz:2.27 taser:3.15
+    thees:1.47 titch:1.78 twerk:2.54 vaped:1.56 veges:1.56 wadge:1.05 wikis:2.38 yeahs:2.12 yonks:1.67
+""".split())}
 
 
 class BoardError(ValueError):
@@ -284,13 +298,14 @@ class Lexicon:
 
 
 def build_lexicon(main, extra, popularity):
-    """A Lexicon from the site's lists. main -- (word, zipf) pairs; extra --
-    more words; popularity -- {word: zipf} for the extra words (lower case
-    keys, as data.word_pop)."""
+    """A Lexicon from the site's lists and NEWER_WORDS. main -- (word, zipf)
+    pairs; extra -- more words; popularity -- {word: zipf} for the extra words
+    (lower case keys, as data.word_pop)."""
     entries = [(w, MAIN, z) for w, z in main]
     for w in extra:
         if isinstance(w, str) and len(w) == 5:
             entries.append((w, EXTRA, popularity.get(w.lower(), 0.0)))
+    entries += [(w, EXTRA, z) for w, z in NEWER_WORDS.items()]
     return Lexicon(entries)
 
 

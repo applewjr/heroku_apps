@@ -14,6 +14,7 @@ import re
 import pytest
 
 from functions import typeshift as ts
+from support import listed_words
 
 # A tiny word list, with how common each word is.
 ZIPF = {'bat': 3.9, 'bet': 3.8, 'bit': 4.4, 'cat': 4.5, 'cot': 2.5, 'cut': 4.6, 'hat': 4.2,
@@ -137,6 +138,12 @@ def test_blocked_words_only_when_nothing_else_will_do(tiny):
     # Every word with a B is blocked: one of them has to go in.
     forced = _solve(tiny, blocked=lambda w: w[0] == 'b')
     assert sum(w[0] == 'b' for w in forced['plan']) == 1
+
+
+def test_the_page_knows_the_real_lists_offensive_words(monkeypatch):
+    import routes.typeshift as rt
+    monkeypatch.setitem(rt._blocklist, 'value', None)
+    assert all(rt._blocked(w) for w in listed_words()) and not any(rt._blocked(w) for w in ZIPF)
 
 
 def test_a_blocked_word_let_in_for_one_letter_covers_its_others_too():

@@ -22,6 +22,7 @@ import sys
 
 import pytest
 
+from routes.misc import JS_ERROR_MAX_COL
 from support import _ScriptedDB, _admin_headers, blossom_client, _password_pages, GET_OK  # noqa: F401 - blossom_client is a fixture
 SCRIPT = re.compile(r'<script\b([^>]*)>(.*?)</script\s*>', re.S | re.I)
 TYPE = re.compile(r'\btype\s*=\s*["\']([^"\']*)["\']', re.I)
@@ -109,6 +110,22 @@ def test_the_javascript_on_every_page_parses(blossom_client, flask_app, monkeypa
             report = run.stderr.replace(str(path), where).split('\n    at ')[0]
             failures.append(f'{where}:\n{report.strip()}')
     assert not failures, '\n\n'.join(failures)
+
+
+def test_no_page_script_reaches_the_column_errors_are_dropped_past(blossom_client, flask_app, monkeypatch):
+    # An error past JS_ERROR_MAX_COL is dropped as minified code put into the
+    # page, so minifying the site's own scripts would silence their errors.
+    pages = _public_pages(blossom_client) + _admin_pages(blossom_client, flask_app, monkeypatch)
+    scripts = _scripts(pages, JS_TYPES)
+    pulse = os.path.join(flask_app.root_path, 'static', 'pulse')     # sends its own reports (sync.js)
+    for name in os.listdir(pulse):
+        if name.endswith('.js'):
+            with open(os.path.join(pulse, name), encoding='utf-8') as f:
+                scripts.append((f'pulse/{name}', f.read()))
+    assert len(scripts) > 100        # the walk has to keep finding them
+    for where, source in scripts:
+        longest = max(map(len, source.split('\n')))
+        assert longest < JS_ERROR_MAX_COL, f'{where} has a line of {longest} characters'
 
 
 def test_no_public_page_shows_an_em_dash(blossom_client):

@@ -9,6 +9,7 @@ from datetime import date
 import pytest
 
 from functions import weaver as wv
+from support import listed_words
 
 # cold to warm in 4 moves, three ways: through card and ward, word and ward,
 # or word and worm.
@@ -215,6 +216,11 @@ def test_the_word_file_is_one_sorted_word_a_line():
     words = [w for w in lines if not w.startswith('#')]
     assert len(words) > 7000 and words == sorted(set(words))
     assert all(re.fullmatch(r'[a-z]{4,5}', w) for w in words)
+
+
+def test_the_real_lists_offensive_words_score_lowest(weaver_lexicon):
+    lowest = {w for w, score in weaver_lexicon.score.items() if score == wv.BLOCKED_SCORE}
+    assert lowest == set(listed_words())
 
 
 def test_the_word_file_solves_a_made_up_board(weaver_lexicon):

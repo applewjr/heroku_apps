@@ -272,6 +272,12 @@ JS_ERROR_IGNORE = (
     'ResizeObserver loop',          # a harmless Chrome warning
 )
 JS_ERROR_MESSAGE_MAX = 200
+# An error further along its line than this is dropped too. The site's scripts
+# are written by hand, no line near this long (tests/test_page_scripts.py
+# checks), while code a browser puts into the page is usually minified, with
+# thousands of characters on a line. Its messages change with every browser
+# release, so a list entry each would never end.
+JS_ERROR_MAX_COL = 2000
 # Like an error tracker: an alert the first time a page and message is seen,
 # then not again for a day (a dyno restart, about daily, also starts over).
 JS_ERROR_WINDOW = 24 * 60 * 60
@@ -397,6 +403,9 @@ def _js_error_alert(data):
     # skips these too.
     if _position(data.get('line')) == 1:
         return None
+    # Minified code put into the page: see JS_ERROR_MAX_COL. base.html again too.
+    if _position(data.get('col')) > JS_ERROR_MAX_COL:
+        return None
     message = ' '.join(message.split())[:JS_ERROR_MESSAGE_MAX]
     if not message or any(noise in message for noise in JS_ERROR_IGNORE):
         return None
@@ -407,9 +416,10 @@ def _js_error_alert(data):
 
 @bp.app_context_processor
 def _js_error_noise():
-    """JS_ERROR_IGNORE for base.html's reporter, which skips those messages
-    itself so they don't use up a page load's three reports."""
-    return {'js_error_ignore': JS_ERROR_IGNORE}
+    """JS_ERROR_IGNORE and JS_ERROR_MAX_COL for base.html's reporter, which
+    skips those errors itself so they don't use up a page load's three
+    reports."""
+    return {'js_error_ignore': JS_ERROR_IGNORE, 'js_error_max_col': JS_ERROR_MAX_COL}
 
 
 @bp.route('/js-error', methods=['POST'])

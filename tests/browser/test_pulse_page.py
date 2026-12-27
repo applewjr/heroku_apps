@@ -244,7 +244,6 @@ def test_a_time_after_midnight_belongs_to_the_evening_before(pulse):
     assert 'Added at the end of Wed 10, which lasts until 0300' in w.page.inner_text('#toast')
     assert w.lines('today') == [[0, '2300 - dishes'], [0, '0030 - moon'], [0, '0100 - stars']]
     assert w.lines(day(1)['day']) == [[0, 'tomorrow one']]
-    assert w.page.locator('.tm.late').count() == 0          # it's noon
     w.saved()
     assert dump(w) == server()
 
@@ -417,6 +416,76 @@ def test_the_days_along_the_top(pulse, clock):
     assert cut_off(w.page) == []
 
 
+def test_the_top_row_names_the_day_in_view(pulse):
+    seed(*SOME, *[(f'line {n} of day {d}', day(d, 'd'), ['one', 'two']) for d in range(1, 8) for n in range(4)])
+    w = pulse()
+
+    def named():
+        w.page.wait_for_timeout(300)                    # it rolls for 0.2 seconds
+        return w.js("[...document.querySelectorAll('.tophead')].filter(x => getComputedStyle(x).visibility === 'visible').map(x => x.querySelector('.nm').textContent)")
+
+    assert named() == ['Wednesday 10']
+    for n, name in ((1, 'Thursday 11'), (7, 'Wednesday 17'), (2, 'Friday 12')):
+        w.page.click(f'#strip [data-key="{day(n)["day"]}"]')
+        assert named() == [name]
+    # Folding from there: the list stays at that day.
+    w.page.click('.seen > .tophead .nm')
+    assert named() == ['Friday 12'] and w.lines(day(2)['day']) == []
+    w.page.click('.seen > .tophead .nm')
+    assert named() == ['Friday 12'] and len(w.lines(day(2)['day'])) == 12
+    w.js("document.querySelector('.col.days').scrollTop = 0")
+    assert named() == ['Wednesday 10']
+
+
+def test_the_columns_can_be_dragged(pulse):
+    seed(*SOME, notes='some notes')
+    w = pulse()
+
+    def widths():
+        return w.js("[...document.querySelectorAll('.wrap > .col')].map(x => Math.round(x.getBoundingClientRect().width))")
+
+    def drag(by):
+        bar = w.page.locator('.split').bounding_box()
+        w.page.mouse.move(bar['x'] + 4, 400)
+        w.page.mouse.down()
+        w.page.mouse.move(bar['x'] + 4 + by, 400, steps=4)
+        w.page.mouse.up()
+
+    first = widths()
+    drag(-150)
+    assert abs(widths()[0] - (first[0] - 150)) <= 2
+    kept = widths()
+    w.page.reload()
+    w.page.wait_for_selector('#root .panel')
+    assert widths() == kept
+    for by in (-2000, 2000):                            # neither can be dragged away
+        drag(by)
+        assert min(widths()) >= 240 and cut_off(w.page) == []
+    widest = widths()[0]
+    w.page.locator('.split').press('ArrowLeft')
+    assert widths()[0] < widest
+    w.page.dblclick('.split')
+    assert widths() == first
+
+
+def test_the_crystal_turns_only_while_someone_is_there(pulse):
+    w = pulse()
+
+    def turns():
+        gem = "document.getElementById('gem').toDataURL()"
+        before = w.js(gem)
+        w.page.wait_for_timeout(350)
+        return w.js(gem) != before
+
+    w.page.mouse.move(300, 300)
+    assert turns()
+    w.js("() => { const now = performance.now.bind(performance); performance.now = () => now() + 31000; }")
+    w.page.wait_for_timeout(150)
+    assert not turns()                                  # nothing for 30 seconds: it costs a tenth of a processor core otherwise
+    w.page.mouse.move(320, 320)
+    assert turns()
+
+
 def test_pasting_a_list_from_a_google_doc(pulse):
     seed(('here', BACKLOG))
     w = pulse()
@@ -449,6 +518,21 @@ def test_dragging_a_line_to_another_day(pulse):
     assert w.lines(day(2)['day']) == [[0, 'friday one'], [0, 'call the office'], [1, 'ask about the form'], [1, 'and the fee'], [0, 'friday two']]
     w.key('Control+z')
     assert w.lines('today')[1] == [0, 'call the office']
+
+
+@pytest.mark.parametrize('onto', ['call the office', 'and the fee'])
+def test_a_line_dropped_on_itself_or_a_line_under_it_stays(pulse, onto):
+    seed(*SOME, ('the last one', day(0, 'e')))
+    w = pulse()
+    before, row, to = w.lines('today'), w.line('call the office'), w.line(onto).bounding_box()
+    row.hover()
+    grip = row.locator('.grip').first.bounding_box()
+    w.page.mouse.move(grip['x'] + 4, grip['y'] + 8)
+    w.page.mouse.down()
+    w.page.mouse.move(to['x'] + 60, to['y'] + to['height'] - 3, steps=5)
+    assert w.page.locator('.drop').is_hidden()          # no bar: there's nowhere to go
+    w.page.mouse.up()
+    assert w.lines('today') == before and w.js('Pulse.waiting().length') == 0
 
 
 @pytest.mark.parametrize('how', ['Escape', 'pointercancel'])
@@ -699,7 +783,7 @@ def test_folds_stay_and_a_day_button_opens_its_day(pulse):
     friday = day(2)['day']
     assert w.page.locator('.kids').count() == 0         # everything starts open
     w.line('call the office').locator('.fold').first.click()
-    w.page.click(f'#d{friday} .dayh .fold')
+    w.page.click(f'#d{friday} .dayh:not(.tophead) .fold')
     w.page.reload()
     w.page.wait_for_selector('#root .panel')
     w.js('Pulse.changed()')

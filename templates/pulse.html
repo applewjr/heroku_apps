@@ -13,13 +13,13 @@
 </head>
 <body>
 <header class="top">
-<button class="brand" id="brand" type="button" title="Back to the list" aria-label="Pulse: back to the list"><canvas id="gem" width="84" height="108" aria-hidden="true"></canvas><span>Pulse</span></button>
+<button class="brand" id="brand" type="button" title="Back to the list" aria-label="Pulse: back to the list"><canvas id="gem" width="84" height="108" aria-hidden="true"></canvas></button>
 {% if practice %}<span class="practice" title="Staging and local runs have a list of their own">practice list</span>{% endif %}
 <nav class="strip" id="strip" aria-label="Days"></nav>
 <span class="grow"></span>
 <div class="find" id="finder"><input id="find" type="search" placeholder="Search (/)" aria-label="Search your lines" autocomplete="off"><div class="hits" id="hits" hidden></div></div>
 <div class="sync" id="sync" role="status"><i></i><span>Saved</span></div>
-<button class="btn" id="setb" type="button" aria-label="Settings">Settings</button>
+<button class="btn" id="setb" type="button" title="Settings" aria-label="Settings">&#9881;&#65038;</button>
 <button class="btn" id="theme" type="button" aria-label="Light or dark">&#9680;</button>
 </header>
 <form class="qa" id="qa" hidden><input id="add" placeholder="Add a line" aria-label="Add a line" autocomplete="off"><select id="where" aria-label="Which day"></select></form>
