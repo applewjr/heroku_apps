@@ -264,10 +264,10 @@
   /* ---------------------------------------------------------------- keyboard shortcuts */
   /* What view.js does with each key: change one and change it here. */
   var KEYS = [
-    ["Anywhere, when not typing", [["N", "Add a line"], ["/", "Search"], ["Ctrl+Z", "Undo"]]],
+    ["Anywhere, when not typing", [["N", "Add a line"], ["/", "Search lines and Notes"], ["Ctrl+Z", "Undo"]]],
     ["In a line", [["Enter", "New line below. At the start: above"], ["Ctrl+Enter", "Check off"], ["Tab, Shift+Tab", "Indent, outdent"],
       ["Alt+Up, Alt+Down", "Move the line"], ["Up, Down", "The line above or below"], ["Shift+Up, Shift+Down", "Pick several lines"],
-      ["Backspace at the start", "Join the line above"], ["Ctrl+B", "Bold what's selected"], ["Esc", "Done typing"]]],
+      ["Backspace at the start", "Join the line above"], ["Ctrl+B", "Bold what's selected"], ["Ctrl+Z", "Undo typing, then the last step"], ["Esc", "Done typing"]]],
     ["With lines picked (Shift+click)", [["Ctrl+Enter", "Check them off"], ["Delete", "Delete them"], ["Tab, Shift+Tab", "Indent, outdent"],
       ["Alt+Up, Alt+Down", "Move them"], ["Ctrl+C", "Copy them"], ["Esc", "Pick none"]]],
     ["In Notes", [["Tab, Shift+Tab", "Indent, outdent"], ["- then Space", "Start a bullet"], ["Esc", "Done typing"]]]

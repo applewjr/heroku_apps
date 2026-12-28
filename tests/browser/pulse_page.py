@@ -24,6 +24,11 @@ from pulse_fakes import NOW, RULE_PLACE, Device, under  # noqa: E402
 
 STORE = pulse_store.PRACTICE
 PC, BIG, PHONE = (1280, 800), (2560, 1300), (402, 874)
+# The page uses each system's own font, and CI's is a lot wider than Windows's:
+# what fitted on a PC was cut off there. Verdana (Windows) and DejaVu Sans (CI)
+# have the same widths, so every test lays the page out alike on both.
+# PULSE_FONT=system-ui runs them in the machine's own font.
+FONT = os.environ.get('PULSE_FONT', 'Verdana, "DejaVu Sans"')
 
 
 class Clock:
@@ -58,6 +63,11 @@ class Window:
                                            permissions=['clipboard-read', 'clipboard-write'],
                                            service_workers='allow' if offline else 'block')
         self.context.route(lambda address: not address.startswith((url, 'blob:', 'data:')), lambda route: route.abort())
+        self.context.add_init_script("""(() => {
+            const font = new CSSStyleSheet();
+            font.replaceSync('body, .nv, .nt { font-family: %s !important; }');
+            document.adoptedStyleSheets = [font];
+        })()""" % FONT)
         if ahead:                       # seconds: the device's clock, like the server's in the test
             self.context.add_init_script("""(() => {
                 const Real = Date, ahead = %d;
@@ -155,8 +165,10 @@ class Window:
 
 
 def cut_off(page):
-    """Anything on the page whose text doesn't fit: there must be none."""
+    """Anything on the page whose text doesn't fit: there must be none.
+    Measured where everything ends up, not while something still slides."""
     return page.evaluate("""() => {
+        document.getAnimations().forEach(a => { if (a.effect.getComputedTiming().endTime < Infinity) a.finish(); });
         const bad = [];
         document.querySelectorAll('body *').forEach(x => {
             const s = getComputedStyle(x), r = x.getBoundingClientRect();

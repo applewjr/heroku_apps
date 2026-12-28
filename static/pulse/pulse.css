@@ -74,6 +74,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .hits .up { display: block; color: var(--muted); font-size: 11px; }
 .hits .where { flex: none; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .hits .none { color: var(--muted); padding: 4px 9px; }
+#findb, #findx { display: none; }      /* the phone's */
 #root { display: contents; }
 .strip { display: flex; position: relative; }
 .strip .mo { align-self: center; flex: none; margin: 0 2px; padding: 0 6px 0 4px; border-right: 1px solid var(--line-2); font-size: 10.5px; font-weight: 700; letter-spacing: .6px; line-height: 18px; color: var(--muted); }
@@ -84,6 +85,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .strip button { border: 0; background: none; padding: 3px 8px 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .strip button b { margin-left: 4px; font-size: 13px; color: var(--ink); }
 .strip button:hover { background: var(--hover); }
+.strip button.lit { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); border-radius: 5px; }      /* a line is held over it */
 .strip button.on, .strip button.on b { color: var(--time); }
 .sync { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .sync i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
@@ -131,15 +133,19 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
    top of the list, the name before it rolls up out of the row and the new one comes
    up into its place; scrolling back, the other way round. Days before the one in
    view wait above, the others below. */
-.tophead { position: absolute; top: var(--safe-top); left: calc(var(--edge) + 44px); height: var(--top); padding: 0 4px; background: none; gap: 7px; overflow: hidden; visibility: hidden; transition: visibility 0s .2s; }
+.tophead { position: absolute; top: var(--safe-top); left: calc(var(--edge) + 44px); max-width: var(--room, none); height: var(--top); padding: 0 4px; background: none; gap: 7px; overflow: hidden; visibility: hidden; transition: visibility 0s .2s; }
 .seen > .tophead { visibility: visible; transition: none; }
+.tophead > :not(.hol) { flex: none; }
 .tophead > * { transform: translateY(40px); transition: transform .2s cubic-bezier(.25, .7, .25, 1); }
 .panel:has(~ .seen) > .tophead > * { transform: translateY(-40px); }
 .seen > .tophead > * { transform: none; }
 .tophead button.nm { font-size: 20px; line-height: 26px; font-weight: 650; letter-spacing: -.2px; }
 .tophead .mon { font-size: 20px; font-weight: 350; line-height: 26px; margin-left: -2px; color: var(--muted); }
 .tophead .ct, .tophead .hol { font-size: 12.5px; padding-top: 5px; }
+.tophead .hol { line-height: 13px; min-width: min-content; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .tophead .lnk { margin-top: 5px; }
+/* no room for all of it (makeWay in view.js) */
+:is([data-less="1"], [data-less="2"], [data-less="3"]) > .tophead .mon, :is([data-less="2"], [data-less="3"]) > .tophead .rest, [data-less="3"] > .tophead .ct { display: none; }
 .part { display: flex; align-items: center; gap: 6px; margin: 3px 0 0 9px; font-size: 10.5px; line-height: 15px; font-weight: 700; letter-spacing: .7px; color: var(--muted); }
 .part::after { content: ""; order: 2; flex: 1; border-top: 1px solid var(--line); }
 .part.now { color: var(--time); }
@@ -187,12 +193,18 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .tag, .tob { display: inline-block; vertical-align: top; box-sizing: border-box; height: calc(var(--lh) - 2px); margin: 1px 0 1px 6px; font-size: 11px; white-space: nowrap; }
 .tag { padding: 0 5px; border-radius: 4px; background: var(--tag-bg); color: var(--tag); line-height: calc(var(--lh) - 2px); }
 .kids { margin-left: 5px; color: var(--faint); font-size: 11px; }
+.ln button, .tag, .kids { -webkit-user-select: none; user-select: none; }      /* copying lines with the mouse takes their words only */
 .ln.done .tx { text-decoration: line-through; color: var(--faint); }
 .wrap .ln.done .tx * { color: inherit; }
 .ln.done > .gut > .box::before { background: var(--ok); border-color: var(--ok); }
 .ln.bye { opacity: 0; transition: opacity .16s; }
-.tools { display: inline-flex; gap: 2px; margin-left: 8px; visibility: hidden; vertical-align: top; }
-.ln:hover > .body > .tools { visibility: visible; }
+/* The buttons take up no room (the margin is wider than they are), or a line
+   that fills its row would get an empty one under it for them. There they hang
+   under its end, over the next line, while the mouse is on it (.low, view.js). */
+.tools { display: inline-flex; gap: 2px; margin: 0 -80px 0 8px; position: sticky; right: 14px; vertical-align: top; }
+.ln:not(:hover) .tools { display: none; }
+.tools.low { transform: translateY(var(--lh)); z-index: 1; }
+@media (min-width: 701px) { .ln:not(.ed) > .body { overflow-x: clip; } }
 .ln.ed .tools { display: none; }
 .dragging .tools { visibility: hidden !important; }
 .tools button { border: 1px solid var(--line-2); background: var(--panel); border-radius: 4px; padding: 0 6px; font-size: 11px; line-height: calc(var(--lh) - 2px); color: var(--muted); }
@@ -205,6 +217,7 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .nt { border: 0; background: var(--panel-2); border-radius: 5px; box-shadow: 0 0 0 1px var(--accent); resize: none; outline: none; overflow: hidden; field-sizing: content; }
 .nv > div { min-height: 18px; }
 .nv .ph { color: var(--faint); }
+.nv > .hit { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); border-radius: 3px; }
 
 /* undo message, menus, the bar for picked lines */
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg); border-radius: 8px; padding: 7px 8px 7px 14px; display: flex; gap: 12px; align-items: center; box-shadow: var(--shadow-lg); z-index: 30; }
@@ -213,6 +226,8 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .menu b { display: block; padding: 3px 9px; color: var(--muted); font-size: 11px; }
 .menu button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 5px; padding: 5px 9px; }
 .menu button:hover { background: var(--accent-soft); }
+.menu button.on { color: var(--time); }
+.menu button.on::after { content: "\2713"; float: right; }      /* how it repeats now */
 .menu .mv { display: flex; flex-wrap: wrap; gap: 3px; padding: 2px 6px 6px; max-width: 250px; }
 .menu .mv button { width: auto; border: 1px solid var(--line-2); padding: 2px 8px; }
 .menu label { display: flex; align-items: center; gap: 6px; padding: 2px 9px 6px; color: var(--muted); }
@@ -313,6 +328,8 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .strip { margin-right: 0; }
   .strip button { padding: 3px 5px 5px; }
 }
+/* a holiday needs the month's room there */
+@media (min-width: 701px) and (max-width: 1440px) { .tophead:has(.hol) .mon { display: none; } }
 @media (min-width: 701px) and (max-width: 1100px) {
   .strip { min-width: 0; overflow: hidden; }
   .find { flex-shrink: 1000; }
@@ -336,7 +353,16 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .top::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: var(--safe-top); background: #1e1e1e; }
   .qa, .find, .top .grow, #theme, .keyhelp { display: none; }
   .btn { padding: 4px 10px; }
-  #setb { border: 0; background: none; width: 38px; padding: 0; font-size: 21px; line-height: 34px; color: var(--muted); }
+  #setb, #findb { border: 0; background: none; width: 38px; padding: 0; font-size: 21px; line-height: 34px; color: var(--muted); }
+  #findb { display: grid; place-items: center; flex: none; width: 28px; height: 38px; margin-right: -8px; }
+  #findb svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+  /* It lies over the top row, and what it finds over the list. */
+  .finding .find { display: flex; align-items: center; gap: 6px; position: absolute; z-index: 7; top: 0; left: 0; right: 0; height: calc(46px + var(--safe-top)); padding: var(--safe-top) 6px 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .find input { flex: 1; min-width: 0; border-radius: 18px; background: var(--panel-2); padding: 7px 14px; font-size: 16px; }
+  #findx { display: block; border: 0; background: none; height: 38px; padding: 0 8px; font-size: 16px; color: var(--time); }
+  .hits { top: 100%; left: 0; right: 0; width: auto; max-height: 330px; border-width: 0 0 1px; border-radius: 0 0 12px 12px; }      /* clear of the keyboard */
+  .hits button { padding: 9px; }
+  .hits .up, .hits .where { font-size: 12.5px; }
   #setb.on { color: var(--time); }
   .sync { position: absolute; left: 32px; top: calc(8px + var(--safe-top)); z-index: 6; }
   .sync i { width: 7px; height: 7px; }

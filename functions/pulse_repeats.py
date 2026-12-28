@@ -13,7 +13,7 @@ never taken away.
 from collections import defaultdict
 from datetime import timedelta
 
-from functions.pulse_days import at_time, first_pos, in_time, slots_on, time_of
+from functions.pulse_days import at_time, first_pos, in_time, late, slots_on, time_of
 from functions.pulse_ops import LIVE, new_id
 
 DAYS_AHEAD = 14         # with today
@@ -206,8 +206,9 @@ class _Refill:
     def _put_in_order(self, day, part, rows, there):
         """The copies of a day come in the order of Settings, except that the
         ones with a time trade places until their times go up. Each of `rows`
-        goes next to the one before it in that order. The other lines `there`
-        stay where they are."""
+        goes next to the one before it in that order, but one with a time never
+        on the wrong side of an appointment. The other lines `there` stay where
+        they are."""
         book, order = self.book, []
         for id in self.repeats:
             rule = book.rules.get(id)
@@ -223,11 +224,16 @@ class _Refill:
             rows = rows + [r for r in there if r in order and time(r)]
             there = [r for r in there if r not in rows]
         order = in_time(order, time)
-        for n, row in enumerate(order):
+        # Those with a time first: the others go next to them.
+        for n, row in sorted(enumerate(order), key=lambda x: not time(x[1])):
             if row not in rows:
                 continue
             before = next((r for r in reversed(order[:n]) if r in there), None)
             behind = next((r for r in order[n + 1:] if r in there), None)
             at = there.index(before) + 1 if before else there.index(behind) if behind else len(there)
+            if time(row):           # after the last of James's and the calendar's that's earlier, before the next one
+                others = [(i, late(time(r)) <= late(time(row))) for i, r in enumerate(there) if time(r) and r not in order]
+                at = max([at, *(i + 1 for i, earlier in others if earlier)])
+                at = min([at, *(i for i, earlier in others if not earlier and all(j < i for j, e in others if e))])
             book.set(row, pos=book.room(there, at, first_pos(day)))
             there.insert(at, row)
