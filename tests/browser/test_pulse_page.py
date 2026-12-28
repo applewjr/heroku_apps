@@ -758,7 +758,7 @@ def test_a_long_holiday_leaves_the_days_along_the_top_alone(pulse):
     w = pulse()
     w.js("""day => { Pulse.base().holidays = { [day]: "Columbus Day / Indigenous Peoples' Day" }; Pulse.changed(); document.querySelector('.practice').remove(); }""", TODAY.isoformat())
     for width in (1024, 1100, 1280, 1366, 1500, 1720):
-        w.page.set_viewport_size({'width': width, 'height': 800})
+        w.resize(width)
         w.until("""() => { const top = document.querySelector('.seen > .tophead'), right = Math.max(...[...top.children].map(x => x.getBoundingClientRect().right));
             return top.querySelector('.hol').offsetHeight <= 44 && right < document.querySelector('#strip').getBoundingClientRect().left; }""")
     assert w.page.inner_text('.seen > .tophead').split()[:3] == ['Wednesday', '10', 'March']       # what went at the narrow ones is back
@@ -770,7 +770,7 @@ def test_a_full_line_has_no_empty_row_for_its_buttons(pulse):
     low = 0
     for width in range(1000, 1400, 20):
         w.page.mouse.move(2, 2)
-        w.page.set_viewport_size({'width': width, 'height': 800})
+        w.resize(width)
         ln = w.page.locator('.ln').first
         rows = ln.evaluate("""x => { const r = document.createRange(); r.selectNodeContents(x.querySelector('.tx'));
             const end = Math.max(x.querySelector('.body > .fold').getBoundingClientRect().bottom, ...[...r.getClientRects()].map(b => b.bottom)); return x.getBoundingClientRect().bottom - end; }""")
