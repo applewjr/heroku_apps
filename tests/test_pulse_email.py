@@ -1,6 +1,6 @@
 """Pulse's morning email (scheduled_tasks_pulse/pulse_email.py), run whole
-through monitoring/run_job.py with a fake mail server and database: it holds
-the list, its file puts the list back, and a failure is loud without a word of
+through monitoring/run_job.py with a fake mail server and database: its files
+hold the list, one of them puts the list back, and a failure is loud without a word of
 it. Made-up lines only, the repo is public.
 """
 
@@ -105,7 +105,14 @@ def fill(days_ago=0):
     assert all(r['ok'] for r in STORE.save(ops, head.rev, head.list_id, now)['results'])
 
 
-def test_the_email_has_the_list_and_a_file_that_puts_it_back(db, run):
+def words(mail):
+    """The list to read, from the first of the email's two files."""
+    file = next(mail.iter_attachments())
+    assert file.get_content_type() == 'text/plain' and file.get_filename().endswith('.txt')
+    return file.get_content().removeprefix('\ufeff')
+
+
+def test_the_email_is_short_with_the_list_and_a_backup_attached(db, run):
     fill(days_ago=1)
     mail = Mail()
     code, out = run(mail)
@@ -114,11 +121,12 @@ def test_the_email_has_the_list_and_a_file_that_puts_it_back(db, run):
     [mail] = mail.sent
     today = pulse_days.today_at(datetime.now(timezone.utc))
     assert mail['To'] == 'to@example.com' and mail['Subject'] == f'Pulse: {today:%a} {today.month}/{today.day}, 2 open'
-    text = mail.get_body().get_content()
+    body = mail.get_body().get_content()
+    assert body.startswith('https://www.jamesapplewhite.com/pulse\n\n2 open today, 1 in Backlog.\n')
+    assert not any(word in body for word in ('office', 'cat', 'someday', 'a note'))
+    text = words(mail)
     title = 'WORK' if today.weekday() < 5 else 'DAY'
-    assert text.startswith(f"""https://www.jamesapplewhite.com/pulse
-
-{today:%a} {today.month}/{today.day}, today
+    assert text.startswith(f"""{today:%a} {today.month}/{today.day}, today
 MORN
 - feed the cat
     - wet food
@@ -133,7 +141,7 @@ MORN
     assert f'Later\n{late:%a} {late.month}/{late.day}: - far away\n\nBacklog\n- someday\n\nNotes\na note\n\tand more é\n' in text
 
     # The file, put back into a list that lost it all.
-    [file] = mail.iter_attachments()
+    [_words, file] = mail.iter_attachments()
     assert file.get_filename() == f'pulse-{today.isoformat()}.zip'
     with zipfile.ZipFile(io.BytesIO(file.get_content())) as zipped:
         [inside] = zipped.namelist()
@@ -224,6 +232,6 @@ def test_the_calendar_is_read_first_and_never_stops_the_email(db, run, monkeypat
     mail = Mail()
     code, out = run(mail)
     assert code == 0 and len(mail.sent) == 1 and 'secret' not in out and 'home-id' not in out, out
-    text = mail.sent[0].get_body().get_content()
+    text = words(mail.sent[0])
     assert ('- secret errand\n' in text) is answers
     assert (f'{today:%a} {today.month}/{today.day}, today (A Holiday)\n' in text) is answers

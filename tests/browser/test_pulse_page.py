@@ -1908,7 +1908,7 @@ def test_the_file_from_the_morning_email_puts_the_list_back(pulse, tmp_path):
     seed(*SOME, notes='keep this é')
     w = pulse()
     before, path = dump(w), tmp_path / 'pulse.zip'
-    [file] = pulse_email.message(STORE.everything(), TODAY).iter_attachments()
+    [_words, file] = pulse_email.message(STORE.everything(), TODAY).iter_attachments()
     path.write_bytes(file.get_content())
     menu(w, 'call the office').get_by_text('Delete', exact=True).click()
     w.saved()

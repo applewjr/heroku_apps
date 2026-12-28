@@ -7,6 +7,7 @@ tests/browser/test_pulse_page.py covers the page.
 """
 
 import base64
+import io
 import json
 import random
 import re
@@ -14,6 +15,7 @@ import threading
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+from PIL import Image
 
 import config
 import extensions
@@ -934,6 +936,19 @@ def test_the_service_worker_may_cover_pulse_and_names_every_file_the_page_loads(
     # Asked for as another version's, during a deploy: nothing may keep it under that name.
     other = get(client, '/static/pulse/view.js?v=another')
     assert other.headers['X-Pulse-Version'] == version and other.headers['Cache-Control'] == 'no-store'
+
+
+def test_the_iphone_s_icon_has_a_background_and_the_pc_s_is_clear(client, signed):
+    # iOS fills a clear one with black, and Chrome shows the PC's as it is.
+    def picture(address):
+        return Image.open(io.BytesIO(get(client, address).data))
+
+    page = get(signed(), '/pulse').get_data(as_text=True)
+    phone = picture(re.search(r'rel="apple-touch-icon" href="([^"]+)"', page)[1])
+    assert phone.size == (180, 180) and phone.convert('RGBA').getchannel('A').getextrema() == (255, 255)
+    for icon in json.loads(get(client, '/static/pulse/manifest.webmanifest').data)['icons']:
+        pc = picture(icon['src'])
+        assert icon['sizes'] == f'{pc.width}x{pc.height}' and pc.convert('RGBA').getpixel((0, 0))[3] == 0
 
 
 def test_only_his_own_device_s_page_is_marked_to_be_kept(client, signed, flask_app):

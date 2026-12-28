@@ -7,7 +7,6 @@
   "background_color": "#181818",
   "theme_color": "#1e1e1e",
   "icons": [
-    { "src": "/static/pulse/icon-180.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "/static/pulse/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    { "src": "/static/pulse/icon-clear-512.png", "sizes": "512x512", "type": "image/png" }
   ]
 }
