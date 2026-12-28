@@ -80,6 +80,10 @@ DUE = [
 # still the evening before. The server and the page both have to get these.
 PARTS_OF = [(5, '0300', 'm'), (5, '0559', 'm'), (5, '0600', 'd'), (5, '1459', 'd'), (5, '1500', 'e'), (5, '2359', 'e'),
             (5, '0000', 'e'), (5, '0259', 'e'), (9, '0300', 'm'), (9, '0959', 'm'), (9, '1000', 'd'), (9, '1800', 'e'), (9, '0030', 'e')]
+# The same with the ends James set in Settings, one of them past midnight.
+ENDS = {'week_m': '0700', 'week_d': '1430', 'weekend_m': '0900', 'weekend_d': '0030'}
+PARTS_BY_ENDS = [(5, '0659', 'm'), (5, '0700', 'd'), (5, '1429', 'd'), (5, '1430', 'e'), (9, '0859', 'm'), (9, '0900', 'd'),
+                 (9, '2359', 'd'), (9, '0029', 'd'), (9, '0030', 'e'), (9, '0259', 'e')]
 
 
 def random_op(rng, device, lines, known, today=TODAY):

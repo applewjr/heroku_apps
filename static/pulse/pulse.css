@@ -307,6 +307,9 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .checked .words, .calendar .words { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
 .checked .at { flex: none; width: 104px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .checked .btn, .calendar .btn { flex: none; padding: 0 8px; font-size: 11.5px; }
+.ends .one { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 3px 0; }
+.ends .one > span { width: 100%; }
+.ends input { display: inline-block; width: 52px; height: 23px; margin: 0; padding: 1px 5px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--panel-2); color: var(--time); font-variant-numeric: tabular-nums; }
 .versions .btn { font-size: 11.5px; }
 .versions .old { max-height: 300px; overflow: auto; margin: 2px 0 4px; padding: 5px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 26px; user-select: text; }
 .calendar > span { display: block; }
@@ -454,7 +457,8 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .rule .next { grid-column: 5 / -1; padding-top: 6px; text-align: right; }
   .rule .next::before { content: "next "; color: var(--muted); }
   .set .lnk { padding: 0 11px; font-size: 13px; line-height: 28px; }
-  .times input { width: 62px; height: 30px; }
+  .times input, .ends input { width: 62px; height: 30px; }
+  .ends input { font-size: 16px; }
   .set-open .keys [aria-label="Check off"], .set-open .keys [aria-label="Move or repeat"] { display: none; }
   .menu input { font-size: 16px; padding: 5px 8px; }
   .menu { left: 0 !important; right: 0; max-width: none; top: auto !important; bottom: 0; border-radius: 16px 16px 0 0; padding: 10px 10px calc(10px + var(--safe)); }

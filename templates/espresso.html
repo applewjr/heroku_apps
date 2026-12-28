@@ -321,7 +321,8 @@
         {% if not edit %}
         <section data-part="pull" class="esp-pull" hidden>
             <div class="esp-clock" id="esp-clock" role="timer">0.0</div>
-            {% if cards %}<p>Stop at <b><span data-aim="stop_g">{{ values.stop_g|espresso_num }}</span> g</b>, for <span data-aim="out_g">{{ values.out_g|espresso_num }}</span> in the cup</p>{% endif %}
+            {% if cards %}<p>Stop at <b><span data-aim="stop_g">{{ values.stop_g|espresso_num }}</span> g</b>, for <span data-aim="out_g">{{ values.out_g|espresso_num }}</span> in the cup</p>
+            <p id="esp-takes" data-times='{{ times|tojson }}' hidden>Should take about <b></b></p>{% endif %}
             <button type="button" class="esp-tap" id="esp-tap">First drip</button>
             <div class="esp-between" id="esp-under">
                 <button type="button" class="esp-chip" id="esp-cancel" data-calm>Cancel</button>
@@ -664,6 +665,11 @@
         save.textContent = asked && !must.length && ask.length ? `Save without ${ask.map(([, said]) => said).join(' or ')}` : saves;
 
         if (!home) return;
+        // How long it should take as it's set now, not as it was suggested.
+        const takes = el('esp-takes'), grind = +form.elements.grind.value;
+        const line = takes && grind && dose && profile && JSON.parse(takes.dataset.times)[profile.value];
+        if (takes) takes.hidden = !line;
+        if (line) takes.querySelector('b').textContent = `${Math.round(Math.exp(line[0] + line[1] * grind + line[2] * dose))} s`;
         const held = waiting(), toggle = el('esp-toggle'), stopped = +form.elements.stopped_at.value;
         // One that's been waiting a while says from when.
         const since = held && stopped && !when.value && Date.now() - stopped > 30 * 60 * 1000

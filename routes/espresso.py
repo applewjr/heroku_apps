@@ -371,9 +371,10 @@ WAYS = {'grind': ('finer', 'coarser'), 'dose_g': ('less', 'more'), 'temp_f': ('c
 def _card(pick, last, run_on, era):
     """A pick as the page shows it: its settings, what each was on the bag's
     last shot where that's different (not a grind number from before a
-    re-zero, which isn't in this `era`), and how much it's going on. What to
-    expect goes with the settings but isn't said until the shot is scored
-    (_after): known before, he'd score that and not the cup."""
+    re-zero, which isn't in this `era`), and how much it's going on. The taste
+    to expect goes with the settings but isn't said until the shot is scored
+    (_after): known before, he'd score that and not the cup. The time is said
+    beside the timer (James, 2026-12-28)."""
     was = {}
     if last:
         was = {k: f'{WAYS[k][pick[k] > last[k]]}, was {last[k]:g}' for k, by in esp.CHANGE_WITHIN.items()
@@ -448,20 +449,20 @@ def espresso_log():
     if bag and bag not in choices:
         choices = [bag] + choices
 
-    picks, why, cards = None, None, {}
+    picks, why, times, cards = None, None, None, {}
     if bag and not edit:
         last = next((s for s in reversed(shots) if s['bag_id'] == bag['id']), None)
         era = esp.grind_era(shots, zeroed)
         picks = esp.suggest(shots, bag, [p['id'] for p in profiles if p['active']], esp.curves_of(profiles), _now(),
                             who, era=era, moved=esp.moved_at(shots, rezeros))
         if picks:
-            why = picks.pop('why')
+            why, times = picks.pop('why'), picks.pop('times')
             run_on = esp.run_on(shots)
             cards = {name: _card(pick, last, run_on, era) for name, pick in picks.items()}
 
     here = [s for s in reversed(shots) if bag and s['bag_id'] == bag['id']]
     return render_template(
-        'espresso.html', bag=bag, bags=choices, edit=edit, cards=cards, why=why, who=who, tasters=tasters,
+        'espresso.html', bag=bag, bags=choices, edit=edit, cards=cards, why=why, times=times, who=who, tasters=tasters,
         same=bool(cards) and cards['next']['set'] == cards['safe']['set'],
         profiles=[p for p in profiles if p['active'] or (edit and p['id'] == edit['profile_id'])],
         values=edit or (cards['next']['set'] if cards else {}), curves=_curves(profiles),

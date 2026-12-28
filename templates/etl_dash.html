@@ -139,6 +139,27 @@
         color: #02484d;
         font-weight: 600;
     }
+    /* A header sorts its table. The arrow sits in the cell's own padding, so
+       no column changes width. */
+    .table-wrap th button {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+    }
+    .table-wrap th { cursor: pointer; }
+    .table-wrap th:hover { background: #e2ebea; }
+    .table-wrap th[aria-sort]::after {
+        content: '\25B2';
+        position: absolute;
+        right: 1px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 9px;
+    }
+    .table-wrap th[aria-sort=descending]::after { content: '\25BC'; }
     .table-wrap tbody tr:nth-child(even) td { background: #fafbfb; }
     .table-wrap .num {
         text-align: right;
@@ -206,7 +227,7 @@
         <div class="table-wrap">
             <table>
                 <thead>
-                    <tr>{% for c in p.columns %}<th{% if p.numeric[loop.index0] %} class="num"{% endif %}>{{ c }}</th>{% endfor %}</tr>
+                    <tr>{% for c in p.columns %}<th{% if p.numeric[loop.index0] %} class="num"{% endif %}><button type="button">{{ c }}</button></th>{% endfor %}</tr>
                 </thead>
                 <tbody>
                     {% for row in p.rows %}
@@ -219,4 +240,25 @@
     </section>
     {% endfor %}
 </div>
+<script>
+// Click a column's header to sort its table by it, and again to turn it
+// round. Numbers start biggest first, text (and dates) A to Z; blanks stay
+// last. Nothing is saved: a reload puts the query's order back.
+(function () {
+    const words = new Intl.Collator('en', { numeric: true });
+    document.querySelector('.etl-dash').addEventListener('click', function (e) {
+        const th = e.target.closest('.table-wrap th');
+        if (!th) return;
+        const number = th.classList.contains('num'), was = th.getAttribute('aria-sort');
+        const up = was ? was === 'descending' : !number;
+        const order = (a, b) => (up ? 1 : -1) * (number ? a - b : words.compare(a, b));
+        const body = th.closest('table').tBodies[0];
+        const rows = [...body.rows].map(row => [row, row.cells[th.cellIndex].textContent.trim()]);
+        rows.sort(([, a], [, b]) => (a === '') - (b === '') || order(a, b));
+        body.append(...rows.map(([row]) => row));
+        [...th.parentNode.cells].forEach(h => h.removeAttribute('aria-sort'));
+        th.setAttribute('aria-sort', up ? 'ascending' : 'descending');
+    });
+})();
+</script>
 {% endblock %}

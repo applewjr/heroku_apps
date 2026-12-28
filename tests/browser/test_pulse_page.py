@@ -15,7 +15,7 @@ import pytest
 import config
 from functions import pulse_calendar, pulse_code, pulse_days, pulse_ops, pulse_store
 from scheduled_tasks_pulse import pulse_email
-from pulse_fakes import BACKLOG, NOW, PARTS_OF, TODAY, Device, day, random_op, under
+from pulse_fakes import BACKLOG, ENDS, NOW, PARTS_BY_ENDS, PARTS_OF, TODAY, Device, day, random_op, under
 from pulse_page import BIG, PC, PHONE, STORE, cut_off, dump, paste, repeats, seed, server, texts
 from test_pulse_calendar import Calendars, all_day, timed
 
@@ -507,6 +507,8 @@ def test_a_time_after_midnight_belongs_to_the_evening_before(pulse):
     w = pulse()
     assert w.js("some => some.map(([day, time]) => Pulse.partAt(day, time))",
                 [[f'2027-01-{n:02}', time] for n, time, _ in PARTS_OF]) == [part for _, _, part in PARTS_OF]
+    assert w.js("([some, ends]) => some.map(([day, time]) => Pulse.partAt(day, time, ends))",
+                [[[f'2027-01-{n:02}', time] for n, time, _ in PARTS_BY_ENDS], ENDS]) == [part for _, _, part in PARTS_BY_ENDS]
     seed(('2300 - dishes', day(0, 'e')), ('tomorrow one', day(1, 'd')))
     w.caught_up(STORE.head().rev)
     w.add_box()
@@ -966,6 +968,86 @@ def test_plus_puts_the_line_on_top_of_its_part(pulse):
     assert w.lines('backlog') == [[0, 'before it'], [0, 'someday']]
     w.saved()
     assert dump(w) == server()
+
+
+PARTS_SHOWN = """day => [...document.querySelectorAll('#d' + CSS.escape(day) + ' > .part')].map(p => p.firstChild.data)"""
+
+
+def test_a_part_of_the_day_is_there_until_its_time_is_over(pulse, clock):
+    seed(('one more', day(0, 'e')))
+    w = pulse()                                 # noon on a Wednesday
+    assert w.js(PARTS_SHOWN, day(0)['day']) == ['WORK', 'EVE']
+    assert w.js(PARTS_SHOWN, day(2)['day']) == ['MORN', 'WORK', 'EVE'] and w.js(PARTS_SHOWN, day(3)['day']) == ['MORN', 'DAY', 'EVE']
+    w.page.locator(f'.part[data-day="{day(3)["day"]}"][data-p=m] [data-act=newline]').click()
+    w.type('early on Saturday')
+    w.key('Escape')
+    w.saved()
+    assert [(r['day'], r['part']) for r in STORE.everything()['lines'] if r['text'] == 'early on Saturday'] == [(day(3)['day'], 'm')]
+    clock.days_on(0, 16)
+    w.js('Pulse.sync()')
+    w.until("Pulse.clock() >= '1600'")
+    w.js('Pulse.draw()')
+    assert w.js(PARTS_SHOWN, day(0)['day']) == ['EVE']
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_james_sets_when_a_part_of_the_day_ends(pulse, size):
+    seed(('no time', day(0, 'd')), ('1400 - before it', day(0, 'd')), ('1445 - goes along', day(0, 'd')),
+         ('1450 - on another day too', day(2, 'd')), ('1500 - tea', day(0, 'e')), ('1455 - put there by hand', day(0, 'm')))
+    repeats(('1440 - a repeat stays', {'how': 'week', 'slots': [['d', '', [2]]]}))
+    w, other = pulse(size=size), pulse()
+
+    def in_order():
+        return [(r[2], r[3], r[-1]) for r in sorted(dump(w)[0], key=lambda r: (r[2] or '', r[3] or '', r[5]))]
+
+    before = in_order()
+    w.page.click('#setb')
+    box = w.page.locator('[data-end=week_d]')
+
+    def end(time):
+        box.fill(time)
+        box.press('Tab')
+        return w.page.inner_text('#toast')
+
+    assert 'four digits' in end('25') and box.input_value() == '1500'
+    assert 'MORN has to end' in end('0500') and box.input_value() == '1500'
+    assert end('14:30').startswith('Mon to Fri: WORK ends at 1430. 2 lines with a time went along')
+    assert box.input_value() == '1430' and w.js('document.activeElement.dataset.end') == 'weekend_m'       # Tab went on
+    assert cut_off(w.page) == []
+    w.saved()
+
+    def part_of():
+        return {r['text']: r['part'] for r in STORE.everything()['lines'] if r['place'] == 'day' and r['day'] <= day(2)['day']}
+
+    assert part_of() == {'no time': 'd', '1400 - before it': 'd', '1445 - goes along': 'e', '1450 - on another day too': 'e',
+                         '1500 - tea': 'e', '1455 - put there by hand': 'm', '1440 - a repeat stays': 'd'}
+    other.caught_up(STORE.head().rev)
+    assert dump(other) == dump(w) == server() and other.js('Pulse.book().ends.week_d') == '1430'
+    # A new one goes by it, on the other device as well.
+    other.add_box()
+    other.page.fill('#add', '1435 - new')
+    other.key('Enter')
+    other.saved()
+    assert part_of()['1435 - new'] == 'e'
+    other.js('Pulse.undo()')
+    other.saved()
+    # One Undo takes it all back, each line to where it was.
+    w.caught_up(STORE.head().rev)
+    w.js('Pulse.undo()')
+    w.saved()
+    assert dump(w) == server() and in_order() == before and w.page.input_value('[data-end=week_d]') == '1500'
+
+
+def test_a_device_that_was_on_an_older_pulse_gets_when_the_parts_end(pulse):
+    """That one didn't know of them. It let them pass, and counted the change as one it had."""
+    w, other = pulse(), pulse()
+    other.js("Pulse.setEnd('week_d', '1430')")
+    other.saved()
+    w.caught_up(STORE.head().rev)
+    w.js("() => { const kept = Object.assign({}, Pulse.base()); delete kept.ends; Pulse.write('base', kept); }")
+    w.page.reload()
+    w.page.wait_for_selector('#root .panel')
+    w.until("Pulse.book().ends.week_d === '1430'")
 
 
 def test_undo_stays_longer_for_what_is_not_checked_off(pulse):
@@ -2017,8 +2099,8 @@ class Hands:
 
     def act(self):
         w, rng = self.w, self.rng
-        kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave', 'repeat'],
-                           [5, 10, 6, 8, 2, 2, 1, 4, 3, 2, 3, 2])[0]
+        kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave', 'repeat', 'ends'],
+                           [5, 10, 6, 8, 2, 2, 1, 4, 3, 2, 3, 2, 1])[0]
         if kind == 'add':
             w.add_box()
             w.page.select_option('#where', index=rng.choice([0, 0, 0, 1, 3, 8]))
@@ -2065,6 +2147,12 @@ class Hands:
             if w.page.locator('.set').count():
                 self.click('.cell button')
                 w.page.click('#setb')
+        elif kind == 'ends':                    # when WORK or DAY is over: the 1430 lines go along
+            w.key('Escape')
+            w.page.click('#setb')
+            w.page.fill(f"[data-end={rng.choice(['week_d', 'weekend_d'])}]", rng.choice(['1400', '1430', '1500', '1800']))
+            w.key('Tab')
+            w.page.click('#setb')
 
 
 def bad_line(w, rng, how):

@@ -8,9 +8,10 @@
    a restart.
 
    In storage, each key starting with "pulse:":
-     base          {rev, list, day, lines, rules, notes, holidays, hidden};
+     base          {rev, list, day, lines, rules, notes, holidays, hidden, ends};
                    written only under the sync lock. day: the one the server last
-                   filled in for. hidden: what James hid from the calendar
+                   filled in for. hidden: what James hid from the calendar. ends:
+                   when the parts of a day end, once he changed them
      wait:<tab>    one waiting list per open tab, so two tabs never overwrite
                    each other's. A closed tab's list is taken over by another
      refused       what the server wouldn't take, until James closes it
@@ -65,9 +66,14 @@ window.Pulse = {};
 
   /* ---------------------------------------------------------------- the two copies */
   var V = 2, tab = newId(), mine = [], others = {}, lastKey = 0, base = readBase() || blank(), refused = read("refused") || [];
-  function blank() { return { v: V, rev: 0, list: "", day: "", lines: {}, rules: {}, notes: { text: "", rev: 0 }, holidays: {}, hidden: {} }; }
-  /* A copy kept by an older Pulse is shown, and then asked for whole. */
-  function readBase() { var b = read("base"); if (b && b.v !== V) { b.v = V; b.rev = 0; b.rules = {}; b.day = ""; } return b; }
+  function blank() { return { v: V, rev: 0, list: "", day: "", lines: {}, rules: {}, notes: { text: "", rev: 0 }, holidays: {}, hidden: {}, ends: {} }; }
+  /* A copy kept by an older Pulse is shown, and then asked for whole. One
+     without `ends` is too: that Pulse let them pass, so they'd never be sent again. */
+  function readBase() {
+    var b = read("base"); if (b && b.v !== V) { b.v = V; b.rev = 0; b.rules = {}; b.day = ""; }
+    if (b && !b.ends) b.rev = 0;
+    return b;
+  }
   function keep() { if (mine.length) write("wait:" + tab, mine); else drop("wait:" + tab); }
   function otherTabs() {
     var ids = [];
@@ -99,7 +105,7 @@ window.Pulse = {};
 
   /* The list as James sees it. */
   P.replay = function () {
-    var book = { rows: {}, rules: Object.assign({}, base.rules), notes: { text: base.notes.text, rev: base.notes.rev }, holidays: base.holidays || {}, hidden: Object.assign({}, base.hidden) };
+    var book = { rows: {}, rules: Object.assign({}, base.rules), notes: { text: base.notes.text, rev: base.notes.rev }, holidays: base.holidays || {}, hidden: Object.assign({}, base.hidden), ends: Object.assign({}, P.ENDS, base.ends) };
     Object.keys(base.lines).forEach(function (id) { book.rows[id] = Object.assign({}, base.lines[id]); });
     if (P.today() > base.day) P.tidy(book, true);             // the server hasn't had this day yet
     waiting().forEach(function (op) { P.apply(book, op); });
@@ -227,6 +233,7 @@ window.Pulse = {};
     if (json.notes) base.notes = json.notes;
     if (json.holidays) base.holidays = json.holidays;
     if (json.hidden) base.hidden = json.hidden;
+    if (json.ends) base.ends = json.ends;
     base.rev = json.rev; base.list = json.list; base.day = json.day || "";
     // Checked off lines stay a while, so Undo shows them at once. A repeat's
     // stay until their day is over: ownCopy() needs them.
@@ -239,7 +246,7 @@ window.Pulse = {};
     });
     done(results.map(function (r) { return r.id; }));
     P.aside = results.filter(function (r) { return r.aside; }).map(function (r) { return r.id; });
-    if (whole || json.lines.length || json.notes || json.holidays || json.hidden || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
+    if (whole || json.lines.length || json.notes || json.holidays || json.hidden || json.ends || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
     if (lost.length) P.lost(lost);
     return true;
   }
@@ -334,11 +341,11 @@ window.Pulse = {};
      still waiting, as James sees it. Not for a restore from here: they're sent
      after it, and the server would refuse to add a line it already has. */
   P.ownCopy = function (asShown) {
-    var book = asShown ? P.replay() : { rows: base.lines, rules: base.rules, notes: base.notes, hidden: base.hidden };
+    var book = asShown ? P.replay() : { rows: base.lines, rules: base.rules, notes: base.notes, hidden: base.hidden, ends: base.ends };
     var lines = Object.keys(book.rows).map(function (id) { return book.rows[id]; }).filter(function (r) {
       return r.state === "open" || r.state === "miss" || r.series && r.series_day >= base.day && /^(done|gone)$/.test(r.state);
     }), there = {}; lines.forEach(function (r) { there[r.id] = 1; });
-    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: book.notes.text, hidden: book.hidden || {}, rules: Object.keys(book.rules).filter(function (id) { return there[id]; }).map(function (id) { return book.rules[id]; }),
+    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: book.notes.text, hidden: book.hidden || {}, ends: book.ends || {}, rules: Object.keys(book.rules).filter(function (id) { return there[id]; }).map(function (id) { return book.rules[id]; }),
       lines: lines.map(function (r) { r = Object.assign({}, r); delete r.t; delete r.text_rev; return r; }) };
   };
 

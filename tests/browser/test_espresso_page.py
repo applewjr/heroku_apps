@@ -3,6 +3,7 @@ way it is at the machine, by tapping. The server's own side is
 tests/test_espresso.py, whose tables and made-up log these use.
 """
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -335,6 +336,27 @@ def test_a_grind_changed_by_hand_doesnt_outlive_its_suggestion(espresso, log):
     v.open('/espresso')
     said = page.evaluate("JSON.parse(document.getElementById('esp-suggestions').value).next.grind")
     assert float(page.input_value('[name=grind]')) == said != float(changed)
+
+
+def test_the_timer_says_how_long_the_shot_should_take_as_its_set(espresso, log):
+    v = espresso()
+    v.open('/espresso')
+    page = v.page
+    shown = json.loads(page.input_value('#esp-suggestions'))['next']
+
+    def said():
+        page.click('#esp-start')
+        page.wait_for_selector('#esp-takes')
+        return int(page.inner_text('#esp-takes b').removesuffix(' s'))
+
+    assert not page.is_visible('#esp-takes')        # only beside the timer
+    assert said() == shown['seconds']
+    page.go_back()
+    # Two steps finer, by hand: longer than what was suggested would take.
+    page.fill('[name=grind]', str(shown['grind'] - 2))
+    page.wait_for_timeout(800)                      # taps right after the timer's are ignored
+    assert said() > shown['seconds'] * 1.2
+    v.assert_clean(fits=True)
 
 
 def test_a_new_pull_keeps_nothing_from_a_score_backed_out_of(espresso, log):

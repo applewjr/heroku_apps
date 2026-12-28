@@ -96,13 +96,18 @@
   }
   function ruleOf(x) { var id = x.closest("[data-rule]").dataset.rule; return { id: id, rule: P.book().rules[id] || P.newRule() }; }
   function copied(slots) { return slots.map(function (s) { return [s[0], s[1], s[2].slice()]; }); }
+  /* The time typed in a box, or null when it isn't one: the box has its old one back then. */
+  function timeIn(x, blank) {
+    var v = x.value.replace(":", "").trim(); if (/^\d{3}$/.test(v)) v = "0" + v;
+    if (v ? /^([01]\d|2[0-3])[0-5]\d$/.test(v) : blank) return x.value = v;
+    x.value = x.getAttribute("value"); P.toast("A time is four digits, like 0800"); return null;
+  }
   function setTo(x) {                           // a list or box in a row was changed
     var r = ruleOf(x), name = x.dataset.set, set = {}, v = x.value;
     if (name === "how") set = newHow(r.rule, v);
     else if (name === "time") {
-      v = v.replace(":", "").trim(); if (/^\d{3}$/.test(v)) v = "0" + v;
-      if (v && !/^([01]\d|2[0-3])[0-5]\d$/.test(v)) { x.value = x.getAttribute("value"); P.toast("A time is four digits, like 0800"); return; }
-      x.value = v; set.slots = copied(r.rule.slots); set.slots[+x.dataset.i][1] = v === P.timeOf(P.book().rows[r.id].text) ? "" : v;
+      if ((v = timeIn(x, true)) === null) return;
+      set.slots = copied(r.rule.slots); set.slots[+x.dataset.i][1] = v === P.timeOf(P.book().rows[r.id].text) ? "" : v;
     } else if (x.type === "date") { if (v < FIRST || v > LAST) return; set[name] = v; delete ending[r.id]; }
     else set[name] = name === "if_missed" ? v : +v;
     // Between the month, the day and the year Chrome says that no box has the focus.
@@ -261,6 +266,28 @@
     return b;
   }
 
+  /* ---------------------------------------------------------------- when the parts of a day end */
+  var WEEK = [["week", "Mon to Fri", { m: "MORN", d: "WORK" }], ["weekend", "Sat and Sun", { m: "MORN", d: "DAY" }]];
+  function drawEnds() {
+    var b = key(el("div", "opt panel ends"), "ends"), ends = P.book().ends;
+    b.append(el("b", "", "Parts of the day"), el("span", "", "When each one ends. EVE goes on until 0300."));
+    WEEK.forEach(function (w) {
+      var one = el("div", "one"); one.append(el("span", "", w[1])); b.append(one);
+      ["m", "d"].forEach(function (p) {
+        var x = el("input"), l = el("label", "", w[2][p] + " ends "); x.dataset.end = w[0] + "_" + p; x.maxLength = 5; x.inputMode = "numeric";
+        x.setAttribute("aria-label", w[1] + ", " + w[2][p] + " ends"); x.setAttribute("value", ends[x.dataset.end]); l.append(x); one.append(l);
+      });
+    });
+    return b;
+  }
+  function setEnd(x) {
+    var name = x.dataset.end, was = P.book().ends, to = timeIn(x); if (to === null || to === was[name]) return;
+    var w = WEEK[+/^weekend/.test(name)], ends = Object.assign({}, was), at = function (p) { return P.late(ends[w[0] + "_" + p]); }; ends[name] = to;
+    if (!("0300" < at("m") && at("m") < at("d"))) { x.value = was[name]; P.toast("MORN has to end after 0300, and before " + w[2].d + " does"); return; }
+    x.setAttribute("value", to);                // so draw() leaves the box alone, and Tab gets to the next one
+    var n = P.setEnd(name, to); P.toast(w[1] + ": " + w[2][name.slice(-1)] + " ends at " + to + (n ? ". " + many(n, "line") + " with a time went along" : ""), true);
+  }
+
   /* ---------------------------------------------------------------- keyboard shortcuts */
   /* What view.js does with each key: change one and change it here. */
   var KEYS = [
@@ -299,7 +326,7 @@
     else { input = el("input"); input.type = "file"; input.accept = ".json,.zip,application/json,application/zip"; input.id = "restorefile"; input.setAttribute("aria-label", "A file from Download everything"); }
     all.append(
       box("Paste my template", "Copy the 7 days in the Google Doc and paste them here. The same line on several days becomes one repeat. You check them before anything is saved.", paper),
-      drawChecked(), drawVersions(),
+      drawChecked(), drawVersions(), drawEnds(),
       box("Text size", "On this device.", row(choice("size", "small", root.size), choice("size", "normal", root.size), choice("size", "large", root.size))),
       box("Colors", "On this device.", row(choice("theme", "dark", root.theme), choice("theme", "light", root.theme))),
       box("Download everything", "One file with every line and Notes, which you can put back later.", row(btn("btn", "Download", "download"))),
@@ -391,6 +418,7 @@
   }
   document.addEventListener("change", async function (e) {
     if (e.target.dataset.set) { setTo(e.target); return; }
+    if (e.target.dataset.end) { setEnd(e.target); return; }
     if (e.target.id !== "restorefile" || !e.target.files.length) return;
     try { file = JSON.parse(await textOf(e.target.files[0])); } catch (x) { file = null; }
     e.target.value = "";                        // so the same one can be picked again

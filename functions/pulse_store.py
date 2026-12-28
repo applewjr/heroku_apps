@@ -161,7 +161,7 @@ class Store:
         text, rev = self._notes(cursor)
         if whole or rev > since:
             found['notes'] = {'text': text, 'rev': rev}
-        for name in ('holidays', 'hidden'):
+        for name in ('holidays', 'hidden', 'ends'):
             value, rev = self._kv(cursor, name)
             if whole or rev > since:
                 found[name] = _loads(value)
@@ -201,10 +201,10 @@ class Store:
             lines = [self._plain(dict(zip(COLUMNS, row))) for row in cursor.fetchall()]
             there = {line['id'] for line in lines}
             rules, notes = [r for r in self._rules(cursor) if r['id'] in there], self._notes(cursor)[0]
-            holidays, hidden = (_loads(self._kv(cursor, name)[0]) for name in ('holidays', 'hidden'))
+            holidays, hidden, ends = (_loads(self._kv(cursor, name)[0]) for name in ('holidays', 'hidden', 'ends'))
         return {'pulse': 2, 'saved_at': utc_now().isoformat(timespec='seconds') + 'Z', 'rev': head.rev,
                 'list': head.list_id, 'notes': notes, 'rules': rules, 'lines': lines,
-                'holidays': holidays, 'hidden': hidden}
+                'holidays': holidays, 'hidden': hidden, 'ends': ends}
 
     def closed_lately(self, most=60):
         """The lines checked off and the ones deleted last, `most` of each,
@@ -337,7 +337,9 @@ class Store:
             self._write_rule(cursor, book.rules[id])
         if book.hidden_rev:
             self._set_kv(cursor, 'hidden', json.dumps(book.hidden), book.hidden_rev)
-        book.changed, book.rules_changed, book.hidden_rev = set(), set(), None
+        if book.ends_rev:
+            self._set_kv(cursor, 'ends', json.dumps(book.ends), book.ends_rev)
+        book.changed, book.rules_changed, book.hidden_rev, book.ends_rev = set(), set(), None, None
 
     def _write_made(self, cursor, book, at):
         """What the server did by itself is one change of its own."""
@@ -385,7 +387,8 @@ class Store:
             copies=lambda: lines("series_day >= %s AND state IN ('done', 'gone', 'off')", (today,)),
             off=lambda id: lines("parent = %s AND state = 'off'", (id,)),
             many=many, below=lambda id: lines("parent = %s", (id,)),
-            hidden=_loads(self._kv(cursor, 'hidden')[0])), done
+            hidden=_loads(self._kv(cursor, 'hidden')[0]),
+            ends={**pulse_days.ENDS, **_loads(self._kv(cursor, 'ends')[0])}), done
 
     @staticmethod
     def _time(ms, otherwise):
@@ -553,7 +556,7 @@ class Store:
         The lines there now become 'gone', not deleted. The list gets a new
         id, so every device takes it whole. Raises Refused for a file that
         isn't one, before anything is changed."""
-        lines, rules, notes, hidden = self._read_file(file)
+        lines, rules, notes, hidden, ends = self._read_file(file)
         with self._changing() as cursor:
             rev = self._log(cursor, 'restored', utc_now(), was={'notes': self._notes(cursor)[0]}, became={'lines': len(lines)})
             # Without its day, a calendar line the file doesn't have comes back at the next read.
@@ -570,6 +573,8 @@ class Store:
             self._set_kv(cursor, 'notes', notes, rev)
             if hidden is not None:      # a file from before the calendar leaves it alone
                 self._set_kv(cursor, 'hidden', json.dumps(hidden), rev)
+            if ends is not None:        # and one from before they could be set
+                self._set_kv(cursor, 'ends', json.dumps(ends), rev)
             self._set_kv(cursor, 'list', pulse_ops.new_id(), rev)
             self._set_kv(cursor, 'day', '', rev)
             head = self._turn_day(cursor, self._read_head(cursor), now)
@@ -627,7 +632,11 @@ class Store:
                       for key, entry in hidden.items() if pulse_ops.ID.fullmatch(key)}
         else:
             hidden = None
-        return list(out.values()), rules, notes, hidden
+        try:
+            ends = pulse_ops.read_ends(file['ends']) if 'ends' in file else None
+        except pulse_ops.Refused:
+            raise pulse_ops.Refused("The day's parts in that file can't be read, so nothing was changed.") from None
+        return list(out.values()), rules, notes, hidden, ends
 
     # ---- Google Calendar (functions/pulse_calendar.py)
 

@@ -5,16 +5,16 @@
 {% block head %}
 <style>
     .jj-admin {
-        max-width: 920px;
+        max-width: 1180px;
         margin: 0 auto;
-        padding: 2rem 1.5rem 3.5rem;
+        padding: 1rem 1.5rem 1.5rem;
         text-align: left;
     }
     .jj-admin h1 {
-        font-size: 2rem;
+        font-size: 1.6rem;
         font-weight: 600;
         color: #02484d;
-        margin: 0 0 0.4rem;
+        margin: 0 0 0.2rem;
     }
     .jj-admin-sub {
         font-size: 0.9rem;
@@ -27,56 +27,54 @@
         letter-spacing: 0.13em;
         text-transform: uppercase;
         color: #02484d;
-        margin: 2.2rem 0 1rem;
-        padding-bottom: 0.5rem;
+        margin: 0.9rem 0 0.45rem;
+        padding-bottom: 0.2rem;
         border-bottom: 2px solid #02484d;
     }
     .sub-label {
-        font-size: 0.8rem;
+        font-size: 0.78rem;
         font-weight: 600;
         color: #374151;
-        margin: 1.4rem 0 0.7rem;
+        margin: 0.5rem 0 0.25rem;
     }
     .section-label + .sub-label { margin-top: 0; }
     .card-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-        gap: 14px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 5px 10px;
     }
     .app-card {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0 10px;
+        padding: 4px 12px;
         background: white;
         border: 1px solid #e5e7eb;
-        border-radius: 10px;
-        padding: 1.1rem 1.25rem;
-        transition: transform 0.16s, box-shadow 0.16s, border-color 0.16s;
+        border-radius: 8px;
         text-decoration: none;
-        display: block;
-        color: inherit;
+        transition: box-shadow 0.16s, border-color 0.16s;
     }
     .app-card:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 4px 18px rgba(2, 72, 77, 0.12);
+        box-shadow: 0 2px 10px rgba(2, 72, 77, 0.12);
         border-color: #02484d;
-        color: inherit;
         text-decoration: none;
     }
     .app-card-title {
-        font-size: 0.93rem;
+        font-size: 0.9rem;
         font-weight: 600;
         color: #111;
-        margin: 0 0 0.3rem;
-    }
-    .app-card-desc {
-        font-size: 0.78rem;
-        color: #6b7280;
-        margin: 0;
-        line-height: 1.45;
     }
     .app-card-path {
         font-family: monospace;
         font-size: 0.72rem;
         color: #02484d;
-        margin: 0.5rem 0 0;
+    }
+    /* Too narrow for three: as many as fit, tall enough for a thumb. */
+    @media (max-width: 800px) {
+        .card-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+        .app-card { box-sizing: border-box; min-height: 44px; }
     }
     .layout-note {
         font-size: 0.85rem;
@@ -89,7 +87,7 @@
     .layout-note.ok { background: #eef4f4; color: #02484d; }
     .layout-note.bad { background: #fdecec; color: #8a1f1f; }
     .layout-edit {
-        margin: 1rem 0 0;
+        margin: 0.5rem 0 0;
         font-size: 0.85rem;
         color: #374151;
     }
@@ -128,14 +126,6 @@
 </style>
 {% endblock %}
 
-{% macro card(path, title, desc) %}
-<a href="{{ path }}" class="app-card">
-    <div class="app-card-title">{{ title }}</div>
-    <div class="app-card-desc">{{ desc }}</div>
-    <div class="app-card-path">{{ path }}</div>
-</a>
-{% endmacro %}
-
 {% block content %}
 <div class="jj-admin">
     <h1>JJ Admin</h1>
@@ -161,7 +151,7 @@
     {% if sub.name %}<div class="sub-label">{{ sub.name }}</div>{% endif %}
     <div class="card-grid">
         {% for path in sub.paths %}
-        {{ card(path, cards[path][0], cards[path][1]) }}
+        <a href="{{ path }}" class="app-card"><span class="app-card-title">{{ cards[path] }}</span><span class="app-card-path">{{ path }}</span></a>
         {% endfor %}
     </div>
     {% endfor %}

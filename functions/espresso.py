@@ -403,6 +403,15 @@ class Times:
         per_step = min(at[0] - finer[0], PER_STEP / 3)     # coarser never takes longer
         return middle + (log_seconds - at) / per_step
 
+    def lines(self, profile_ids, bag, era, now):
+        """{profile: [a, b, c]}: on this bag a shot takes e^(a + b * grind +
+        c * dose) seconds. The forecast is a straight line in both, so three
+        points on it say it for any grind and dose the page is set to."""
+        points = [{'profile_id': p, 'grind': grind, 'dose_g': dose}
+                  for p in profile_ids for grind, dose in ((0, 0), (1, 0), (0, 1))]
+        at = self.predict(points, bag, era, now)[0].reshape(-1, 3)
+        return {p: [float(a), float(finer - a), float(more - a)] for p, (a, finer, more) in zip(profile_ids, at)}
+
 
 ##### the taste to expect #####
 
@@ -637,7 +646,7 @@ def _settable(setting, way=0):
 
 def suggest(shots, bag, profile_ids, curves, now, taster, era=None, moved=None):
     """What to set for this taster's next shot from this bag: {'next': ...,
-    'safe': ..., 'why': ...}, or None with no profile to use.
+    'safe': ..., 'why': ..., 'times': ...}, or None with no profile to use.
 
     `shots` is everyone's every shot, oldest first; `bag` has its id and bean;
     `profile_ids` are the profiles on the machine; `curves` is curves_of()
@@ -647,7 +656,8 @@ def suggest(shots, bag, profile_ids, curves, now, taster, era=None, moved=None):
     settings (see _settable), each with the `seconds` it should take, and the
     taste to `expect`, how far `out` that could be and how many shots were
     `near` it, all three None where they mean nothing. 'why' is what a rule
-    had to say about them, if one did.
+    had to say about them, if one did. 'times' is Times.lines, for settings
+    changed by hand.
     """
     if not profile_ids:
         return None
@@ -663,6 +673,7 @@ def suggest(shots, bag, profile_ids, curves, now, taster, era=None, moved=None):
     moved = {era: 0, **(moved or {})}
     times, flows = (Times(good[-MODEL_SHOTS:], curves, what, moved) for what in ('total_s', 'flow_s'))
     model = Taste(known, times, curves, now) if known else None
+    lines = times.lines(profile_ids, bag, era, now)
 
     # The grind these beans usually take: the one that should flow for the
     # usual time. No suggestion goes far from it.
@@ -711,7 +722,7 @@ def suggest(shots, bag, profile_ids, curves, now, taster, era=None, moved=None):
     if not model:
         only = pick(fixed([_settable(_inside({**start, 'grind': usual}, usual))])[0])
         why.append('Nothing tasted yet, so this is a standard starting point.')
-        return {'next': only, 'safe': only, 'why': ' '.join(why)}
+        return {'next': only, 'safe': only, 'why': ' '.join(why), 'times': lines}
 
     # The best shot pulled so far, as it would be on this bag: ground to take
     # as long as it took.
@@ -749,7 +760,7 @@ def suggest(shots, bag, profile_ids, curves, now, taster, era=None, moved=None):
     expected, doubt, _near = score(options)
     return {'next': pick(options[int(np.argmax(expected + EXPLORE * doubt))]),
             'safe': pick(options[int(np.argmax(expected))]),
-            'why': ' '.join(why) or None}
+            'why': ' '.join(why) or None, 'times': lines}
 
 
 # What isn't worth calling a change from the bag's last shot (the page's "was"

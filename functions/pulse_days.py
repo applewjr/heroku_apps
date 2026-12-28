@@ -34,10 +34,15 @@ def late(hhmm):
     return f'{int(hhmm[:2]) + 24}{hhmm[2:]}' if hhmm and int(hhmm[:2]) < NEW_DAY_HOUR else hhmm
 
 
-def part_at(day, hhmm):
+# When the morning and the day end, until James sets it in Settings. The evening
+# goes on until the new day. P.ENDS in list.js.
+ENDS = {'week_m': '0600', 'week_d': '1500', 'weekend_m': '1000', 'weekend_d': '1800'}
+
+
+def part_at(day, hhmm, ends=ENDS):
     """The part of the day a time falls in (P.partAt() in list.js)."""
-    second, third = ('0600', '1500') if day.weekday() < 5 else ('1000', '1800')
-    return 'm' if late(hhmm) < second else 'd' if late(hhmm) < third else 'e'
+    which = 'week' if day.weekday() < 5 else 'weekend'
+    return 'm' if late(hhmm) < late(ends[which + '_m']) else 'd' if late(hhmm) < late(ends[which + '_d']) else 'e'
 
 
 def first_pos(day):
