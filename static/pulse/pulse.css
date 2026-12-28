@@ -142,8 +142,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .tophead button.nm { font-size: 20px; line-height: 26px; font-weight: 650; letter-spacing: -.2px; }
 .tophead .mon { font-size: 20px; font-weight: 350; line-height: 26px; margin-left: -2px; color: var(--muted); }
 .tophead .ct, .tophead .hol { font-size: 12.5px; padding-top: 5px; }
-.tophead .hol { line-height: 13px; }
+.tophead .hol { line-height: 13px; min-width: min-content; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .tophead .lnk { margin-top: 5px; }
+/* no room for all of it (makeWay in view.js) */
+:is([data-less="1"], [data-less="2"], [data-less="3"]) > .tophead .mon, :is([data-less="2"], [data-less="3"]) > .tophead .rest, [data-less="3"] > .tophead .ct { display: none; }
 .part { display: flex; align-items: center; gap: 6px; margin: 3px 0 0 9px; font-size: 10.5px; line-height: 15px; font-weight: 700; letter-spacing: .7px; color: var(--muted); }
 .part::after { content: ""; order: 2; flex: 1; border-top: 1px solid var(--line); }
 .part.now { color: var(--time); }

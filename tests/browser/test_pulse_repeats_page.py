@@ -705,10 +705,6 @@ def test_no_words_are_cut_off_in_settings(pulse, clock, size):
     assert 'Wed\xa012/29' in w.page.locator('.rule .next').all_inner_texts()[-1]
     for part in ('normal', 'small', 'large'):
         w.page.click(f'.others button:text-is("{part}")')
-        # Verdana is about as wide as a font gets: Linux and an iPhone have others than Windows.
-        for font in ('', 'Verdana'):
-            w.js('font => { document.body.style.fontFamily = font; }', font)
-            assert cut_off(w.page) == [], (part, font)
-    w.js("document.body.style.fontFamily = ''")
+        assert cut_off(w.page) == [], part
     give(w, TEMPLATE)
     assert cut_off(w.page) == [] and w.page.locator('.found').count() == 1

@@ -158,16 +158,20 @@ def test_a_move_the_server_will_not_take_is_said(pulse):
 def test_one_checked_while_another_leaves_gets_its_own_time(pulse):
     seed(*SOME)
     w = pulse()
+    held = []                   # an answer just as the first one leaves would draw it anew, and that moment could be missed
+    w.context.route('**/pulse/ops', held.append)
     left = w.js("""() => new Promise(done => {
         const box = n => document.querySelectorAll('.big .ln:not(.sub) .box')[n];
         Pulse.grace = 50; box(0).click();
-        const look = setInterval(() => {
+        const never = setTimeout(() => done('nothing left'), 5000), look = setInterval(() => {
             if (!document.querySelector('.ln.bye')) return;
-            clearInterval(look); Pulse.grace = 5000; box(2).click();
+            clearInterval(look); clearTimeout(never); Pulse.grace = 5000; box(2).click();
             setTimeout(() => done([...document.querySelectorAll('.ln.done .tx')].map(x => x.textContent)), 400);
         }, 2);
     })""")
     assert left == ['a third thing'] and 'water the plants' not in [t for _, t in w.lines('today')]
+    for route in held:
+        route.continue_()
 
 
 def test_checking_off_while_typing_in_another_line_keeps_both(pulse):
@@ -720,6 +724,33 @@ def test_a_new_day_brings_the_list_and_the_top_row_to_today(pulse, clock):
         && document.querySelector('.panel.seen').dataset.day === day && document.querySelector('#strip .at').dataset.key === day""", day(1)['day'])
 
 
+def test_a_change_from_elsewhere_leaves_the_list_where_it_is(pulse):
+    seed(*SOME, *[(f'line {n} of day {d}', day(d, 'mde'[n % 3]), ['one', 'two']) for d in range(8) for n in range(6)])
+    w = pulse()
+    assert w.js("""() => {
+        const c = document.querySelector('.col.days'), jumps = [];
+        for (let y = 1; y < 1800; y += 7) { c.scrollTop = y; const at = c.scrollTop; Pulse.changed(); if (Math.abs(c.scrollTop - at) > 1) jumps.push([at, c.scrollTop]); }
+        return jumps;
+    }""") == []
+
+
+@pytest.mark.parametrize('late', [0, 60, 250])          # ms: at the start of the glide, or in the middle of it
+def test_a_day_picked_while_a_line_is_being_saved(pulse, late):
+    seed(*SOME, *[(f'line {n} of day {d}', day(d, 'd'), ['one', 'two']) for d in range(1, 8) for n in range(4)])
+    w = pulse()
+
+    def hold(route):
+        answer = route.fetch()
+        time.sleep(late / 1000)
+        route.fulfill(response=answer)
+    w.context.route('**/pulse/ops', hold)
+    w.edit('water the plants')
+    w.type(' now')
+    w.page.click(f'#strip [data-key="{day(3)["day"]}"]')
+    w.until("""day => { const top = x => x.getBoundingClientRect().top; return Math.abs(top(document.getElementById('d' + day)) - top(document.querySelector('.col.days'))) < 40; }""", day(3)['day'])
+    w.saved()
+
+
 def test_a_long_holiday_leaves_the_days_along_the_top_alone(pulse):
     seed(*SOME)
     w = pulse()
@@ -728,6 +759,7 @@ def test_a_long_holiday_leaves_the_days_along_the_top_alone(pulse):
         w.page.set_viewport_size({'width': width, 'height': 800})
         w.until("""() => { const top = document.querySelector('.seen > .tophead'), right = Math.max(...[...top.children].map(x => x.getBoundingClientRect().right));
             return top.querySelector('.hol').offsetHeight <= 44 && right < document.querySelector('#strip').getBoundingClientRect().left; }""")
+    assert w.page.inner_text('.seen > .tophead').split()[:3] == ['Wednesday', '10', 'March']       # what went at the narrow ones is back
 
 
 def test_a_full_line_has_no_empty_row_for_its_buttons(pulse):
@@ -788,19 +820,20 @@ def test_the_columns_can_be_dragged(pulse):
 def test_the_crystal_turns_only_while_someone_is_there(pulse):
     w = pulse()
 
+    gem = "document.getElementById('gem').toDataURL()"
+
     def turns():
-        gem = "document.getElementById('gem').toDataURL()"
-        before = w.js(gem)
-        w.page.wait_for_timeout(350)
-        return w.js(gem) != before
+        w.until(f'before => {gem} !== before', w.js(gem))
 
     w.page.mouse.move(300, 300)
-    assert turns()
+    turns()
     w.js("() => { const now = performance.now.bind(performance); performance.now = () => now() + 31000; }")
-    w.page.wait_for_timeout(150)
-    assert not turns()                                  # nothing for 30 seconds: it costs a tenth of a processor core otherwise
+    w.page.wait_for_timeout(400)
+    before = w.js(gem)
+    w.page.wait_for_timeout(350)
+    assert w.js(gem) == before                          # nothing for 30 seconds: it costs a tenth of a processor core otherwise
     w.page.mouse.move(320, 320)
-    assert turns()
+    turns()
 
 
 def test_pasting_a_list_from_a_google_doc(pulse):

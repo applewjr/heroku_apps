@@ -329,7 +329,7 @@
     to.dataset.day = day; to.dataset.p = "e"; to.id = "d" + day;
     var holiday = (S.holidays || {})[day];
     var left = all.filter(function (l) { return l.state === "open"; }).length;
-    var closed, about = holiday ? el("span", "hol", holiday) : null;
+    var closed, about = holiday ? el("span", "hol", holiday) : null; if (about) about.title = holiday;
     if (!small.matches) {       // for the top row, where it shows while this day is in view
       closed = drawHead(to, day, nice(day), all, [el("span", "mon", LONG_MONTHS[+day.slice(5, 7) - 1]), about && about.cloneNode(true), el("span", "ct", left + " open")]);
       var head = key(to.lastChild, "tophead"); head.classList.add("tophead");
@@ -341,7 +341,7 @@
     d.a.forEach(function (l) { drawLine(to, l, 0, day); });
     ["m", "d", "e"].forEach(function (p) {
       if (!d[p].length && !(now && "mde".indexOf(p) >= "mde".indexOf(now))) return;
-      var h = key(el("div", "part" + (now === p ? " now" : ""), p === "d" && P.dow(day) < 5 ? "WORK" : NAMES[p]), "p:" + p); h.dataset.day = day; h.dataset.p = p;
+      var h = key(el("div", "part" + (now === p ? " now" : ""), p === "d" && P.dow(day) < 5 ? "WORK" : NAMES[p]), "p:" + day + p); h.dataset.day = day; h.dataset.p = p;
       h.append(btn("", "+", "newline", "Add a line here")); to.append(h);
       d[p].forEach(function (l) { drawLine(to, l, 0, day); });
     });
@@ -414,14 +414,15 @@
     for (var k in have) have[k].remove();
   }
   /* Another device's change, or a line leaving, must not move what James is
-     looking at: the first line in view stays where it is. */
+     looking at: the first line in view stays where it is. scrollTop is only set
+     when something moved: setting it stops a glide to another day halfway. */
   function holdStill() {
     var held = Array.from(root.querySelectorAll(small.matches ? ".wrap" : ".col")).filter(function (c) { return c.scrollTop > 0; }).map(function (c) {
       var top = c.getBoundingClientRect().top, rows = Array.from(c.querySelectorAll(".ln, .part, .nv, .nt")), ed = c.querySelector(".ln.ed, .nt");
       var x = ed || rows.filter(function (r) { return !r.classList.contains("bye") && r.getBoundingClientRect().bottom > top + 30; })[0];
       return x && { c: c, k: x.dataset.key, y: x.getBoundingClientRect().top };
     }).filter(Boolean);
-    return function () { held.forEach(function (h) { var x = h.c.querySelector('[data-key="' + h.k + '"]'); if (x) h.c.scrollTop += x.getBoundingClientRect().top - h.y; }); };
+    return function () { held.forEach(function (h) { var x = h.c.querySelector('[data-key="' + h.k + '"]'); var by = x ? x.getBoundingClientRect().top - h.y : 0; if (by) h.c.scrollTop += by; }); };
   }
   /* The head stays where it is, instead of the list landing a few days on. Folding a
      repeat folds it on every day, so what's above can get shorter too. */
@@ -490,11 +491,18 @@
     underline(at);
   }
   /* How wide the day's name in the top row may get (PC): up to what comes next
-     there. A long holiday goes on two lines then (pulse.css). */
+     there. A long holiday goes on up to three lines then, and a name that still doesn't
+     fit goes without the month, then "Wed" for "Wednesday", then without the
+     count (data-less in pulse.css). Measured, since a wide font needs more room. */
   function makeWay() {
-    var name = root.querySelector(".tophead"); if (!name) return;
+    var names = root.querySelectorAll(".tophead"), name = names[0]; if (!name) return;
     var next = Array.from(document.querySelectorAll(".top > :not(.brand, .grow)")).filter(function (x) { return x.offsetWidth; }).map(function (x) { return x.getBoundingClientRect().left; });
     document.documentElement.style.setProperty("--room", Math.min.apply(null, next) - name.getBoundingClientRect().left - 6 + "px");
+    names.forEach(function (x) { x.parentNode.dataset.less = 0; });
+    names.forEach(function (x) {
+      var hol = x.querySelector(".hol");
+      for (var n = 1; n < 4 && (x.scrollWidth > x.clientWidth + 1 || hol && hol.scrollHeight > hol.clientHeight + 1); n++) x.parentNode.dataset.less = n;
+    });
   }
   /* One line for the whole strip (pulse.css), so it can slide from day to day. */
   function underline(b) {
