@@ -204,6 +204,93 @@ def test_undo_leaves_words_alone_that_another_device_added_to(pulse):
     assert 'a third thing one two' in texts()
 
 
+def test_undo_never_opens_a_line_that_another_device_checked_off(pulse):
+    seed(*SOME)
+    w, phone = pulse(), pulse(size=PHONE)
+    w.edit('a third thing')
+    w.type(' one')
+    w.key('Escape')
+    w.saved()
+    phone.caught_up(STORE.head().rev)
+    phone.line('a third thing one').locator('.box').tap()
+    phone.until("!document.querySelector('.ln.done')")
+    phone.saved()
+    w.caught_up(STORE.head().rev)
+    w.key('Control+z')
+    assert 'stays as it is' in w.page.inner_text('#toast')
+    w.saved()
+    assert [r['state'] for r in STORE.everything()['lines'] if r['text'].startswith('a third thing')] == ['done']
+
+
+def spot(w, line, word):
+    """The middle of a word on the screen, in the line that has these words."""
+    return w.js("""([line, word]) => {
+        const tx = [...document.querySelectorAll('.ln .tx')].find(x => x.textContent.includes(line)), walk = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) {
+            const at = walk.currentNode.data.indexOf(word), r = document.createRange(); if (at < 0) continue;
+            r.setStart(walk.currentNode, at); r.setEnd(walk.currentNode, at + word.length); const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2];
+        }
+    }""", [line, word])
+
+
+@pytest.mark.parametrize('text, line, word', [
+    ('call **Kim** about the river house', 'about the river', 'river'), ('call **Kim** about the river house', 'about the river', 'Kim'),
+    ('read [the article](https://example.com/a) before Friday', 'before Friday', 'before'), ('**1500 - all bold** and more', 'all bold', 'bold'),
+    ('see https://example.com/abc then **0800 - early** end', 'then', 'early'), ('1000 - bread', 'bread', 'bread')])
+def test_a_click_puts_the_caret_where_it_was(pulse, text, line, word):
+    seed((text, day(0, 'd')))
+    w = pulse()
+    x, y = spot(w, line, word)
+    w.page.mouse.click(x, y)
+    w.page.wait_for_selector('.ln.ed')
+    w.type('|')
+    before, after = w.js("document.querySelector('.ln.ed .tx').textContent").split('|')
+    assert before + after == text and text.index(word) < len(before) < text.index(word) + len(word)
+    w.key('Backspace', 'Escape')
+    w.page.wait_for_timeout(500)                        # or the next click counts as this one's second
+    w.page.mouse.dblclick(*spot(w, line, word))
+    assert w.js('String(getSelection())').strip() == word
+
+
+def test_ctrl_z_takes_back_bold_and_the_typing_before_it(pulse):
+    seed(*SOME)
+    w = pulse()
+    words = "document.querySelector('.ln.ed .tx').textContent"
+    w.edit('a third thing')
+    w.type(' now')
+    w.key('Control+Shift+ArrowLeft', 'Control+b')
+    assert w.js(words) == 'a third thing **now**'
+    w.key('Control+z')
+    assert w.js(words) == 'a third thing now'
+    w.key('Control+z')                                  # all of it at once, not a letter
+    assert w.js(words) == 'a third thing'
+    w.key('Escape')
+    w.saved()
+    assert 'a third thing' in texts()
+
+
+def test_copying_with_the_mouse_takes_the_words_only(pulse):
+    seed(('from before', day(-1, 'd')), *SOME)
+    w = pulse()
+    (x, y), (x2, y2) = spot(w, 'call the office', 'call'), spot(w, 'from before', 'before')
+    w.page.mouse.move(x - 12, y)                        # just before the first word
+    w.page.mouse.down()
+    w.page.mouse.move(x2 + 60, y2, steps=4)             # past the tag that says since when
+    w.page.mouse.up()
+    assert w.js('String(getSelection())').split() == 'call the office ask about the form and the fee a third thing from before'.split()
+
+
+def test_one_line_pasted_with_its_line_break(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.edit('a third thing')
+    w.type(' ')
+    paste(w, '', 'from a cell\r\n')
+    w.key('Escape')
+    w.saved()
+    assert 'a third thing from a cell' in texts()
+
+
 def test_quick_add_lands_where_it_belongs(pulse):
     seed(('0900 - early', day(0, 'd')), ('1400 - late', day(0, 'd')), ('no time', day(0, 'd')))
     w = pulse()
@@ -227,6 +314,189 @@ def test_quick_add_lands_where_it_belongs(pulse):
     assert w.page.locator('#root img').count() == 0
     assert w.page.locator("#root a[href='https://example.com/a/b?c=1']").count() == 1
     assert [r['part'] for r in STORE.everything()['lines'] if 'img' in r['text']] in ([], ['a'])
+
+
+def test_ctrl_z_in_a_line_goes_on_to_the_last_step(pulse):
+    seed(*SOME)
+    w = pulse()
+    first = w.lines('today')
+
+    def caret():
+        return w.js("(() => { const t = document.querySelector('.ln.ed .tx'), r = getSelection().getRangeAt(0).cloneRange(); if (!t) return null; r.setStart(t, 0); return [t.textContent, r.toString().length]; })()")
+
+    w.edit('a third thing')
+    w.type(' now')
+    w.key('Tab')
+    w.type(' or')
+    w.key('Control+z')                                  # the typing since the Tab, then the Tab, then the typing before it
+    assert w.lines('today')[-1] == [1, 'a third thing now']
+    w.key('Control+z')
+    assert w.lines('today')[-1] == [0, 'a third thing now'] and caret() == ['a third thing now', 17]
+    w.key('Control+z')
+    assert w.lines('today') == first and caret() == ['a third thing', 13]
+    w.key(*['ArrowLeft'] * 5, 'Enter')                  # split it
+    assert w.lines('today')[-2:] == [[0, 'a third'], [0, 'thing']]
+    w.key('Control+z')
+    assert w.lines('today') == first and caret() == ['a third thing', 7]
+    w.key('Home', 'Backspace')                          # join it to the one above
+    assert w.lines('today')[-1] == [1, 'and the fee a third thing']
+    w.key('Control+z')
+    assert w.lines('today') == first and caret() == ['a third thing', 0]
+    w.key('Alt+ArrowUp', 'Control+z')
+    assert w.lines('today') == first
+    w.key('End', 'Enter', 'Control+z')                  # a new line, nothing in it yet
+    assert w.lines('today') == first and caret() == ['a third thing', 13]
+    w.key('Enter')
+    w.type('x')
+    w.key('Backspace', 'Control+z')                     # typed and taken out again: that's the browser's to bring back
+    assert w.lines('today')[-1] == [0, 'x']
+    w.key('Control+z', 'Control+z')
+    assert w.lines('today') == first and caret() == ['a third thing', 13]
+    w.key('Escape')
+    w.saved()
+    assert dump(w) == server()
+
+
+def test_ctrl_z_in_the_empty_add_box(pulse):
+    seed(*SOME)
+    w = pulse()
+    first = w.lines('today')
+    w.key('n')
+    w.type('one')
+    w.key('Enter')
+    assert len(w.lines('today')) == len(first) + 1
+    w.type('two')
+    w.key('Control+z')                                  # the box's own typing first
+    assert w.page.input_value('#add') == '' and len(w.lines('today')) == len(first) + 1
+    w.key('Control+z')
+    assert w.lines('today') == first and w.js('document.activeElement.id') == 'add'
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_added_lines_stay_in_the_order_typed(pulse, size):
+    seed(*SOME, ('1400 - late', day(0, 'd')))
+    w = pulse(size=size)
+    box = '#add2' if size == PHONE else '#add'
+    if size == PC:
+        w.key('n')
+
+    def add(*lines):
+        for line in lines:
+            w.page.focus(box)
+            w.type(line)
+            w.key('Enter')
+
+    add('one', '1500 - after that', 'two', 'three')     # noon on a weekday: 1500 is in the evening
+    assert [t for _, t in w.lines('today')][:3] == ['one', 'two', 'three'] and w.lines('today')[-1] == [0, '1500 - after that']
+    w.js("document.activeElement.blur()")               # done there: the next one goes on top again
+    w.page.wait_for_timeout(80)
+    if size == PC:
+        w.key('n')
+    add('newer')
+    assert [t for _, t in w.lines('today')][:2] == ['newer', 'one']
+    w.saved()
+    assert dump(w) == server()
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_a_list_pasted_in_the_add_box(pulse, size):
+    seed(*SOME)
+    w = pulse(size=size)
+    box = '#add2' if size == PHONE else '#add'
+    if size == PC:
+        w.key('n')
+
+    def paste_in(text):
+        w.js("""([box, text]) => { const d = new DataTransfer(); d.setData('text/plain', text); document.querySelector(box).focus();
+            document.querySelector(box).dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true})); }""", [box, text])
+
+    w.page.fill(box, 'half typed')
+    w.page.select_option('#where2' if size == PHONE else '#where', day(2)['day'])
+    paste_in('milk\n1100 - bake\nbread\n  - whole wheat\n  - rye\nbutter')
+    assert w.lines(day(2)['day']) == [[0, 'milk'], [0, 'bread'], [1, 'whole wheat'], [1, 'rye'], [0, 'butter'], [0, '1100 - bake']]
+    assert 'Pasted 6 lines' in w.page.inner_text('#toast') and w.page.input_value(box) == 'half typed'
+    w.page.click('#toast button')
+    assert w.lines(day(2)['day']) == []
+    w.saved()
+    assert dump(w) == server()
+
+
+def test_the_phones_menu_is_about_the_line_typed_in(pulse):
+    seed(*SOME)
+    w = pulse(size=PHONE)
+    w.line('and the fee').locator('.tx').tap()
+    w.page.tap('#keys [aria-label="Move or repeat"]')
+    assert w.page.locator('#menu b').first.inner_text().startswith('and the fee')
+    assert 'Repeat' not in w.page.inner_text('#menu')   # it repeats along with the line it's under
+    w.page.tap('#menu button:text-is("Delete")')
+    assert w.lines('today')[-3:] == [[0, 'call the office'], [1, 'ask about the form'], [0, 'a third thing']]
+
+
+def test_enter_in_another_day_moves_it(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.line('a third thing').hover()
+    w.line('a third thing').locator('[data-act=menu]').click()
+    w.page.fill('#menu input[type=date]', day(20)['day'])
+    w.page.press('#menu input[type=date]', 'Enter')
+    assert w.page.locator('#menu').count() == 0 and w.lines('later') == [[0, 'a third thing']]
+
+
+def test_dropping_a_line_on_a_day_in_the_top_row(pulse):
+    seed(*SOME, ('1000 - early', day(2, 'd')), ('1400 - late', day(2, 'd')), ('1200 - lunch', day(0, 'd')))
+    w = pulse()
+
+    def drag(text, to):
+        row = w.line(text)
+        row.hover()
+        grip, there = row.locator('.grip').first.bounding_box(), w.page.locator(f'#strip [data-key="{to}"]').bounding_box()
+        w.page.mouse.move(grip['x'] + 4, grip['y'] + 8)
+        w.page.mouse.down()
+        w.page.mouse.move(there['x'] + 10, there['y'] + 10, steps=5)
+        lit = w.page.locator('#strip .lit').count()
+        assert w.page.locator(f'#strip [data-key="{to}"]').bounding_box() == there
+        w.page.mouse.up()
+        assert w.page.locator('#strip .lit').count() == 0
+        return lit
+
+    assert drag('1200 - lunch', day(2)['day']) == 1
+    assert [t for _, t in w.lines(day(2)['day'])] == ['1000 - early', '1200 - lunch', '1400 - late']
+    assert 'Moved to Fri 12' in w.page.inner_text('#toast')
+    w.page.click('#toast button')
+    before = w.lines('today')
+    assert drag('call the office', day(0)['day']) == 0 and w.lines('today') == before       # it's on that day
+    assert drag('and the fee', day(1)['day']) == 1
+    assert w.lines(day(1)['day']) == [[0, 'and the fee']]
+    w.saved()
+    assert dump(w) == server()
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_search_finds_notes(pulse, size):
+    seed(*SOME, notes='Dentist 555-0100\n\nGift list\n\t\u2022 Alex: headphones\n\t\u2022 Mom: photo book\n' + 'more\n' * 80 + 'the very last thing')
+    w = pulse(size=size)
+    if size == PHONE:
+        assert w.page.is_hidden('#find')
+        w.page.tap('#findb')
+        assert w.js('document.activeElement.id') == 'find' and cut_off(w.page) == []
+    else:
+        w.key('/')
+    w.type('alex head')
+    assert w.page.locator('.hits button').count() == 1
+    assert w.page.inner_text('.hits').split('\n')[0] == 'Alex: headphones' and 'under Gift list' in w.page.inner_text('.hits') and 'Notes' in w.page.inner_text('.hits')
+    w.page.fill('#find', 'very last')
+    (w.page.tap if size == PHONE else w.page.click)('.hits button')
+    w.until("""() => { const x = document.querySelector('.nv > .hit'); if (!x) return false; const b = x.getBoundingClientRect(); return x.textContent === 'the very last thing' && b.top > 0 && b.bottom < innerHeight; }""")
+    w.until("!document.querySelector('.nv > .hit')")
+    if size == PHONE:
+        assert w.page.is_hidden('#find')
+        w.page.tap('#findb')
+        w.type('office')
+        w.page.tap('.hits button')
+        w.until("document.querySelector('.ln.hit')")
+        w.page.tap('#findb')
+        w.page.tap('#findx')
+        assert w.page.is_hidden('#find') and w.page.is_visible('#strip')
 
 
 def test_a_time_after_midnight_belongs_to_the_evening_before(pulse):
@@ -379,7 +649,7 @@ def test_search_goes_to_the_line(pulse):
     assert w.page.locator('.set').count() == 0 and w.page.locator('.ln.hit .tx').inner_text() == 'someday soon'
     w.key('/')
     w.type('nothing says this')
-    assert 'No open line says that' in w.page.inner_text('.hits')
+    assert 'No open line or note says that' in w.page.inner_text('.hits')
     w.page.fill('#find', 'far off')                     # past Later's reach it would still be found
     assert w.page.locator('.hits button').count() == 1
 
@@ -435,6 +705,53 @@ def test_the_top_row_names_the_day_in_view(pulse):
     assert named() == ['Friday 12'] and len(w.lines(day(2)['day'])) == 12
     w.js("document.querySelector('.col.days').scrollTop = 0")
     assert named() == ['Wednesday 10']
+
+
+def test_a_new_day_brings_the_list_and_the_top_row_to_today(pulse, clock):
+    seed(*SOME, *[(f'line {n} of day {d}', day(d, 'd'), ['one', 'two']) for d in range(1, 8) for n in range(4)])
+    w = pulse()
+    w.context.add_init_script('const every = setInterval; window.setInterval = (f, ms) => every(f, ms === 30000 ? 300 : ms)')
+    w.page.reload()
+    w.page.click(f'#strip [data-key="{day(3)["day"]}"]')
+    w.until("document.querySelector('.col.days').scrollTop > 100")
+    clock.days_on(1)
+    w.js('Pulse.sync()')
+    w.until("""day => Pulse.today() === day && document.querySelector('.col.days').scrollTop === 0
+        && document.querySelector('.panel.seen').dataset.day === day && document.querySelector('#strip .at').dataset.key === day""", day(1)['day'])
+
+
+def test_a_long_holiday_leaves_the_days_along_the_top_alone(pulse):
+    seed(*SOME)
+    w = pulse()
+    w.js("""day => { Pulse.base().holidays = { [day]: "Columbus Day / Indigenous Peoples' Day" }; Pulse.changed(); document.querySelector('.practice').remove(); }""", TODAY.isoformat())
+    for width in (1024, 1100, 1280, 1366, 1500, 1720):
+        w.page.set_viewport_size({'width': width, 'height': 800})
+        w.until("""() => { const top = document.querySelector('.seen > .tophead'), right = Math.max(...[...top.children].map(x => x.getBoundingClientRect().right));
+            return top.querySelector('.hol').offsetHeight <= 44 && right < document.querySelector('#strip').getBoundingClientRect().left; }""")
+
+
+def test_a_full_line_has_no_empty_row_for_its_buttons(pulse):
+    seed(('a line that goes on and on until it fills the row ' * 2 + 'and stops', day(0, 'd'), ['one']), ('the next', day(0, 'd')))
+    w = pulse()
+    low = 0
+    for width in range(1000, 1400, 20):
+        w.page.mouse.move(2, 2)
+        w.page.set_viewport_size({'width': width, 'height': 800})
+        ln = w.page.locator('.ln').first
+        rows = ln.evaluate("""x => { const r = document.createRange(); r.selectNodeContents(x.querySelector('.tx'));
+            const end = Math.max(x.querySelector('.body > .fold').getBoundingClientRect().bottom, ...[...r.getClientRects()].map(b => b.bottom)); return x.getBoundingClientRect().bottom - end; }""")
+        assert rows < 5, width
+        tall = ln.bounding_box()['height']
+        ln.locator('.tx').hover(position={'x': 20, 'y': 5})
+        assert ln.bounding_box()['height'] == tall      # they come in without moving anything
+        low += ln.locator('.tools.low').count()
+        for button in ('.fold', '[data-act=send]', '[data-act=menu]'):      # nothing lies over them, and none is outside the column
+            assert ln.locator(f'.body {button}').evaluate("x => { const b = x.getBoundingClientRect(); return x.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }"), (width, button)
+        assert w.js("[...document.querySelectorAll('.col')].every(c => c.scrollWidth <= c.clientWidth)")
+        if ln.locator('.tools.low').count():            # drawing the page again leaves them there
+            w.js('Pulse.draw()')
+            w.until("document.querySelector('.ln .tools.low')")
+    assert low                                          # at some of these widths there was no room
 
 
 def test_the_columns_can_be_dragged(pulse):

@@ -345,6 +345,54 @@ def test_what_the_menu_sets(pulse, name, coming):
     assert row(w, 'a chore').locator('.next').inner_text().replace('\u00a0', ' ') == coming
 
 
+def test_the_menu_marks_how_it_repeats_now(pulse):
+    seed(('a chore', day(0, 'd')))
+    repeats(('1700 - run', {'slots': [['e', '1700', [0, 1, 2, 3, 4]]]}), ('swim', {'slots': [['e', '', [0, 2]]]}))
+    w = pulse()
+
+    def marked(text):
+        w.line(text).hover()
+        w.line(text).locator('[data-act=menu]').click()
+        return w.page.locator('#menu [aria-current]').all_inner_texts()
+
+    assert marked('a chore') == []
+    w.key('Escape')
+    assert marked('swim') == []                                          # Mon and Wed: none of these
+    w.key('Escape')
+    assert marked('1700 - run') == ['Weekdays']
+    w.page.click('#menu [aria-current]')                                 # what it is already: its time stays
+    assert w.js('Pulse.waiting().length') == 0 and w.page.locator('#menu').count() == 0
+    for name in ('Every Wed', 'Every other Wed, starting 3/10', 'Monthly, on day 10', 'Monthly, 2nd Wed', 'Every day'):
+        pick(w, 'a chore', name)
+        assert marked('a chore') == [name]
+        w.key('Escape')
+    w.saved()
+
+
+def test_a_repeat_changed_elsewhere_while_its_menu_is_open(pulse):
+    repeats(('1700 - run', {'slots': [['e', '1700', [0, 1, 2, 3, 4]]]}))
+    w, phone = pulse(), Device('phone')
+    run = next(r['id'] for r in STORE.everything()['lines'] if r['place'] == 'rule')
+
+    def slots():
+        return next(r['slots'] for r in STORE.everything()['rules'] if r['id'] == run)
+
+    def pick_after(days, name):
+        """Open the menu, let the phone change the days, then pick."""
+        w.line('1700 - run').hover()
+        w.line('1700 - run').locator('[data-act=menu]').click()
+        head = STORE.head()
+        STORE.save([phone.op('rule', run, set={'slots': [['e', '1700', days]]})], head.rev, head.list_id, NOW)
+        w.caught_up(STORE.head().rev)
+        w.page.click(f'#menu button:text-is("{name}")')
+        w.saved()
+
+    pick_after(ALL, 'Weekdays')                                          # marked when it opened, but not so anymore
+    assert [s[2] for s in slots()] == [[0, 1, 2, 3, 4]]
+    pick_after(ALL, 'Every day')                                         # not marked then, and it is by now: its time stays
+    assert slots() == [['e', '1700', ALL]]
+
+
 # ---- as days go by
 
 def test_folding_a_repeat_folds_it_every_day(pulse, clock):

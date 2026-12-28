@@ -196,6 +196,18 @@ def test_the_order_of_settings_is_the_order_of_the_day(todo):
     assert todo.tree(2) == ['c', '1700 - d', 'e', 'mine', '1800 - b', 'f', 'a']
 
 
+def test_a_timed_repeat_goes_between_the_appointments_put_there_before_it(todo):
+    gym = todo.repeat('1700 - gym')
+    todo.repeat('read', after=gym)
+    dinner = todo.new('1900 - dinner', day(20))
+    todo.new('1600 - dentist', day(20), after=None)
+    todo.new('no time', day(20), after=dinner)
+    todo.go(10)                                                        # now that day gets its repeats
+    assert todo.tree(10) == ['1600 - dentist', '1700 - gym', 'read', '1900 - dinner', 'no time']
+    todo.repeat('2000 - tea', after=gym)                               # and one made later
+    assert todo.tree(10) == ['1600 - dentist', '1700 - gym', 'read', '1900 - dinner', '2000 - tea', 'no time']
+
+
 def test_twice_a_day_each_at_its_own_time(todo):
     todo.repeat('1700 - stretch', [['m', '0800', [5, 6]], ['e', '', WEEKDAYS], ['d', '', [5, 6]]], ['1700 - squats', 'slowly', '0900 - rest'])
     evening = ['1700 - stretch', ['1700 - squats', 'slowly', '0900 - rest']]
