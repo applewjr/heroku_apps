@@ -424,6 +424,20 @@ def test_words_come_back_as_they_were_typed(db):
     assert whole()['lines'][0]['text'] == text and whole()['notes']['text'] == 'a\n\t• b'
 
 
+def test_sql_typed_or_pasted_anywhere_is_only_words(db):
+    pc, sql = Device('pc'), "'); DROP TABLE pulse_try_lines; -- \" OR 1=1 /*"
+    name = sql[:pulse_ops.TAB_MAX].strip()
+    save([pc.op('add', A, text=sql, to=day(), after=None), pc.op('notes', text=sql, over=0),
+          pc.op('tab', tab=IDEAS, name=name), pc.op('notes', tab=IDEAS, text=sql, over=0)])
+    TRY.restore(json.loads(json.dumps(TRY.everything())), NOW)
+    file = TRY.everything()
+    assert [line['text'] for line in file['lines']] == [sql] and file['notes'] == sql
+    assert {'id': IDEAS, 'name': name, 'notes': sql} in file['tabs']
+    # As a line's id it's refused, and as the list's id it's one nobody has: the whole list is the answer.
+    assert not save([pc.op('add', sql, text='b', to=day(), after=None)], list_id=whole()['list'])['results'][0]['ok']
+    assert [line['text'] for line in TRY.state(0, sql, NOW)['lines']] == [sql]
+
+
 def test_a_refused_change_does_not_hold_up_the_others(db):
     pc = Device('pc')
     answer = save([pc.op('add', A, text='a', to=day(), after=None), pc.op('text', A, text='x' * 5000, over=0),

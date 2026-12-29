@@ -23,7 +23,7 @@ def tiny(monkeypatch):
     """The tiny word set in place of the shipped file, and a DB that fails
     any statement (the page itself must never need one)."""
     import routes.chainle as rc
-    monkeypatch.setattr(rc, '_static', {'data': ch.Data(**_arrays()), 'failed_at': 0.0})
+    monkeypatch.setattr(rc, '_static', {'data': ch.Data(**_arrays()), 'failed_at': 0.0, 'meanings': None})
     monkeypatch.setattr(rc, '_corrections', {'value': None, 'expires': 0.0})
 
     def install(answers=None, rows=None, fail=None):

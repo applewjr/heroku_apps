@@ -170,6 +170,7 @@ def test_chainle(phone):
     solve(phone, '/chainle', act, '#chn-rounds .chn-show:enabled')
     phone.page.locator('[data-round="0"] .chn-show').click()
     assert phone.page.locator('[data-round="0"] .chn-row').count() == 3
+    assert phone.page.locator('[data-round="0"] .chn-means:visible').count() == 3
     phone.settle()
     phone.assert_clean()
 
