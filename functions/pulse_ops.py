@@ -17,6 +17,7 @@ since. The kinds:
     rule     line, set, first, subs, apart     when a repeat is due (_rule())
     cal_hide line                      a calendar line, and every one like it, for good
     cal_show key, every                takes a cal_hide back
+    ends     set                       when the parts of a day end (read_ends())
 
 `to` is {place: 'day', day, part}, {place: 'backlog'}, {place: 'rule'} (the
 repeats in Settings) or {place: 'sub', parent}. `after` is the line it goes
@@ -51,7 +52,7 @@ import re
 import secrets
 from datetime import date, timedelta
 
-from functions.pulse_days import MONTHLY, PARTS, WEEKLY, first_pos, slots_on, without_time
+from functions.pulse_days import ENDS, MONTHLY, PARTS, WEEKLY, first_pos, late, slots_on, without_time
 
 LINE_MAX = 4000
 NOTES_MAX = 60000
@@ -145,6 +146,17 @@ def read_rule(fields):
     return rule
 
 
+def read_ends(ends):
+    """When the parts of a day end, checked: {'week_m': '0600', ...}, with
+    pulse_days.ENDS for what isn't set."""
+    ends = {**ENDS, **ends} if isinstance(ends, dict) else {}
+    if not (set(ends) == set(ENDS) and all(isinstance(at, str) and re.fullmatch('([01][0-9]|2[0-3])[0-5][0-9]', at)
+                                           for at in ends.values())
+            and all('0300' < late(ends[which + '_m']) < late(ends[which + '_d']) for which in ('week', 'weekend'))):
+        raise Refused("the parts of a day can't end then")
+    return ends
+
+
 def plain_rule(rule):
     """The same as JSON can have it."""
     return {name: rule[name].isoformat() if isinstance(rule[name], date) else rule[name] for name in RULE}
@@ -162,10 +174,12 @@ class Book:
     off(id): the ones right under a line that its repeat took away.
     many(ids), below(id): those lines, and all the ones right under one, in any state.
     hidden: {what James hid from the calendar: {'title', 'lines'}}
+    ends: when the parts of a day end, as read_ends() has them.
     """
 
     def __init__(self, rows, today, notes=('', 0), fetch=lambda id: None, change=lambda key: None, rules=None,
-                 copies=lambda: (), off=lambda id: (), many=lambda ids: (), below=lambda id: (), hidden=None):
+                 copies=lambda: (), off=lambda id: (), many=lambda ids: (), below=lambda id: (), hidden=None,
+                 ends=ENDS):
         self.rows, self._kids = {}, {}
         for row in rows:
             self._take(row)
@@ -176,6 +190,7 @@ class Book:
         self._many, self._below = many, below
         self.hidden = dict(hidden or {})
         self.hidden_rev = None          # the change that last altered it, in this batch
+        self.ends, self.ends_rev = ends, None
         self._mine = {}                 # op id -> what it did, for this batch's own changes
         self._undo = []                 # to take back a change that turns out to be refused halfway
         self._now = {}                  # line id -> whether its words changed, in the change being done
@@ -214,6 +229,8 @@ class Book:
             self.notes_changed = True
         if op['kind'] in ('cal_hide', 'cal_show'):
             self.hidden_rev = rev
+        if op['kind'] == 'ends':
+            self.ends_rev = rev
         self._mine[op['id']] = self._mine[rev] = {
             'rev': rev, 'kind': op['kind'], 'device': op.get('by'), 'at': at, 'became': became or {}}
 
@@ -672,9 +689,18 @@ class Book:
                 self._open(row)
         return None, None, None
 
+    def _ends(self, op, at):
+        """Only the times. The lines that go along to another part are moves
+        of their own, from the device (P.setEnd() in view.js)."""
+        was, change = self.ends, op.get('set')
+        if not isinstance(change, dict):
+            raise Refused("the parts of a day can't end then")
+        self.ends = read_ends({**was, **change})
+        return None, {'ends': was}, None
+
     _KINDS = {'add': _add, 'text': _words, 'move': _move, 'notes': _notes, 'check': _check,
               'uncheck': _uncheck, 'remove': _remove, 'restore': _restore, 'rule': _rule,
-              'cal_hide': _cal_hide, 'cal_show': _cal_show}
+              'cal_hide': _cal_hide, 'cal_show': _cal_show, 'ends': _ends}
 
     # ---- the copies of one repeat, as days go by
 

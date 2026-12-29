@@ -94,8 +94,9 @@ CREATE TABLE pulse_changes (
 -- new after a restore), 'out' (how often "Sign out everywhere" was used),
 -- 'day' (the last day the list was made ready for), 'emailed' (when the
 -- morning email last went out, UTC), 'signins' (the sign-ins that still count,
--- and until when), 'code' (the last sign-in code used), and from Google Calendar 'holidays', 'hidden' (events James
--- hid) and 'cal_read' (the last day every calendar was read).
+-- and until when), 'code' (the last sign-in code used), 'ends' (when the parts
+-- of a day end, once James changed them), and from Google Calendar 'holidays',
+-- 'hidden' (events James hid) and 'cal_read' (the last day every calendar was read).
 CREATE TABLE pulse_kv (
     k           VARCHAR(40)  CHARACTER SET ascii NOT NULL,
     v           MEDIUMTEXT   NOT NULL,
@@ -178,8 +179,9 @@ CREATE TABLE pulse_try_changes (
 -- new after a restore), 'out' (how often "Sign out everywhere" was used),
 -- 'day' (the last day the list was made ready for), 'emailed' (when the
 -- morning email last went out, UTC), 'signins' (the sign-ins that still count,
--- and until when), 'code' (the last sign-in code used), and from Google Calendar 'holidays', 'hidden' (events James
--- hid) and 'cal_read' (the last day every calendar was read).
+-- and until when), 'code' (the last sign-in code used), 'ends' (when the parts
+-- of a day end, once James changed them), and from Google Calendar 'holidays',
+-- 'hidden' (events James hid) and 'cal_read' (the last day every calendar was read).
 CREATE TABLE pulse_try_kv (
     k           VARCHAR(40)  CHARACTER SET ascii NOT NULL,
     v           MEDIUMTEXT   NOT NULL,

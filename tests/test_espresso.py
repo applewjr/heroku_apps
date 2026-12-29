@@ -502,6 +502,18 @@ def test_it_learns_the_time_that_tastes_best_not_the_number_on_the_dial():
     assert 36 <= pick['seconds'] <= 45 and 8.5 <= pick['grind'] <= 9.5
 
 
+def test_the_page_can_work_out_the_time_of_any_grind_and_dose():
+    shots = [_shot(days=30 - i, grind=12 + i % 3, dose_g=17.5 + i % 2, total_s=30 + i, profile_id=1 + i % 2)
+             for i in range(12)]
+    for log in (shots, []):
+        lines = _suggest(log)['times']
+        assert sorted(lines) == [1, 2, 3]
+        for profile_id, (at, finer, more) in lines.items():
+            for grind, dose in ((9, 18), (13.5, 16.2)):
+                assert np.exp(at + finer * grind + more * dose) == pytest.approx(
+                    _seconds(log, profile_id=profile_id, grind=grind, dose_g=dose)[0])
+
+
 def test_a_run_of_low_scores_lowers_what_to_expect_and_keeps_what_was_learned():
     good = [_ran(days=700 - i, temp_f=198 + 4 * (i % 2), taste=8.0 - 3 * (i % 2)) for i in range(40)]
     low = [_ran(days=20 - i, temp_f=200, taste=3.0, bag_id=2, bean='another') for i in range(15)]
@@ -1453,10 +1465,11 @@ def _suggested(page):
 
 
 def test_what_a_shot_should_taste_like_is_said_only_once_its_scored(admin, log):
-    # Seen before then, he'd score what it said, or the clock, and not the cup.
+    # Seen before then, he'd score what it said and not the cup. (How long it
+    # should take is said beside the timer: James, 2026-12-28.)
     page = _page(admin, '/espresso')
     said = re.sub(r'<script.*?</script>|<[^>]*>', ' ', page, flags=re.S)
-    assert not re.search(r'expect|\btakes? about', said, re.I)
+    assert not re.search(r'expect', said, re.I)
     shown = _suggested(page)
     form = {**FORM, **{k: shown['next'][k] for k in esp.SETTINGS}, 'suggestions': json.dumps(shown)}
     saved = _page(admin, admin.post('/espresso/log', data=form).headers['Location'])

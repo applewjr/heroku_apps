@@ -216,6 +216,13 @@ def test_one_after_midnight_comes_last_on_the_day_before(google):
     assert shown() == [('e', '2330-2350 - show'), ('e', '0030-0110 - night train')]
 
 
+def test_a_timed_one_goes_by_when_james_says_the_parts_end(google):
+    send(PC.op('ends', set={'week_d': '1430'}))
+    google.events['home-id'] = [timed('t1', 'early', start='14:00', end='14:30'), timed('t2', 'late', start='14:45', end='15:30')]
+    google.read()
+    assert shown() == [('d', '1400-1430 - early'), ('e', '1445-1530 - late')]
+
+
 def test_the_same_answer_again_writes_nothing(google):
     google.events['home-id'] = [all_day('a1', 'bins out'), timed('t1', 'class', n=1)]
     google.events['hol#id'] = [all_day('h1', 'A Holiday')]

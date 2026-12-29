@@ -125,12 +125,9 @@ ON DUPLICATE KEY UPDATE value = new.value, updated_at = new.updated_at
 
 
 def _etl_rounds():
-    """[(round, its name, its panels)] for the ETL dashboard's sheets."""
-    rounds = {}
-    for name, details in etl_dash_queries.items():
-        if 'round' in details:
-            rounds.setdefault(details['round'], []).append(details.get('label') or name)
-    return [(r, etl_round_name(r), panels) for r, panels in sorted(rounds.items())]
+    """[(round, its name)] for the ETL dashboard's sheets."""
+    rounds = {details['round'] for details in etl_dash_queries.values() if 'round' in details}
+    return [(r, etl_round_name(r)) for r in sorted(rounds)]
 
 
 def _saved_outline():

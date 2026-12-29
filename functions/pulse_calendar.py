@@ -340,7 +340,7 @@ def _bring_back(book, row):
 
 def _place(book, row, day, at):
     """An all-day event goes at the top of its day, a timed one in time order."""
-    part = pulse_days.part_at(day, at) if at else 'a'
+    part = pulse_days.part_at(day, at, book.ends) if at else 'a'
     there = sorted((r for r in book.rows.values() if r is not row and r['state'] == 'open' and r['place'] == 'day'
                     and not r['parent'] and r['day'] == day and r['part'] == part), key=lambda r: (r['pos'], r['id']))
     late, time_of = pulse_days.late, pulse_days.time_of

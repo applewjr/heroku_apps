@@ -42,6 +42,7 @@
     if (back && row && untouched(row)) back.own = 0;
     if (o.kind === "rule") back = unrule(o);
     if (o.kind === "notes") { back = { kind: "notes", text: S.notes.text, from: o.text }; Object.assign(o, P.over("")); }
+    if (o.kind === "ends") { back = { kind: "ends", set: {} }; for (var name in o.set) back.set[name] = S.ends[name]; }
     if (o.kind === "check" || o.kind === "remove") o.seen = seenAt(o.line);
     P.push(o); P.apply(S, o); if (o.kind !== "add") P.tidy(S);
     if (o.kind === "check") back = { kind: "uncheck", undoes: o.id, closed: o.closed || [] };
@@ -108,7 +109,7 @@
   function landing(day, text) {
     if (day === "backlog") return { place: "backlog" };
     var time = P.timeOf(text);
-    return { place: "day", day: day, part: time ? P.partAt(day, time) : day === today ? P.partAt(day, P.clock()) : "a" };
+    return { place: "day", day: day, part: time ? P.partAt(day, time, S.ends) : day === today ? P.partAt(day, P.clock(), S.ends) : "a" };
   }
   /* From the add box: lines as pasted() has them. One with a time goes by that.
      The others go on top, each under the one added before it while the box is
@@ -325,7 +326,7 @@
     if (open) more.forEach(function (x) { drawLine(to, x, d + 1, day); });
   }
   function drawDay(day) {
-    var to = key(el("div", "panel" + (day === today ? " big" : "") + (day === seen ? " seen" : "")), "d:" + day), d = L.days[day], all = d.a.concat(d.m, d.d, d.e), now = day === today ? P.partAt(day, P.clock()) : "";
+    var to = key(el("div", "panel" + (day === today ? " big" : "") + (day === seen ? " seen" : "")), "d:" + day), d = L.days[day], all = d.a.concat(d.m, d.d, d.e), now = day === today ? P.partAt(day, P.clock(), S.ends) : "";
     to.dataset.day = day; to.dataset.p = "e"; to.id = "d" + day;
     var holiday = (S.holidays || {})[day];
     var left = all.filter(function (l) { return l.state === "open"; }).length;
@@ -340,7 +341,7 @@
     if (closed) return to;
     d.a.forEach(function (l) { drawLine(to, l, 0, day); });
     ["m", "d", "e"].forEach(function (p) {
-      if (!d[p].length && !(now && "mde".indexOf(p) >= "mde".indexOf(now))) return;
+      if (!d[p].length && now && "mde".indexOf(p) < "mde".indexOf(now)) return;       // over, with nothing left in it
       var h = key(el("div", "part" + (now === p ? " now" : ""), p === "d" && P.dow(day) < 5 ? "WORK" : NAMES[p]), "p:" + day + p); h.dataset.day = day; h.dataset.p = p;
       h.append(btn("", "+", "newline", "Add a line here")); to.append(h);
       d[p].forEach(function (l) { drawLine(to, l, 0, day); });
@@ -857,6 +858,21 @@
       edit.rule = Object.assign(edit.rule || {}, set); P.apply(S, { kind: "rule", line: id, set: set }); edit.place = true; draw(); return;
     }
     endEdit(); if (S.rows[id]) act(function () { op({ kind: "rule", line: id, set: set }); }); draw();
+  };
+  /* When a part of the day ends: name is one of P.ENDS. The lines with a time that
+     were in the part it said go along to the one it says now. A repeat's stay:
+     Settings has the part they're in. Says how many went. */
+  P.setEnd = function (name, to) {
+    var was = Object.assign({}, S.ends), n = 0; endEdit();
+    act(function () {
+      op({ kind: "ends", set: { [name]: to } });
+      Object.keys(S.rows).map(function (id) { return S.rows[id]; }).sort(P.inOrder).forEach(function (row) {
+        var time = P.timeOf(row.text); if (!time || row.state !== "open" || row.place !== "day" || row.parent || row.series && !row.cal) return;
+        var part = P.partAt(row.day, time, S.ends); if (part === row.part || row.part !== P.partAt(row.day, time, was)) return;
+        var there = { place: "day", day: row.day, part: part }; op({ kind: "move", line: row.id, to: there, after: spot(there, row.text, row.id) }); n++;
+      });
+    });
+    draw(); return n;
   };
   P.newRepeat = function () { var all = P.linesIn(S, { place: "rule" }); newLine({ place: "rule" }, all.length ? all[all.length - 1].id : null); };
   P.removeRepeat = function (id) {

@@ -33,10 +33,12 @@
   P.PARTS = ["a", "m", "d", "e"];               // top of the day, morning, day, evening
   /* A time as Pulse's day counts it: 0030 is 2430, the end of the evening. */
   P.late = function (hhmm) { return hhmm && hhmm < "0300" ? +hhmm.slice(0, 2) + 24 + hhmm.slice(2) : hhmm; };
-  P.partAt = function (day, hhmm) {
-    hhmm = P.late(hhmm);
-    var starts = P.dow(day) < 5 ? ["0600", "1500"] : ["1000", "1800"];
-    return hhmm < starts[0] ? "m" : hhmm < starts[1] ? "d" : "e";
+  /* When the morning and the day end, until James sets it in Settings (book.ends).
+     The evening goes on until the new day. */
+  P.ENDS = { week_m: "0600", week_d: "1500", weekend_m: "1000", weekend_d: "1800" };
+  P.partAt = function (day, hhmm, ends) {
+    var which = P.dow(day) < 5 ? "week" : "weekend"; hhmm = P.late(hhmm); ends = ends || P.ENDS;
+    return hhmm < P.late(ends[which + "_m"]) ? "m" : hhmm < P.late(ends[which + "_d"]) ? "d" : "e";
   };
   var TIME = /^\**(([01]\d|2[0-3])[0-5]\d)(-\d{4})? ?- /;
   P.timeOf = function (text) { var m = TIME.exec(text); return m ? m[1] : ""; };
@@ -182,6 +184,7 @@
   P.apply = function (book, op) {
     var row = book.rows[op.line], up;
     if (op.kind === "notes") { book.notes = { text: op.text, rev: book.notes.rev }; return; }
+    if (op.kind === "ends") { Object.assign(book.ends, op.set); return; }
     if (op.kind === "uncheck" || op.kind === "restore") { reopenAll(book, op.closed, op.kind === "uncheck" ? "done" : "gone"); return; }
     // Undo knows what hiding closed. From Settings only the server does.
     if (op.kind === "cal_show") { delete book.hidden[op.key]; reopenAll(book, op.closed || [], "gone"); return; }

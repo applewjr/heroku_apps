@@ -129,6 +129,15 @@ class Window:
     def js(self, code, arg=None):
         return self.page.evaluate(code, arg)
 
+    def resize(self, width, height=800):
+        """Make the window another size and wait until the page has heard. The
+        styles change at once, but what the page measures itself comes with the
+        resize event, which can be several sizes late on a slow machine."""
+        self.js("""width => { window.heard = innerWidth === width;
+            addEventListener('resize', function on() { if (innerWidth === width) { window.heard = true; removeEventListener('resize', on); } }); }""", width)
+        self.page.set_viewport_size({'width': width, 'height': height})
+        self.until('window.heard')
+
     def add_box(self, page=None):
         """Open the add box, as N does."""
         (page or self.page).evaluate('Pulse.quickAdd()')

@@ -7,6 +7,7 @@ tests/browser/test_pulse_page.py covers the page.
 """
 
 import base64
+import io
 import json
 import random
 import re
@@ -14,12 +15,13 @@ import threading
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+from PIL import Image
 
 import config
 import extensions
 from functions import pulse_code, pulse_days, pulse_ops, pulse_store
 from routes import pulse
-from pulse_fakes import BACKLOG, NOW, PARTS_OF, RULE_PLACE, TODAY, Device, Lite, MySQL, day, random_op, under
+from pulse_fakes import BACKLOG, ENDS, NOW, PARTS_BY_ENDS, PARTS_OF, RULE_PLACE, TODAY, Device, Lite, MySQL, day, random_op, under
 from support import _admin_headers
 
 
@@ -43,6 +45,11 @@ def test_a_new_day_starts_at_0300_pacific(utc, day):
 @pytest.mark.parametrize('d, time, part', PARTS_OF)
 def test_the_part_of_the_day_a_time_is_in(d, time, part):
     assert pulse_days.part_at(date(2027, 1, d), time) == part
+
+
+@pytest.mark.parametrize('d, time, part', PARTS_BY_ENDS)
+def test_the_part_of_the_day_by_the_times_james_set(d, time, part):
+    assert pulse_days.part_at(date(2027, 1, d), time, ENDS) == part
 
 
 # ---- the list, with no database
@@ -536,12 +543,29 @@ def test_clearing_away_stops_at_the_first_change_that_is_not_old(db):
     assert save(kept)['rev'] == rev + 2                 # and what was sent twice is still known
 
 
+def test_when_the_parts_of_a_day_end_is_saved_and_in_the_download(db):
+    pc = Device('pc')
+    first = save([pc.op('add', A, text='a', to=day(), after=None), pc.op('ends', set={'week_d': '1430'})])
+    set_once = {**pulse_days.ENDS, 'week_d': '1430'}
+    assert whole()['ends'] == set_once
+    # One that can't be changes nothing: too early, before the one it follows, no time, no such part.
+    bad = [{'week_m': '0300'}, {'week_d': '0600'}, {'weekend_m': '2500'}, {'night': '2300'}, {'week_d': 1500},
+           {'week_d': '143\u0660'}, None]       # and a digit of another alphabet
+    assert not any(r['ok'] for r in save([pc.op('ends', set=ends) for ends in bad])['results'])
+    assert whole()['ends'] == set_once and 'ends' not in save([], since=first['rev'], list_id=first['list'])
+    file = json.loads(json.dumps(TRY.everything()))
+    save([pc.op('ends', set={'week_m': '0700'})])
+    old = {name: value for name, value in file.items() if name != 'ends'}       # from before they could be set
+    assert TRY.restore(old, NOW)['ends'] == {**set_once, 'week_m': '0700'}
+    assert TRY.restore(file, NOW)['ends'] == set_once
+
+
 def test_a_file_that_makes_no_sense_changes_nothing(lite):
     save([Device('pc').op('add', A, text='a', to=day(), after=None)])
     line = {'id': B, 'place': 'day', 'day': '2027-03-10', 'part': 'e', 'pos': 1, 'text': 'b'}
     for file in [None, {}, {'lines': 'x'}, {'lines': [1]}, {'lines': [{**line, 'day': None}]}, {'lines': [line, line]},
                  {'lines': [{**line, 'place': 'sub', 'parent': C}]}, {'lines': [{**line, 'pos': '1'}]},
-                 {'lines': [line], 'notes': 5}, {'lines': [{**line, 'state': 'gone'}]}]:
+                 {'lines': [line], 'notes': 5}, {'lines': [{**line, 'state': 'gone'}]}, {'lines': [line], 'ends': {'week_d': '0500'}}]:
         with pytest.raises(pulse_ops.Refused):
             TRY.restore(file, NOW)
     assert shape(whole()['lines'], day()) == ['a']
@@ -912,6 +936,19 @@ def test_the_service_worker_may_cover_pulse_and_names_every_file_the_page_loads(
     # Asked for as another version's, during a deploy: nothing may keep it under that name.
     other = get(client, '/static/pulse/view.js?v=another')
     assert other.headers['X-Pulse-Version'] == version and other.headers['Cache-Control'] == 'no-store'
+
+
+def test_the_iphone_s_icon_has_a_background_and_the_pc_s_is_clear(client, signed):
+    # iOS fills a clear one with black, and Chrome shows the PC's as it is.
+    def picture(address):
+        return Image.open(io.BytesIO(get(client, address).data))
+
+    page = get(signed(), '/pulse').get_data(as_text=True)
+    phone = picture(re.search(r'rel="apple-touch-icon" href="([^"]+)"', page)[1])
+    assert phone.size == (180, 180) and phone.convert('RGBA').getchannel('A').getextrema() == (255, 255)
+    for icon in json.loads(get(client, '/static/pulse/manifest.webmanifest').data)['icons']:
+        pc = picture(icon['src'])
+        assert icon['sizes'] == f'{pc.width}x{pc.height}' and pc.convert('RGBA').getpixel((0, 0))[3] == 0
 
 
 def test_only_his_own_device_s_page_is_marked_to_be_kept(client, signed, flask_app):

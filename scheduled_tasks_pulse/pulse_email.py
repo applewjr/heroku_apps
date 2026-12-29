@@ -1,6 +1,11 @@
-"""Pulse's morning email: today's list, the coming week, Backlog and Notes as
-text, and a zipped file with everything. Settings in Pulse can put the whole list back
-from that file ("Put a list back"), so each email is a backup too.
+"""Pulse's morning email: how much is open, and two files. The .txt is the
+list to read: today, the coming week, Backlog and Notes. The .zip is everything,
+and Settings in Pulse can put the whole list back from it ("Put a list back"),
+so each email is a backup too.
+
+The words stay out of the email itself, so they don't show in the inbox or a
+notification. The zip has no password: the mail is James's own, and a backup
+that needs a password is lost along with it.
 
 It also fills in the new day's repeats when nobody opened Pulse since 0300,
 reads Google Calendar, and clears away what was closed or changed more than 90
@@ -45,7 +50,7 @@ def plain(text):
 
 def as_text(found, today):
     """The list as the page shows it, from pulse_store's everything().
-    Returns the words and how many lines are open today."""
+    Returns the words, and how many lines are open today and in Backlog."""
     under, days, backlog = defaultdict(list), defaultdict(lambda: defaultdict(list)), []
     for line in sorted(found['lines'], key=lambda line: (line['pos'], line['id'])):
         if line['state'] != 'open':
@@ -66,7 +71,7 @@ def as_text(found, today):
         filled = line['series'] or line.get('cal')
         return line['own'] or not filled or any(map(touched, under[line['id']]))
 
-    out = [PAGE, '']
+    out = []
     holidays = found.get('holidays', {})
     for n in range(SHOWN):
         day = today + timedelta(n)
@@ -81,18 +86,24 @@ def as_text(found, today):
     if later:
         out += ['Later'] + [f'{name(day)}: {text}' if text.startswith('- ') else text
                             for day, line in later for text in tree([line])] + ['']
-    out += ['Backlog', *tree(backlog), '', 'Notes', found['notes'], '',
-            'The attached file has everything in it. To put it back: Pulse, Settings, "Put a list back".']
-    return '\n'.join(out), sum(map(len, days[today].values()))
+    out += ['Backlog', *tree(backlog), '', 'Notes', found['notes'], '']
+    return '\n'.join(out), sum(map(len, days[today].values())), len(backlog)
 
 
 def message(found, today):
-    text, count = as_text(found, today)
+    text, count, backlog = as_text(found, today)
+    file, inside = f'pulse-{today.isoformat()}', io.BytesIO()
     mail = EmailMessage()
     mail['Subject'] = f'Pulse: {name(today)}, {count} open'
     mail['From'], mail['To'] = config.GMAIL_SENDER_EMAIL, config.GMAIL_RECEIVER_EMAIL
-    mail.set_content(text)
-    file, inside = f'pulse-{today.isoformat()}', io.BytesIO()
+    mail.set_content(f"""{PAGE}
+
+{count} open today, {backlog} in Backlog.
+
+{file}.txt is the list to read.
+{file}.zip is the backup. To put it back: Pulse, Settings, "Put a list back".
+""")
+    mail.add_attachment('\ufeff' + text, filename=f'{file}.txt')     # the mark at the start says UTF-8, or an é can come out wrong
     with zipfile.ZipFile(inside, 'w', zipfile.ZIP_DEFLATED) as zipped:      # settings.js reads it back
         zipped.writestr(f'{file}.json', json.dumps(found, ensure_ascii=False))
     mail.add_attachment(inside.getvalue(), maintype='application', subtype='zip', filename=f'{file}.zip')

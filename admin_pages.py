@@ -15,45 +15,45 @@ when the page is drawn. A test fails if a password page isn't a card here.
 
 from typing import NamedTuple
 
-# path -> (title, description). The ETL dashboard's sheets are added from
+# path -> title. The ETL dashboard's sheets are added from
 # etl_dash_queries.yaml (cards()), since they come and go with it.
 ADMIN_CARDS = {
-    '/pulse': ('Pulse', 'Your task list: this week, Notes and Backlog. It has a sign-in of its own'),
-    '/blossom_admin': ('Blossom Admin', "Today's board, word reports, removed and added words, recent Blossom feedback"),
-    '/smush_admin': ('Smush Admin', "Today's board, word reports, removed and added words"),
-    '/chainle_admin': ('Chainle Admin', "Today's rounds to approve and their #1 words, word reports, removed and allowed words"),
-    '/wordiply_admin': ('Wordiply Admin', "Today's starter word, word reports, removed and added words"),
-    '/semantle_admin': ('Semantle Admin', "Today's word to approve, the words players' scores named, word reports, removed and allowed words"),
-    '/contexto_admin': ('Contexto Admin', "Today's word to approve, the #1 words players found, word reports, removed and allowed words"),
-    '/4x3_admin': ('4x3 Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
-    '/connections_admin': ('Connections Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
-    '/strands_admin': ('Strands Admin', "Recent boards to approve and answer, players' marks, and how the solver did against your answers"),
-    '/waffle_admin': ('Waffle Admin', "Recent boards to approve and answer, players' \"didn't match\" marks, and how the solver did against your answers"),
-    '/4x6_admin': ('4x6 Admin', "Recent boards to approve: what players entered, what's served, and each board's par"),
-    '/ribbit_admin': ('Ribbit Admin', 'Shared boards, word reports, removed and added words'),
-    '/circuits_admin': ('Circuits Admin', "Today's boards to approve per site, their answers, the solver's accuracy and the pairs you added"),
-    '/cube_clear_admin': ('Cube Clear Admin', "Today's boards to approve with their routes, word reports, removed and added words"),
-    '/weaver_admin': ('Weaver Admin', "Today's boards to approve with their fewest moves, word reports, removed and added words"),
-    '/typeshift_admin': ('Typeshift Admin', "Today's boards to approve, word reports, removed and added words"),
-    '/firsts_admin': ('Firsts Admin', "Boards to approve, today's and ahead, your checked answers and players' marks"),
-    '/guess_the_phrase_admin': ('Guess The Phrase Admin', "Today's board to approve, added phrases, removed phrases, phrase status"),
-    '/doghorse_admin': ('DogHorse Admin', "Check key-word puzzles and queue them as daily puzzles; remove or swap days not yet live"),
-    '/doghorse_admin/try': ('DogHorse Test Play', "Play any queued day, or any puzzle line, as often as you like; nothing is saved"),
-    '/4x3_admin/board': ('4x3 Board Entry', "Enter your game's nine words and its answer on 4x3's own editor, then approve them"),
-    '/connections_admin/board': ('Connections Board Entry', "Paste or type your game's sixteen words and its groups on Connections' own editor, then approve them"),
-    '/strands_admin/board': ('Strands Board Entry', "Paste or type your game's 48 letters, theme and answers on Strands' own editor, then approve them"),
-    '/waffle_admin/board': ('Waffle Board Entry', "Paste or type your game's 21 letters and colors on Waffle's own editor, pick its answer, then approve them"),
-    '/4x6_admin/board': ('4x6 Board Entry', "Enter your game's tiles on 4x6's own editor, then approve them"),
-    '/ribbit_admin/board': ('Ribbit Board Entry', "Enter your game's board on Ribbit's own board, then approve it"),
-    '/circuits_admin/board': ('Circuits Board Entry', "Enter your game's board on Circuits' own editor, with its answers, then approve it"),
-    '/cube_clear_admin/board': ('Cube Clear Board Entry', "Type or paste your game's 36 letters on Cube Clear's own editor, then approve them"),
-    '/weaver_admin/board': ('Weaver Board Entry', "Type or paste your game's start and end words on Weaver's own editor, then approve them"),
-    '/typeshift_admin/board': ('Typeshift Board Entry', "Enter your game's columns on Typeshift's own editor, then approve them"),
-    '/firsts_admin/board': ('Firsts Board Entry', "Enter a puzzle's board and clues on Firsts' own editor, check its answers, then approve"),
-    '/ribbit_dev': ('Ribbit Dev', "Ribbit with Frog Frenzy: the Frenzy word order and the frog tap-order helper, before players get them"),
-    '/espresso': ('Espresso', "The next shot's settings, and the form that logs it"),
-    '/espresso/setup': ('Espresso Setup', 'Bags of beans, the freezer, upkeep and pressure profiles'),
-    '/espresso/history': ('Espresso History', 'How taste is going, and which settings it goes with'),
+    '/pulse': 'Pulse',
+    '/blossom_admin': 'Blossom Admin',
+    '/smush_admin': 'Smush Admin',
+    '/chainle_admin': 'Chainle Admin',
+    '/wordiply_admin': 'Wordiply Admin',
+    '/semantle_admin': 'Semantle Admin',
+    '/contexto_admin': 'Contexto Admin',
+    '/4x3_admin': '4x3 Admin',
+    '/connections_admin': 'Connections Admin',
+    '/strands_admin': 'Strands Admin',
+    '/waffle_admin': 'Waffle Admin',
+    '/4x6_admin': '4x6 Admin',
+    '/ribbit_admin': 'Ribbit Admin',
+    '/circuits_admin': 'Circuits Admin',
+    '/cube_clear_admin': 'Cube Clear Admin',
+    '/weaver_admin': 'Weaver Admin',
+    '/typeshift_admin': 'Typeshift Admin',
+    '/firsts_admin': 'Firsts Admin',
+    '/guess_the_phrase_admin': 'Guess The Phrase Admin',
+    '/doghorse_admin': 'DogHorse Admin',
+    '/doghorse_admin/try': 'DogHorse Test Play',
+    '/4x3_admin/board': '4x3 Board Entry',
+    '/connections_admin/board': 'Connections Board Entry',
+    '/strands_admin/board': 'Strands Board Entry',
+    '/waffle_admin/board': 'Waffle Board Entry',
+    '/4x6_admin/board': '4x6 Board Entry',
+    '/ribbit_admin/board': 'Ribbit Board Entry',
+    '/circuits_admin/board': 'Circuits Board Entry',
+    '/cube_clear_admin/board': 'Cube Clear Board Entry',
+    '/weaver_admin/board': 'Weaver Board Entry',
+    '/typeshift_admin/board': 'Typeshift Board Entry',
+    '/firsts_admin/board': 'Firsts Board Entry',
+    '/ribbit_dev': 'Ribbit Dev',
+    '/espresso': 'Espresso',
+    '/espresso/setup': 'Espresso Setup',
+    '/espresso/history': 'Espresso History',
 }
 
 # The hub as it was laid out before James could change it, and what it falls
@@ -127,16 +127,13 @@ class OutlineError(ValueError):
 
 
 def cards(etl_rounds):
-    """{path: (title, description)}: every card, the ETL sheets included.
-    etl_rounds is [(round, name, panel names)] as the hub's route builds it."""
-    out = dict(ADMIN_CARDS)
-    for number, name, panels in etl_rounds:
-        out[f'/etl_dash/{number}'] = (name, ', '.join(panels))
-    return out
+    """{path: title}: every card, the ETL sheets included. etl_rounds is
+    [(round, name)] as the hub's route builds it."""
+    return {**ADMIN_CARDS, **{f'/etl_dash/{number}': name for number, name in etl_rounds}}
 
 
 def default_outline(etl_rounds):
-    return DEFAULT_OUTLINE.format(etl='\n'.join(f'/etl_dash/{number}' for number, _, _ in etl_rounds))
+    return DEFAULT_OUTLINE.format(etl='\n'.join(f'/etl_dash/{number}' for number, _ in etl_rounds))
 
 
 def parse_outline(text, known, strict=False):
@@ -207,6 +204,6 @@ def outline_text(groups, known):
             if sub.name:
                 lines.append(f'## {sub.name}')
             for path in sub.paths:
-                lines.append(f'{path:<26} {known[path][0]}')
+                lines.append(f'{path:<26} {known[path]}')
         lines.append('')
     return '\n'.join(lines).rstrip() + '\n'

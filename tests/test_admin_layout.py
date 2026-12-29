@@ -10,7 +10,7 @@ import admin_pages
 import routes.misc as misc
 from support import _admin_headers
 
-ETL = [(1, 'Good Stuff', ['Traffic Today']), (2, 'Solvers', ['Use'])]
+ETL = [(1, 'Good Stuff'), (2, 'Solvers')]
 KNOWN = admin_pages.cards(ETL)
 
 
