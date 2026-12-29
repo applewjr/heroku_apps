@@ -15,8 +15,8 @@ import pytest
 import config
 from functions import pulse_calendar, pulse_code, pulse_days, pulse_ops, pulse_store
 from scheduled_tasks_pulse import pulse_email
-from pulse_fakes import BACKLOG, ENDS, NOW, PARTS_BY_ENDS, PARTS_OF, TODAY, Device, day, random_op, under
-from pulse_page import BIG, PC, PHONE, STORE, cut_off, dump, paste, repeats, seed, server, texts
+from pulse_fakes import BACKLOG, ENDS, NOW, PARTS_BY_ENDS, PARTS_OF, TODAY, Device, day, random_op, under, waiting
+from pulse_page import BIG, FIRST, PC, PHONE, STORE, cut_off, dump, paste, repeats, seed, server, texts
 from test_pulse_calendar import Calendars, all_day, timed
 
 SOME = [('water the plants', day(0, 'd')), ('call the office', day(0, 'd'), ['ask about the form', 'and the fee']),
@@ -369,6 +369,7 @@ def test_ctrl_z_in_the_empty_add_box(pulse):
     w.type('one')
     w.key('Enter')
     assert len(w.lines('today')) == len(first) + 1
+    w.saved()                                           # an answer in the middle of a word makes Chrome undo it in two steps
     w.type('two')
     w.key('Control+z')                                  # the box's own typing first
     assert w.page.input_value('#add') == '' and len(w.lines('today')) == len(first) + 1
@@ -713,11 +714,17 @@ def test_the_top_row_names_the_day_in_view(pulse):
     assert named() == ['Wednesday 10']
 
 
+def quick_minutes(w):
+    """The page looks for a new day every 30 seconds. From here on it's every 0.3."""
+    w.context.add_init_script('const every = setInterval; window.setInterval = (f, ms) => every(f, ms === 30000 ? 300 : ms)')
+    w.page.reload()
+    w.page.wait_for_selector('#root .panel')
+
+
 def test_a_new_day_brings_the_list_and_the_top_row_to_today(pulse, clock):
     seed(*SOME, *[(f'line {n} of day {d}', day(d, 'd'), ['one', 'two']) for d in range(1, 8) for n in range(4)])
     w = pulse()
-    w.context.add_init_script('const every = setInterval; window.setInterval = (f, ms) => every(f, ms === 30000 ? 300 : ms)')
-    w.page.reload()
+    quick_minutes(w)
     w.page.click(f'#strip [data-key="{day(3)["day"]}"]')
     w.until("document.querySelector('.col.days').scrollTop > 100")
     clock.days_on(1)
@@ -1038,16 +1045,18 @@ def test_james_sets_when_a_part_of_the_day_ends(pulse, size):
     assert dump(w) == server() and in_order() == before and w.page.input_value('[data-end=week_d]') == '1500'
 
 
-def test_a_device_that_was_on_an_older_pulse_gets_when_the_parts_end(pulse):
-    """That one didn't know of them. It let them pass, and counted the change as one it had."""
+def test_a_device_that_was_on_an_older_pulse_gets_what_that_one_did_not_know(pulse):
+    """It let them pass, and counted the change as one it had."""
     w, other = pulse(), pulse()
     other.js("Pulse.setEnd('week_d', '1430')")
+    other.js("Pulse.op({kind: 'tab', tab: 'tablinks', name: 'Links'}); Pulse.op({kind: 'notes', tab: 'tablinks', text: 'a link'})")
     other.saved()
     w.caught_up(STORE.head().rev)
-    w.js("() => { const kept = Object.assign({}, Pulse.base()); delete kept.ends; Pulse.write('base', kept); }")
-    w.page.reload()
-    w.page.wait_for_selector('#root .panel')
-    w.until("Pulse.book().ends.week_d === '1430'")
+    for new in (['ends'], ['tabs', 'pads']):
+        w.js("new_ => { const kept = Object.assign({}, Pulse.base()); new_.forEach(k => delete kept[k]); Pulse.write('base', kept); }", new)
+        w.page.reload()
+        w.page.wait_for_selector('#root .panel')
+        w.until("Pulse.book().ends.week_d === '1430' && Pulse.padOf(Pulse.book(), 'tablinks').text === 'a link' && Pulse.tabsOf(Pulse.book()).length === 2")
 
 
 def test_undo_stays_longer_for_what_is_not_checked_off(pulse):
@@ -1156,6 +1165,270 @@ def test_notes(pulse):
     w.page.reload()
     w.page.wait_for_selector('.nv')
     assert 'wipers' in w.page.inner_text('.nv')
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_a_link_in_notes_with_words_of_its_own(pulse, size):
+    note = 'Log [Professional skills](https://example.com/d/1?tab=t.x) and (more)\n\t• [a (b)](https://example.com/w_(x)) https://example.com/plain, end'
+    seed(notes=note)
+    w = pulse(size=size)
+    assert w.page.inner_text('.nv').split('\n') == ['Log Professional skills and (more)', '• a (b) https://example.com/plain, end']
+    assert w.js("[...document.querySelectorAll('.nv a')].map(a => a.href)") == ['https://example.com/d/1?tab=t.x', 'https://example.com/w_(x)', 'https://example.com/plain']
+
+    def click_before(row, words):
+        # Where these words start, on the screen.
+        x, y = w.js("""([row, words]) => { const r = document.createRange(), walk = document.createTreeWalker(document.querySelectorAll('.nv > div')[row], NodeFilter.SHOW_TEXT);
+            while (walk.nextNode()) { const i = walk.currentNode.data.indexOf(words); if (i >= 0) { r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + 1); const b = r.getBoundingClientRect(); return [b.left + 1, b.top + b.height / 2]; } } }""", [row, words])
+        w.page.mouse.click(x, y)
+        w.page.wait_for_selector('.nt')
+        at = w.js("document.querySelector('.nt').selectionStart")
+        w.key('Escape')
+        return note[at:]
+
+    # The caret goes to the words clicked, whatever is hidden before them.
+    assert click_before(0, 'og').startswith('og [Pro') and click_before(0, 'and').startswith('and (more)')
+    assert click_before(1, 'end') == 'end'
+    box = w.page.locator('.nv > div').first.bounding_box()
+    w.page.mouse.click(box['x'] + box['width'] - 4, box['y'] + 4)       # after the end of a line
+    assert note[w.js("document.querySelector('.nt').selectionStart"):].startswith('\n\t•')
+    w.key('Escape')
+    if size == PC:
+        w.key('/')
+        w.type('professional')
+        assert w.page.locator('.hits .words').inner_text() == 'Log Professional skills and (more)'
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_nothing_covers_the_line_around_what_is_typed_in(pulse, size):
+    seed(('someday', BACKLOG), notes='one\ntwo')
+    w = pulse(size=size)
+    for where, box in (('.nv', '.nt'), ('#backlog .tx', '.ln.ed .tx')):
+        w.page.click(where)
+        inside, top = w.js("""box => { const x = document.querySelector(box), r = x.getBoundingClientRect();
+            return [getComputedStyle(x).boxShadow.includes('inset'), x.contains(document.elementFromPoint(r.left + 30, r.top + .5))]; }""", box)
+        assert inside and top, box
+        w.key('Escape')
+
+
+def tab(w, name):
+    return w.page.locator('.tab', has_text=re.compile(f'^{re.escape(name)}'))
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_tabs_above_notes(pulse, size):
+    seed(('someday', BACKLOG), notes='first notes')
+    w, other = pulse(size=size), pulse()
+
+    def add(name):
+        if size == PHONE:
+            w.page.click('[data-act=tabmenu]')
+            w.page.click('#menu button:has-text("Add a tab")')
+        else:
+            w.page.click('[data-act=addtab]')
+        w.type(name)
+
+    def names():
+        return [t.strip() for t in w.page.locator('.tab').all_inner_texts()]
+
+    add('Pulse  ideas ')
+    w.key('Enter')
+    assert names() == [FIRST, 'Pulse ideas'] and w.page.locator('#backlog').count() == 0
+    w.page.click('.nv')
+    w.type('an idea')
+    w.key('Escape')
+    add('nothing')
+    w.key('Escape')
+    add('')
+    w.key('Enter')
+    assert names() == [FIRST, 'Pulse ideas']
+    add('Links')
+    w.page.click('.nv')                                                  # clicking away keeps the name too
+    w.until("document.querySelectorAll('.tab').length === 3 && !document.querySelector('#tabname')")
+    w.key('Escape')
+    tab(w, 'Links').click()
+    w.page.click('.nv')
+    w.type('a link')
+    tab(w, FIRST).click()                                                # what's typed is kept
+    assert w.page.inner_text('.nv') == 'first notes' and w.lines('backlog') == [[0, 'someday']]
+    w.saved()
+    assert dump(w) == server() and server()[2] == [[FIRST, 'first notes'], ['Pulse ideas', 'an idea'], ['Links', 'a link']]
+    other.caught_up(STORE.head().rev)
+    assert dump(other) == server()
+    # Each device keeps which one it's on.
+    tab(w, 'Links').click()
+    w.page.reload()
+    w.page.wait_for_selector('.nv')
+    assert w.page.inner_text('.nv') == 'a link' and other.page.inner_text('.nv') == 'first notes' and cut_off(w.page) == []
+    # A name, for the first one as well.
+    for old, new in (('Links', 'Good links'), (FIRST, 'Now')):
+        if w.page.locator('.tab.on').inner_text() != old:                # a click on that one folds it
+            tab(w, old).click()
+        w.page.click('[data-act=tabmenu]')
+        w.page.click('#menu button:has-text("Rename")')
+        assert w.page.input_value('#tabname') == old
+        w.type(new)
+        w.key('Enter')
+    assert names() == ['Now', 'Pulse ideas', 'Good links']
+    w.page.click('[data-act=tabmenu]')
+    assert w.page.locator('#menu button:has-text("Delete")').count() == 0        # the first one stays
+    w.key('Escape')
+    # Off, and back with its notes.
+    tab(w, 'Good links').click()
+    w.page.click('[data-act=tabmenu]')
+    w.page.click('#menu button:has-text("Delete")')
+    assert names() == ['Now', 'Pulse ideas'] and w.page.inner_text('.nv') == 'first notes'
+    w.page.click('#toast button')
+    assert names() == ['Now', 'Pulse ideas', 'Good links'] and w.page.inner_text('.nv') == 'a link'
+    w.saved()
+    assert dump(w) == server()
+
+
+def test_undo_in_a_tab_is_about_that_tab(pulse):
+    seed(notes='first notes')
+    w = pulse()
+    w.page.click('[data-act=addtab]')
+    w.type('Links')
+    w.key('Enter')
+    w.page.click('.nv')
+    w.type('a link')
+    w.key('Escape')
+    tab(w, FIRST).click()
+    w.key('Control+z')                                                   # it goes to what it takes back
+    assert w.page.locator('.tab.on').inner_text() == 'Links' and w.js("Pulse.tabsOf(Pulse.book()).map(t => Pulse.padOf(Pulse.book(), t.id).text)") == ['first notes', '']
+    w.key('Control+z')
+    assert w.page.locator('.tab').count() == 1
+    w.saved()
+    assert dump(w) == server() and server()[1] == 'first notes'
+
+
+def test_a_tab_deleted_on_another_device_while_typing_there(pulse):
+    seed(notes='first notes')
+    w, other = pulse(), pulse()
+    w.page.click('[data-act=addtab]')
+    w.type('Links')
+    w.key('Enter')
+    w.page.click('.nv')
+    w.type('a link')
+    w.saved()
+    other.caught_up(STORE.head().rev)
+    drop = "() => { const t = Pulse.tabsOf(Pulse.book())[1]; Pulse.act(() => Pulse.op({kind: 'tab_gone', tab: t.id})); }"
+    other.js(drop)
+    other.saved()
+    w.caught_up(STORE.head().rev)
+    assert w.js("document.activeElement.id") == 'notes'
+    w.type(', another')                                                  # that brings it back
+    w.saved()
+    assert dump(w) == server() and server()[2][1] == ['Links', 'a link, another']
+    # Without typing on, it's gone once the caret leaves.
+    other.caught_up(STORE.head().rev)
+    other.js(drop)
+    other.saved()
+    w.caught_up(STORE.head().rev)
+    w.key('Escape')
+    assert w.page.locator('.tab').count() == 1 and w.page.inner_text('.nv') == 'first notes'
+    w.saved()
+    assert dump(w) == server()
+
+
+def test_search_and_drops_reach_a_tab_that_is_not_shown(pulse):
+    seed(*SOME, ('someday soon', BACKLOG))
+    head, dev = STORE.head(), Device('tabs')
+    STORE.save([dev.op('tab', tab='tablinks', name='Links'), dev.op('notes', tab='tablinks', text='one\nthe manual', over=0)], head.rev, head.list_id, NOW)
+    w = pulse()
+    w.key('/')
+    w.type('manual')
+    assert w.page.inner_text('.hits .where') == 'Links'
+    w.key('Enter')
+    w.page.wait_for_selector('.nv > .hit:has-text("the manual")')
+    # Backlog isn't there now, but a line can still go to it: on the first tab.
+    row = w.line('a third thing')
+    row.hover()
+    grip, there = row.locator('.grip').bounding_box(), tab(w, FIRST).bounding_box()
+    w.page.mouse.move(grip['x'] + 4, grip['y'] + 8)
+    w.page.mouse.down()
+    w.page.mouse.move(there['x'] + 20, there['y'] + 10, steps=5)
+    assert w.page.locator('.tab.lit').count() == 1
+    w.page.mouse.up()
+    assert 'Moved to Backlog' in w.page.inner_text('#toast') and w.page.locator('.tab.on').inner_text() == 'Links'
+    w.key('/')
+    w.type('someday')
+    w.key('Enter')
+    w.page.wait_for_selector('#backlog .ln.hit')
+    assert w.lines('backlog') == [[0, 'a third thing'], [0, 'someday soon']]
+
+
+def test_notes_and_backlog_fold_together_on_the_phone(pulse):
+    seed(('someday', BACKLOG), notes='first notes')
+    w = pulse(size=PHONE)
+    w.page.tap('.tab.on')
+    assert w.page.locator('.nv').count() == w.page.locator('#backlog').count() == 0
+    assert w.page.inner_text('.tab.on').split() == ['Notes', '+', 'Backlog', '1'] and cut_off(w.page) == []
+    w.page.reload()
+    w.page.wait_for_selector('.tab')
+    assert w.page.locator('.nv').count() == 0
+    w.page.tap('.tab.on')
+    assert w.page.locator('.nv').count() == w.page.locator('#backlog').count() == 1
+    assert w.page.locator('#backlog .dayh .fold').count() == 0
+    # On the PC each folds by itself.
+    pc = pulse()
+    pc.page.click('.tab.on')
+    assert pc.page.locator('.nv').count() == 0 and pc.lines('backlog') == [[0, 'someday']]
+
+
+def age(w, text):
+    """What a Backlog line says about its days, and whether that's in red."""
+    chip = w.line(text).locator('.age')
+    return (chip.inner_text(), 'old' in chip.get_attribute('class').split()) if chip.count() else None
+
+
+@pytest.mark.parametrize('size', [PC, PHONE])
+def test_backlog_says_how_many_days(pulse, clock, size):
+    seed(*SOME, ('a week', waiting(7), ['under it']), ('longer', waiting(8)), ('shows to watch', {**BACKLOG, 'day': None}))
+    w = pulse(size=size)
+    assert [age(w, t) for t in ('a week', 'longer', 'shows to watch', 'under it')] == [('7d', False), ('8d', True), None, None]
+    w.page.evaluate("Pulse.op({kind: 'move', line: Object.values(Pulse.book().rows).find(r => r.text === 'a third thing').id, to: {place: 'backlog'}, after: null}); Pulse.draw()")
+    assert age(w, 'a third thing') == ('0d', False)
+    # It has been on his mind for 10 days already.
+    w.line('a third thing').locator('.age').click()
+    w.page.click('#menu [aria-label="One day more"]')
+    assert age(w, 'a third thing') == ('1d', False)
+    w.page.fill('#menu input', '10')
+    assert age(w, 'a third thing') == ('10d', True)
+    w.page.press('#menu input', 'Enter')
+    assert w.page.locator('#menu').count() == 0
+    w.js('Pulse.undo()')                                                 # one step, however it was set
+    assert age(w, 'a third thing') == ('0d', False)
+    # Not counted, and counted again.
+    w.line('longer').locator('.age').click()
+    w.page.click('#menu button:has-text("count the days")')
+    assert age(w, 'longer') is None
+    w.page.click('#toast button')
+    assert age(w, 'longer') == ('8d', True)
+    if size == PC:
+        w.line('shows to watch').hover()
+        w.line('shows to watch').locator('[data-act=menu]').click()
+        w.page.click('#menu button:has-text("Count the days")')
+        assert age(w, 'shows to watch') == ('0d', False)
+        # The other half of a line has waited as long. A new line hasn't.
+        w.edit('longer')
+        w.key('ArrowLeft', 'ArrowLeft', 'Enter', 'Escape')
+        w.page.click('#backlog [data-act=newline]')
+        w.type('brand new')
+        w.key('Escape')
+        assert (age(w, 'long'), age(w, 'er'), age(w, 'brand new')) == (('8d', True), ('8d', True), ('0d', False))
+        # Its place in the list is another matter.
+        w.edit('a week')
+        w.key('Alt+ArrowDown', 'Escape')
+        assert age(w, 'a week') == ('7d', False)
+    w.saved()
+    assert dump(w) == server()
+    quick_minutes(w)
+    assert age(w, 'a week') == ('7d', False)
+    clock.days_on(1)
+    STORE.forget()
+    w.js('Pulse.sync()')
+    w.until("""[...document.querySelectorAll('#backlog .ln')].some(line => line.querySelector('.tx').textContent === 'a week'
+        && line.querySelector('.age').matches('.old') && line.querySelector('.age').textContent === '8d')""")
 
 
 def test_undo_and_earlier_versions_of_notes(pulse):
@@ -2079,7 +2352,7 @@ class Hands:
         """Every word in this window's list, checked off and deleted lines too.
         One can be typed right up against another, with no space."""
         return set(re.findall(r'(?:pc|ph)\d{4}', self.w.js(
-            "JSON.stringify([Object.values(Pulse.book().rows).map(r => r.text), Pulse.book().notes.text])")))
+            "JSON.stringify([Object.values(Pulse.book().rows).map(r => r.text), Pulse.book().notes.text, Pulse.book().pads])")))
 
     def click(self, css, what='', **how):
         """Click any one of these (`what`: a part of it), wherever it is."""
@@ -2099,8 +2372,8 @@ class Hands:
 
     def act(self):
         w, rng = self.w, self.rng
-        kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave', 'repeat', 'ends'],
-                           [5, 10, 6, 8, 2, 2, 1, 4, 3, 2, 3, 2, 1])[0]
+        kind = rng.choices(['add', 'type', 'enter', 'move', 'check', 'undo', 'delete', 'notes', 'drag', 'backlog', 'leave', 'repeat', 'ends', 'tab', 'days'],
+                           [5, 10, 6, 8, 2, 2, 1, 6, 3, 2, 3, 2, 1, 5, 2])[0]
         if kind == 'add':
             w.add_box()
             w.page.select_option('#where', index=rng.choice([0, 0, 0, 1, 3, 8]))
@@ -2147,6 +2420,16 @@ class Hands:
             if w.page.locator('.set').count():
                 self.click('.cell button')
                 w.page.click('#setb')
+        elif kind == 'tab':                     # another one, a new one, its name, or away with it
+            self.click('.tab')
+            if rng.random() < .4 and self.click('[data-act=tabmenu]') and self.click('#menu > button') and w.page.locator('#tabname').count():
+                w.type(f'tab {rng.randint(1, 99)}')
+                w.key(rng.choice(['Enter', 'Enter', 'Escape']))
+        elif kind == 'days' and self.click('.age') and w.page.locator('#menu input').count():
+            w.page.fill('#menu input', str(rng.randint(0, 30)))
+            if rng.random() < .3:
+                self.click('#menu > button')
+            w.key('Escape')
         elif kind == 'ends':                    # when WORK or DAY is over: the 1430 lines go along
             w.key('Escape')
             w.page.click('#setb')
@@ -2223,7 +2506,9 @@ def test_500_edits_in_two_windows_on_a_bad_line_and_a_restart(pulse, live_server
         assert h.w.js('Pulse.refused()') == []
     with pulse_store.db_cursor() as (_conn, cursor):
         cursor.execute(f"SELECT text FROM {STORE.lines}")
-        kept = ' '.join(row[0] for row in cursor.fetchall()) + ' ' + want[1]
+        kept = ' '.join(row[0] for row in cursor.fetchall())
+        cursor.execute(f"SELECT v FROM {STORE.kv} WHERE k LIKE 'notes%'")
+        kept += ' '.join(row[0] for row in cursor.fetchall())
         cursor.execute(f"SELECT COUNT(*) FROM {STORE.changes}")
         changes = cursor.fetchone()[0]
         missing = {word for h in hands for word in h.typed - h.taken_back if word not in kept}

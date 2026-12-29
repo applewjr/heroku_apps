@@ -23,6 +23,7 @@ from functions import pulse_days, pulse_store  # noqa: E402
 from pulse_fakes import NOW, RULE_PLACE, Device, under  # noqa: E402
 
 STORE = pulse_store.PRACTICE
+FIRST = 'Notes + Backlog'           # the first tab's name, until James gives it another
 PC, BIG, PHONE = (1280, 800), (2560, 1300), (402, 874)
 # The page uses each system's own font, and CI's is a lot wider than Windows's:
 # what fitted on a PC was cut off there. Verdana (Windows) and DejaVu Sans (CI)
@@ -196,7 +197,8 @@ def dump(window):
     book = window.js("Pulse.book()")
     rows = sorted((r['id'], r['place'], r['day'], r['part'], r['parent'], r['pos'], r['text'])
                   for r in book['rows'].values() if r['state'] == 'open')
-    return json.loads(json.dumps(rows)), book['notes']['text']
+    pads = window.js("Pulse.tabsOf(Pulse.book()).map(t => [t.name, Pulse.padOf(Pulse.book(), t.id).text])")
+    return json.loads(json.dumps(rows)), book['notes']['text'], pads
 
 
 def seed(*lines, notes=None):
@@ -239,11 +241,12 @@ def repeats(*some):
 
 
 def server():
-    """The server's open lines and Notes, as pulse_page.dump() has them."""
+    """The server's open lines, Notes and tabs, as pulse_page.dump() has them."""
     found = STORE.everything()
     rows = sorted([r['id'], r['place'], r['day'], r['part'], r['parent'], r['pos'], r['text']]
                   for r in found['lines'] if r['state'] == 'open')
-    return rows, found['notes']
+    tabs = found['tabs'] if found['tabs'] and not found['tabs'][0]['id'] else [{'id': '', 'name': FIRST}, *found['tabs']]
+    return rows, found['notes'], [[tab['name'], tab.get('notes', found['notes'])] for tab in tabs]
 
 
 def texts():

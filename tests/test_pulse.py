@@ -21,7 +21,7 @@ import config
 import extensions
 from functions import pulse_code, pulse_days, pulse_ops, pulse_store
 from routes import pulse
-from pulse_fakes import BACKLOG, ENDS, NOW, PARTS_BY_ENDS, PARTS_OF, RULE_PLACE, TODAY, Device, Lite, MySQL, day, random_op, under
+from pulse_fakes import BACKLOG, ENDS, NOW, PARTS_BY_ENDS, PARTS_OF, RULE_PLACE, TODAY, Device, Lite, MySQL, day, random_op, under, waiting
 from support import _admin_headers
 
 
@@ -276,6 +276,68 @@ def test_notes_typed_on_both_devices_keep_both():
     assert notes_after(('phone', 'a\nb\ntheirs', NOW), ('pc', 'mine\na\nb', EARLIER)) == 'a\nb\ntheirs' + S + 'mine'
 
 
+def test_backlog_knows_since_when_a_line_waits(abc):
+    def since(line):
+        return abc.book.rows[line]['day']
+    abc.do(abc.pc.op('move', A, to=BACKLOG, after=None))
+    abc.do(abc.pc.op('move', B, to=waiting(10), after=None))
+    assert (since(A), since(B)) == (TODAY, TODAY - timedelta(10)) and abc.shape(BACKLOG) == ['b', 'a']
+    abc.do(abc.pc.op('move', B, to=BACKLOG, after=A))                    # only its order changes
+    assert since(B) == TODAY - timedelta(10) and abc.shape(BACKLOG) == ['a', 'b']
+    abc.do(abc.pc.op('move', B, to={**BACKLOG, 'day': None}, after=A))   # not counted
+    abc.do(abc.pc.op('move', B, to=BACKLOG, after=None))
+    assert since(B) is None
+    abc.do(abc.pc.op('move', B, to=day(), after=None))                   # back on a day, and there again: from today
+    abc.do(abc.pc.op('move', B, to=BACKLOG, after=None))
+    assert since(B) == TODAY
+    for wrong in ('soon', 5, ['2027-01-01']):
+        with pytest.raises(pulse_ops.Refused):
+            abc.do(abc.pc.op('move', B, to={**BACKLOG, 'day': wrong}))
+
+
+IDEAS, LINKS = 'tabideas', 'tablinks'
+
+
+def test_tabs_and_the_notes_on_them():
+    p = Paper()
+
+    def names():
+        return [(tab['id'], tab['name']) for tab in p.book.tabs if not tab.get('gone')]
+
+    p.do(p.pc.op('notes', text='the first', over=0))
+    p.do(p.pc.op('tab', tab=IDEAS, name='  Pulse \n ideas '))
+    p.do(p.pc.op('tab', tab=LINKS, name='Links'))
+    p.do(p.pc.op('tab', name='Here'))                                   # the first one, named
+    assert names() == [('', 'Here'), (IDEAS, 'Pulse ideas'), (LINKS, 'Links')]
+    # Each tab's notes are its own, also when both devices type.
+    p.do(p.phone.op('notes', tab=IDEAS, text='theirs', over=0))
+    p.do(p.pc.op('notes', tab=IDEAS, text='mine', over=0), at=LATER)
+    assert p.book.pads[IDEAS][0] == 'mine' + pulse_ops.NOTES_OTHER + 'theirs' and p.book.notes[0] == 'the first'
+    # Off and back again, with its notes. Typing there on a device that didn't know brings it back too.
+    p.do(p.pc.op('tab_gone', tab=IDEAS))
+    assert names() == [('', 'Here'), (LINKS, 'Links')]
+    p.do(p.pc.op('tab_back', tab=IDEAS))
+    assert names()[1] == (IDEAS, 'Pulse ideas') and p.book.pads[IDEAS][0].startswith('mine')
+    p.do(p.pc.op('tab_gone', tab=IDEAS))
+    p.do(p.phone.op('notes', tab=IDEAS, text='more', over=p.book.pads[IDEAS][1]), at=LATER)
+    assert names()[1] == (IDEAS, 'Pulse ideas') and p.book.pads[IDEAS][0] == 'more'
+
+
+def test_a_tab_that_cannot_be_changes_nothing():
+    p = Paper()
+    p.do(p.pc.op('tab', tab=IDEAS, name='Ideas'))
+    for n in range(pulse_ops.TABS_MAX - 1):
+        p.do(p.pc.op('tab', tab=f'tabnumber{n}', name='x' * pulse_ops.TAB_MAX))
+    before = json.dumps(p.book.tabs)
+    for op in [p.pc.op('tab', tab=LINKS, name='one too many'), p.pc.op('tab', tab=IDEAS, name=' '), p.pc.op('tab', tab=IDEAS),
+               p.pc.op('tab', tab=IDEAS, name='x' * 41), p.pc.op('tab', tab='no id', name='x'), p.pc.op('tab_gone'), p.pc.op('tab_gone', tab=LINKS),
+               p.pc.op('tab_back', tab=LINKS), p.pc.op('notes', tab=LINKS, text='x', over=0), p.pc.op('notes', tab=5, text='x', over=0)]:
+        with pytest.raises(pulse_ops.Refused):
+            p.do(op)
+        assert json.dumps(p.book.tabs) == before and not p.book._tabs_new, op
+    p.do(p.pc.op('tab', name='The first can still get a name'))
+
+
 def test_what_cannot_be_done_changes_nothing(abc):
     before = json.dumps(abc.book.rows, default=str, sort_keys=True)
     pc = abc.pc
@@ -478,6 +540,86 @@ def test_earlier_notes_can_be_read_again(db):
     assert TRY.notes_before(10 ** 6) == ''
 
 
+def test_tabs_are_kept_sent_and_put_back(db):
+    pc = Device('pc')
+    save([pc.op('notes', text='first', over=0), pc.op('tab', tab=IDEAS, name='Ideas'), pc.op('notes', tab=IDEAS, text='é an idea', over=0)])
+    rev = whole()['rev']
+    assert whole()['tabs'] == [{'id': IDEAS, 'name': 'Ideas'}] and {k: v['text'] for k, v in whole()['pads'].items()} == {IDEAS: 'é an idea'}
+    # Only what's new goes to a device that has the rest.
+    news = save([pc.op('tab', tab=LINKS, name='Links'), pc.op('notes', tab=LINKS, text='a link', over=0)], since=rev, list_id=whole()['list'])
+    assert list(news['pads']) == [LINKS] and len(news['tabs']) == 2 and 'notes' not in news
+    file = json.loads(json.dumps(TRY.everything()))
+    assert file['tabs'] == [{'id': IDEAS, 'name': 'Ideas', 'notes': 'é an idea'}, {'id': LINKS, 'name': 'Links', 'notes': 'a link'}]
+
+    def texts():
+        got = whole()
+        return {tab['name']: got['pads'][tab['id']]['text'] for tab in got['tabs'] if not tab.get('gone')}
+
+    save([pc.op('tab_gone', tab=LINKS), pc.op('tab', tab='tabother', name='Other'), pc.op('notes', tab='tabother', text='since then', over=0)])
+    assert texts() == {'Ideas': 'é an idea', 'Other': 'since then'} and 'Links' not in json.dumps(TRY.everything())
+    # A file from before there were tabs leaves them alone. One with tabs takes their place, and nothing is lost.
+    TRY.restore({name: value for name, value in file.items() if name != 'tabs'}, NOW)
+    assert texts() == {'Ideas': 'é an idea', 'Other': 'since then'}
+    TRY.restore(file, NOW)
+    assert texts() == {'Ideas': 'é an idea', 'Links': 'a link'}
+    found = [(v['tab'], TRY.notes_before(v['rev'])) for v in TRY.earlier_notes()]
+    assert sorted(found) == [('', 'first'), ('', 'first'), ('Links', 'a link'), ('Other', 'since then')]      # Ideas is as it was
+    TRY.restore({**file, 'tabs': []}, NOW)
+    assert texts() == {}
+
+
+def test_a_restore_only_counts_as_a_change_for_the_tabs_it_changed(db, monkeypatch):
+    pc, clock = Device('pc'), [NOW]
+    monkeypatch.setattr(pulse_store, 'utc_now', lambda: clock[0].astimezone(timezone.utc).replace(tzinfo=None))
+
+    def at(hours):
+        clock[0] = NOW + timedelta(hours=hours)
+        return clock[0]
+
+    def write(hours, **texts):
+        now, head = at(hours), TRY.head()
+        ops = [pc.op('notes', tab=tab, text=text, over=10 ** 6, at=now) for tab, text in texts.items()]
+        assert all(r['ok'] for r in TRY.save(ops, head.rev, head.list_id, now)['results'])
+
+    save([pc.op('tab', tab=IDEAS, name='Ideas'), pc.op('tab', tab=LINKS, name='Links')])
+    write(0, **{IDEAS: 'ideas', LINKS: 'links in the file'})
+    file = json.loads(json.dumps(TRY.everything()))
+    write(1, **{LINKS: 'links later'})
+    TRY.restore({name: value for name, value in file.items() if name != 'tabs'}, at(2))        # changes neither
+    TRY.restore(file, at(3))                                                                # changes Links
+    write(4, **{IDEAS: 'x', LINKS: 'y'})
+    found = [(v['tab'], TRY.notes_before(v['rev']), v['at']) for v in TRY.earlier_notes() if v['tab']]
+    since = lambda hours: (NOW + timedelta(hours=hours)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    assert sorted(found) == [('Ideas', 'ideas', since(0)), ('Links', 'links in the file', since(0)),
+                             ('Links', 'links in the file', since(3)), ('Links', 'links later', since(1))]
+
+
+def test_a_download_with_more_tabs_than_can_be_added_can_be_put_back(db):
+    pc = Device('pc')
+    save([pc.op('tab', tab='', name='First')] + [pc.op('tab', tab=f'tabnumber{n:02}', name=f'T{n}') for n in range(pulse_ops.TABS_MAX)])
+    save([pc.op('tab_gone', tab='tabnumber00'), pc.op('tab', tab=LINKS, name='Links'),
+          pc.op('notes', tab='tabnumber00', text='typed where it was gone', over=0)])
+    answer = save([pc.op('tab', tab=IDEAS, name='one too many')])
+    assert not answer['results'][0]['ok']
+    before = whole()
+    assert len(before['tabs']) == pulse_ops.TABS_MAX + 2
+    TRY.restore(json.loads(json.dumps(TRY.everything())), NOW)
+    assert (whole()['tabs'], {k: v['text'] for k, v in whole()['pads'].items()}) == (before['tabs'], {k: v['text'] for k, v in before['pads'].items()})
+
+
+def test_a_tab_taken_off_is_cleared_after_90_days(db):
+    pc = Device('pc')
+    old = NOW - timedelta(100)
+    TRY.save([pc.op('tab', tab=IDEAS, name='Ideas', at=old), pc.op('tab', tab=LINKS, name='Links', at=old),
+              pc.op('notes', tab=LINKS, text='kept', over=0, at=old), pc.op('notes', tab=IDEAS, text='gone', over=0, at=old),
+              pc.op('tab_gone', tab=IDEAS, at=old)], 0, '', old)
+    TRY.forget_old(NOW - timedelta(50))
+    assert set(whole()['pads']) == {IDEAS, LINKS}
+    save([pc.op('notes', text='x', over=0)])
+    TRY.forget_old(NOW)
+    assert whole()['tabs'] == [{'id': LINKS, 'name': 'Links'}] and set(whole()['pads']) == {LINKS}
+
+
 def test_a_saved_change_whose_answer_was_lost_is_not_lost_in_a_restore(db):
     # The device still has all of these waiting: it can't know they were saved.
     pc = Device('pc')
@@ -565,7 +707,8 @@ def test_a_file_that_makes_no_sense_changes_nothing(lite):
     line = {'id': B, 'place': 'day', 'day': '2027-03-10', 'part': 'e', 'pos': 1, 'text': 'b'}
     for file in [None, {}, {'lines': 'x'}, {'lines': [1]}, {'lines': [{**line, 'day': None}]}, {'lines': [line, line]},
                  {'lines': [{**line, 'place': 'sub', 'parent': C}]}, {'lines': [{**line, 'pos': '1'}]},
-                 {'lines': [line], 'notes': 5}, {'lines': [{**line, 'state': 'gone'}]}, {'lines': [line], 'ends': {'week_d': '0500'}}]:
+                 {'lines': [line], 'notes': 5}, {'lines': [{**line, 'state': 'gone'}]}, {'lines': [line], 'ends': {'week_d': '0500'}},
+                 {'lines': [line], 'tabs': 5}, {'lines': [line], 'tabs': {}}, {'lines': [line], 'tabs': ''}, {'lines': [line], 'tabs': [{'id': IDEAS, 'name': ''}]}, {'lines': [line], 'tabs': [{'id': IDEAS, 'name': 'x'}]}]:
         with pytest.raises(pulse_ops.Refused):
             TRY.restore(file, NOW)
     assert shape(whole()['lines'], day()) == ['a']

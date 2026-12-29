@@ -10,7 +10,7 @@
   var MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], calm = matchMedia("(prefers-reduced-motion: reduce)");
   var LONG_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   var small = matchMedia("(max-width: 700px)"), $ = function (id) { return document.getElementById(id); }, root = $("root");
-  var S = { rows: {}, notes: { text: "", rev: 0 } };     // the list as shown: P.replay(), and a new line not typed in yet
+  var S = { rows: {}, notes: { text: "", rev: 0 }, tabs: [], pads: {} };     // the list as shown: P.replay(), and a new line not typed in yet
   var view = "week", hist = [], today = P.today();
   P.grace = 3000;                               // a checked line and its message stay this long after the last check
   P.stay = 6000;                                // any other message with Undo
@@ -28,20 +28,24 @@
   /* ---------------------------------------------------------------- changes, and taking them back */
   var group = null;
   function refresh() {
-    S = P.replay(); if (!edit) return;
+    S = P.replay();
+    if (noting && noting.tab && !hasTab(noting.tab)) { P.apply(S, { kind: "tab_back", tab: noting.tab }); noting.held = true; }      // taken off on another device: like a line, below
+    if (!edit) return;
     if (edit.draft) { P.apply(S, edit.draft); if (edit.rule) P.apply(S, { kind: "rule", line: edit.id, set: edit.rule }); return; }
     // Closed on another device, or a day its repeat isn't due anymore. It stays
     // while the caret is in it, and typing in it brings it back.
     var row = S.rows[edit.id]; if (row && row.state !== "open" && !isStruck(edit.id)) { P.reopen(S, row); edit.held = true; }
   }
   function op(o) {
-    var row = S.rows[o.line], back = null;
+    var row = S.rows[o.line], back = null; if (o.to && !(row && row.place === "backlog")) o.to = waits(o.to);
     if (o.kind === "add") back = { kind: "remove", line: o.line };
     if (o.kind === "text") { back = { kind: "text", line: o.line, text: row.text, from: o.text }; if (!("over" in o)) Object.assign(o, P.over(o.line)); }
     if (o.kind === "move") { back = P.where(S, row); back.kind = "move"; back.line = o.line; }
     if (back && row && untouched(row)) back.own = 0;
     if (o.kind === "rule") back = unrule(o);
-    if (o.kind === "notes") { back = { kind: "notes", text: S.notes.text, from: o.text }; Object.assign(o, P.over("")); }
+    if (o.kind === "notes") { back = noteOp(o.tab, { text: noteText(o.tab), from: o.text }); Object.assign(o, P.over("", o.tab)); }
+    if (o.kind === "tab") back = o.tab && !hasTab(o.tab) ? { kind: "tab_gone", tab: o.tab } : { kind: "tab", tab: o.tab, name: tabName(o.tab) };
+    if (o.kind === "tab_gone" || o.kind === "tab_back") back = { kind: o.kind === "tab_gone" ? "tab_back" : "tab_gone", tab: o.tab };
     if (o.kind === "ends") { back = { kind: "ends", set: {} }; for (var name in o.set) back.set[name] = S.ends[name]; }
     if (o.kind === "check" || o.kind === "remove") o.seen = seenAt(o.line);
     P.push(o); P.apply(S, o); if (o.kind !== "add") P.tidy(S);
@@ -52,6 +56,8 @@
     if (group && back) group.unshift(back);
     return o;
   }
+  /* A line that gets to Backlog waits there from today on. */
+  function waits(to) { return to.place === "backlog" && !("day" in to) ? { place: "backlog", day: P.today() } : to; }
   /* The lines a check or remove is about, as this screen has them now. */
   function seenAt(id) { return [id].concat(P.under(S, id)); }
   function untouched(row) { return !!row.series && !row.own; }         // a repeat's line that was never changed by hand
@@ -71,8 +77,9 @@
     // would drop what was added, or open the line again.
     var moved = back.some(function (o) { var first = o.kind === "text" && !looked[o.line], row = S.rows[o.line]; looked[o.line] = 1; return first && (!row || row.text !== o.from || !/^(open|miss)$/.test(row.state)); });
     if (moved) { draw(); toast("That line has changed since, so it stays as it is"); return; }
-    if (back[0].kind === "notes" && S.notes.text !== back[0].from) { draw(); toast("Notes have changed since, so they stay as they are"); return; }
+    if (back[0].kind === "notes" && noteText(back[0].tab) !== back[0].from) { draw(); toast("Notes have changed since, so they stay as they are"); return; }
     back.forEach(function (o) { if (o.line && !S.rows[o.line] && o.kind !== "check") return; delete o.from; op(o); if (o.kind === "uncheck") delete struck[o.undoes]; });
+    if (/^(notes|tab|tab_back)$/.test(back[0].kind)) goTab(back[0].tab);
     hideToast(); draw(); return back;
   }
   P.undo = undo;
@@ -128,7 +135,7 @@
       });
     });
     draw(); var late = night && "at the end of " + nice(night) + ", which lasts until 0300";
-    if (n > 1) toast("Pasted " + n + " lines" + (late ? ". After midnight is " + late : ""), true); else if (late) toast("Added " + late, true);
+    if (n > 1) toast("Pasted " + n + " lines" + (late ? ". After midnight is " + late : ""), true); else if (late) toast("Added " + late, true); else if (day === "backlog" && !$("backlog")) toast("Added to Backlog", true);
   }
   /* Lines with the ones under them, one after another. Says how many. */
   function lay(lines, to, after) {
@@ -266,7 +273,7 @@
      note's lines don't say so: their event does. */
   function googles(l) {
     var top = l; while (top && top.place === "sub") top = S.rows[top.parent];
-    if (!l.cal || P.isNote(l) || !l.cal_day || !top || l.cal_day === top.day || top.day && l.cal_day === P.shownOn(top.day)) return "";
+    if (!l.cal || P.isNote(l) || !l.cal_day || !top || top.place === "day" && (l.cal_day === top.day || l.cal_day === P.shownOn(top.day))) return "";
     return "Google: " + DAYS[P.dow(l.cal_day)] + " " + md(l.cal_day);
   }
 
@@ -295,9 +302,9 @@
   function subs(l) { return L.sub[l.id] || []; }
   function count(l) { return subs(l).reduce(function (s, x) { return s + 1 + count(x); }, 0); }
   function arrow(open, what, act) { return btn("fold" + (open ? " open" : ""), "", act, (open ? "Fold " : "Open ") + what); }
-  function drawHead(to, k, name, lines, extra) {
-    var closed = !!shut[k], head = key(el("div", "dayh"), "h"), more = lines.filter(function (l) { return subs(l).length; }), open = more.some(function (l) { return !isFolded(l.id); });
-    head.append(arrow(!closed, name, "shut"), btn("nm", name, "shut", (closed ? "Open " : "Fold ") + name));
+  function drawHead(to, k, name, lines, extra, still) {       // still: it doesn't fold by itself
+    var closed = !still && !!shut[k], head = key(el("div", "dayh"), "h"), more = lines.filter(function (l) { return subs(l).length; }), open = more.some(function (l) { return !isFolded(l.id); });
+    if (still) head.append(el("b", "nm", name)); else head.append(arrow(!closed, name, "shut"), btn("nm", name, "shut", (closed ? "Open " : "Fold ") + name));
     extra.forEach(function (x) { if (x) head.append(x); });
     if (!closed && more.length) head.append(btn("lnk", open ? "fold" : "open", "foldall", open ? "Fold every line here" : "Open every line here"));
     to.append(head); return closed;
@@ -322,9 +329,14 @@
       if (d === 0 && week().indexOf(next) >= 0) { var b = btn("", "\u2192", "send", "Move to " + (next === today ? "today" : DAYS[P.dow(next)])); b.dataset.to = next; tools.append(b); }
       tools.append(btn("", "\u22EF", "menu", "Move or repeat")); body.append(tools);
     }
-    row.append(gut, body); to.append(row);
+    row.append(gut, body); if (day === "backlog" && d === 0 && l.day) row.append(drawAge(l)); to.append(row);
     if (open) more.forEach(function (x) { drawLine(to, x, d + 1, day); });
   }
+  /* How many days a line has been in Backlog, red past a week. James can set it,
+     or have a line not counted (its day is null then). */
+  var OLD = 7;
+  function waited(l) { return Math.max(0, P.gap(l.day, today)); }
+  function drawAge(l) { var n = waited(l); return btn("age" + (n > OLD ? " old" : ""), n + "d", "age", "Waiting for " + n + (n === 1 ? " day" : " days") + ". Click to change it"); }
   function drawDay(day) {
     var to = key(el("div", "panel" + (day === today ? " big" : "") + (day === seen ? " seen" : "")), "d:" + day), d = L.days[day], all = d.a.concat(d.m, d.d, d.e), now = day === today ? P.partAt(day, P.clock(), S.ends) : "";
     to.dataset.day = day; to.dataset.p = "e"; to.id = "d" + day;
@@ -349,9 +361,9 @@
     return to;
   }
   P.drawRepeat = function (to, l) { drawLine(to, l, 0, "rule"); };      // for Settings
-  function drawBox(k, name, lines, note, button) {        // Backlog, Later
+  function drawBox(k, name, lines, button, still) {        // Backlog, Later
     var b = key(el("div", "panel"), k); b.dataset.day = k; b.id = k;
-    if (!drawHead(b, k, name, lines, [el("span", "ct", lines.length + note), button])) lines.forEach(function (l) { drawLine(b, l, 0, k); });
+    if (!drawHead(b, k, name, lines, [el("span", "ct", String(lines.length)), button], still)) lines.forEach(function (l) { drawLine(b, l, 0, k); });
     return b;
   }
   function drawRefused() {
@@ -365,13 +377,14 @@
   var drawing = false, dragging = false, scrolls = {};
   function draw(how) {
     if (dragging) return;
-    how = how || {}; today = P.today(); L = sorted(); drawing = true;
+    how = how || {}; today = P.today(); L = sorted(); drawing = true; if (!hasTab(tab)) tab = ""; if (naming && !naming.fresh && !hasTab(naming.tab)) naming = null;
     var layout = view + (small.matches ? "-phone" : "-pc") + (P.erased ? "-erased" : ""), fresh = document.createDocumentFragment();
     if (P.erased) { /* nothing: this device let go of the list */ } else if (view === "set") fresh.append(P.drawSettings()); else {
       var wrap = key(el("div", "wrap"), "wrap"), left = small.matches ? wrap : key(el("div", "col days"), "days"), right = small.matches ? wrap : key(el("div", "col side"), "side");
       if (P.refused().length) right.append(drawRefused());
-      right.append(drawNotes(), drawBox("backlog", "Backlog", L.backlog, ", no date", btn("lnk", "+ add", "newline", "Add a line to Backlog")));
-      if (L.later.length) right.append(drawBox("later", "Later", L.later, ""));
+      right.append(drawNotes());
+      if (!tab && !(small.matches && shut.notes)) right.append(drawBox("backlog", "Backlog", L.backlog, btn("lnk", "+ add", "newline", "Add a line to Backlog"), small.matches));      // on the phone it opens and closes with Notes
+      if (!tab && L.later.length) right.append(drawBox("later", "Later", L.later));
       week().forEach(function (day) { left.append(drawDay(day)); });
       if (!small.matches) wrap.append(left, drawSplit(), right);
       fresh.append(wrap);
@@ -405,7 +418,7 @@
       if (was !== at && was === typed) while (at && at !== was) { var gone = at; at = at.nextSibling; gone.remove(); }
       if (was === at) at = at.nextSibling; else old.insertBefore(was, at);
       if (was.className === "nt" && n.className === "nt") return;
-      if (/^(wrap|col|panel|set|others|rules|rule|what)\b/.test(n.className)) {
+      if (/^(wrap|col|panel|tabs|set|others|rules|rule|what)\b/.test(n.className)) {
         if (was.className !== n.className) was.className = n.className;
         patch(was, n);
       } else if (was === typed && n.classList.contains("ed")) {
@@ -516,40 +529,101 @@
   function sync() { var s = P.status(), x = $("sync"), words = x.lastElementChild.firstChild; if (x.className !== "sync " + s[0]) x.className = "sync " + s[0]; if (words.data !== s[1]) words.data = s[1]; }
   function glide(x, block) { x.scrollIntoView({ block: block, behavior: calm.matches ? "auto" : "smooth" }); }
   function jump(day) { if (shut[day]) { delete shut[day]; keepFolds(); draw(); } pinned = day; mark(); glide($("d" + day), "start"); }
-  function show(what, rule) { endEdit(); endNotes(); pickNone(); view = what; if (what === "set") P.openSettings(rule); draw(); }      // rule: the repeat to mark there
+  function show(what, rule) { endNaming(true); endEdit(); endNotes(); pickNone(); view = what; if (what === "set") P.openSettings(rule); draw(); }      // rule: the repeat to mark there
   P.show = show;
 
+  /* ---------------------------------------------------------------- the tabs above Notes */
+  /* The first one has Notes and Backlog, the ones James adds have notes only.
+     The one that shows folds what's under it, like a day's name does: on the
+     phone Backlog too. Which one that is, each device keeps for itself. */
+  var tab = P.read("tab") || "", naming = null;  // while a name is typed: {tab, fresh: not added yet, was}
+  function hasTab(id) { return P.tabsOf(S).some(function (t) { return t.id === (id || ""); }); }
+  function tabName(id) { return P.tabsOf(S).filter(function (t) { return t.id === (id || ""); })[0].name; }
+  function goTab(id) { tab = id || ""; P.write("tab", tab); if (shut.notes) { delete shut.notes; keepFolds(); } }
+  function drawTabs(closed) {
+    var row = key(el("div", "tabs dayh"), "h"), all = P.tabsOf(S); if (naming && naming.fresh) all.push({ id: naming.tab });
+    all.forEach(function (t) {
+      var on = t.id === tab, x;
+      if (naming && naming.tab === t.id) { x = key(el("input", "tab on"), "name:" + t.id); x.id = "tabname"; x.maxLength = P.TAB_MAX; x.placeholder = "Name"; x.autocomplete = "off"; x.setAttribute("aria-label", "Name of the tab"); row.append(x); return; }
+      x = key(btn("tab" + (on ? " on" : ""), t.name, "tab"), "t:" + t.id); x.value = t.id; row.append(x); if (!on) return;
+      x.setAttribute("aria-current", "true"); x.setAttribute("aria-expanded", String(!closed));
+      if (closed && small.matches && !t.id) x.append(" ", el("span", "ct", String(L.backlog.length)));
+      x.append(el("i", closed ? "" : "open"));
+    });
+    if (!closed && !small.matches) row.append(key(btn("more", "+", "addtab", "Add a tab"), "+"));        // the phone has it in the menu: a row has room for one button there
+    if (!closed) row.append(key(btn("more", "\u22EF", "tabmenu", "Change the tabs"), "menu"));
+    return row;
+  }
+  function setTab(id) { endNaming(true); endEdit(); endNotes(); pickNone(); goTab(id); draw(); }
+  function nameTab(id, fresh) {
+    endNaming(true); endEdit(); endNotes(); pickNone(); naming = { tab: id, fresh: fresh, was: fresh ? "" : tabName(id) }; draw();
+    var x = $("tabname"); x.value = naming.was; x.focus({ preventScroll: true }); x.select(); inSight();
+  }
+  function endNaming(keep) {
+    if (!naming) return; var n = naming, x = $("tabname"), name = x ? x.value.replace(/\s+/g, " ").trim() : ""; naming = null;
+    if (keep && name && name !== n.was) {
+      act(function () { op({ kind: "tab", tab: n.tab, name: name }); });
+      if (n.fresh && !noting && !edit) goTab(n.tab);
+    }
+    draw();
+  }
+  function dropTab(id) { var name = tabName(id); act(function () { op({ kind: "tab_gone", tab: id }); }); goTab(""); draw(); toast("Deleted " + name, true); }
+  function tabMenu(at) {
+    closeMenu(); endNaming(true); stopEdit(); endNotes(); var m = el("div", "menu"), id = tab;
+    function to(name, fn) { var b = el("button", "", name); b.type = "button"; b.onclick = function () { closeMenu(); if (hasTab(id)) fn(id); }; m.append(b); }
+    m.append(el("b", "", tabName(id))); to("Rename", function () { nameTab(id, false); }); if (id) to("Delete", dropTab); to("Add a tab", acts.addtab); showMenu(m, at);
+  }
+
   /* ---------------------------------------------------------------- Notes: free text. Tab, bullets and Enter work as in a Word doc */
-  var noting = null;                            // while typing: {over, on, text, was: what they said before}
+  var noting = null;                            // while typing: {tab, over, on, text, was: what they said before, held: the tab is gone on another device}
+  function noteText(tab) { return P.padOf(S, tab).text; }
+  function setNote(tab, text) { if (tab) S.pads[tab] = { text: text, rev: P.padOf(S, tab).rev }; else S.notes.text = text; }
+  function noteOp(tab, more) { var o = Object.assign({ kind: "notes" }, more); if (tab) o.tab = tab; return o; }
   function drawNotes() {
-    var a = key(el("div", "panel notes"), "notes"); a.id = "notesbox";
-    if (drawHead(a, "notes", "Notes", [], [])) return a;
-    if (noting) { var t = key(el("textarea", "nt"), "t"); t.id = "notes"; t.value = S.notes.text; t.setAttribute("aria-label", "Notes"); a.append(t); return a; }
-    var v = key(el("div", "nv"), "t"), at = 0; v.tabIndex = 0; v.setAttribute("role", "textbox"); v.setAttribute("aria-label", "Notes");
-    if (!S.notes.text) v.append(el("span", "ph", small.matches ? "Stray notes" : "Stray notes. Tab indents, - and a space starts a bullet"));
-    else S.notes.text.split("\n").forEach(function (raw) {
-      var tabs = /^\t*/.exec(raw)[0].length, bullet = raw.slice(tabs, tabs + 2) === "\u2022 ", row = el("div"), re = /https?:\/\/[^\s]+/g, from = tabs, m;
+    var closed = !!shut.notes, a = key(el("div", "panel notes" + (closed ? " shut" : tab ? "" : " first")), "notes"), name = tab ? tabName(tab) : "Notes", text = noteText(tab); a.id = "notesbox";
+    a.append(drawTabs(closed)); if (closed) return a;
+    if (noting) { var t = key(el("textarea", "nt"), "t"); t.id = "notes"; t.value = text; t.setAttribute("aria-label", name); a.append(t); return a; }
+    var v = key(el("div", "nv"), "t"), at = 0; v.tabIndex = 0; v.setAttribute("role", "textbox"); v.setAttribute("aria-label", name);
+    if (!text) v.append(el("span", "ph", small.matches ? "Stray notes" : "Stray notes. Tab indents, - and a space starts a bullet"));
+    else text.split("\n").forEach(function (raw) {
+      var tabs = /^\t*/.exec(raw)[0].length, bullet = raw.slice(tabs, tabs + 2) === "\u2022 ", row = el("div");
       row.style.paddingLeft = tabs * 26 + (bullet ? 10 : 0) + "px"; if (bullet) row.style.textIndent = "-10px"; row.dataset.at = at + tabs; if (flash === "note" + (at + tabs)) row.className = "hit";
-      while ((m = re.exec(raw))) { var url = address(m[0]); row.append(raw.slice(from, m.index), link(url, url)); from = re.lastIndex = m.index + url.length; }
-      row.append(raw.slice(from)); v.append(row); at += raw.length + 1;
+      noteLinks(row, raw.slice(tabs)); v.append(row); at += raw.length + 1;
     });
     a.append(v); return a;
   }
+  /* A line of Notes, with its addresses as links: a bare one, or [words](address).
+     Every piece of text gets where it starts in the line as .at, for startNotes(). */
+  function noteLinks(row, raw) {
+    var re = new RegExp(NAMED + "|(https?:\\/\\/[^\\s]+)", "g"), from = 0, m;
+    function say(into, text, at) { if (!text) return into; var t = document.createTextNode(text); t.at = at; into.append(t); return into; }
+    while ((m = re.exec(raw))) {
+      say(row, raw.slice(from, m.index), from);
+      if (m[1]) row.append(say(link(m[2], ""), m[1], m.index + 1));
+      else { var url = address(m[3]); row.append(say(link(url, ""), url, m.index)); re.lastIndex = m.index + url.length; }
+      from = re.lastIndex;
+    }
+    say(row, raw.slice(from), from);
+  }
   function startNotes(e) {
-    var pos = S.notes.text.length, r = e && document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY), row = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement : r.startContainer).closest("[data-at]");
-    if (row) { var pre = document.createRange(); pre.selectNodeContents(row); pre.setEnd(r.startContainer, r.startOffset); pos = +row.dataset.at + pre.toString().length; }
-    endEdit(); pickNone(); noting = P.over(""); noting.text = noting.was = S.notes.text; draw(); penAt(pos, pos);
+    var pos = noteText(tab).length, r = e && document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY), row = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement : r.startContainer).closest("[data-at]");
+    if (row) {                                  // the words up to there, and what doesn't show of the ones before
+      var pre = document.createRange(), walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT), t, n, start = +row.dataset.at, end = noteText(tab).indexOf("\n", start);
+      pre.selectNodeContents(row); pre.setEnd(r.startContainer, r.startOffset); n = pre.toString().length; if (end >= 0) pos = end;
+      if (n < row.textContent.length) while ((t = walk.nextNode())) { if (n < t.length) { pos = start + t.at + n; break; } n -= t.length; }
+    }
+    endEdit(); pickNone(); noting = P.over("", tab); noting.tab = tab; noting.text = noting.was = noteText(tab); draw(); penAt(pos, pos);
   }
   function penAt(from, till) { var t = $("notes"); grow(t); t.focus({ preventScroll: true }); t.setSelectionRange(from, till); }
   /* Done typing there. All of it is one step for Undo. */
   function leaveNotes() {
     if (!noting) return; var n = noting; noting = null; P.settle();
-    if (n.aside) refresh(); else if (S.notes.text !== n.was) remember([{ kind: "notes", text: n.was, from: S.notes.text }]);
+    if (n.aside || n.held) refresh(); if (!n.aside && noteText(n.tab) !== n.was) remember([noteOp(n.tab, { text: n.was, from: noteText(n.tab) })]);
   }
   function endNotes() { if (noting) { leaveNotes(); draw(); } }
   function typedNotes(t) {
-    grow(t); noting.text = t.value; S.notes.text = t.value;
-    noting.on = P.type({ kind: "notes", text: t.value, over: noting.over, on: noting.on }).id;
+    grow(t); noting.text = t.value; setNote(noting.tab, t.value);
+    noting.on = P.type(noteOp(noting.tab, { text: t.value, over: noting.over, on: noting.on })).id;
   }
   function grow(t) { if (!CSS.supports("field-sizing", "content")) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; } }
   function put(text) { document.execCommand("insertText", false, text); }      // through the browser, so its own Ctrl+Z still works. In a line too
@@ -589,7 +663,7 @@
     edit.pos = pos; edit.place = true; draw();
   }
   function newLine(to, after) {
-    endEdit(); var o = { kind: "add", line: P.newId(), text: "", to: to, after: after };
+    endEdit(); var o = { kind: "add", line: P.newId(), text: "", to: waits(to), after: after };
     if (to.place === "sub") makeRoom(to.parent);
     P.apply(S, o); startEdit(o.line, 0, o);
   }
@@ -701,6 +775,7 @@
     var head = text.slice(0, pos).trim(), rest = text.slice(pos).trim(), after = id;
     if (kids(id).length && !isFolded(id)) { to = { place: "sub", parent: id }; after = null; }
     if (!rest) { if (head !== text) rewrite(head, pos); newLine(to, after); return; }
+    if (to.place === "backlog") to.day = row.day;          // both halves have waited as long
     var line = P.newId(), over = edit.over, on = edit.on; endEdit(); S.rows[id].text = text;      // these words, wherever they went, are the ones to split
     act(function () { op({ kind: "text", line: id, text: head, over: over, on: on }); op({ kind: "add", line: line, text: rest, to: to, after: after }); });
     startEdit(line, 0);
@@ -825,9 +900,10 @@
     function line(x, y, w) { bar.hidden = false; bar.style.left = x + "px"; bar.style.top = y + "px"; bar.style.width = w + "px"; }
     function move(e) {
       ghost.style.left = e.clientX + 12 + "px"; ghost.style.top = e.clientY + 8 + "px"; to = null; bar.hidden = true;
-      var over = document.elementFromPoint(e.clientX, e.clientY), ln = over && over.closest(".ln[data-id]"), part = over && over.closest("[data-day]"), up = view === "week" && over && over.closest("#strip button");
-      if (up && row.place === "day" && P.shownOn(row.day) === up.dataset.key) up = null;       // it's there already
-      light(up); if (up) { to = { send: up.dataset.key }; return; }
+      var over = document.elementFromPoint(e.clientX, e.clientY), ln = over && over.closest(".ln[data-id]"), part = over && over.closest("[data-day]"), up = view === "week" && over && over.closest('#strip button, .tab[value=""]');
+      var send = up && (up.classList.contains("tab") ? "backlog" : up.dataset.key);             // the first tab: Backlog may not be in view
+      if (up && send === (row.place === "day" ? P.shownOn(row.day) : row.place)) up = null;     // it's there already
+      light(up); if (up) { to = { send: send }; return; }
       if (ln && inside.indexOf(ln.dataset.id) >= 0) return;     // over itself or a line under it: it stays where it is
       if (ln) { var b = ln.getBoundingClientRect(), after = e.clientY > b.top + b.height / 2; to = { line: ln.dataset.id, after: after }; line(b.left + 14, (after ? b.bottom : b.top) - 1, b.width - 14); }
       else if (part && part.dataset.day !== "later") { var q = part.getBoundingClientRect(); to = { day: part.dataset.day, part: part.dataset.p, end: part.classList.contains("panel") }; line(q.left, q.bottom, q.width); }
@@ -940,13 +1016,13 @@
   function menu(at, ids, day) {
     closeMenu(); stopEdit(); ids = ids.filter(here); if (!ids.length) return;
     var m = el("div", "menu"), row = el("div", "mv"), date = el("input"), other = el("label", "", "Another day ");
-    m.id = "menu"; m.append(el("b", "", (ids.length === 1 ? S.rows[ids[0]].text.replace(/\*\*/g, "") : ids.length + " lines") + ": move to"));
+    m.append(el("b", "", (ids.length === 1 ? S.rows[ids[0]].text.replace(/\*\*/g, "") : ids.length + " lines") + ": move to"));
     function to(name, day) { var b = el("button", "", name); b.type = "button"; b.onclick = function () { closeMenu(); sendTo(ids, day); }; row.append(b); }
     week().forEach(function (d) { if (d !== day) to(d === today ? "Today" : nice(d), d); }); if (day !== "backlog") to("Backlog", "backlog");
     date.type = "date"; date.min = today; date.max = "2099-12-31"; date.setAttribute("aria-label", "Another day");
     var go = el("button", "", "Move"); go.type = "button"; go.onclick = function () { if (date.value >= date.min && date.value <= date.max) { closeMenu(); sendTo(ids, date.value); } };
     date.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); go.onclick(); } };
-    other.append(date, go); m.append(row, other);
+    other.append(date, go); m.append(row, other); if (ids.length === 1 && S.rows[ids[0]].place === "backlog") ageBox(m, ids[0]);
     if (ids.length === 1) {
       var under = el("button", "", "Add a line under it"), del = el("button", "", "Delete"); under.type = del.type = "button";
       under.onclick = function () { closeMenu(); var k = kids(ids[0]); newLine({ place: "sub", parent: ids[0] }, k.length ? k[k.length - 1].id : null); };
@@ -957,9 +1033,36 @@
         away.onclick = function () { closeMenu(); hide(line.id); }; m.append(under, el("b", "", "Your Google Calendar is not changed"), away);
       } else { del.onclick = function () { closeMenu(); remove(ids); }; m.append(under, del); if (line.place !== "sub") repeatMenu(m, ids[0], day); }      // a line under another repeats along with that one
     }
-    document.body.append(m); m.style.left = Math.max(4, Math.min(at.left, innerWidth - m.offsetWidth - 8)) + "px"; m.style.top = Math.max(4, Math.min(at.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px";
+    showMenu(m, at);
+  }
+  function showMenu(m, at) {
+    m.id = "menu"; document.body.append(m); m.style.left = Math.max(4, Math.min(at.left, innerWidth - m.offsetWidth - 8)) + "px"; m.style.top = Math.max(4, Math.min(at.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px";
   }
   function closeMenu() { var m = $("menu"); if (m) m.remove(); }
+  /* How long a line has been in Backlog, to change: it counts from there. What's
+     done here at one time is one step for Undo. */
+  function ageBox(m, id) {
+    var box = el("div", "agebox"), x = el("input"), step = null, day = S.rows[id].day;
+    function set(day) {
+      if (!isOpen(id) || S.rows[id].place !== "backlog" || S.rows[id].day === day) return;
+      act(function () { op({ kind: "move", line: id, to: { place: "backlog", day: day }, after: P.where(S, S.rows[id]).after }); });
+      if (step && hist[hist.length - 2] === step) hist.pop(); else step = hist[hist.length - 1]; draw();
+    }
+    function days(n) { set(P.plus(today, -n)); }
+    function to(into, name, title, fn) { var b = el("button", "", name); b.type = "button"; if (title) b.setAttribute("aria-label", title); b.onclick = fn; into.append(b); }
+    if (day === null) { to(m, "Count the days", "", function () { closeMenu(); days(0); }); return; }
+    function by(n) { return function () { x.value = Math.min(999, Math.max(0, (+x.value || 0) + n)); days(+x.value); }; }
+    x.value = waited(S.rows[id]); x.maxLength = 3; x.inputMode = "numeric"; x.setAttribute("aria-label", "Days waiting");
+    x.oninput = function () { if (/^\d+$/.test(x.value)) days(+x.value); };
+    x.onfocus = function () { x.select(); };
+    x.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); closeMenu(); } };
+    box.append("Days waiting"); to(box, "\u2212", "One day less", by(-1)); box.append(x); to(box, "+", "One day more", by(1)); m.append(box);
+    to(m, "Don't count the days", "", function () { closeMenu(); set(null); toast("Its days aren't counted anymore", true); });
+  }
+  function ageMenu(at, id) {
+    closeMenu(); stopEdit(); if (!here(id)) return;
+    var m = el("div", "menu"); m.append(el("b", "", plain(S.rows[id].text))); ageBox(m, id); showMenu(m, at); if (!touch) m.querySelector("input").focus();
+  }
   var toastT = 0;
   function toast(text, canUndo, ms) {
     hideToast(); var t = el("div", "toast"); t.id = "toast"; t.setAttribute("role", "status"); t.append(text);
@@ -981,7 +1084,8 @@
 
   /* ---------------------------------------------------------------- search: the open lines, wherever they are, and Notes */
   var hits = [], hitAt = 0, flash = "", flashT = 0, MOST = 30;
-  function plain(text) { return text.replace(/\*\*/g, "").replace(new RegExp(NAMED, "g"), "$1"); }
+  function unnamed(text) { return text.replace(new RegExp(NAMED, "g"), "$1"); }        // [words](address): the words
+  function plain(text) { return unnamed(text.replace(/\*\*/g, "")); }
   /* In the order they're on the page, then the ones past the days shown. Of a
      repeat, only the next one: the same line is on many days. */
   function search(query) {
@@ -1005,11 +1109,13 @@
       .filter(function (r) { return r.place === "day" && !r.parent && r.state === "open" && !listed[r.id]; })
       .sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : P.inOrder(a, b); })
       .forEach(function (row) { walk(row, { panel: "", where: nice(row.day) + ", " + md(row.day) }); });
-    var at = 0, over = [];                      // over: the line of Notes that each level is under
-    S.notes.text.split("\n").forEach(function (raw) {
-      var tabs = /^\t*/.exec(raw)[0].length, says = raw.slice(tabs).replace(/^[\u2022-] /, "").trim(), text = says.toLowerCase();
-      if (says) { over = over.slice(0, tabs); if (words.every(function (w) { return text.indexOf(w) >= 0; })) out.push({ note: at + tabs, where: "Notes", words: says, under: over.filter(Boolean).pop() || "" }); over[tabs] = says; }
-      at += raw.length + 1;
+    P.tabsOf(S).forEach(function (t) {
+      var at = 0, over = [];                    // over: the line of Notes that each level is under
+      noteText(t.id).split("\n").forEach(function (raw) {
+        var tabs = /^\t*/.exec(raw)[0].length, says = raw.slice(tabs).replace(/^[\u2022-] /, "").trim(), text = says.toLowerCase();
+        if (says) { over = over.slice(0, tabs); if (words.every(function (w) { return text.indexOf(w) >= 0; })) out.push({ note: at + tabs, tab: t.id, where: t.id ? t.name : "Notes", words: unnamed(says), under: over.filter(Boolean).pop() || "" }); over[tabs] = says; }
+        at += raw.length + 1;
+      });
     });
     return out;
   }
@@ -1029,19 +1135,20 @@
   /* To the line: open what it's folded into, scroll there, and light it up. */
   function found(h) {
     closeHits(); $("find").blur();
-    if (h.note !== undefined) { foundNote(h.note); return; }
+    if (h.note !== undefined) { foundNote(h.note, h.tab); return; }
     if (!here(h.id)) return;
     if (!h.panel) { toast("That one is on " + h.where + ", past the days shown"); return; }
     if (view !== "week") show("week"); else { endEdit(); endNotes(); pickNone(); }
     var row = S.rows[h.id]; if (!row) return;
     if (shut[h.panel]) delete shut[h.panel];
+    if (h.panel === "later" ? tab : h.panel === "backlog" && (tab || small.matches)) goTab("");
     for (var up = row.parent && S.rows[row.parent]; up; up = up.parent && S.rows[up.parent]) setFold(up.id, false);
     keepFolds(); flash = h.id; pinned = /^\d/.test(h.panel) ? h.panel : ""; draw();
     lightUp('.ln[data-id="' + h.id + '"]');
   }
-  function foundNote(at) {
+  function foundNote(at, tab) {
     if (view !== "week") show("week"); else { endEdit(); endNotes(); pickNone(); }
-    delete shut.notes; keepFolds(); flash = "note" + at; draw(); lightUp('.nv [data-at="' + at + '"]');
+    if (!hasTab(tab)) return; goTab(tab); flash = "note" + at; draw(); lightUp('.nv [data-at="' + at + '"]');
   }
   function lightUp(what) {
     var x = root.querySelector(what); if (x) glide(x, "center");
@@ -1103,7 +1210,7 @@
   function changed() {
     var typedIn = edit && editor(), notes = noting && $("notes");
     refresh();
-    if (P.erased) { edit = noting = null; }
+    if (P.erased) { edit = noting = naming = null; }
     if (edit) {
       if (P.aside && P.aside.indexOf(edit.on) >= 0) edit.aside = true;     // what's being typed went into a line of its own; it stays here until that's done
       var row = S.rows[edit.id], waits = P.waiting().some(function (o) { return o.line === edit.id && (o.kind === "text" || o.kind === "add"); });
@@ -1116,10 +1223,11 @@
     }
     if (noting && notes) {
       if (P.aside && P.aside.indexOf(noting.on) >= 0) noting.aside = true;
-      if (!P.waiting().some(function (o) { return o.kind === "notes"; }) && !noting.aside) {
-        if (S.notes.text !== notes.value) { var a = slide(notes.value, S.notes.text, notes.selectionStart), b = slide(notes.value, S.notes.text, notes.selectionEnd); notes.value = noting.was = S.notes.text; notes.setSelectionRange(a, b); grow(notes); }
-        noting.over = S.notes.rev; noting.on = null;
-      } else S.notes.text = notes.value;
+      if (!P.waiting().some(function (o) { return o.kind === "notes" && (o.tab || "") === noting.tab; }) && !noting.aside) {
+        var now = noteText(noting.tab);
+        if (now !== notes.value) { var a = slide(notes.value, now, notes.selectionStart), b = slide(notes.value, now, notes.selectionEnd); notes.value = noting.was = now; notes.setSelectionRange(a, b); grow(notes); }
+        noting.over = P.padOf(S, noting.tab).rev; noting.on = null;
+      } else setNote(noting.tab, notes.value);
     }
     draw({ hold: true });
   }
@@ -1130,7 +1238,7 @@
     var z = 0; while (z < most - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
     return was.length - pos <= z ? now.length - (was.length - pos) : now.length - z;
   }
-  P.busy = function () { return !!(edit || noting || dragging || $("menu") || $("toast") || sel.ids.length || P.draft() && /^add2?$/.test(document.activeElement.id) || document.activeElement === $("find") || Object.keys(struck).length || view === "set"); };
+  P.busy = function () { return !!(edit || noting || naming || dragging || $("menu") || $("toast") || sel.ids.length || P.draft() && /^add2?$/.test(document.activeElement.id) || document.activeElement === $("find") || Object.keys(struck).length || view === "set"); };
 
   /* ---------------------------------------------------------------- clicks and keys */
   var acts = {
@@ -1141,6 +1249,10 @@
       var p = b.closest(".panel"), all = Array.from(p.querySelectorAll(".ln:not(.sub)")).filter(function (x) { return x.querySelector("button.fold"); }), open = all.some(function (x) { return !isFolded(x.dataset.id); });
       all.forEach(function (x) { setFold(x.dataset.id, open); }); fromHead(b, draw);
     },
+    tab: function (b) { if (b.value === tab) acts.shut(b); else setTab(b.value); },
+    addtab: function () { if (P.tabsOf(S).length > P.TABS_MAX) toast(P.TABS_MAX + " tabs is the most"); else nameTab(P.newId(), true); },
+    tabmenu: function (b) { tabMenu(b.getBoundingClientRect()); },
+    age: function (b, id) { ageMenu(b.getBoundingClientRect(), id); },
     copy: function (b, id) { copy(S.rows[id].text, b); },
     tobacklog: function (b, id) { sendTo([id], "backlog"); },
     send: function (b, id) { sendTo([id], b.dataset.to); },
@@ -1199,6 +1311,7 @@
   });
   root.addEventListener("keydown", function (e) {
     if (e.target.id === "notes") noteKey(e);
+    else if (e.target.id === "tabname") { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); endNaming(e.key === "Enter"); } }
     else if (e.target.matches(".ln.ed .tx")) editKey(e, e.target);
     else if (e.target.classList.contains("nv") && e.key === "Enter") { e.preventDefault(); startNotes(); }
   });
@@ -1213,9 +1326,10 @@
     var t = e.target; if (drawing) return;
     function left() {
       if (t.id === "notes") { if (noting && document.activeElement.id !== "notes" && document.hasFocus()) endNotes(); }
+      else if (t.id === "tabname") { if (document.activeElement.id !== "tabname" && document.hasFocus()) endNaming(true); }
       else if (edit && t.closest(".ln") && t.closest(".ln").dataset.id === edit.id && document.activeElement !== editor()) stopEdit();
     }
-    if (!t.matches("#notes, .ln .tx")) return;
+    if (!t.matches("#notes, #tabname, .ln .tx")) return;
     if (pressed) addEventListener("pointerup", function () { setTimeout(left, 30); }, { once: true }); else setTimeout(left, 30);
   });
   document.addEventListener("copy", copyPicked);

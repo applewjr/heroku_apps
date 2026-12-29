@@ -13,15 +13,20 @@ since. The kinds:
     uncheck  undoes                    the id of the check it takes back
     remove   line, seen
     restore  undoes                    the id of the remove it takes back
-    notes    text, over, on            the whole Notes box
+    notes    text, over, on, tab       a whole Notes box. tab: which one (Book.tabs), none for the first
+    tab      tab, name                 names a tab, and adds it when there's none like it yet
+    tab_gone tab                       takes one off, with its notes
+    tab_back tab                       takes a tab_gone back
     rule     line, set, first, subs, apart     when a repeat is due (_rule())
     cal_hide line                      a calendar line, and every one like it, for good
     cal_show key, every                takes a cal_hide back
     ends     set                       when the parts of a day end (read_ends())
 
-`to` is {place: 'day', day, part}, {place: 'backlog'}, {place: 'rule'} (the
+`to` is {place: 'day', day, part}, {place: 'backlog', day}, {place: 'rule'} (the
 repeats in Settings) or {place: 'sub', parent}. `after` is the line it goes
-after there, or None for the top.
+after there, or None for the top. Backlog's `day` is when the line started
+waiting, which the page counts from. None: James doesn't want that one counted.
+Without a `day` a line keeps the one it has there, and a new one starts today.
 
 A repeat is a line like any other, in place 'rule', with the lines under it.
 Book.rules has when it's due. The lines it puts in the days are its copies
@@ -56,6 +61,9 @@ from functions.pulse_days import ENDS, MONTHLY, PARTS, WEEKLY, first_pos, late, 
 
 LINE_MAX = 4000
 NOTES_MAX = 60000
+# TABS_MAX is only for adding one. One that comes back (Undo, or typed in on a
+# device that didn't know it was gone) can be one more, and so can a file have.
+TAB_MAX, TABS_MAX = 40, 20
 STEP = 1024             # the usual room between two lines in the order
 
 # Both devices changed the same words: the newer stay in the line, and the
@@ -95,6 +103,11 @@ def _id(value, what):
     if not isinstance(value, str) or not ID.fullmatch(value):
         raise Refused(f"it names no {what}")
     return value
+
+
+def _tab(value):
+    """Which tab a change is about. The first one's id is ''."""
+    return '' if value in (None, '') else _id(value, 'tab')
 
 
 def _text(value, limit, what):
@@ -175,16 +188,21 @@ class Book:
     many(ids), below(id): those lines, and all the ones right under one, in any state.
     hidden: {what James hid from the calendar: {'title', 'lines'}}
     ends: when the parts of a day end, as read_ends() has them.
+    tabs: [{'id', 'name', and 'gone' once James took it off}], in order. The
+        first tab, with Backlog, is only in it (as '') when he named it.
+    pad(tab): the (text, rev) of the notes on another tab than the first.
     """
 
     def __init__(self, rows, today, notes=('', 0), fetch=lambda id: None, change=lambda key: None, rules=None,
                  copies=lambda: (), off=lambda id: (), many=lambda ids: (), below=lambda id: (), hidden=None,
-                 ends=ENDS):
+                 ends=ENDS, tabs=(), pad=lambda tab: ('', 0)):
         self.rows, self._kids = {}, {}
         for row in rows:
             self._take(row)
         self.today = today
-        self.notes = notes              # (text, rev)
+        self.pads = {'': notes}         # tab -> (text, rev), those read so far
+        self._pad = pad
+        self.tabs, self.tabs_rev = [dict(tab) for tab in tabs], None
         self.rules = rules or {}
         self._fetch, self._change, self._copies, self._off = fetch, change, copies, off
         self._many, self._below = many, below
@@ -193,10 +211,11 @@ class Book:
         self.ends, self.ends_rev = ends, None
         self._mine = {}                 # op id -> what it did, for this batch's own changes
         self._undo = []                 # to take back a change that turns out to be refused halfway
+        self._tabs_new = False          # did the change being done alter `tabs`?
         self._now = {}                  # line id -> whether its words changed, in the change being done
         self.changed = set()            # the lines to write back
         self.rules_changed = set()
-        self.notes_changed = False
+        self.pads_changed = set()
         self.dirty = set()              # repeats whose copies may have to change
         self.moved = set()              # lines of repeats that got another place in the order
 
@@ -207,7 +226,7 @@ class Book:
         table; finish() has to follow. Raises Refused, and then the list is
         as it was."""
         do = self._KINDS.get(op.get('kind'))
-        self._undo, self._now, notes = [], {}, self.notes
+        self._undo, self._now, self._tabs_new = [], {}, False
         try:
             if do is None:
                 raise Refused("this version of Pulse doesn't know that change")
@@ -215,7 +234,7 @@ class Book:
         except Refused:
             for back in reversed(self._undo):
                 back()
-            self.notes, self._now = notes, {}
+            self._now, self._tabs_new = {}, False
             raise
 
     def finish(self, op, rev, at, became):
@@ -225,8 +244,11 @@ class Book:
             self.rules[op['line']]['rev'] = rev
             self.rules_changed.add(op['line'])
         if op['kind'] == 'notes':
-            self.notes = (self.notes[0], rev)
-            self.notes_changed = True
+            tab = _tab(op.get('tab'))
+            self.pads[tab] = (self.pads[tab][0], rev)
+            self.pads_changed.add(tab)
+        if self._tabs_new:
+            self._tabs_new, self.tabs_rev = False, rev
         if op['kind'] in ('cal_hide', 'cal_show'):
             self.hidden_rev = rev
         if op['kind'] == 'ends':
@@ -339,8 +361,13 @@ class Book:
         """(place, day, part, parent) from a change's `to`."""
         to = to if isinstance(to, dict) else {}
         place = to.get('place')
-        if place in ('backlog', 'rule'):
+        if place == 'rule':
             return place, None, None, None
+        if place == 'backlog':
+            try:
+                return place, date.fromisoformat(to['day']) if to.get('day') is not None else None, None, None
+            except (TypeError, ValueError):
+                raise Refused("it names no day it has waited since") from None
         if place == 'sub':
             return 'sub', None, None, _id(to.get('parent'), 'line to go under')
         if place == 'day' and to.get('part') in PARTS:
@@ -365,9 +392,11 @@ class Book:
         if anchor is not None and anchor not in there:      # checked off meanwhile: it still marks the spot
             there.append(anchor)
         there.sort(key=lambda r: (r['pos'], r['id']))
-        pos = self.room(there, there.index(anchor) + 1 if anchor is not None else 0, first_pos(day))
+        pos = self.room(there, there.index(anchor) + 1 if anchor is not None else 0, first_pos(day if place == 'day' else None))
         if place == 'day' and row['place'] == 'day' and self.shown_on(row['day']) == self.shown_on(day):
             day = row['day']        # only its order changed: it's still the line from Tuesday
+        if place == 'backlog' and 'day' not in to:
+            day = row['day'] if row['place'] == 'backlog' else self.today
         self.set(row, place=place, day=day, part=part, parent=parent, pos=pos)
 
     def room(self, there, at, first):
@@ -616,8 +645,10 @@ class Book:
         self.set(line, own=0 if same else 1, series=like['id'], series_day=day, slot=slot)
 
     def _notes(self, op, at):
-        text = _text(op.get('text'), NOTES_MAX, 'Notes')
-        now, rev = self.notes
+        text, tab = _text(op.get('text'), NOTES_MAX, 'Notes'), _tab(op.get('tab'))
+        if tab:
+            self._tab_back(op, at)      # typed there on a device that didn't know yet
+        now, rev = self.pad(tab)
         last = self._did(rev)
         over = op.get('over') if type(op.get('over')) is int else 0
         did = self._did(op['on']) if isinstance(op.get('on'), str) else None
@@ -635,14 +666,65 @@ class Book:
             else:
                 above = now
         more = below if not above else '' if _has(above, text) else _only_in(text, above)
-        self.notes = ((above or text) + (NOTES_OTHER + more if more else ''), rev)
+        self.pads[tab] = ((above or text) + (NOTES_OTHER + more if more else ''), rev)
         kept = {name: words for name, words in (('above', above), ('below', below)) if words}
         # Typed a moment ago on the same page: the old text is kept once per
         # stretch of typing, not once a second. It's also kept when most of it
         # goes at once, which can be a mistake. Settings lists them, as Earlier Notes.
         going_on = (last is not None and last['device'] == op.get('by') and at - last['at'] < NOTES_STRETCH
                     and len(text) * 2 > len(now))
-        return None, None if going_on else {'notes': now}, kept or None
+        return tab or None, None if going_on else {'notes': now}, kept or None
+
+    # ---- the tabs above Notes
+
+    @property
+    def notes(self):
+        return self.pads['']
+
+    def pad(self, tab):
+        if tab not in self.pads:
+            self.pads[tab] = self._pad(tab)
+        return self.pads[tab]
+
+    def _find_tab(self, tab):
+        return next((n for n, t in enumerate(self.tabs) if t['id'] == tab), None)
+
+    def _set_tabs(self, tabs):
+        was = self.tabs
+        self._undo.append(lambda: setattr(self, 'tabs', was))
+        self.tabs, self._tabs_new = tabs, True
+
+    def _name_tab(self, op, at):
+        tab, name = _tab(op.get('tab')), ' '.join(_text(op.get('name'), 1000, "A tab's name").split())
+        if not name or len(name) > TAB_MAX:
+            raise Refused(f"a tab's name has 1 to {TAB_MAX} characters")
+        n = self._find_tab(tab)
+        if tab and n is None and sum(bool(t['id']) and not t.get('gone') for t in self.tabs) >= TABS_MAX:
+            raise Refused(f"{TABS_MAX} tabs is the most")
+        one, was = {'id': tab, 'name': name}, None if n is None else {'name': self.tabs[n]['name']}
+        if n is None:
+            self._set_tabs([one, *self.tabs] if not tab else [*self.tabs, one])
+        else:
+            self._set_tabs([*self.tabs[:n], one, *self.tabs[n + 1:]])
+        return tab or None, was, None
+
+    def _tab_gone(self, op, at):
+        tab = _tab(op.get('tab'))
+        n = self._find_tab(tab)
+        if not tab or n is None:
+            raise Refused("that tab isn't on the server")
+        if not self.tabs[n].get('gone'):
+            self._set_tabs([*self.tabs[:n], {**self.tabs[n], 'gone': 1}, *self.tabs[n + 1:]])
+        return tab, {'notes': self.pad(tab)[0], 'name': self.tabs[n]['name']}, None
+
+    def _tab_back(self, op, at):
+        tab = _tab(op.get('tab'))
+        n = self._find_tab(tab)
+        if n is None:
+            raise Refused("that tab isn't on the server")
+        if self.tabs[n].get('gone'):
+            self._set_tabs([*self.tabs[:n], {'id': tab, 'name': self.tabs[n]['name']}, *self.tabs[n + 1:]])
+        return tab or None, None, None
 
     def _cal_hide(self, op, at):
         """Take a calendar line off the list, and keep it off: one that repeats
@@ -700,7 +782,8 @@ class Book:
 
     _KINDS = {'add': _add, 'text': _words, 'move': _move, 'notes': _notes, 'check': _check,
               'uncheck': _uncheck, 'remove': _remove, 'restore': _restore, 'rule': _rule,
-              'cal_hide': _cal_hide, 'cal_show': _cal_show, 'ends': _ends}
+              'cal_hide': _cal_hide, 'cal_show': _cal_show, 'ends': _ends,
+              'tab': _name_tab, 'tab_gone': _tab_gone, 'tab_back': _tab_back}
 
     # ---- the copies of one repeat, as days go by
 

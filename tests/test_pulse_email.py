@@ -100,7 +100,8 @@ def fill(days_ago=0):
     cat = add('feed the cat', RULE_PLACE)
     add('wet food', under(cat))
     ops += [pc.op('rule', cat, at=now, set={'slots': [['m', '', [0, 1, 2, 3, 4, 5, 6]]]}), pc.op('check', done, at=now),
-            pc.op('notes', at=now, text='a note\n\tand more é', over=0)]
+            pc.op('notes', at=now, text='a note\n\tand more é', over=0),
+            pc.op('tab', tab='tablinks', at=now, name='Links'), pc.op('notes', tab='tablinks', at=now, text='a link', over=0)]
     head = STORE.head()
     assert all(r['ok'] for r in STORE.save(ops, head.rev, head.list_id, now)['results'])
 
@@ -138,7 +139,7 @@ MORN
 """ in text
     assert text.count('- feed the cat\n') == 8 and 'done already' not in text        # as many days as the page shows
     late = today + timedelta(11)
-    assert f'Later\n{late:%a} {late.month}/{late.day}: - far away\n\nBacklog\n- someday\n\nNotes\na note\n\tand more é\n' in text
+    assert f'Later\n{late:%a} {late.month}/{late.day}: - far away\n\nBacklog\n- someday\n\nNotes\na note\n\tand more é\n\nLinks\na link\n' in text
 
     # The file, put back into a list that lost it all.
     [_words, file] = mail.iter_attachments()
