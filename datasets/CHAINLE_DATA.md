@@ -16,6 +16,15 @@ Built 2026-10-15: 22.4 MB on disk, about 29 MB in memory, loaded once per
 process on first use (about 0.1 s). `datasets/chainle_eval.tsv` holds
 hand-written test rounds for `scripts/eval_chainle.py`.
 
+A second file, `chainle_meanings.npz`, holds the short meaning shown under
+each answer (`functions/chainle_meanings.py`, built by
+`scripts/build_chainle_meanings.py`): WordNet 3.0's definitions, up to 5 per
+word, without their quoted examples and cut to about 90 characters. 47,282 of
+the 51,216 words that may be suggested have one. A definition with a word on
+`phrase_blocklist.txt` is left out. For a word with several, the app shows the
+one whose own words sit closest to the round's clues. It never changes which
+words are suggested. Built 2026-12-29: 2.2 MB on disk, 5.3 MB in memory.
+
 ## Sources and licences
 
 | Source | Licence | Used for |
@@ -41,7 +50,8 @@ Numberbatch, by Luminoso Technologies, Inc. You may redistribute or modify
 the data under the terms of the CC BY-SA 4.0 license. It also contains
 WordNet 3.0 material: WordNet 3.0 Copyright 2006 by Princeton University. All
 rights reserved. Used under the licence in `licenses/WordNet-3.0-LICENSE.txt`,
-which applies to that material.
+which applies to that material. `chainle_meanings.npz` is shared under the
+same terms: its text is WordNet's, and its word list is `chainle_data.npz`'s.
 
 Changes from the sources: words are filtered (length, letters only,
 frequency, the offensive-word list), the vectors are normalised and
@@ -122,6 +132,7 @@ publicly.
 python scripts/build_chainle_data.py                            # the shipped file
 python scripts/build_chainle_data.py --vectors glove            # GloVe 2024, to compare
 python scripts/build_chainle_data.py --vectors glove --dims 100 # another GloVe size (50, 100, 200, 300)
+python scripts/build_chainle_meanings.py                        # the meanings: after every new chainle_data.npz
 python scripts/eval_chainle.py --misses                         # the hand-written test rounds
 ```
 

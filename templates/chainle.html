@@ -1,12 +1,12 @@
 {% extends 'base.html' %}
 
-{% block title %}Chainle Answers Today - Hints for All 5 Rounds{% endblock %}
+{% block title %}Chainle Answers Today, Hints & Solver for All 5 Rounds{% endblock %}
 
 {% block meta %}
 <meta name="description" content="All five of today's Chainle rounds on one page: a hint for each, and the best answers one tap away. Most days the clues are already filled in.">
 <link rel="canonical" href="https://www.jamesapplewhite.com/chainle">
 <meta name="keywords" content="chainle solver, chainle hint, chainle answer, chainle help, daily word chain, word bridge puzzle">
-<meta property="og:title" content="Chainle Answers Today - Hints for All 5 Rounds">
+<meta property="og:title" content="Chainle Answers Today, Hints & Solver for All 5 Rounds">
 <meta property="og:description" content="All five of today's Chainle rounds on one page: a hint for each, and the best answers one tap away. Most days the clues are already filled in.">
 <meta property="og:url" content="https://www.jamesapplewhite.com/chainle">
 <meta property="og:type" content="website">
@@ -34,7 +34,7 @@
       "name": "How does this solver help without spoiling the answer?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Each round opens with a hint only: how many letters the best word has, its first letter, and how it links the clues. The words stay hidden until you tap Show answers on that round, or Show all answers for all five. A round then lists its best three words, strongest first, and Show more words adds the rest. Tap a word to copy it, then paste it into the game."
+        "text": "Each round opens with a hint only: how many letters the best word has, its first letter, and how it links the clues. The words stay hidden until you tap Show answers on that round, or Show all answers for all five. A round then lists its best three words, strongest first, each with a short meaning, and Show more words adds the rest. Tap a word to copy it, then paste it into the game."
       }
     },{% if rounds_on %}
     {
@@ -244,7 +244,8 @@
     -webkit-tap-highlight-color: transparent;
 }
 .chn-word:hover { text-decoration: underline; text-underline-offset: 3px; }
-.chn-why { flex-basis: 100%; font-size: 12px; color: #6b7280; line-height: 1.4; }
+.chn-why, .chn-means { flex-basis: 100%; font-size: 12px; color: #6b7280; line-height: 1.4; }
+.chn-means { font-size: 13px; color: #374151; overflow-wrap: anywhere; }
 /* A confirmed word (routes/chainle.py): in place of its bar. */
 .chn-checked {
     flex-shrink: 0;
@@ -373,7 +374,7 @@
 
 <center>
 <br>
-<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">Chainle Answers &amp; Hints Today</h1>
+<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">Chainle Solver: Today's Answers &amp; Hints</h1>
 {% if vocab_size %}
 <p class="chn-sub" id="chn-data-ok">A hint for each of the five rounds, and the best answers from {{ '{:,}'.format(vocab_size) }} words.</p>
 {% else %}
@@ -400,7 +401,7 @@
         and how it links the clues.
         <br><br>
         <strong>3. Show the answers.</strong> <strong>Show answers</strong> opens one round's best three
-        words, strongest first. <strong>Show all answers</strong> opens every round.
+        words, strongest first, each with a short meaning. <strong>Show all answers</strong> opens every round.
         <strong>Show more words</strong> lists the rest.
         <br><br>
         <strong>4. Copy it into the game.</strong> Tap a word to copy it, then paste it into Chainle. If
@@ -484,7 +485,7 @@
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">How does this solver help without spoiling the answer?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Each round opens with a hint only: how many letters the best word has, its first letter, and how it links the clues. The words stay hidden until you tap Show answers on that round, or Show all answers for all five. A round then lists its best three words, strongest first, and Show more words adds the rest. Tap a word to copy it, then paste it into the game.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Each round opens with a hint only: how many letters the best word has, its first letter, and how it links the clues. The words stay hidden until you tap Show answers on that round, or Show all answers for all five. A round then lists its best three words, strongest first, each with a short meaning, and Show more words adds the rest. Tap a word to copy it, then paste it into the game.</p>
     </div>
     {% if rounds_on %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
@@ -519,7 +520,7 @@
   <h2 style="font-size: 16px; color: #333; margin-bottom: 12px; text-align: center;">Data sources and licences</h2>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;">This helper is not affiliated with, endorsed by or sponsored by Chainle. Its suggestions come from the public sources below, never from Chainle's puzzles or answers. A word marked Checked is the exception: it was entered by hand, by someone who had played the round.</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Word vectors.</strong> This data contains semantic vectors from <a href="https://github.com/commonsense/conceptnet-numberbatch" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">ConceptNet Numberbatch</a> 19.08, by Luminoso Technologies, Inc. (Robyn Speer, Joshua Chin, Catherine Havasi and Joanna Lowry-Duda), used under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>. Numberbatch is built from <a href="https://conceptnet.io" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">ConceptNet</a>, which contains data from Wiktionary, WordNet and contributors to Open Mind Common Sense projects; GloVe, by Jeffrey Pennington, Richard Socher and Christopher D. Manning; word2vec, by Tomas Mikolov and Google Research; and parallel text from OpenSubtitles 2016, by Pierre Lison and Jörg Tiedemann, analyzed with fastText, by Piotr Bojanowski, Edouard Grave, Armand Joulin and Tomas Mikolov.</p>
-  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Synonyms and word forms.</strong> <a href="https://wordnet.princeton.edu" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet 3.0</a>: WordNet 3.0 Copyright 2006 by Princeton University, used under the <a href="https://wordnet.princeton.edu/license-and-commercial-use" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet licence</a>.</p>
+  <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Synonyms, word forms and meanings.</strong> <a href="https://wordnet.princeton.edu" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet 3.0</a>: WordNet 3.0 Copyright 2006 by Princeton University, used under the <a href="https://wordnet.princeton.edu/license-and-commercial-use" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">WordNet licence</a>.</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Compound words and phrases.</strong> Compound words from the public-domain ENABLE word list. Two-word phrases from <a href="https://en.wiktionary.org" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Wiktionary</a>, by Wiktionary contributors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>, from WordNet 3.0, and from <a href="https://www.wikidata.org" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Wikidata</a> (<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC0</a>).</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Word frequencies.</strong> From <a href="https://github.com/rspeer/wordfreq" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">wordfreq</a> by Robyn Speer (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY-SA 4.0</a>), which draws on <a href="http://books.google.com/ngrams" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">Google Books Ngrams</a>, Wikipedia, the Leeds Internet Corpus, ParaCrawl, <a href="http://www.opensubtitles.org/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">OpenSubtitles</a>, Twitter, and the SUBTLEX word lists by Marc Brysbaert et al. SUBTLEX is freely available <a href="http://crr.ugent.be/programs-data/subtitle-frequencies" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">from Ghent University</a>.</p>
   <p style="font-size: 13px; color: #555; margin: 0 0 8px; line-height: 1.6;"><strong>Filtering.</strong> Offensive words are kept off this page with the <a href="https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">List of Dirty, Naughty, Obscene, and Otherwise Bad Words</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">CC BY 4.0</a>).</p>
@@ -659,6 +660,7 @@
             (s.checked ? CHECKED : '<span class="chn-bar" title="How strongly it links the clues, compared with the best"><span style="width:' +
             Math.max(4, Math.round(s.strength * 100)) + '%"></span></span>') +
             '<button type="button" class="chn-row-btn" data-copy="' + esc(s.word) + '" aria-label="Copy ' + esc(s.word) + '">Copy</button>' +
+            (s.meaning ? '<span class="chn-means">' + esc(s.meaning) + '</span>' : '') +
             (said ? '<span class="chn-why">' + esc(said) + '</span>' : '') + '</div>';
     }
 

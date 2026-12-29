@@ -469,7 +469,7 @@ def run_chainle():
     """The page, a solve, or a JSON action. Today's rounds
     (routes/chainle.py) show while CHAINLE_ROUNDS_LIVE is on."""
     schema_data = make_schema_data(
-        "Chainle Answers Today - Hints for All 5 Rounds",
+        "Chainle Answers Today, Hints & Solver for All 5 Rounds",
         "All five of today's Chainle rounds on one page: a hint for each, and the best answers one tap away. Most days the clues are already filled in.",
         "https://www.jamesapplewhite.com/chainle"
     )

@@ -30,6 +30,7 @@ import crowd
 from data import data_folder
 from extensions import auth, db_cursor, pst_now_str, transaction
 from functions import chainle as ch
+from functions import chainle_meanings
 from helpers import PACIFIC, ValidationError, parse_iso_day, parse_played_on, release_memory
 from helpers import pacific_today as _today
 from memo import DayMemo, days_around
@@ -71,6 +72,21 @@ def get_data():
                 _static['failed_at'] = time.time()
                 alerts.alert_throttled('chainle_data_failed', sev='crit', exc=type(e).__name__, msg=e)
     return _static['data']
+
+
+def get_meanings(solver):
+    """The answers' meanings (functions/chainle_meanings.py), read once per
+    process. None if they won't load: the answers then show without them."""
+    if 'meanings' not in _static:
+        with _load_lock:
+            if 'meanings' not in _static:
+                try:
+                    _static['meanings'] = chainle_meanings.Meanings.from_file(
+                        solver, os.path.join(data_folder, 'chainle_meanings.npz'))
+                except Exception as e:
+                    _static['meanings'] = None
+                    alerts.alert_throttled('chainle_meanings_failed', exc=type(e).__name__, msg=e)
+    return _static['meanings']
 
 
 def solver_version():
@@ -136,8 +152,9 @@ SOLVED_MAX = 200
 
 
 def solve_round(clues, kind):
-    """The solver's reply for one round, with the page's 'hint'; None while
-    the word data won't load. Shared between requests: never change it."""
+    """The solver's reply for one round, with the page's 'hint' and a short
+    'meaning' for each word ('' where WordNet has none); None while the
+    word data won't load. Shared between requests: never change it."""
     solver = get_data()
     if solver is None:
         return None
@@ -149,6 +166,10 @@ def solve_round(clues, kind):
         return entry[2]
     reply = ch.solve(solver, clues, kind, removed=removed, kept=kept, best=best)
     reply['hint'] = hint_text(reply)
+    meanings = get_meanings(solver)
+    if meanings is not None:
+        for s in reply['suggestions']:
+            s['meaning'] = meanings.of(s['word'], clues)
     if len(_solved) >= SOLVED_MAX:
         _solved.clear()
     _solved[key] = ((solver, removed, kept), best, reply)
