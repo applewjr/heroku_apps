@@ -8,10 +8,11 @@
    a restart.
 
    In storage, each key starting with "pulse:":
-     base          {rev, list, day, lines, rules, notes, holidays, hidden, ends};
+     base          {rev, list, day, lines, rules, notes, holidays, hidden, ends, tabs, pads};
                    written only under the sync lock. day: the one the server last
                    filled in for. hidden: what James hid from the calendar. ends:
-                   when the parts of a day end, once he changed them
+                   when the parts of a day end, once he changed them. tabs and
+                   pads: the tabs above Notes, and what's on all but the first
      wait:<tab>    one waiting list per open tab, so two tabs never overwrite
                    each other's. A closed tab's list is taken over by another
      refused       what the server wouldn't take, until James closes it
@@ -66,12 +67,13 @@ window.Pulse = {};
 
   /* ---------------------------------------------------------------- the two copies */
   var V = 2, tab = newId(), mine = [], others = {}, lastKey = 0, base = readBase() || blank(), refused = read("refused") || [];
-  function blank() { return { v: V, rev: 0, list: "", day: "", lines: {}, rules: {}, notes: { text: "", rev: 0 }, holidays: {}, hidden: {}, ends: {} }; }
+  function blank() { return { v: V, rev: 0, list: "", day: "", lines: {}, rules: {}, notes: { text: "", rev: 0 }, holidays: {}, hidden: {}, ends: {}, tabs: [], pads: {} }; }
   /* A copy kept by an older Pulse is shown, and then asked for whole. One
-     without `ends` is too: that Pulse let them pass, so they'd never be sent again. */
+     without `ends` or `tabs` is too: that Pulse let them pass, so they'd never be
+     sent again. */
   function readBase() {
     var b = read("base"); if (b && b.v !== V) { b.v = V; b.rev = 0; b.rules = {}; b.day = ""; }
-    if (b && !b.ends) b.rev = 0;
+    if (b && !(b.ends && b.tabs)) { b.rev = 0; b.tabs = b.tabs || []; b.pads = b.pads || {}; }
     return b;
   }
   function keep() { if (mine.length) write("wait:" + tab, mine); else drop("wait:" + tab); }
@@ -105,7 +107,7 @@ window.Pulse = {};
 
   /* The list as James sees it. */
   P.replay = function () {
-    var book = { rows: {}, rules: Object.assign({}, base.rules), notes: { text: base.notes.text, rev: base.notes.rev }, holidays: base.holidays || {}, hidden: Object.assign({}, base.hidden), ends: Object.assign({}, P.ENDS, base.ends) };
+    var book = { rows: {}, rules: Object.assign({}, base.rules), notes: { text: base.notes.text, rev: base.notes.rev }, holidays: base.holidays || {}, hidden: Object.assign({}, base.hidden), ends: Object.assign({}, P.ENDS, base.ends), tabs: base.tabs, pads: Object.assign({}, base.pads) };
     Object.keys(base.lines).forEach(function (id) { book.rows[id] = Object.assign({}, base.lines[id]); });
     if (P.today() > base.day) P.tidy(book, true);             // the server hasn't had this day yet
     waiting().forEach(function (op) { P.apply(book, op); });
@@ -124,18 +126,19 @@ window.Pulse = {};
      once. After that it may be saved already, so it's never touched again. */
   P.type = function (op) {
     var last = mine[mine.length - 1];
-    if (last && !last.tried && last.line === op.line && (last.kind === op.kind || last.kind === "add" && op.kind === "text")) {
+    if (last && !last.tried && last.line === op.line && last.tab === op.tab && (last.kind === op.kind || last.kind === "add" && op.kind === "text")) {
       last.text = op.text; keep(); lastKey = Date.now(); P.told(); next(); return last;
     }
     return P.push(op, true);
   };
   P.settle = function () { if (lastKey) { lastKey = 0; next(); } };      // done typing: send it now
   /* What a new text for a line is typed over: the last change to it that's
-     still waiting, or else the version the server gave us. */
-  P.over = function (line) {
+     still waiting, or else the version the server gave us. Without a line, for
+     the notes on a tab. */
+  P.over = function (line, tab) {
     var row = line ? base.lines[line] : null, on = null;
-    waiting().forEach(function (op) { if (line ? op.line === line && (op.kind === "text" || op.kind === "add") : op.kind === "notes") on = op.id; });
-    return { over: line ? (row ? row.text_rev : 0) : base.notes.rev, on: on };
+    waiting().forEach(function (op) { if (line ? op.line === line && (op.kind === "text" || op.kind === "add") : op.kind === "notes" && (op.tab || "") === (tab || "")) on = op.id; });
+    return { over: line ? (row ? row.text_rev : 0) : P.padOf(base, tab).rev, on: on };
   };
 
   /* ---------------------------------------------------------------- talking to the server */
@@ -234,6 +237,8 @@ window.Pulse = {};
     if (json.holidays) base.holidays = json.holidays;
     if (json.hidden) base.hidden = json.hidden;
     if (json.ends) base.ends = json.ends;
+    if (json.tabs) base.tabs = json.tabs;
+    if (json.pads) base.pads = Object.assign({}, base.pads, json.pads);
     base.rev = json.rev; base.list = json.list; base.day = json.day || "";
     // Checked off lines stay a while, so Undo shows them at once. A repeat's
     // stay until their day is over: ownCopy() needs them.
@@ -246,7 +251,7 @@ window.Pulse = {};
     });
     done(results.map(function (r) { return r.id; }));
     P.aside = results.filter(function (r) { return r.aside; }).map(function (r) { return r.id; });
-    if (whole || json.lines.length || json.notes || json.holidays || json.hidden || json.ends || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
+    if (whole || json.lines.length || json.notes || json.holidays || json.hidden || json.ends || json.tabs || json.pads || results.length || was.rev !== base.rev || was.day !== base.day) P.changed();
     if (lost.length) P.lost(lost);
     return true;
   }
@@ -341,11 +346,13 @@ window.Pulse = {};
      still waiting, as James sees it. Not for a restore from here: they're sent
      after it, and the server would refuse to add a line it already has. */
   P.ownCopy = function (asShown) {
-    var book = asShown ? P.replay() : { rows: base.lines, rules: base.rules, notes: base.notes, hidden: base.hidden, ends: base.ends };
+    var book = asShown ? P.replay() : { rows: base.lines, rules: base.rules, notes: base.notes, hidden: base.hidden, ends: base.ends, tabs: base.tabs, pads: base.pads };
     var lines = Object.keys(book.rows).map(function (id) { return book.rows[id]; }).filter(function (r) {
       return r.state === "open" || r.state === "miss" || r.series && r.series_day >= base.day && /^(done|gone)$/.test(r.state);
     }), there = {}; lines.forEach(function (r) { there[r.id] = 1; });
-    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: book.notes.text, hidden: book.hidden || {}, ends: book.ends || {}, rules: Object.keys(book.rules).filter(function (id) { return there[id]; }).map(function (id) { return book.rules[id]; }),
+    return { pulse: 2, saved_at: new Date(P.now()).toISOString(), notes: book.notes.text, hidden: book.hidden || {}, ends: book.ends || {},
+      tabs: book.tabs.filter(function (t) { return !t.gone; }).map(function (t) { return t.id ? { id: t.id, name: t.name, notes: P.padOf(book, t.id).text } : { id: "", name: t.name }; }),
+      rules: Object.keys(book.rules).filter(function (id) { return there[id]; }).map(function (id) { return book.rules[id]; }),
       lines: lines.map(function (r) { r = Object.assign({}, r); delete r.t; delete r.text_rev; return r; }) };
   };
 

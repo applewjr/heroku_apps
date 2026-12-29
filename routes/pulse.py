@@ -67,7 +67,7 @@ self.addEventListener("activate", function (e) {
 def _page_files():
     """What the page needs beside itself, at the addresses it asks for them."""
     versioned = ('pulse.css', 'sync.js', 'list.js', 'signin.js', 'view.js', 'crystal.js', 'settings.js')
-    plain = ('icon.svg', 'icon-white-180.png', 'manifest.webmanifest')
+    plain = ('icon-gem.svg', 'icon-gem-white-180.png', 'manifest.webmanifest')
     return [f'/static/pulse/{name}?v={VERSION}' for name in versioned] + [f'/static/pulse/{name}' for name in plain]
 
 ##### signing in #####

@@ -242,7 +242,7 @@
     if (!versions || !versions.length) { b.append(el("span", "", noneOf(versions))); return b; }
     b.append(el("span", "", "Notes as they were before each time you typed there, up to 90 days back. Open one to read it or copy from it."));
     var all = el("div", "sizes"); b.append(all);
-    versions.forEach(function (v) { var on = reading && reading.rev === v.rev, x = btn("btn" + (on ? " on" : ""), stamp(v.at) + ", " + many(v.lines, "line"), "readnotes"); x.value = v.rev; x.setAttribute("aria-expanded", !!on); all.append(x); });
+    versions.forEach(function (v) { var on = reading && reading.rev === v.rev, x = btn("btn" + (on ? " on" : ""), (v.tab ? v.tab + ": " : "") + stamp(v.at) + ", " + many(v.lines, "line"), "readnotes"); x.value = v.rev; x.setAttribute("aria-expanded", !!on); all.append(x); });
     if (reading) b.append(el("div", "old", reading.text === null ? "Loading" : reading.text), row(btn("btn", "Copy all of it", "copynotes")));
     return b;
   }

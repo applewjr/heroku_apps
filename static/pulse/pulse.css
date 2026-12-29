@@ -72,7 +72,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .hits button:hover, .hits button.on { background: var(--accent-soft); }
 .hits .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hits .up { display: block; color: var(--muted); font-size: 11px; }
-.hits .where { flex: none; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.hits .where { flex: none; max-width: 45%; color: var(--muted); font-size: 11.5px; text-align: right; overflow-wrap: anywhere; }
 .hits .none { color: var(--muted); padding: 4px 9px; }
 #findb, #findx { display: none; }      /* the phone's */
 #root { display: contents; }
@@ -100,7 +100,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 /* the page */
-/* days down the left, one under the other; Notes and Backlog on the right. How
+/* days down the left, one under the other; Notes, its tabs and Backlog on the right. How
    wide each is, is up to James (--share, view.js), within what they need. */
 .wrap { display: grid; grid-template-columns: minmax(0, clamp(340px, (100% - 9px) * var(--share, .5556), 100% - 9px - 250px)) 9px minmax(0, 1fr); padding: 0 5px 8px 8px; max-width: 2000px; margin: 0 auto; width: 100%; flex: 1; min-height: 0; }
 .col { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-width: thin; padding-right: 3px; }      /* a strip of the background between a day and the scroll bar */
@@ -117,13 +117,28 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .dayh { position: sticky; top: 0; z-index: 4; background: var(--panel); border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 5px 0 2px 9px; min-height: 27px; }
 .dayh > .fold { order: 1; margin: 0 -3px 0 -5px; }                /* the arrow comes after the name */
 .dayh > :not(.fold, .nm, .mon) { order: 2; }
-.dayh button.nm { border: 0; background: none; padding: 0; margin: 0; font-weight: 700; font-size: 14px; }
+.dayh .nm { border: 0; background: none; padding: 0; margin: 0; font-weight: 700; font-size: 14px; }
 .dayh button.nm:hover { color: var(--accent); }
 .dayh .lnk { border: 1px solid var(--line-2); background: none; border-radius: 5px; padding: 0 7px; font-size: 11px; line-height: 16px; color: var(--muted); }
 .dayh .lnk:hover { color: var(--ink); border-color: var(--accent); }
 .dayh .ct { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .dayh .hol { color: var(--c-hol); font-size: 11.5px; }
 .big > .dayh button.nm { font-size: 17px; line-height: 22px; }
+/* The tabs above Notes. As many rows as they need, so all of them are in view. */
+.tabs { flex-wrap: wrap; gap: 0; margin: 0 -8px 5px -4px; padding: 1px 5px 0; border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; }
+.tab { border: 0; border-bottom: 2px solid transparent; background: none; margin-bottom: -1px; padding: 5px 9px 4px; font-size: 13px; line-height: 18px; text-align: left; overflow-wrap: anywhere; color: var(--muted); }
+.tab:hover { color: var(--ink); background: var(--hover); }
+.tab.on { border-color: var(--accent); font-weight: 650; color: var(--ink); }
+.tab.lit { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); border-radius: 5px; }      /* a line is held over it */
+.tab > i { display: inline-block; width: 5px; height: 5px; margin: 0 2px 3px 7px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: rotate(-45deg); }
+.tab > i.open { transform: rotate(45deg); }
+.tab > .ct { margin-left: 2px; font-weight: 400; }
+input.tab { width: 130px; field-sizing: content; min-width: 60px; max-width: 100%; border-radius: 0; background: var(--panel-2); outline: none; }
+.more { border: 0; background: none; border-radius: 5px; padding: 0 8px; font-size: 15px; line-height: 22px; color: var(--muted); }
+.more:hover { color: var(--ink); background: var(--hover); }
+.more:last-child { margin-left: auto; }
+.notes.shut { padding-bottom: 0; }
+.notes.shut > .tabs { margin-bottom: 0; border-bottom: 0; border-radius: 8px; }
 /* A day begins with a lighter bar, which goes up into the top row with it. */
 .col.days .panel:not(.big) > .dayh:not(.tophead) { position: static; height: 28px; margin: 0 -8px 3px -4px; padding: 2px 8px 2px 13px; border-radius: 7px 7px 0 0; background: var(--daybar); }
 .col.days .panel:not(.big, .shut) { scroll-margin-top: -32px; }      /* the bar and the space under it: a day picked in the top row starts with its first line */
@@ -153,6 +168,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .part button:hover { color: var(--ink); background: var(--hover); }
 .big > .part { margin-top: 6px; }
 
+/* How many days a line has been in Backlog. */
+.age { flex: none; min-width: 34px; margin-left: 4px; padding: 0 4px; border: 1px solid transparent; border-radius: 4px; background: none; text-align: right; font-size: 11.5px; line-height: calc(var(--lh) - 2px); font-variant-numeric: tabular-nums; color: var(--muted); }
+.age.old { color: var(--late); }
+.age:hover { border-color: var(--accent); }
+
 /* a line */
 .ln { display: flex; align-items: flex-start; border-radius: 4px; padding: var(--rowpad) 2px var(--rowpad) calc(var(--d) * var(--ind)); position: relative; scroll-margin: 34px 0 12px; }
 .ln.sel, .ln.sel:hover { background: var(--accent-soft); border-radius: 0; }
@@ -178,7 +198,7 @@ button.fold:hover::before { border-color: var(--ink); }
 .col.days .panel:not(.big) .ln { color: var(--sub); }
 :where(.col.days .panel:not(.big)) .sub > .body > .tx { color: var(--muted); }
 .sub > .gut > .box::before { width: 8px; height: 8px; border-width: 1.2px; }
-.ln.ed .tx { display: block; min-height: var(--lh); background: var(--panel-2); box-shadow: 0 0 0 1px var(--accent); border-radius: 3px; padding: 0 3px; margin: 0 -3px; white-space: pre-wrap; }
+.ln.ed .tx { display: block; min-height: var(--lh); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--accent); border-radius: 3px; padding: 0 3px; margin: 0 -3px; white-space: pre-wrap; }
 .ln.ed .tag, .ln.ed .kids { display: none; }
 /* A time is a rough aim: a little of the accent, the same once it has gone by. In
    the light colors a clear blue: mixed with gray it's as dark as the words and links. */
@@ -214,7 +234,7 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .drop { position: fixed; height: 2px; background: var(--time); border-radius: 2px; pointer-events: none; z-index: 40; }
 .ghost { position: fixed; z-index: 41; pointer-events: none; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; padding: 1px 8px; box-shadow: var(--shadow-lg); max-width: 420px; }
 .nv, .nt { display: block; width: 100%; min-height: 58px; padding: 0 6px 0 9px; font: 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; tab-size: 26px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
-.nt { border: 0; background: var(--panel-2); border-radius: 5px; box-shadow: 0 0 0 1px var(--accent); resize: none; outline: none; overflow: hidden; field-sizing: content; }
+.nt { border: 0; background: var(--panel-2); border-radius: 5px; box-shadow: inset 0 0 0 1px var(--accent); resize: none; outline: none; overflow: hidden; field-sizing: content; }
 .nv > div { min-height: 18px; }
 .nv .ph { color: var(--faint); }
 .nv > .hit { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); border-radius: 3px; }
@@ -232,6 +252,9 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 .menu .mv button { width: auto; border: 1px solid var(--line-2); padding: 2px 8px; }
 .menu label { display: flex; align-items: center; gap: 6px; padding: 2px 9px 6px; color: var(--muted); }
 .menu label button { width: auto; border: 1px solid var(--line-2); padding: 2px 10px; }
+.menu .agebox { display: flex; align-items: center; gap: 5px; padding: 2px 9px 6px; color: var(--muted); }
+.menu .agebox button { width: 30px; padding: 2px 0; border: 1px solid var(--line-2); text-align: center; }
+.menu .agebox input { width: 44px; text-align: center; }
 .menu input { border: 1px solid var(--line-2); border-radius: 5px; background: var(--panel-2); padding: 1px 5px; color: var(--ink); }
 .picked { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 29; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow-lg); padding: 6px 8px 6px 14px; }
 .picked span { margin-right: 6px; font-weight: 600; white-space: nowrap; }
@@ -391,6 +414,13 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .wrap > .panel[data-day] > .ln { padding-right: 0; }
   .wrap > .panel[data-day] > .ln > .body { padding-right: 8px; }      /* room for the arrow's tap area */
   .dayh .lnk { padding: 2px 9px; font-size: 12px; }
+  .tabs { margin: 0 -6px 5px 0; padding: 0 2px; }
+  .tab { padding: 9px 9px 7px; font-size: 15px; line-height: 20px; }
+  input.tab { font-size: 16px; }
+  .more { padding: 0 14px; font-size: 20px; line-height: 36px; }
+  .wrap > .notes.first { margin-bottom: 0; }      /* Backlog goes with it */
+  .age { position: relative; min-width: 42px; font-size: 13px; }
+  .age::after { content: ""; position: absolute; inset: -6px 0; }
   .nv, .nt { padding: 0 8px; font-size: 16px; line-height: 21px; min-height: 48px; }
   .strip { display: flex; flex: 1; align-self: stretch; margin: 0 2px 0 4px; }
   .strip button { flex: 1; min-width: 0; padding: 3px 0 0; font-size: 11px; line-height: 14px; }
@@ -465,5 +495,8 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
   .menu .mv { max-width: none; gap: 6px; }
   .menu .mv button { padding: 7px 11px; }
   .menu button { padding: 9px; }
+  .menu .agebox button { width: 44px; padding: 7px 0; font-size: 17px; }
+  .menu .agebox input { width: 56px; }
+  .kb .menu:has(input:focus) { padding-bottom: 76px; }      /* where Safari draws over it, like inSight() in view.js */
 }
 @media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; } }

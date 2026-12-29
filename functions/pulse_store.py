@@ -37,6 +37,7 @@ ROWS_A_WRITE = 100
 KEEP_DAYS = 90
 RESTORE_LINES_MAX = 20000
 OUT = 'out:'            # in sign_ins(): this number was signed out
+PAD = 'notes:'          # the notes on a tab of James's own: this, and the tab's id. The first tab's are 'notes'
 
 COLUMNS = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'done_at', 'text_rev', 'rev', 'own',
            'series', 'series_day', 'slot', 'once', 'cal', 'cal_day')
@@ -44,6 +45,8 @@ DAYS = ('day', 'series_day', 'cal_day')
 # What a device gets: the rest is only for the server.
 SENT = ('id', 'parent', 'place', 'day', 'part', 'pos', 'text', 'state', 'text_rev', 'own', 'series', 'series_day',
         'slot', 'once', 'cal', 'cal_day')
+# The changes that hold what a tab's notes were before them.
+NOTES_KINDS = "('notes', 'restored', 'tab_gone')"
 # When a repeat is due. Its words are a line, so this table's own columns for
 # them stay empty.
 RULES = ('id', *pulse_ops.RULE)
@@ -165,6 +168,13 @@ class Store:
             value, rev = self._kv(cursor, name)
             if whole or rev > since:
                 found[name] = _loads(value)
+        value, rev = self._kv(cursor, 'tabs')
+        if whole or rev > since:
+            found['tabs'] = _loads(value) or []
+        cursor.execute(f"SELECT k, v, rev FROM {self.kv} WHERE k LIKE %s AND rev > %s", (PAD + '%', 0 if whole else since))
+        pads = {k.removeprefix(PAD): {'text': v, 'rev': rev} for k, v, rev in cursor.fetchall()}
+        if whole or pads:
+            found['pads'] = pads
         if 'hidden' in found:       # a device only needs the words, to list them
             found['hidden'] = {key: entry['title'] for key, entry in found['hidden'].items()}
         if whole:
@@ -185,6 +195,12 @@ class Store:
     def _notes(self, cursor):
         return self._kv(cursor, 'notes')
 
+    def _tabs(self, cursor):
+        return _loads(self._kv(cursor, 'tabs')[0]) or []
+
+    def _pad(self, cursor, tab):
+        return self._kv(cursor, PAD + tab if tab else 'notes')
+
     def _kv(self, cursor, key):
         """(value, the change that set it), or ('', 0)."""
         cursor.execute(f"SELECT v, rev FROM {self.kv} WHERE k = %s", (key,))
@@ -202,9 +218,11 @@ class Store:
             there = {line['id'] for line in lines}
             rules, notes = [r for r in self._rules(cursor) if r['id'] in there], self._notes(cursor)[0]
             holidays, hidden, ends = (_loads(self._kv(cursor, name)[0]) for name in ('holidays', 'hidden', 'ends'))
+            tabs = [{**tab, **({'notes': self._pad(cursor, tab['id'])[0]} if tab['id'] else {})}
+                    for tab in self._tabs(cursor) if not tab.get('gone')]
         return {'pulse': 2, 'saved_at': utc_now().isoformat(timespec='seconds') + 'Z', 'rev': head.rev,
                 'list': head.list_id, 'notes': notes, 'rules': rules, 'lines': lines,
-                'holidays': holidays, 'hidden': hidden, 'ends': ends}
+                'holidays': holidays, 'hidden': hidden, 'ends': ends, 'tabs': tabs}
 
     def closed_lately(self, most=60):
         """The lines checked off and the ones deleted last, `most` of each,
@@ -230,22 +248,26 @@ class Store:
         return at.isoformat(timespec='seconds') + 'Z'
 
     def earlier_notes(self, most=60):
-        """Notes as they were before each stretch of typing, or before a list
-        was put back, newest first: [{'rev', 'at', 'lines'}]. at: when they
-        got to be like that. notes_before(rev) has the words."""
+        """Notes as they were before each stretch of typing, before a list was
+        put back or before their tab was taken off, newest first: [{'rev',
+        'at', 'lines', 'tab'}]. at: when they got to be like that. tab: its
+        name, '' for the first. notes_before(rev) has the words."""
         with db_cursor() as (_conn, cursor):
             cursor.execute(
-                f"SELECT c.id, c.was, c.at, (SELECT b.at FROM {self.changes} b WHERE b.kind IN ('notes', 'restored') "
-                f"AND b.id < c.id ORDER BY b.id DESC LIMIT 1) AS at FROM {self.changes} c "
-                "WHERE c.kind IN ('notes', 'restored') AND c.was IS NOT NULL ORDER BY c.id DESC LIMIT %s", (most,))
-            found = [(rev, _loads(was).get('notes', ''), until, since) for rev, was, until, since in cursor.fetchall()]
-        return [{'rev': rev, 'at': self._told(since or until), 'lines': len(text.strip().split('\n'))}
-                for rev, text, until, since in found if text.strip()]
+                f"SELECT c.id, c.was, c.at, c.target, (SELECT b.at FROM {self.changes} b WHERE b.id < c.id "
+                "AND b.kind IN ('notes', 'restored') AND COALESCE(b.target, '') = COALESCE(c.target, '') "
+                f"ORDER BY b.id DESC LIMIT 1) AS at FROM {self.changes} c "
+                f"WHERE c.kind IN {NOTES_KINDS} AND c.was IS NOT NULL ORDER BY c.id DESC LIMIT %s", (most,))
+            found = cursor.fetchall()
+            names = {tab['id']: tab['name'] for tab in self._tabs(cursor) if tab['id']}
+        found = [(rev, _loads(was).get('notes', ''), since or until, tab) for rev, was, until, tab, since in found]
+        return [{'rev': rev, 'at': self._told(at), 'lines': len(text.strip().split('\n')), 'tab': names.get(tab, '')}
+                for rev, text, at, tab in found if text.strip()]
 
     def notes_before(self, rev):
         """Notes as they were before change `rev`."""
         with db_cursor() as (_conn, cursor):
-            cursor.execute(f"SELECT was FROM {self.changes} WHERE id = %s AND kind IN ('notes', 'restored')", (rev,))
+            cursor.execute(f"SELECT was FROM {self.changes} WHERE id = %s AND kind IN {NOTES_KINDS}", (rev,))
             row = cursor.fetchone()
         return _loads(row and row[0]).get('notes', '')
 
@@ -292,8 +314,10 @@ class Store:
                 done[op['id']] = rev
                 results.append({'id': op['id'], 'ok': True, **({'aside': True} if 'aside' in (became or {}) else {})})
             self._write_book(cursor, book)
-            if book.notes_changed:
-                self._set_kv(cursor, 'notes', *book.notes)
+            for tab in sorted(book.pads_changed):
+                self._set_kv(cursor, PAD + tab if tab else 'notes', *book.pads[tab])
+            if book.tabs_rev:
+                self._set_kv(cursor, 'tabs', json.dumps(book.tabs), book.tabs_rev)
             with self._may_fail(cursor, 'pulse_repeats_failed'):
                 if book.dirty:
                     pulse_repeats.refill(book, book.dirty)
@@ -388,7 +412,8 @@ class Store:
             off=lambda id: lines("parent = %s AND state = 'off'", (id,)),
             many=many, below=lambda id: lines("parent = %s", (id,)),
             hidden=_loads(self._kv(cursor, 'hidden')[0]),
-            ends={**pulse_days.ENDS, **_loads(self._kv(cursor, 'ends')[0])}), done
+            ends={**pulse_days.ENDS, **_loads(self._kv(cursor, 'ends')[0])},
+            tabs=self._tabs(cursor), pad=lambda tab: self._pad(cursor, tab)), done
 
     @staticmethod
     def _time(ms, otherwise):
@@ -461,8 +486,23 @@ class Store:
             lines = cursor.rowcount
             cursor.execute(f"DELETE FROM {self.rules} WHERE id NOT IN (SELECT id FROM {self.lines})")
             cursor.execute(f"DELETE FROM {self.changes} WHERE id <= %s", (last,))
+            self._forget_tabs(cursor)
         self.forget()
         return lines
+
+    def _forget_tabs(self, cursor):
+        """The tabs James took off, once no change is about them anymore."""
+        value, rev = self._kv(cursor, 'tabs')
+        tabs, keep = _loads(value) or [], []
+        for tab in tabs:
+            if tab.get('gone'):
+                cursor.execute(f"SELECT id FROM {self.changes} WHERE target = %s LIMIT 1", (tab['id'],))
+                if cursor.fetchone() is None:
+                    cursor.execute(f"DELETE FROM {self.kv} WHERE k = %s", (PAD + tab['id'],))
+                    continue
+            keep.append(tab)
+        if len(keep) < len(tabs):
+            self._set_kv(cursor, 'tabs', json.dumps(keep), rev)
 
     # ---- signing in and out (routes/pulse.py)
 
@@ -556,8 +596,10 @@ class Store:
         The lines there now become 'gone', not deleted. The list gets a new
         id, so every device takes it whole. Raises Refused for a file that
         isn't one, before anything is changed."""
-        lines, rules, notes, hidden, ends = self._read_file(file)
+        lines, rules, notes, hidden, ends, tabs = self._read_file(file)
         with self._changing() as cursor:
+            if tabs is not None:        # a file from before there were any leaves them alone
+                gone, texts = self._restore_tabs(cursor, tabs)
             rev = self._log(cursor, 'restored', utc_now(), was={'notes': self._notes(cursor)[0]}, became={'lines': len(lines)})
             # Without its day, a calendar line the file doesn't have comes back at the next read.
             cursor.execute(f"UPDATE {self.lines} SET state = 'gone', cal_day = NULL, rev = %s "
@@ -575,12 +617,33 @@ class Store:
                 self._set_kv(cursor, 'hidden', json.dumps(hidden), rev)
             if ends is not None:        # and one from before they could be set
                 self._set_kv(cursor, 'ends', json.dumps(ends), rev)
+            if tabs is not None:
+                for id, text in texts.items():
+                    self._set_kv(cursor, PAD + id, text, rev)
+                self._set_kv(cursor, 'tabs', json.dumps([{'id': tab['id'], 'name': tab['name']} for tab in tabs] + gone), rev)
             self._set_kv(cursor, 'list', pulse_ops.new_id(), rev)
             self._set_kv(cursor, 'day', '', rev)
             head = self._turn_day(cursor, self._read_head(cursor), now)
             answer = self._since(cursor, 0, '')
         self._remember(head)
         return answer
+
+    def _restore_tabs(self, cursor, tabs):
+        """What a file's tabs change, each a change of its own for Earlier Notes:
+        the 'restored' one is only about the first tab's. Returns the tabs
+        there now that the file doesn't have, and {tab: its notes} for the
+        ones that get other notes. A tab that stays the same is left alone."""
+        there, texts = {tab['id'] for tab in tabs}, {}
+        old = {tab['id']: tab for tab in self._tabs(cursor) if tab['id']}
+        open_now = {id for id, tab in old.items() if not tab.get('gone')}
+        for id in sorted(open_now - there):
+            self._log(cursor, 'tab_gone', utc_now(), target=id, was={'notes': self._pad(cursor, id)[0], 'name': old[id]['name']})
+        for tab in tabs:
+            now = self._pad(cursor, tab['id'])[0] if tab['id'] else ''
+            if tab['id'] and tab['notes'] != now:
+                texts[tab['id']] = tab['notes']         # one that was gone had its notes kept when it went
+                self._log(cursor, 'notes', utc_now(), target=tab['id'], was={'notes': now} if tab['id'] in open_now else None)
+        return [{**tab, 'gone': 1} for id, tab in old.items() if id not in there], texts
 
     @staticmethod
     def _read_file(file):
@@ -636,7 +699,26 @@ class Store:
             ends = pulse_ops.read_ends(file['ends']) if 'ends' in file else None
         except pulse_ops.Refused:
             raise pulse_ops.Refused("The day's parts in that file can't be read, so nothing was changed.") from None
-        return list(out.values()), rules, notes, hidden, ends
+        return list(out.values()), rules, notes, hidden, ends, Store._read_tabs(file)
+
+    @staticmethod
+    def _read_tabs(file):
+        """The tabs in a file, each but the first with its notes. None when
+        the file is from before there were any."""
+        if 'tabs' not in file:
+            return None
+        try:
+            tabs = [{'id': tab['id'], 'name': tab['name'], **({'notes': tab['notes']} if tab['id'] else {})}
+                    for tab in file['tabs']]
+            good = (isinstance(file['tabs'], list) and len({tab['id'] for tab in tabs}) == len(tabs)
+                    and all((n == 0 if tab['id'] == '' else pulse_ops.ID.fullmatch(tab['id']) and isinstance(tab['notes'], str))
+                            and isinstance(tab['name'], str) and 0 < len(tab['name']) <= pulse_ops.TAB_MAX
+                            for n, tab in enumerate(tabs)))
+        except (KeyError, TypeError):
+            good = False
+        if not good:
+            raise pulse_ops.Refused("The tabs in that file can't be read, so nothing was changed.")
+        return tabs
 
     # ---- Google Calendar (functions/pulse_calendar.py)
 

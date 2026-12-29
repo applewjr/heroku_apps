@@ -32,7 +32,7 @@ CREATE TABLE pulse_lines (
     id          CHAR(24)     CHARACTER SET ascii NOT NULL,   -- made on the device
     parent      CHAR(24)     CHARACTER SET ascii NULL,       -- the line it sits under; NULL for a top line
     place       VARCHAR(8)   CHARACTER SET ascii NOT NULL,   -- 'day', 'backlog', 'rule' (repeats, in Settings) or 'sub' (under a parent)
-    day         DATE         NULL,       -- place 'day': the day it was meant for. Today shows every open line up to today
+    day         DATE         NULL,       -- place 'day': the day it was meant for. Today shows every open line up to today. Place 'backlog': since when it waits there; NULL: not counted
     part        CHAR(1)      CHARACTER SET ascii NULL,       -- place 'day': 'a' top of the day, 'm' morning, 'd' day, 'e' evening
     pos         BIGINT       NOT NULL,   -- the order, lowest first (functions/pulse_ops.py)
     text        TEXT         NOT NULL,   -- at most 4,000 characters, checked in Python: MySQL here cuts silently
@@ -95,7 +95,9 @@ CREATE TABLE pulse_changes (
 -- 'day' (the last day the list was made ready for), 'emailed' (when the
 -- morning email last went out, UTC), 'signins' (the sign-ins that still count,
 -- and until when), 'code' (the last sign-in code used), 'ends' (when the parts
--- of a day end, once James changed them), and from Google Calendar 'holidays',
+-- of a day end, once James changed them), 'tabs' (the tabs above Notes, once
+-- there's one more or James named the first), 'notes:' and a tab's id (the notes
+-- on it), and from Google Calendar 'holidays',
 -- 'hidden' (events James hid) and 'cal_read' (the last day every calendar was read).
 CREATE TABLE pulse_kv (
     k           VARCHAR(40)  CHARACTER SET ascii NOT NULL,
@@ -117,7 +119,7 @@ CREATE TABLE pulse_try_lines (
     id          CHAR(24)     CHARACTER SET ascii NOT NULL,   -- made on the device
     parent      CHAR(24)     CHARACTER SET ascii NULL,       -- the line it sits under; NULL for a top line
     place       VARCHAR(8)   CHARACTER SET ascii NOT NULL,   -- 'day', 'backlog', 'rule' (repeats, in Settings) or 'sub' (under a parent)
-    day         DATE         NULL,       -- place 'day': the day it was meant for. Today shows every open line up to today
+    day         DATE         NULL,       -- place 'day': the day it was meant for. Today shows every open line up to today. Place 'backlog': since when it waits there; NULL: not counted
     part        CHAR(1)      CHARACTER SET ascii NULL,       -- place 'day': 'a' top of the day, 'm' morning, 'd' day, 'e' evening
     pos         BIGINT       NOT NULL,   -- the order, lowest first (functions/pulse_ops.py)
     text        TEXT         NOT NULL,   -- at most 4,000 characters, checked in Python: MySQL here cuts silently
@@ -180,7 +182,9 @@ CREATE TABLE pulse_try_changes (
 -- 'day' (the last day the list was made ready for), 'emailed' (when the
 -- morning email last went out, UTC), 'signins' (the sign-ins that still count,
 -- and until when), 'code' (the last sign-in code used), 'ends' (when the parts
--- of a day end, once James changed them), and from Google Calendar 'holidays',
+-- of a day end, once James changed them), 'tabs' (the tabs above Notes, once
+-- there's one more or James named the first), 'notes:' and a tab's id (the notes
+-- on it), and from Google Calendar 'holidays',
 -- 'hidden' (events James hid) and 'cal_read' (the last day every calendar was read).
 CREATE TABLE pulse_try_kv (
     k           VARCHAR(40)  CHARACTER SET ascii NOT NULL,

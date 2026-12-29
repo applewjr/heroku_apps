@@ -52,6 +52,12 @@ def under(parent):
 
 BACKLOG, RULE_PLACE = {'place': 'backlog'}, {'place': 'rule'}
 
+
+def waiting(days):
+    """Backlog, for a line that has been there that long."""
+    return {**BACKLOG, 'day': (TODAY - timedelta(days)).isoformat()}
+
+
 # When a repeat is due, as (the rule, the first day to look, how many days, the
 # days it's due with the part unless that's the evening). The server and the
 # page both have to get these.
@@ -91,7 +97,7 @@ def random_op(rng, device, lines, known, today=TODAY):
     is behind: `known` is what it last saw of each line's text_rev."""
     line = rng.choice(lines)
     to = rng.choice([{**day(part=rng.choice('amde')), 'day': (today + timedelta(rng.randint(-2, 8))).isoformat()},
-                     rng.choice([BACKLOG, RULE_PLACE]), under(rng.choice(lines))])
+                     rng.choice([BACKLOG, RULE_PLACE, waiting(rng.randint(0, 20)), {**BACKLOG, 'day': None}]), under(rng.choice(lines))])
     kind = rng.choice(['add'] * 4 + ['text'] * 4 + ['move'] * 6 + ['check', 'remove', 'undo', 'undo'])
     if kind == 'add':
         line = f'{device.name[0]}line{len(lines):05}{rng.randint(100, 999)}'

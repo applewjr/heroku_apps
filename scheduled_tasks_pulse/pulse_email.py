@@ -1,7 +1,7 @@
 """Pulse's morning email: how much is open, and two files. The .txt is the
-list to read: today, the coming week, Backlog and Notes. The .zip is everything,
-and Settings in Pulse can put the whole list back from it ("Put a list back"),
-so each email is a backup too.
+list to read: today, the coming week, Backlog and every tab of Notes. The .zip
+is everything, and Settings in Pulse can put the whole list back from it ("Put a
+list back"), so each email is a backup too.
 
 The words stay out of the email itself, so they don't show in the inbox or a
 notification. The zip has no password: the mail is James's own, and a backup
@@ -87,6 +87,9 @@ def as_text(found, today):
         out += ['Later'] + [f'{name(day)}: {text}' if text.startswith('- ') else text
                             for day, line in later for text in tree([line])] + ['']
     out += ['Backlog', *tree(backlog), '', 'Notes', found['notes'], '']
+    for tab in found.get('tabs', ()):
+        if tab['id']:
+            out += [tab['name'], tab['notes'], '']
     return '\n'.join(out), sum(map(len, days[today].values())), len(backlog)
 
 

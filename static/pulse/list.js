@@ -99,9 +99,11 @@
   P.placeOf = function (row) {
     return row.place === "sub" ? { place: "sub", parent: row.parent } : row.place === "day" ? { place: "day", day: row.day, part: row.part } : { place: row.place };
   };
-  /* Where a line is now, as a change would say it: {to, after}. */
+  /* Where a line is now, as a change would say it: {to, after}. In Backlog also
+     since when, which a line put next to it must not get. */
   P.where = function (book, row) {
-    var to = P.placeOf(row), all = P.linesIn(book, to).filter(function (r) { return r === row || r.pos < row.pos || r.pos === row.pos && r.id < row.id; }), i = all.indexOf(row);
+    var to = P.placeOf(row); if (to.place === "backlog") to.day = row.day;
+    var all = P.linesIn(book, to).filter(function (r) { return r === row || r.pos < row.pos || r.pos === row.pos && r.id < row.id; }), i = all.indexOf(row);
     var before = i < 0 ? all[all.length - 1] : all[i - 1];
     return { to: to, after: before ? before.id : null };
   };
@@ -119,7 +121,9 @@
       for (var last = pos; at < there.length && there[at].pos <= last; at++) there[at].pos = last += STEP;
     }
     var day = to.place === "day" ? to.day : null;
-    if (day && row.place === "day" && P.shownOn(row.day) === P.shownOn(day)) day = row.day;    // only its order changed: still from Tuesday
+    // Since when it waits there. Without a day only its order changed, or it's new there.
+    if (to.place === "backlog") day = "day" in to ? to.day : row.place === "backlog" ? row.day : P.today();
+    else if (day && row.place === "day" && P.shownOn(row.day) === P.shownOn(day)) day = row.day;    // only its order changed: still from Tuesday
     row.place = to.place; row.day = day; row.part = to.place === "day" ? to.part : null; row.parent = to.place === "sub" ? to.parent : null; row.pos = pos;
   }
   /* Open a line, and whatever it sits in. */
@@ -180,10 +184,33 @@
     });
   }
 
+  /* ---------------------------------------------------------------- the tabs above Notes */
+  /* book.tabs: [{id, name, gone}], in order. The first tab, the one with Backlog,
+     is only in it when James named it, as "". Its notes are book.notes, and
+     those of the others are in book.pads. */
+  P.FIRST = "Notes + Backlog"; P.TAB_MAX = 40; P.TABS_MAX = 20;
+  P.tabsOf = function (book) {                  // the ones that show
+    var mine = book.tabs.filter(function (t) { return t.id && !t.gone; }), first = book.tabs.filter(function (t) { return !t.id; })[0];
+    return [{ id: "", name: first ? first.name : P.FIRST }].concat(mine);
+  };
+  P.padOf = function (book, tab) { return tab ? book.pads[tab] || { text: "", rev: 0 } : book.notes; };
+  function applyTab(book, op) {
+    var tab = op.tab || "", old = book.tabs.filter(function (t) { return t.id === tab; })[0];
+    if (op.kind === "tab") {
+      var one = { id: tab, name: op.name };
+      if (old) book.tabs = book.tabs.map(function (t) { return t === old ? one : t; }); else if (tab) book.tabs = book.tabs.concat(one); else book.tabs = [one].concat(book.tabs);
+    } else if (old && tab) book.tabs = book.tabs.map(function (t) { return t === old ? Object.assign({ id: tab, name: t.name }, op.kind === "tab_gone" ? { gone: 1 } : {}) : t; });
+  }
+
   /* ---------------------------------------------------------------- one change */
   P.apply = function (book, op) {
     var row = book.rows[op.line], up;
-    if (op.kind === "notes") { book.notes = { text: op.text, rev: book.notes.rev }; return; }
+    if (op.kind === "notes") {
+      if (!op.tab) { book.notes = { text: op.text, rev: book.notes.rev }; return; }
+      applyTab(book, { kind: "tab_back", tab: op.tab });         // typed there on a device that didn't know it was taken off
+      book.pads[op.tab] = { text: op.text, rev: P.padOf(book, op.tab).rev }; return;
+    }
+    if (/^tab/.test(op.kind)) { applyTab(book, op); return; }
     if (op.kind === "ends") { Object.assign(book.ends, op.set); return; }
     if (op.kind === "uncheck" || op.kind === "restore") { reopenAll(book, op.closed, op.kind === "uncheck" ? "done" : "gone"); return; }
     // Undo knows what hiding closed. From Settings only the server does.
