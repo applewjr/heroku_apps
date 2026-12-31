@@ -256,9 +256,19 @@
 .cc-gap.on .cc-arrow { background-color: #02484d; color: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
 .cc-gap.off .cc-arrow { border: 2px dashed #9cc3c1; color: #9cc3c1; background-color: #fff; }
 .cc-gap.off:hover .cc-arrow { border-color: #4f9a97; color: #4f9a97; }
+/* With a mouse, an arrow under it shows what a click does: takes it off. */
+@media (hover: hover) {
+    .cc-gap.on:hover .cc-arrow { border: 2px dashed #a55; color: #a55; background-color: #fff; box-shadow: none; }
+}
 /* An arrow the solver can't make a compound across, from a square next to
    two boxes: the one most likely not to be in the game. */
 .cc-gap.on.doubt .cc-arrow { background-color: #fff7d6; color: #8a6d00; border: 2px solid #e0a800; box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.45); }
+.cc-gap.on.doubt .cc-arrow { position: relative; }
+.cc-gap.on.doubt .cc-arrow::after {
+    content: '\00d7'; position: absolute; top: -9px; right: -9px; width: 14px; height: 14px; border-radius: 50%;
+    background-color: #a55; color: #fff; font-size: 12px; line-height: 14px; text-align: center;
+}
+.cc-board:is(.c5, .c6) .cc-gap.on.doubt .cc-arrow::after { display: none; }   /* no room */
 .cc-gap.none { cursor: default; }
 .cc-board.c4 { --gap-x: 22px; width: min(94vw, 480px); }
 .cc-board.c4 .cc-cell { padding: 3px; }
@@ -343,6 +353,24 @@
 .cc-tools .cc-btn { flex: 1 1 0; padding: 8px 10px; }
 .cc-hint { font-size: 13px; color: #6b7280; margin: 10px auto 0; max-width: 440px; min-height: 18px; padding: 0 12px; line-height: 1.5; }
 .cc-hint.warn { color: #a55; }
+.cc-hint[hidden] { display: none; }
+
+/* The ringed arrows by name, under the board, to say if they're in the game. */
+.cc-ask {
+    box-sizing: border-box; width: min(92vw, 440px); margin: 12px auto 0; padding: 12px 14px;
+    background-color: #fffbe6; border: 1px solid #f0d97a; border-radius: 10px; text-align: left;
+}
+.cc-ask[hidden] { display: none; }
+.cc-ask p { margin: 0; font-size: 13px; line-height: 1.45; color: #4b5563; }
+.cc-ask .cc-ask-title { font-size: 15px; font-weight: 700; color: #02484d; }
+.cc-ask-row { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid #f0e3b0; }
+.cc-ask-row > span { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.6; color: #02484d; overflow-wrap: anywhere; }
+.cc-ask-row i {
+    display: inline-block; width: 20px; height: 20px; margin: 0 3px; border: 2px solid #e0a800; border-radius: 50%; box-sizing: border-box;
+    background-color: #fff7d6; color: #8a6d00; font-size: 12px; font-style: normal; line-height: 16px; text-align: center;
+}
+.cc-ask-row .cc-btn { flex: none; min-height: 40px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+.cc-ask #cc-ask-rows + p { margin-top: 8px; }
 /* Shown once a finished board has empty rows or columns at its edges. */
 .cc-fit-row { margin: 8px auto 0; text-align: center; }
 .cc-fit-row[hidden] { display: none; }
@@ -537,9 +565,10 @@ button.cc-answer:hover { text-decoration: underline; text-underline-offset: 3px;
         board looks like one they entered, it's offered under the board.{% endif %}
         <br><br>
         <strong>2. Check the arrows.</strong> The page draws an arrow from each box to every square next
-        to it, and your game may have fewer: a square next to two boxes often links to just one. Tap an
-        arrow your game doesn't show to remove it, or a dashed one to add it. After a solve, an arrow
-        ringed in gold is one the solver can't make a compound across, so check that one first.
+        to it, and most games leave out 1 to 3 of them: a square next to two boxes often links to just one. Tap an
+        arrow your game doesn't show to take it off, and tap it again to put it back. The ones most likely
+        not to be in your game are ringed in gold, and listed under the board: tap <strong>Not there</strong>
+        or <strong>It's there</strong> for each.
         <br><br>
         <strong>3. Hints or Answers.</strong> Pick one above the results. <strong>Hints</strong> show
         each box's length and the compounds it makes, with the word hidden: <strong>Show a letter</strong>
@@ -665,6 +694,13 @@ function ccOfferPicks(boards) {
 {# The empty board's hint is in the markup too (renderHint reads it from
    here), so its lines are there from the first paint. #}
 <p class="cc-hint" id="cc-hint" aria-live="polite">Tiles are the squares with words in your game: tap one here and type all of its words. Boxes are the empty squares you fill in: tap Box. Blank is a spot with no square.</p>
+{# In place of the hint while arrows are ringed (renderAsk). #}
+<div class="cc-ask" id="cc-ask" role="group" aria-labelledby="cc-ask-title" hidden>
+    <p class="cc-ask-title" id="cc-ask-title" aria-live="polite"></p>
+    <p>This page draws every arrow there could be. Most games leave out 1 to 3 of them.</p>
+    <div id="cc-ask-rows"></div>
+    <p>If your game leaves out another one, tap it on the board. Tap it again to put it back.</p>
+</div>
 <p class="cc-fit-row" id="cc-fit-row" hidden><button type="button" class="cc-btn" id="cc-fit">Remove empty rows and columns</button></p>
 {% if boards_on and not approve %}
 {# A board other players entered (or James approved) that looks like the one
@@ -816,6 +852,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let cells = Array(N).fill('');   // '' blank, BOX, or the tile's word
     let arrows = [];                 // [tail, head] pairs, pointing right or down
     let cut = new Set();             // 'a-b' arrows the player took away (never put back by themselves)
+    let confirmed = new Set();       // 'a-b' arrows the player said are there: not asked about again
+    let doubted = new Set();         // 'a-b' arrows the last reply couldn't make a compound across
     let kept = {};                   // box cell -> a word the player has
     let starts = {};                 // box cell -> letters its word starts with (a Bolt in the game)
     let reveals = {};                // box cell -> letters shown in Help
@@ -921,6 +959,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function setArrows(list) {
         arrows = cleanArrows(list).filter(([a, b]) => allowed(a, b));
         cut = new Set(PAIRS.filter(([a, b]) => allowed(a, b) && !hasArrow(a, b)).map(([a, b]) => pairKey(a, b)));
+        confirmed = new Set();
     }
 
     /* ---------- the board ---------- */
@@ -977,8 +1016,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const next = Array(rows * cols).fill('');
         cells.forEach((v, i) => { const j = move(i); if (j >= 0) next[j] = v; });
         const movePairs = list => list.map(([a, b]) => [move(a), move(b)]).filter(([a, b]) => a >= 0 && b >= 0);
+        const moveSet = keys => new Set(movePairs([...keys].map(k => k.split('-').map(Number))).map(([a, b]) => pairKey(a, b)));
         arrows = movePairs(arrows);
-        cut = new Set(movePairs([...cut].map(k => k.split('-').map(Number))).map(([a, b]) => pairKey(a, b)));
+        cut = moveSet(cut);
+        confirmed = moveSet(confirmed);
+        doubted = new Set();
         const moveKeys = obj => {
             const out = {};
             Object.entries(obj).forEach(([k, v]) => { const j = move(Number(k)); if (j >= 0) out[j] = v; });
@@ -1083,18 +1125,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // The arrows the solver can't make a compound across, from a square next
-    // to two boxes: the likeliest not to be in the player's game. Only for the
-    // board the reply answers.
+    // to two boxes: the likeliest not to be in the player's game. Between an
+    // edit and its reply, the last reply's that are still drawn. As 'a-b', in
+    // reading order, without the ones the player said are there.
     function doubtArrows() {
-        const out = new Set();
         // Today's boards come with the game's own arrows: nothing to doubt.
-        if (boardSource === 'shared' || !last || !Array.isArray(last.boxes) || lastSig !== boardSig()) return out;
-        last.boxes.forEach(b => (b.arcs || []).forEach(arc => {
-            if (arc.doubtful && arc.known === false && !arc.unknown_tile) {
-                out.add(pairKey(Math.min(b.cell, arc.other), Math.max(b.cell, arc.other)));
-            }
-        }));
-        return out;
+        if (boardSource === 'shared') doubted = new Set();
+        else if (last && Array.isArray(last.boxes) && lastSig === boardSig()) {
+            doubted = new Set();
+            last.boxes.forEach(b => (b.arcs || []).forEach(arc => {
+                if (arc.doubtful && arc.known === false && !arc.unknown_tile) {
+                    doubted.add(pairKey(Math.min(b.cell, arc.other), Math.max(b.cell, arc.other)));
+                }
+            }));
+        }
+        return new Set(arrows.map(([a, b]) => pairKey(a, b)).filter(k => doubted.has(k) && !confirmed.has(k)));
     }
 
     function renderBoard() {
@@ -1132,6 +1177,7 @@ document.addEventListener('DOMContentLoaded', () => {
             el.setAttribute('aria-label', 'Arrow ' + (right ? 'right' : 'down') + ' from square ' + (a + 1) + ': ' +
                 (on ? 'on, tap to remove' : 'off, tap to add'));
             el.setAttribute('aria-pressed', on ? 'true' : 'false');
+            el.title = on ? 'Not in your game? Take it off' : can ? 'Put this arrow back' : '';
         });
         fitCells();
         renderApprove();
@@ -1356,15 +1402,55 @@ document.addEventListener('DOMContentLoaded', () => {
         if (hasArrow(a, b)) {
             arrows = arrows.filter(p => !(p[0] === a && p[1] === b));
             cut.add(pairKey(a, b));
+            confirmed.delete(pairKey(a, b));
         } else {
             arrows.push([a, b]);
             sortArrows(arrows);
             cut.delete(pairKey(a, b));
+            confirmed.add(pairKey(a, b));       // put there by hand
         }
         arrowsTouched = true;
         if (boardSource === 'shared') boardSource = 'edited';
         afterEdit();
     }
+
+    // The ringed arrows by name, each with a button for either answer: that
+    // an arrow on the board can be tapped off isn't something players see for
+    // themselves.
+    const askEl = document.getElementById('cc-ask');
+    const askRows = document.getElementById('cc-ask-rows');
+    function renderAsk(keys) {
+        askEl.hidden = !keys.length;
+        hintEl.hidden = !askEl.hidden;
+        if (askEl.hidden) { askRows.replaceChildren(); return; }
+        const title = document.getElementById('cc-ask-title');
+        const text = keys.length === 1 ? 'Is this arrow in your game?' : 'Are these arrows in your game?';
+        if (title.textContent !== text) title.textContent = text;
+        const name = i => (isBox(i) ? 'box ' + boxNumber(i) : cells[i]);
+        const on = document.activeElement;
+        const answer = askRows.contains(on) ? '[data-ask="' + on.dataset.ask + '"]' + (on.dataset.there ? '[data-there]' : ':not([data-there])') : '';
+        askRows.innerHTML = keys.map(k => {
+            const [a, b] = k.split('-').map(Number);
+            const right = b === a + 1, said = name(a) + ' to ' + name(b);
+            return '<div class="cc-ask-row"><span>' + esc(name(a)) + ' <i aria-hidden="true">' + (right ? '→' : '↓') + '</i> ' + esc(name(b)) + '</span>' +
+                '<button type="button" class="cc-btn" data-ask="' + k + '" data-there="1" aria-label="' + esc(said) + " is in my game\">It's there</button>" +
+                '<button type="button" class="cc-btn primary" data-ask="' + k + '" aria-label="' + esc(said) + ' is not in my game">Not there</button></div>';
+        }).join('');
+        // The keyboard stays on the answer it was on, or if that row is gone
+        // (it was answered), goes on to the first one left.
+        if (answer) (askRows.querySelector(answer) || askRows.querySelector('button')).focus({preventScroll: true});
+    }
+    askRows.addEventListener('click', e => {
+        const btn = e.target.closest('[data-ask]');
+        if (!btn) return;
+        const [a, b] = btn.dataset.ask.split('-').map(Number);
+        if (!btn.dataset.there) { toggleArrow(a, b); return; }
+        confirmed.add(btn.dataset.ask);
+        arrowsTouched = true;
+        renderBoard();
+        renderHint();
+        persist();
+    });
 
     function afterEdit() {
         renderBoard();
@@ -1378,6 +1464,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderHint(text, warn) {
+        let asking = [];
         if (text === undefined) {
             const bad = badTile();
             const nBoxes = boxes().length, nTiles = cells.filter(c => c && c !== BOX).length;
@@ -1397,12 +1484,12 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (!complete()) {
                 text = 'Every tile needs an arrow to a box. Tap a faint arrow to add one.';
             } else {
-                const n = doubtArrows().size;
-                text = n === 1 ? "The solver can't make a compound across the arrow ringed in gold. If your game doesn't show it, tap it to remove it."
-                    : n ? "The solver can't make a compound across the " + n + " arrows ringed in gold. If your game doesn't show them, tap them to remove them."
-                    : 'Check the arrows against your game: tap one to remove it, or a dashed one to add it.';
+                asking = [...doubtArrows()];
+                text = arrowsTouched || boardSource === 'shared' ? 'Tap an arrow to take it off, or a dashed one to put it back.'
+                    : 'Does your game have all these arrows? Most leave out 1 to 3. Tap an arrow to take it off, and again to put it back.';
             }
         }
+        renderAsk(asking);
         hintEl.textContent = text;
         hintEl.classList.toggle('warn', Boolean(warn));
     }
@@ -1452,7 +1539,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lastSig = sig;
             renderBoard();
             renderResults();
-            if (doubtArrows().size) renderHint();
+            if (doubtArrows().size || !askEl.hidden) renderHint();
             gaOnce(mode === 'help' ? 'circuits_help' : 'circuits_solve');
             logTimer = setTimeout(maybeLog, LOG_AFTER_MS);
         } catch (_) {
@@ -2055,7 +2142,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function persist() {
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify({
-                rows: ROWS, cols: COLS, cells, arrows, cut: [...cut], kept, starts, reveals, boardSource, loggedSig, arrowsTouched,
+                rows: ROWS, cols: COLS, cells, arrows, cut: [...cut], confirmed: [...confirmed], kept, starts, reveals, boardSource, loggedSig, arrowsTouched,
                 approveWords, savedAnswers, day: gameDay(), savedAt: Date.now()
             }));
         } catch (_) {}
@@ -2077,7 +2164,9 @@ document.addEventListener('DOMContentLoaded', () => {
         setShape(shape[0], shape[1]);
         cells = s.cells.map(c => (typeof c === 'string' && c.length <= MAX_CELL && /^[A-Z0-9 '\-&%.,!$#+\/=?]*$/.test(c) ? c : ''));
         arrows = cleanArrows(s.arrows).filter(([a, b]) => allowed(a, b));
-        cut = new Set((Array.isArray(s.cut) ? s.cut : []).filter(k => typeof k === 'string' && /^\d{1,2}-\d{1,2}$/.test(k)));
+        const pairKeys = list => new Set((Array.isArray(list) ? list : []).filter(k => typeof k === 'string' && /^\d{1,2}-\d{1,2}$/.test(k)));
+        cut = pairKeys(s.cut);
+        confirmed = pairKeys(s.confirmed);
         kept = {};
         if (s.kept && typeof s.kept === 'object') {
             Object.entries(s.kept).forEach(([k, v]) => { if (isBox(Number(k)) && typeof v === 'string' && WORD.test(v)) kept[Number(k)] = v.toUpperCase(); });
@@ -2109,7 +2198,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function clearBoard(ask) {
         if (ask && cells.some(c => c) && !confirm('Clear the whole board and start over?')) return;
         cells = Array(N).fill('');
-        arrows = []; cut = new Set(); kept = {}; starts = {}; reveals = {};
+        arrows = []; cut = new Set(); confirmed = new Set(); kept = {}; starts = {}; reveals = {};
         boardSource = 'typed'; loggedSig = ''; arrowsTouched = false;
         last = null; lastSig = ''; approveWords = {}; savedAnswers = null;
         setShape(START_ROWS, START_COLS);

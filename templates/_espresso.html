@@ -43,9 +43,10 @@
 /* ---- the top: where you are, and whose shots ---- */
 .esp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .esp-top h1 { margin: 0; font-size: 22px; line-height: 1.2; color: var(--teal); }
-.esp-nav { display: flex; gap: 6px; }
+.esp-nav { display: flex; flex: 1 0 100%; gap: 6px; }
+.esp-nav > * { flex: 1; }
 .esp-nav i { width: 8px; height: 8px; margin-left: 5px; border-radius: 50%; background: var(--red); }
-.esp-top .esp-seg { min-width: 140px; }
+.esp-top .esp-seg { flex: 1; }
 
 .esp-flash { margin: 0 0 10px; padding: 8px 12px; font-weight: 600; color: var(--teal); background: var(--mint); border-radius: 8px; }
 
@@ -73,7 +74,6 @@
 .esp .esp-chip.on { color: white; background: var(--teal); }
 .esp .esp-chip.main { background: var(--yellow); border-color: var(--yellow); }
 .esp .esp-chip.danger { color: var(--red); border-color: #e3b5b0; }
-.esp .esp-nav .esp-chip { min-width: 34px; min-height: 40px; padding: 0 9px; font-size: 13px; }
 
 /* The one thing to do next. */
 .esp .esp-save {
@@ -117,6 +117,8 @@
 }
 
 .esp .esp-seg > :is(a, button, label) + * { border-left: 1px solid var(--edge); }
+.esp-seg.down { grid-auto-flow: row; }                                  /* one under the other */
+.esp .esp-seg.down > * + * { border-left: 0; border-top: 1px solid var(--edge); }
 .esp .esp-seg > :is(a, button):not([aria-pressed=true], [aria-current]):hover,
 .esp .esp-seg > label:hover > span { background: #eef4f4; }
 .esp .esp-seg > :is([aria-pressed=true], [aria-current]),
@@ -322,10 +324,6 @@
 }
 
 @media (max-width: 399px) {
-    .esp-nav { gap: 4px; }
-    .esp .esp-nav .esp-chip { padding: 0 7px; }
-    .esp-top .esp-seg { min-width: 116px; }
-    .esp .esp-top .esp-seg > a { font-size: 13px; }
     .esp .esp-shots tr { grid-template-columns: 30px minmax(0, 1fr) 48px auto; }
     .esp-shots .esp-shape { width: 48px; height: 19px; }
 }
@@ -336,10 +334,10 @@
     .esp { max-width: 2200px; padding: 16px 32px 48px; }
     .esp .phone { display: none !important; }
     .esp-top { flex-wrap: nowrap; justify-content: flex-start; gap: 18px; min-height: 40px; margin-bottom: 14px; }
-    .esp-nav { order: 2; margin-left: auto; }
-    .esp .esp-nav .esp-chip { min-height: 34px; padding: 0 13px; }
-    .esp-top .esp-seg { min-width: 180px; }
+    .esp-nav { flex: none; order: 2; margin-left: auto; }
+    .esp-top .esp-seg { flex: none; min-width: 180px; }
     .esp .esp-chip { min-height: 38px; }
+    .esp .esp-nav .esp-chip { min-height: 34px; padding: 0 13px; font-size: 13px; }
     .esp .esp-head :is(.esp-chip, .esp-seg > button, .esp-input) { min-height: 34px; }
     .esp-page { display: grid; grid-template-columns: 180px minmax(0, 1fr); column-gap: 24px; align-items: start; }
     .esp-parts { position: sticky; top: 14px; grid-template-columns: 1fr; gap: 6px; margin: 0; border: 0; }
@@ -414,10 +412,11 @@
 {% endmacro %}
 
 {# Whose shots a page is on, one tap to switch; nothing with one taster.
-   `keep` stays on the tab that's open; anything more goes in the links. #}
-{% macro whose(tasters, who, page, keep=False) %}
+   `keep` stays on the tab that's open, `down` puts one name under the other;
+   anything more goes in the links. #}
+{% macro whose(tasters, who, page, keep=False, down=False) %}
 {% if tasters|length > 1 %}
-<nav class="esp-seg" aria-label="Whose shots"{% if keep %} data-keep{% endif %}>
+<nav class="esp-seg{{ ' down esp-whose' if down }}" aria-label="Whose shots"{% if keep %} data-keep{% endif %}>
     {% for name in tasters %}
     <a href="{{ url_for(page, who=name, **kwargs) }}" data-who="{{ name }}"{% if name == who %} aria-current="true"{% endif %}>{{ name }}</a>
     {% endfor %}

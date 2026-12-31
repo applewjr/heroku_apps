@@ -444,6 +444,21 @@ def test_the_admin_page_shows_each_day_and_why(client, boards, monkeypatch):
     assert '<span>S</span><span>C</span><span>B</span>' in html
 
 
+def test_a_half_typed_board_folds_away_once_its_player_finishes_it(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    half = COLUMNS[:3]
+    for columns in (half, COLUMNS):
+        _log(client, 1, columns=columns)
+    _log(client, 2, columns=OTHER)
+    html = client.get('/typeshift_admin', headers=auth).get_data(as_text=True)
+    fold = html.index('<details class="earlier-tries">')
+    assert '1 earlier try:' in html
+    assert html.index(_key()) < fold and html.index(_key(OTHER)) < fold < html.index(_key(half))
+    # Someone else's newest board is that one: it shows.
+    _log(client, 3, columns=half)
+    assert '<details class="earlier-tries">' not in client.get('/typeshift_admin', headers=auth).get_data(as_text=True)
+
+
 def test_the_board_entry_page_opens_a_board_and_never_logs(client, boards, monkeypatch):
     auth = _admin_headers(monkeypatch)
     _log(client, 1, columns=SHUFFLED)

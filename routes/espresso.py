@@ -679,6 +679,7 @@ PROFILES_DRAWN = 5                    # as many columns as fit a phone
 # How far above or below its bag's average a shot is drawn on the setting
 # charts. The few further off sit at the edge, so all six read the same.
 REACH = 4
+SET_EXACTLY = ('temp_f', 'dose_g')    # set by hand, never measured, so no stray values to cut off
 
 # The charts are as wide as the page gives them, with their text one size, so
 # places on them are in percent: from the left, and from the top.
@@ -740,12 +741,16 @@ def _taste_chart(shots, done, bags, most=None):
 
 def _knob_chart(shots, knob):
     """Taste, above or below the bag's average, against a knob. The few shots
-    furthest out sit at the edges, or they'd squeeze the rest together."""
+    furthest out sit at the edges, or they'd squeeze the rest together. Not on
+    SET_EXACTLY's: James picks those numbers, so each has its own place."""
     points, bands = esp.against(shots, knob)
     if not points:
         return None
     values = sorted(p[0] for p in points)
-    low, high = values[int(len(values) * 0.015)], values[math.ceil(len(values) * 0.985) - 1]
+    if knob in SET_EXACTLY:
+        low, high = values[0], values[-1]
+    else:
+        low, high = values[int(len(values) * 0.015)], values[math.ceil(len(values) * 0.985) - 1]
     x = _scale(low, high) if high > low else lambda v: 50
     y = _scale(-REACH, REACH, 100, 0)
     ends = [f'{low:.1f}', f'{high:.1f}'] if high > low else [f'{low:.1f}']

@@ -272,6 +272,57 @@ def test_circuits(phone):
     solve(phone, '/circuits', act, '#cc-results [data-cell]')
 
 
+def _circuits_with_two_arrows_in_doubt(phone):
+    # TROMBONE is next to two boxes and makes a word with neither, so both its
+    # arrows are in doubt.
+    def act(page):
+        for word in ('SUN', '?', 'TROMBONE', '', 'FISH', '?'):
+            if not word:
+                page.locator('#cc-make-blank').click()
+                continue
+            page.locator('#cc-edit').fill(word)
+            if word != '?':              # a ? moves on by itself
+                page.locator('#cc-edit').press('Enter')
+    solve(phone, '/circuits', act, '#cc-ask-rows [data-ask]')
+    phone.page.wait_for_function("document.querySelectorAll('#cc-ask-rows .cc-ask-row').length === 2")
+    return phone.page
+
+
+def test_circuits_keeps_the_keyboard_on_an_answer_when_it_asks_again(phone):
+    page = _circuits_with_two_arrows_in_doubt(phone)
+    for there in ('[data-there]', ':not([data-there])'):
+        page.locator('[data-ask="2-5"]' + there).focus()
+        # Another arrow changes, so the questions are drawn again.
+        page.evaluate("document.querySelector('.cc-gap[data-a=\"1\"][data-b=\"4\"]').click()")
+        assert page.evaluate("document.activeElement.matches('[data-ask=\"2-5\"]%s')" % there)
+    # The answer given is gone with its row: on to the next one.
+    page.locator('[data-ask="2-5"][data-there]').press('Enter')
+    assert page.evaluate("document.activeElement.matches('[data-ask=\"1-2\"]')")
+    phone.settle()
+    phone.assert_clean()
+
+
+def test_circuits_asks_about_arrows_the_game_may_not_have(phone):
+    page = _circuits_with_two_arrows_in_doubt(phone)
+    asked = page.locator(':is([data-ask="1-2"], [data-ask="2-5"])[data-there]')
+    drawn = page.locator('#cc-board .cc-gap.on')
+    before = drawn.count()
+    page.locator('[data-ask="2-5"][data-there]').click()
+    assert asked.count() == 1 and drawn.count() == before
+    page.locator('[data-ask="1-2"]:not([data-there])').click()
+    assert asked.count() == 0 and drawn.count() == before - 1
+    # What was said is kept with the board, and never asked again; an arrow
+    # taken off goes back with a tap.
+    page.reload()
+    page.locator('#cc-results [data-cell]').first.wait_for()
+    phone.settle()
+    assert asked.count() == 0 and drawn.count() == before - 1
+    page.locator('.cc-gap[data-a="1"][data-b="2"]').click()
+    assert drawn.count() == before
+    phone.settle()
+    phone.assert_clean(fits=True)
+
+
 def test_typeshift(phone):
     def act(page):
         for i, column in enumerate(['CBH', 'AO', 'TG']):

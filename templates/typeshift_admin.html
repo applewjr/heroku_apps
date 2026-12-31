@@ -46,6 +46,9 @@
     font-size: 11px;
     text-decoration: underline;
 }
+/* A day's earlier tries: the boards players logged before their newest. */
+.earlier-tries { margin: 4px 0 14px; }
+.earlier-tries > summary { cursor: pointer; color: #02484d; font-size: 13px; margin-bottom: 6px; }
 </style>
 
 
@@ -106,6 +109,7 @@
                 <p class="crowd-note">The game day is Puzzmo's: the date in America/Chicago, for every player, so a new board starts at midnight Central (10pm Pacific). A board a player started before midnight and logged after it counts for the day they started it, if that was yesterday.</p>
                 <p class="crowd-note">Boards players typed are logged once they use the solver on them. A board is its columns: each column's letters in any order, column by column. It's served once {{ serve_players }} players enter the same board that day. Players on one network count as one. A board loaded from today's boards counts only once it's changed. Served are the boards offered that day, for each player to pick theirs: your approvals first, then boards the players settled, most players first, at most {{ todays_boards_max }}. For the first {{ yesterday_hours }} hours of a day, yesterday's are offered after them, labelled as yesterday's.</p>
                 <p class="crowd-note">Not served without your approval for that day: a past puzzle (a board {{ serve_players }}+ players entered on an earlier day, from an archive replay or a late finisher), and a board that is only the first columns of a bigger board at least as many players entered that day (half-typed).</p>
+                <p class="crowd-note">A board is logged each time a player stops typing or switches to the game, so one player often leaves several half-typed ones on the way to the finished board. Each player's newest board of the day shows; the ones they logged before it go under "earlier tries" (unless approved or served), kept and still removable.</p>
                 <p class="crowd-note">Approve: enter your game's board with Enter your board below, or press Add on a board you entered yourself on /typeshift (Add copies the most recently updated entry of that board, its time under the button, and approves nothing if a newer one came in before you pressed it). Undo takes the approval back and leaves the players' boards alone. Remove deletes that day's entries of the board, approvals too. Click a board to open it in the board editor, to check it, fix a column and approve it.</p>
             </details>
         </div>
@@ -123,6 +127,10 @@
 
         {% for d in days %}
         <h3>{{ d.day.strftime('%Y-%m-%d') }}</h3>
+        {# Then the day's earlier tries (routes/typeshift.py _admin_days),
+           folded away. #}
+        {% for earlier, listed in ((false, d.groups), (true, d.earlier)) if listed %}
+        {% if earlier %}<details class="earlier-tries"><summary>{{ listed|length }} earlier tr{{ 'y' if listed|length == 1 else 'ies' }}: the same players logged a newer board this day</summary>{% endif %}
         <div class="table-wrap">
         <table class="words-table">
             <thead>
@@ -136,7 +144,7 @@
                 </tr>
             </thead>
             <tbody>
-                {% for g in d.groups %}
+                {% for g in listed %}
                 <tr>
                     <td><a class="board-open" href="/typeshift_admin/board?key={{ g.key }}&amp;day={{ d.day.strftime('%Y-%m-%d') }}"
                            title="Open this board in the board editor to check, fix and approve it"><span class="mini-board">{% for col in g.columns %}<span class="mini-col">{% for ch in col %}<span>{{ ch }}</span>{% endfor %}</span>{% endfor %}</span><span class="board-open-label">Open in editor</span></a></td>
@@ -186,6 +194,8 @@
             </tbody>
         </table>
         </div>
+        {% if earlier %}</details>{% endif %}
+        {% endfor %}
         {% else %}
         {% if not load_error %}<p>No boards logged in the last few days.</p>{% endif %}
         {% endfor %}

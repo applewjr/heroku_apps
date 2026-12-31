@@ -48,13 +48,12 @@
 /* The shot just saved. */
 .esp-saved { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px; font-size: 15px; line-height: 1.35; color: var(--teal); background: var(--mint); border-radius: 10px; }
 
-/* The open bags, joined, and beside them a new one. */
+/* The open bags, and beside them whose shots, each one under the other. */
 .esp-shelf { display: flex; gap: 8px; }
-.esp-bags { flex: 1; min-width: 0; grid-auto-flow: row; }
+.esp-bags { flex: 1; min-width: 0; }
+.esp-whose { flex: none; width: 88px; }
 .esp .esp-bags > a { justify-content: space-between; gap: 10px; padding: 5px 12px; line-height: 1.2; text-align: left; overflow-wrap: anywhere; }
-.esp .esp-bags > a + a { border: 0; border-top: 1px solid var(--edge); }
 .esp-bags small { flex: none; font-size: 12px; font-weight: 500; }
-.esp .esp-shelf > .esp-chip { flex: none; width: 62px; padding: 0 12px; white-space: normal; text-align: center; }
 .esp [inert] { opacity: 0.5; }
 
 /* ---- 1. set up: the recipe ---- */
@@ -215,27 +214,27 @@
 </style>
 
 <div class="esp" id="esp" data-showing="{{ 'edit' if edit else 'set' }}">
-    {{ top('Espresso', 'Log', None if after else saved, due, whose(tasters, who, 'espresso.espresso_log', bag=bag.id) if bag and not edit else '') }}
+    {{ top('Espresso', 'Log', None if after else saved, due) }}
 
     <div class="esp-log">
     {% if edit %}
     <div class="esp-between esp-changing"><h2>Shot from {{ edit.pulled_at|espresso_day }}</h2><a href="{{ back }}" class="esp-chip">Cancel</a></div>
     {% else %}
     {% if after %}<div class="esp-saved esp-around" role="status">{{ score(after[0].taste) }}<p><b>{{ saved or 'Saved.' }}</b> {{ after[1] }}</p><a href="/espresso?edit={{ after[0].id }}" class="esp-chip">Edit</a></div>{% endif %}
+    {% if bags %}
     <div class="esp-shelf esp-around">
-        {% if bags %}
-        <nav class="esp-seg esp-bags" aria-label="Open bags">
+        <nav class="esp-seg down esp-bags" aria-label="Open bags">
             {% for b in bags %}
             <a href="{{ url_for('espresso.espresso_log', bag=b.id, who=other) }}" data-bag="{{ b.id }}"{% if b.id == bag.id %} aria-current="true"{% endif %}>{{ b.title }}{% if b.off_roast is not none %}<small title="Off roast">{{ b.off_roast }} day{{ 's' if b.off_roast != 1 }}</small>{% elif b.opened %}<small>Opened {{ b.opened.month }}/{{ b.opened.day }}</small>{% endif %}</a>
             {% endfor %}
         </nav>
-        {% endif %}
-        <a href="/espresso/setup#bag" class="esp-chip">New bag</a>
+        {{ whose(tasters, who, 'espresso.espresso_log', down=True, bag=bag.id) if bag }}
     </div>
+    {% endif %}
     {% endif %}
 
     {% if not bag %}
-    <p>No bag is open. Add the one you're using to get started.</p>
+    <p>No bag is open. Add the one you're using in <a href="/espresso/setup#bag"><u>Setup</u></a> to get started.</p>
     {% elif not edit and not cards %}
     <p>No profile is on. Turn one on in <a href="/espresso/setup#profiles"><u>Setup</u></a> to get a suggestion.</p>
     {% endif %}
@@ -683,7 +682,7 @@
         el('esp-start').textContent = timer ? 'Back to the timer' : held ? 'Back to scoring' : 'Start timer';
         el('esp-skip').hidden = !!timer || held;
         // Another bag or person mid-shot would lose the timer.
-        document.querySelectorAll('.esp-shelf, .esp-top .esp-seg').forEach(nav => { nav.inert = !!timer; });
+        document.querySelector('.esp-shelf').inert = !!timer;
     }
     const opened = Date.now();
     let used = document.querySelector('.esp-saved') ? opened : 0;    // when something here last was
@@ -843,7 +842,7 @@
 
         // Pulled, and then you see it's on the wrong bag or person: the shot
         // goes along to the right one.
-        document.querySelectorAll('.esp-bags a, .esp-top [data-who]').forEach(link => link.addEventListener('click', function () {
+        document.querySelectorAll('.esp-shelf a').forEach(link => link.addEventListener('click', function () {
             if (!waiting()) return;
             const [bag, who] = form.dataset.for.split('|');
             const draft = drafted(`${link.dataset.bag || bag}|${link.dataset.who || who}`, link.getAttribute('href'));

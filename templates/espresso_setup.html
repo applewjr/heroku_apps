@@ -572,7 +572,11 @@
     <div>
         <div class="esp-card">
             <h2>Add a prep tool</h2>
-            <form method="post" action="/espresso/prep" class="esp-in esp-form">
+            {# Never deleted, since shots keep what they used (espresso_prep),
+               so it says so before it's added. #}
+            <form method="post" action="/espresso/prep" class="esp-in esp-form"
+                  onsubmit="return confirm('Add ' + this.elements.name.value.trim() + '? You can turn it off later, but not delete it.')">
+                <p class="esp-note">Once it's added it can't be deleted, only turned off: the shots you log keep a record of it.</p>
                 <div>
                     <label class="esp-label" for="esp-prep-name">Name</label>
                     <input type="text" name="name" id="esp-prep-name" class="esp-input" maxlength="40" required>
