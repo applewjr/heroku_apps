@@ -635,12 +635,9 @@ def make_schema_data(name, description, url, operating_system='Web'):
 # /guess_the_phrase's and /chainle's came off early (James, 2026-11-22 and
 # 2026-11-28). /typeshift and /4x6 moved here from Beta (2026-11-28) and
 # lost the tag on 2026-12-16. /4x3, /cube_clear and /firsts moved here from Beta
-# on 2026-12-16.
-NEW_UNTIL = {
-    '/4x3': date(2027, 1, 15),
-    '/cube_clear': date(2027, 1, 15),
-    '/firsts': date(2027, 1, 15),
-}
+# on 2026-12-16 and lost the tag on 2026-12-30, so none has it now. An entry is
+# '/path': date(year, month, day).
+NEW_UNTIL = {}
 
 
 def is_new(path):
@@ -657,9 +654,10 @@ def is_new(path):
 # 2026-11-28; /semantle, 2026-11-28; /doghorse, listed on the menu and home
 # page but kept out of search, 2026-12-05; /connections, 2026-12-16; /4x3, /firsts, /cube_clear and
 # /semantle left Beta 2026-12-16; /strands, 2026-12-16; /waffle, 2026-12-20;
-# /contexto, 2026-12-20; /weaver, 2026-12-23), then the
+# /contexto, 2026-12-20; /weaver, 2026-12-23; /connections, /strands, /contexto
+# and /weaver left Beta 2026-12-30), then the
 # entry goes and the next deploy drops it everywhere.
-BETA_PAGES = frozenset({'/circuits', '/doghorse', '/connections', '/strands', '/waffle', '/contexto', '/weaver'})
+BETA_PAGES = frozenset({'/circuits', '/doghorse', '/waffle'})
 
 
 def is_beta(path):

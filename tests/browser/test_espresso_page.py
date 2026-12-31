@@ -383,6 +383,24 @@ def test_a_new_pull_keeps_nothing_from_a_score_backed_out_of(espresso, log):
     assert str(shot['pulled_at'])[:10] != '2026-12-03'
 
 
+def test_adding_prep_says_it_cant_be_deleted_and_asks_first(espresso, log):
+    v = espresso()
+    v.open('/espresso/setup#prep')
+    page, asked = v.page, []
+
+    def add(answer):
+        page.once('dialog', lambda d: (asked.append(d.message), d.accept() if answer else d.dismiss()))
+        page.fill('#esp-prep-name', 'Stir')
+        page.press('#esp-prep-name', 'Enter')
+
+    add(False)
+    assert log.rows('SELECT name FROM espresso_prep') == []
+    add(True)
+    page.wait_for_url('**saved=**')
+    assert log.rows('SELECT name FROM espresso_prep') == [{'name': 'Stir'}]
+    assert len(asked) == 2 and 'Add Stir?' in asked[0] and 'not delete' in asked[0]
+
+
 def test_prep_is_put_in_order_on_setup(espresso, log):
     _six_kinds_of_prep(log)
     v = espresso()

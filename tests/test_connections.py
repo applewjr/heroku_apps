@@ -560,10 +560,7 @@ def test_the_public_page_never_names_the_admin_pages(client):
     assert 'connections_admin' not in html and 'ApproveState' not in html and 'ApprovePending' not in html
 
 
-def test_the_page_is_tagged_beta_and_listed(client):
-    html = client.get('/connections').get_data(as_text=True)
-    h1 = re.search(r'<h1[^>]*>(.*?)</h1>', html, re.S).group(1)
-    assert 'Beta' in h1
+def test_the_page_is_listed(client):
     assert 'href="/connections"' in client.get('/').get_data(as_text=True)
     assert '/connections</loc>' in client.get('/sitemap.xml').get_data(as_text=True)
 

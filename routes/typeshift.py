@@ -649,10 +649,15 @@ def _admin_days():
     day = today
     while day >= first:
         _boards, groups = todays_boards(rows, day)
+        # Each player's newest board that day shows; the ones they logged
+        # before it, half-typed most of them, fold away as earlier tries.
+        newest = crowd.newest_keys(rows, day, BOARD_SOURCES, KEY, VOTER, SOURCE, PLAYED_ON, UPDATED)
+        shown, earlier = [], []
         for g in groups:
             g['latest_stamp'] = _entry_token(g['latest_at'], g['latest_letters']) if g['latest_at'] else ''
+            (shown if g['approved'] or g['served'] or g['key'] in newest else earlier).append(g)
         if groups:
-            days.append({'day': day, 'groups': groups})
+            days.append({'day': day, 'groups': shown, 'earlier': earlier})
         day -= timedelta(days=1)
     return days, None
 

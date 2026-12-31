@@ -1609,6 +1609,16 @@ def test_the_profiles_drawn_are_the_most_pulled_with_enough_shots():
     assert route._profiles_beside(others + pulled({1: few}), profiles) == [1]
 
 
+def test_a_temperature_or_dose_used_once_has_its_own_place_on_its_chart():
+    # Drawn on the edge with the rest, 204 looked like 199.9 (James, 2026-12-28).
+    shots = [_ran(id=i, days=100 - i) for i in range(98)] + [_ran(id=98, temp_f=204, dose_g=16.1), _ran(id=99, temp_f=201.9, dose_g=19.3)]
+    for knob in ('temp_f', 'dose_g'):
+        chart = route._knob_chart(shots, knob)
+        places = {d['x'] for d in chart['dots']}
+        assert len(places) == 3 and {0, 100} <= places
+    assert route._knob_chart(shots, 'temp_f')['xs'][-1] == '204.0'
+
+
 def test_profiles_are_drawn_beside_each_other_with_or_without_a_likely_score(admin, log):
     for i in range(2 * route.FEW_SHOTS):
         form = {**FORM, 'profile_id': str(2 + i % 2), 'taste': str(5 + i % 3), 'form_id': f'form{i}'}

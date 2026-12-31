@@ -728,6 +728,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const LOG_AFTER_MS = 4000;
     // A pause in typing this long solves the board again.
     const SOLVE_AFTER_MS = 500;
+    // More letters than this in one box is most likely two columns: the
+    // approved boards never have over 4 in a column.
+    const LONG_COLUMN = 6;
     // Solve's word list shows this many until Show all.
     const LIST_FIRST = 40;
 
@@ -1102,8 +1105,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const b = board();
         let text = '', isWarn = false;
+        const long = b.cols.findIndex(col => col.length > LONG_COLUMN);
         if (b.gap >= 0) {
             text = 'Column ' + (b.gap + 1) + " is empty: type its letters, or clear the boxes after it.";
+            isWarn = true;
+        } else if (long >= 0) {
+            text = 'Column ' + (long + 1) + ' has ' + b.cols[long].length + ' letters. If those are two columns in your game, give each its own box.';
             isWarn = true;
         } else if (b.cols.length && b.cols.length < MIN_COLS) {
             text = 'Type at least ' + MIN_COLS + ' columns.';
