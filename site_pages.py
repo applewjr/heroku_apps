@@ -48,6 +48,7 @@ PAGES = (
          'solver'),
     Page('/spelltower', 'SpellTower Solver',
          'Hints for the next word, or a high-scoring route through the whole tower', 'solver'),
+    Page('/bongo', 'Bongo Solver', 'Hints row by row, or the highest-scoring five words and bonus word', 'solver'),
     Page('/semantle', 'Semantle Solver',
          'Two of your guesses and their scores name the secret word: hints, or the word', 'solver'),
     Page('/connections', 'Connections Solver',

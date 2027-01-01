@@ -456,6 +456,11 @@ def test_a_new_day_without_signal(pulse, clock):
     repeats(CAT, WALK, PLANTS)
     w = pulse()
     w.context.route('**/pulse/**', lambda route: route.abort())
+    # A request sent before this can still be on its way, and its answer would
+    # bring the new day too: the page would end up two days on. Syncs take
+    # turns, so once this one has failed, none is left.
+    w.js('Pulse.sync()')
+    w.until("Pulse.status()[1].startsWith('Offline')")
     clock.days_on(1)
     w.js("ahead => { const real = Pulse.now; Pulse.now = () => real() + ahead; }", 86400000)
     w.js("Pulse.changed()")

@@ -655,9 +655,9 @@ def is_new(path):
 # page but kept out of search, 2026-12-05; /connections, 2026-12-16; /4x3, /firsts, /cube_clear and
 # /semantle left Beta 2026-12-16; /strands, 2026-12-16; /waffle, 2026-12-20;
 # /contexto, 2026-12-20; /weaver, 2026-12-23; /connections, /strands, /contexto
-# and /weaver left Beta 2026-12-30; /spelltower, 2026-12-31), then the
-# entry goes and the next deploy drops it everywhere.
-BETA_PAGES = frozenset({'/circuits', '/doghorse', '/spelltower', '/waffle'})
+# and /weaver left Beta 2026-12-30; /spelltower, 2026-12-31; /bongo,
+# 2027-01-01), then the entry goes and the next deploy drops it everywhere.
+BETA_PAGES = frozenset({'/bongo', '/circuits', '/doghorse', '/spelltower', '/waffle'})
 
 
 def is_beta(path):

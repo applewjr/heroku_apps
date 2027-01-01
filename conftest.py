@@ -519,6 +519,35 @@ def no_spelltower_db(monkeypatch, spelltower_lexicon):
 
 
 @pytest.fixture(scope="session")
+def bongo_lexicon():
+    """/bongo's word list (the plain one), built once a session."""
+    import routes.bongo as bongo
+    return bongo._build_lexicon(set(), set())
+
+
+@pytest.fixture(autouse=True)
+def no_bongo_db(monkeypatch, bongo_lexicon):
+    """Keep /bongo off the database, for every test, as no_cube_clear_db does
+    for /cube_clear: every cursor in routes/bongo.py fails here, the word
+    list is the plain one with no corrections to read, and its memos start
+    empty. Solves search for a short time only. tests/test_bongo_boards.py
+    puts tables of its own in place of these."""
+    from collections import OrderedDict
+
+    import routes.bongo as bongo
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(bongo, "db_cursor", down)
+    bongo._boards.forget()
+    monkeypatch.setattr(bongo, "_plans", OrderedDict())
+    monkeypatch.setattr(bongo, "_lexicon", {"value": bongo_lexicon, "expires": float("inf")})
+    monkeypatch.setattr(bongo, "SOLVE_SECONDS", 0.5)
+    monkeypatch.setattr(bongo, "ADMIN_SOLVE_SECONDS", 0.5)
+
+
+@pytest.fixture(scope="session")
 def weaver_lexicon():
     """/weaver's word list (the plain file, no corrections), built once a
     session."""

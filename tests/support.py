@@ -176,6 +176,7 @@ GET_OK = [
     "/firsts",
     "/cube_clear",
     "/spelltower",
+    "/bongo",
     "/semantle",
     "/connections",
     "/strands",
