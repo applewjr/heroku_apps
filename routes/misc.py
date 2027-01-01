@@ -547,8 +547,8 @@ def sitemap():
     pages = [
         '/', '/wordiply', '/wordle', '/antiwordle', '/quordle',
         '/blossom', '/smush', '/ribbit', '/guess_the_phrase', '/chainle', '/circuits', '/typeshift', '/4x3',
-        '/4x6', '/firsts', '/cube_clear', '/spelltower', '/semantle', '/connections', '/strands', '/waffle',
-        '/contexto', '/weaver',
+        '/4x6', '/firsts', '/cube_clear', '/spelltower', '/bongo', '/semantle', '/connections', '/strands',
+        '/waffle', '/contexto', '/weaver',
         '/any_word',
         '/doghorse',
         '/feedback',

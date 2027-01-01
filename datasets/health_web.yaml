@@ -119,6 +119,13 @@ spelltower:
     expect: 'id="spt-data-ok"'
     sev: warn
 
+# Bongo's page: the marker renders once the word list is there.
+bongo:
+    path: "/bongo"
+    max_ms: 4000
+    expect: 'id="bgo-data-ok"'
+    sev: warn
+
 # Semantle's page: the marker renders once the word data loads (a local
 # file, memory-mapped).
 semantle:

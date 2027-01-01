@@ -32,22 +32,23 @@ WORD = re.compile(r'[a-z]{4,5}')
 FILE = re.compile(r'([a-z]+)-words\.(\d+)')
 
 
-def read_words(folder):
-    """{word} from the release's final/ word files up to MAX_SIZE."""
+def read_words(folder, pattern=WORD, max_size=MAX_SIZE):
+    """{word} from the release's final/ word files up to max_size
+    (scripts/build_bongo_common.py reads others with it)."""
     final = os.path.join(folder, 'final')
     if not os.path.isdir(final):
         raise SystemExit(f'no final/ folder in {folder}: pass the unpacked SCOWL release')
     found, files = set(), 0
     for name in sorted(os.listdir(final)):
         m = FILE.fullmatch(name)
-        if not m or m.group(1) not in SPELLINGS or int(m.group(2)) > MAX_SIZE:
+        if not m or m.group(1) not in SPELLINGS or int(m.group(2)) > max_size:
             continue
         files += 1
         # SCOWL's files are ISO-8859-1.
         with open(os.path.join(final, name), encoding='latin-1') as fh:
             for line in fh:
                 word = line.strip()
-                if WORD.fullmatch(word):
+                if pattern.fullmatch(word):
                     found.add(word)
     if not files:
         raise SystemExit(f'no english-words or american-words files in {final}')

@@ -181,6 +181,7 @@ def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
             "/typeshift_admin", "/typeshift_admin/board", "/4x3_admin", "/4x3_admin/board",
             "/4x6_admin", "/4x6_admin/board", "/firsts_admin", "/firsts_admin/board",
             "/cube_clear_admin", "/cube_clear_admin/board", "/spelltower_admin", "/spelltower_admin/board",
+            "/bongo_admin", "/bongo_admin/board",
             "/semantle_admin",
             "/connections_admin", "/connections_admin/board", "/strands_admin", "/strands_admin/board",
             "/waffle_admin", "/waffle_admin/board", "/contexto_admin", "/weaver_admin", "/weaver_admin/board",

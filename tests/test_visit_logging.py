@@ -53,6 +53,10 @@ SOLVES = {
     "/cube_clear": ("cube_clear.html", {"board": ["......"] * 5 + ["cat..."]}),
     # A made-up board: CAT on the bottom row, nothing above it.
     "/spelltower": ("spelltower.html", {"board": ["........."] * 12 + ["CAT......"]}),
+    # A made-up tray: three letters, a x2 square and a bonus line.
+    "/bongo": ("bongo.html", {"board": {"tiles": {"A": [1, 5], "C": [1, 30], "T": [1, 10]},
+                                        "grid": ["11111", "12111", "11111", "11111", "11111"],
+                                        "line": [2, 2, 2, 2, -1]}}),
     # A made-up guess and score.
     "/semantle": ("semantle.html", {"rows": [{"word": "house", "score": "12.34"}]}),
     # A made-up board: four groups of four.
@@ -95,6 +99,7 @@ def no_db(monkeypatch):
     word lists fall back to the shipped ones (crowd.CrowdList.corrected)."""
     import crowd
     import routes.blossom
+    import routes.bongo
     import routes.chainle
     import routes.circuits
     import routes.connections
@@ -118,8 +123,8 @@ def no_db(monkeypatch):
     def down():
         raise RuntimeError("no database in tests")
 
-    for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.connections,
-                   routes.contexto, routes.cube_clear, routes.dashboards,
+    for module in (crowd, extensions, routes.blossom, routes.bongo, routes.chainle, routes.circuits,
+                   routes.connections, routes.contexto, routes.cube_clear, routes.dashboards,
                    routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit,
                    routes.semantle, routes.smush, routes.smush_ice, routes.spelltower, routes.strands, routes.typeshift,
                    routes.waffle, routes.weaver):
@@ -277,6 +282,7 @@ def test_blossom_flags_only_the_page_you_arrive_on(blossom_client):
 
 def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.blossom as blossom
+    import routes.bongo as bongo
     import routes.chainle as chainle
     import routes.circuits as circuits
     import routes.connections as connections
@@ -311,6 +317,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (firsts, ("handle_action",)),
                           (cube_clear, ("handle_action",)),
                           (spelltower, ("handle_action",)),
+                          (bongo, ("handle_action",)),
                           (semantle, ("handle_action",)),
                           (contexto, ("handle_action",)),
                           (weaver, ("handle_action",)),
@@ -333,6 +340,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/firsts": ("todays_boards", "log_board", "marks"),
         "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
         "/spelltower": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
+        "/bongo": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
         "/semantle": ("todays_word", "parse", "reject", "restore"),
         "/contexto": ("todays_word", "parse", "reject", "restore"),
         "/weaver": ("todays_boards", "log_board", "reject", "restore"),
@@ -361,7 +369,7 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     for path in ("/ribbit_admin/board", "/circuits_admin/board", "/typeshift_admin/board",
                  "/4x3_admin/board", "/4x6_admin/board", "/firsts_admin/board", "/cube_clear_admin/board",
                  "/connections_admin/board", "/strands_admin/board", "/waffle_admin/board",
-                 "/weaver_admin/board", "/spelltower_admin/board"):
+                 "/weaver_admin/board", "/spelltower_admin/board", "/bongo_admin/board"):
         assert client.get(path, headers=auth).status_code == 200, path
     board = {"action": "shared_board", "played_on": "2026-10-27", "first_solve": True}
     assert client.post("/ribbit_admin/board", json=board, headers=auth).status_code == 200
@@ -383,6 +391,8 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     assert client.post("/cube_clear_admin/board", json=cube_clear, headers=auth).status_code == 200
     spelltower = dict(SOLVES["/spelltower"][1], first_solve=True)
     assert client.post("/spelltower_admin/board", json=spelltower, headers=auth).status_code == 200
+    bongo = dict(SOLVES["/bongo"][1], first_solve=True)
+    assert client.post("/bongo_admin/board", json=bongo, headers=auth).status_code == 200
     waffle = dict(SOLVES["/waffle"][1], first_solve=True)
     assert client.post("/waffle_admin/board", json=waffle, headers=auth).status_code == 200
     weaver = dict(SOLVES["/weaver"][1], first_solve=True)

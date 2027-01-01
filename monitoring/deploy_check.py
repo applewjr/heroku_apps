@@ -160,6 +160,11 @@ ENGINE_PROBES = [
     {'path': '/cube_clear', 'json': {'board': ['......'] * 5 + ['cat...']}, 'answer': 'plan.route'},
     # A made-up board: CAT on the bottom row, nothing above it.
     {'path': '/spelltower', 'json': {'board': ['.........'] * 12 + ['CAT......']}, 'answer': 'plan.route'},
+    # A made-up tray: three letters, a x2 square and a bonus line.
+    {'path': '/bongo', 'json': {'board': {'tiles': {'A': [1, 5], 'C': [1, 30], 'T': [1, 10]},
+                                          'grid': ['11111', '12111', '11111', '11111', '11111'],
+                                          'line': [2, 2, 2, 2, -1]}},
+     'answer': 'plan.points'},
     {'path': '/semantle', 'json': {'rows': [{'word': 'house', 'score': '5.00'}]}, 'answer': 'left'},
     # A made-up guess far from #1: words to try, nothing logged.
     {'path': '/contexto', 'json': {'rows': [{'word': 'house', 'position': '1234'}]}, 'answer': 'try'},

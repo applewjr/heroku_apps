@@ -34,6 +34,7 @@ ADMIN_CARDS = {
     '/circuits_admin': 'Circuits Admin',
     '/cube_clear_admin': 'Cube Clear Admin',
     '/spelltower_admin': 'SpellTower Admin',
+    '/bongo_admin': 'Bongo Admin',
     '/weaver_admin': 'Weaver Admin',
     '/typeshift_admin': 'Typeshift Admin',
     '/firsts_admin': 'Firsts Admin',
@@ -49,6 +50,7 @@ ADMIN_CARDS = {
     '/circuits_admin/board': 'Circuits Board Entry',
     '/cube_clear_admin/board': 'Cube Clear Board Entry',
     '/spelltower_admin/board': 'SpellTower Board Entry',
+    '/bongo_admin/board': 'Bongo Board Entry',
     '/weaver_admin/board': 'Weaver Board Entry',
     '/typeshift_admin/board': 'Typeshift Board Entry',
     '/firsts_admin/board': 'Firsts Board Entry',
@@ -81,6 +83,7 @@ DEFAULT_OUTLINE = """\
 /circuits_admin
 /cube_clear_admin
 /spelltower_admin
+/bongo_admin
 /weaver_admin
 /typeshift_admin
 /firsts_admin
@@ -100,6 +103,7 @@ DEFAULT_OUTLINE = """\
 /circuits_admin/board
 /cube_clear_admin/board
 /spelltower_admin/board
+/bongo_admin/board
 /weaver_admin/board
 /typeshift_admin/board
 /firsts_admin/board
