@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
+import mysql.connector
 import numpy as np
 import pytest
 from markupsafe import escape
@@ -686,7 +687,7 @@ def _tables():
         sql = re.sub(r'--.*', '', f.read())
     found = re.findall(r'CREATE TABLE (\w+) \((.*?)\n\) ENGINE', sql, re.S)
     assert [name for name, _ in found] == ['espresso_bags', 'espresso_profiles', 'espresso_shots', 'espresso_rezeros',
-                                           'espresso_prep', 'espresso_upkeep_kinds', 'espresso_upkeep']
+                                           'espresso_prep', 'espresso_upkeep_kinds', 'espresso_upkeep', 'espresso_pours']
     for name, body in found:
         lines = [line.strip() for line in re.split(r',\s*\n', body)]
         lines = [re.sub(r'^id\s+INT\s+NOT NULL AUTO_INCREMENT', 'id INTEGER', line) for line in lines]
@@ -702,6 +703,9 @@ class _Tables:
         # Any thread: tests/browser/test_espresso_page.py's server has its own.
         self.conn = sqlite3.connect(':memory:', detect_types=sqlite3.PARSE_DECLTYPES, isolation_level=None, check_same_thread=False)
         self.fail = None
+        self.locked = False     # by someone else (extensions.named_lock)
+        self.conn.create_function('GET_LOCK', 2, lambda name, seconds: int(not self.locked))
+        self.conn.create_function('RELEASE_LOCK', 1, lambda name: 1)
         for sql in _tables():
             self.conn.execute(sql)
 
@@ -713,12 +717,18 @@ class _Tables:
             lastrowid = property(lambda self: cursor.lastrowid)
             description = property(lambda self: cursor.description)
             fetchall = staticmethod(cursor.fetchall)
+            fetchone = staticmethod(cursor.fetchone)
 
             def execute(self, sql, params=()):
                 if db.fail and db.fail in sql:
                     raise RuntimeError('the statement failed')
                 sql = {'START TRANSACTION': 'BEGIN'}.get(sql, sql).replace('%s', '?')
-                cursor.execute(sql, [str(p) if isinstance(p, date) else p for p in params])
+                try:
+                    cursor.execute(sql, [str(p) if isinstance(p, date) else p for p in params])
+                except sqlite3.OperationalError as e:
+                    if 'no such table' in str(e):
+                        raise mysql.connector.ProgrammingError(str(e), errno=1146) from e
+                    raise
 
         yield self.conn, Cursor()
 

@@ -148,6 +148,21 @@ CREATE TABLE espresso_upkeep (
     KEY ix_kind_done (kind_id, done_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- One row per pour off the scale, sent by James's PC. Most old shots never had
+-- one, and a pour may have no shot, so both sides are optional.
+CREATE TABLE espresso_pours (
+    id              INT           NOT NULL AUTO_INCREMENT,
+    shot_id         INT           NULL,       -- espresso_shots.id; NULL: no shot found for it yet
+    dripped_at      DATETIME(1)   NOT NULL,   -- the first drip, Pacific time like pulled_at
+    ended_at        DATETIME(1)   NOT NULL,   -- the last drops
+    out_g           DECIMAL(5,1)  NOT NULL,   -- what landed, by the scale
+    gap             TINYINT       NOT NULL DEFAULT 0,   -- 1: over a second is missing somewhere in it
+    readings        TEXT          NOT NULL,   -- JSON: [[seconds since the first drip, grams], ...], about 9 a second, from 5 seconds before the first drip to 5 after the end. The grams are as the scale showed them: a cup that wasn't tared is still in there
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_shot (shot_id),
+    UNIQUE KEY uq_dripped (dripped_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 INSERT INTO espresso_upkeep_kinds (name, every_days, rezero)
 VALUES ('Backflush', 21, 0)
       ,('Machine deep clean', 180, 0)
@@ -251,6 +266,7 @@ SELECT (SELECT COUNT(*) FROM espresso_bags) AS bags
 -- Rollback (deploy the previous code first; it never reads these). This
 -- loses any shot logged on /espresso since:
 --
+-- DROP TABLE espresso_pours;
 -- DROP TABLE espresso_upkeep;
 -- DROP TABLE espresso_upkeep_kinds;
 -- DROP TABLE espresso_prep;

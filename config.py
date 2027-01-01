@@ -76,6 +76,8 @@ if IS_HEROKU:
     GCAL_CALENDARS = os.environ.get('GCAL_CALENDARS')
     # The key of Pulse's sign-in code (functions/pulse_code.py). Without it nobody new gets in to the real list.
     PULSE_CODE_KEY = os.environ.get('PULSE_CODE_KEY')
+    # What the PC that reads the espresso scale sends its pours with (routes/espresso.py). Without it none are taken.
+    SCALE_KEY = os.environ.get('SCALE_KEY')
 else:
     # Running locally or in CI. Prefer secret_pass.py on a developer machine; if
     # it is absent (e.g. CI), fall back to environment variables so the app can be
@@ -108,6 +110,7 @@ else:
     GCAL_KEY_JSON = _secret('GCAL_KEY_JSON')
     GCAL_CALENDARS = _secret('GCAL_CALENDARS')
     PULSE_CODE_KEY = _secret('PULSE_CODE_KEY')
+    SCALE_KEY = _secret('SCALE_KEY')
 
 ##### monitoring #####
 
