@@ -46,6 +46,8 @@ PAGES = (
     Page('/firsts', 'Firsts Solver', 'Hints clue by clue, or the answers traced on the hex board', 'solver'),
     Page('/cube_clear', 'Cube Clear Solver', 'Hints for the next word, or the fewest words that clear the grid',
          'solver'),
+    Page('/spelltower', 'SpellTower Solver',
+         'Hints for the next word, or a high-scoring route through the whole tower', 'solver'),
     Page('/semantle', 'Semantle Solver',
          'Two of your guesses and their scores name the secret word: hints, or the word', 'solver'),
     Page('/connections', 'Connections Solver',

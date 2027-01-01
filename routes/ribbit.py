@@ -32,16 +32,21 @@ from datetime import date, timedelta
 from flask import Blueprint, jsonify, redirect, render_template, request
 
 import crowd
-from data import words
+from data import word_pop, words
 from extensions import auth, db_cursor, pst_now_str
 from functions import all_words, ribbit_frenzy
 from helpers import ISO_DATE as _DATE
 from helpers import ValidationError, parse_iso_day, parse_letters, parse_played_on
 # _pacific_today is a name of this module's own so tests can set the day.
 from helpers import pacific_today as _pacific_today
+from memo import DayMemo, at_most, days_around
 from monitoring import alerts
 
 bp = Blueprint('ribbit', __name__)
+
+# /ribbit's description, for search results and shared links.
+DESCRIPTION = ("Today's Ribbit answers and hints for Puzzmo and Yahoo: tap today's board, or type yours, "
+               "and see every word you can trace, longest first.")
 
 
 # The board: a fixed 4x4 grid, its cells numbered row by row. A link joins two
@@ -125,8 +130,11 @@ _ribbit_words = {'value': None, 'expires': 0.0}
 
 
 def _forget_ribbit_words():
-    """Make the next get_ribbit_words() re-read the corrections."""
+    """Make the next get_ribbit_words() re-read the corrections, and the
+    next hints use them."""
     _ribbit_words['expires'] = 0.0
+    _hints.forget()
+    _offers.forget()
 
 
 def get_ribbit_words():
@@ -182,8 +190,9 @@ APPROVAL = 'admin'
 # (mysql_tables/ribbit_boards.sql): NULL when not said, and on every
 # player's row. It belongs to the approval, a board on a day, not to the
 # board: Yahoo has served Puzzmo's boards again (REPEAT_LAG_DAYS), so one
-# board can be Puzzmo's one day and Yahoo's another. Only /ribbit_admin
-# reads it (James asked, 2026-12-15).
+# board can be Puzzmo's one day and Yahoo's another. /ribbit_admin saves it
+# (James asked, 2026-12-15), and players see it on the boards they pick from
+# (2026-12-31).
 SITE_NAMES = {'puzzmo': 'Puzzmo', 'yahoo': 'Yahoo'}
 PUZZMO, YAHOO = SITE_NAMES
 
@@ -271,7 +280,8 @@ def _every_tile_linked(links, letters):
 _COLUMNS = 'letters, links, orientation, source, voter_hash, played_on, updated_at, prefix_hash'
 LETTERS, LINKS, ORIENTATION, SOURCE, VOTER, PLAYED_ON, UPDATED, PREFIX = range(8)
 # An approval as approvals() reads it for /ribbit_admin has its site after
-# those: never in _COLUMNS, so /ribbit works whether or not the column is there.
+# those: never in _COLUMNS, so /ribbit serves its boards whether or not the
+# column is there (board_sites reads the names on their own).
 SITE = 8
 
 
@@ -766,22 +776,98 @@ def log_board(data):
     return jsonify(status='success')
 
 
-def shared_board(data):
-    """Today's boards for the player's date, those other players have
-    settled: a list, empty when there are none."""
-    day = _played_on(data)
-    if day is None:
-        return jsonify(boards=[])
+def board_sites(day):
+    """{canonical letters: PUZZMO or YAHOO} for the day's approvals that say
+    which game they're from."""
+    return dict(_fetch("SELECT letters, site FROM ribbit_boards "
+                       "WHERE source = %s AND played_on = %s AND site IS NOT NULL", (APPROVAL, day)))
+
+
+def _read_hints(key):
+    """The hints for one board, key (canonical letters, _links_text)."""
+    letters, links = key
+    nodes = {i: ch for i, ch in enumerate(letters) if ch != FROG}
+    results, _total = all_words.ribbit_solver(nodes, _parse_links(links), get_ribbit_words(),
+                                              popularity=word_pop)
+    return all_words.ribbit_hints(results)
+
+
+# A board's hints take a whole solve (about 0.1 s), so they're kept far longer
+# than the boards are, until the word list changes (_forget_ribbit_words).
+_hints = DayMemo(_read_hints, 'ribbit_hints_failed', fresh=12 * 3600, retry=600, prune=at_most(12))
+
+# How long the boards offered for a day are kept in memory, and how soon a
+# failed read is tried again.
+BOARDS_CACHE_SECONDS = 60
+BOARDS_RETRY_SECONDS = 60
+
+
+def _no_offer(_day=None):
+    return {'boards': [], 'hints': None}
+
+
+def _read_offer(day):
+    """What /ribbit offers players whose date is `day`: 'boards'
+    (todays_boards, each with its 'site' when an approval says it) and
+    'hints' for them, or None: a dated heading, and for each board its site,
+    its name and all_words.ribbit_hints."""
+    # A day either side too, as log_board and the admin tab read them, so a
+    # partway copy of a board logged under a neighbouring date is never
+    # offered. Only boards logged on `day` are (todays_boards).
+    boards, _groups = todays_boards(_near(day), day)
+    if not boards:
+        return _no_offer()
     try:
-        # A day either side too, as log_board and the admin tab read them, so
-        # a partway copy of a board logged under a neighbouring date is never
-        # offered. Only boards logged on `day` are (todays_boards).
-        rows = _near(day)
+        sites = board_sites(day)
     except Exception as e:
-        alerts.alert_throttled('ribbit_board_read_failed', exc=type(e).__name__, msg=e)
-        return jsonify(boards=[])
-    boards, _groups = todays_boards(rows, day)
-    return jsonify(boards=boards)
+        # The boards matter more than their names: they go out without them.
+        if getattr(e, 'errno', None) != _NO_SUCH_COLUMN:
+            alerts.alert_throttled('ribbit_board_read_failed', exc=type(e).__name__, msg=e)
+        sites = {}
+    hinted = []
+    for board in boards:
+        letters, links, _t = canonical(''.join(board['letters']), [tuple(pair) for pair in board['edges']])
+        site = sites.get(letters)
+        if site in SITE_NAMES:
+            board['site'] = site
+        steps = _hints.get((letters, _links_text(links)))
+        if steps:
+            top = ' '.join('🐸' if ch == FROG else ch.upper() for ch in board['letters'][:N])
+            hinted.append({'site': board.get('site'), 'steps': steps,
+                           'name': SITE_NAMES.get(site) or f'The board with {top} on top'})
+    heading = f"Today's Ribbit hints - {day:%A, %B} {day.day}"
+    return {'boards': boards, 'hints': {'heading': heading, 'boards': hinted} if hinted else None}
+
+
+# _read_offer, read at most once a minute; a failed read keeps the last
+# boards, so a database blip never hides them (memo.py).
+_offers = DayMemo(_read_offer, 'ribbit_board_read_failed', BOARDS_CACHE_SECONDS, BOARDS_RETRY_SECONDS,
+                  empty=_no_offer, prune=days_around(2))
+
+
+def page_offers():
+    """(offers, today's) for a GET of the page, so its boards and hints are
+    in the HTML: for search engines, and in the first paint, where a board
+    drawn later would push the page down. offers is {date: _read_offer's} for
+    the dates around Pacific's that have boards, for the page to pick the
+    player's own; today's is the Pacific date's, or None. Only that one may
+    read the database (as /smush does); the page still asks for the newest."""
+    if not SHARED_BOARDS_LIVE:
+        return {}, None
+    today = _pacific_today()
+    offers = {}
+    for day in (today - timedelta(days=1), today, today + timedelta(days=1)):
+        offer = _offers.get(day) if day == today else _offers.peek(day)
+        if offer and offer['boards']:
+            offers[day.isoformat()] = offer
+    return offers, offers.get(today.isoformat())
+
+
+def shared_board(data):
+    """Today's boards and their hints for the player's date (_read_offer):
+    no boards when none are settled."""
+    day = _played_on(data)
+    return jsonify(**(_no_offer() if day is None else _offers.get(day)))
 
 
 def board_links(data):
@@ -1133,6 +1219,7 @@ def ribbit_admin_board():
     day = parse_iso_day(request.args.get('day', '')) or _pacific_today()
     return render_template('ribbit.html', schema_data=None, shared_boards=True,
                            post_url=ADMIN + '/board', approve=True, approve_day=day, sites=SITE_NAMES,
+                           site_names=SITE_NAMES, description=DESCRIPTION, offers={}, todays=None,
                            preload=preload, load_error=load_error)
 
 
@@ -1161,6 +1248,7 @@ def ribbit_remove_board():
     except Exception as e:
         print(f"Error removing ribbit board: {e}")
         return _back(error='Database error')
+    _offers.forget()
     return _back(success=f"Removed {removed} entr{'y' if removed == 1 else 'ies'} of that board on {played_on}")
 
 
@@ -1191,6 +1279,7 @@ def ribbit_approve_board():
     except Exception as e:
         print(f"Error approving ribbit board: {e}")
         return _back(error='Database error')
+    _offers.forget()
     return _back(success=f"Approved the board last updated {newest[UPDATED]:%m-%d %H:%M}: its links are served now")
 
 
@@ -1225,6 +1314,7 @@ def ribbit_approve_typed_board():
     except Exception as e:
         print(f"Error approving typed ribbit board: {e}")
         return _back(error='Database error')
+    _offers.forget()
     for_site = f' {SITE_NAMES[site]}' if site else ''
     return _back(success=f"Approved your{for_site} board for {day:%m-%d}: its links are served now{note}")
 
@@ -1251,6 +1341,7 @@ def ribbit_approve_repeat():
     except Exception as e:
         print(f"Error approving a repeated ribbit board: {e}")
         return _back(error='Database error')
+    _offers.forget()
     return _back(success=f"Approved the {earlier:%m-%d} board for Yahoo on {day:%m-%d}: its links are served now{note}")
 
 
@@ -1277,6 +1368,7 @@ def ribbit_board_site():
         if getattr(e, 'errno', None) == _NO_SUCH_COLUMN:
             return _back(error='No site column yet: see mysql_tables/ribbit_boards.sql')
         return _back(error='Database error')
+    _offers.forget()
     if not changed:
         return _back(error=f'That board was not approved for {day:%m-%d}, or says {SITE_NAMES[site]} already')
     return _back(success=f"That {day:%m-%d} board is {SITE_NAMES[site]}'s")
@@ -1297,6 +1389,7 @@ def ribbit_unapprove_board():
     except Exception as e:
         print(f"Error undoing ribbit approval: {e}")
         return _back(error='Database error')
+    _offers.forget()
     if not removed:
         return _back(error=f'That board was not approved for {day:%m-%d}')
     return _back(success="Approval undone: the players' boards decide again")

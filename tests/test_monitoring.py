@@ -1506,9 +1506,9 @@ def test_the_digest_covers_every_crowd_game():
     html, _o, _b, _m = _render()
     for admin in ('/blossom_admin', '/smush_admin', '/ribbit_admin', '/chainle_admin',
                   '/guess_the_phrase_admin', '/typeshift_admin', '/wordiply_admin', '/cube_clear_admin',
-                  '/semantle_admin', '/contexto_admin', '/weaver_admin'):
+                  '/semantle_admin', '/contexto_admin', '/weaver_admin', '/spelltower_admin'):
         assert admin in html
-    assert len(CROWD_GAMES) == 11
+    assert len(CROWD_GAMES) == 12
 
 
 def test_digest_vote_window_matches_the_app():

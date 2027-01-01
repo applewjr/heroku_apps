@@ -51,6 +51,8 @@ SOLVES = {
                                 "clues": [["A pet", "3"]] + [["", ""]] * 9}),
     # A made-up board: CAT on the bottom row, nothing above it.
     "/cube_clear": ("cube_clear.html", {"board": ["......"] * 5 + ["cat..."]}),
+    # A made-up board: CAT on the bottom row, nothing above it.
+    "/spelltower": ("spelltower.html", {"board": ["........."] * 12 + ["CAT......"]}),
     # A made-up guess and score.
     "/semantle": ("semantle.html", {"rows": [{"word": "house", "score": "12.34"}]}),
     # A made-up board: four groups of four.
@@ -107,6 +109,7 @@ def no_db(monkeypatch):
     import routes.semantle
     import routes.smush
     import routes.smush_ice
+    import routes.spelltower
     import routes.strands
     import routes.typeshift
     import routes.waffle
@@ -118,7 +121,7 @@ def no_db(monkeypatch):
     for module in (crowd, extensions, routes.blossom, routes.chainle, routes.circuits, routes.connections,
                    routes.contexto, routes.cube_clear, routes.dashboards,
                    routes.firsts, routes.four_by_six, routes.four_by_three, routes.misc, routes.ribbit,
-                   routes.semantle, routes.smush, routes.smush_ice, routes.strands, routes.typeshift,
+                   routes.semantle, routes.smush, routes.smush_ice, routes.spelltower, routes.strands, routes.typeshift,
                    routes.waffle, routes.weaver):
         monkeypatch.setattr(module, "db_cursor", down)
 
@@ -286,6 +289,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
     import routes.ribbit as ribbit
     import routes.semantle as semantle
     import routes.smush as smush
+    import routes.spelltower as spelltower
     import routes.strands as strands
     import routes.typeshift as typeshift
     import routes.waffle as waffle
@@ -306,6 +310,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
                           (four_by_six, ("handle_action",)),
                           (firsts, ("handle_action",)),
                           (cube_clear, ("handle_action",)),
+                          (spelltower, ("handle_action",)),
                           (semantle, ("handle_action",)),
                           (contexto, ("handle_action",)),
                           (weaver, ("handle_action",)),
@@ -327,6 +332,7 @@ def test_side_requests_never_log_a_use(client, monkeypatch):
         "/4x6": ("todays_boards", "log_board"),
         "/firsts": ("todays_boards", "log_board", "marks"),
         "/cube_clear": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
+        "/spelltower": ("todays_boards", "log_board", "reject", "restore", "suggest_missing"),
         "/semantle": ("todays_word", "parse", "reject", "restore"),
         "/contexto": ("todays_word", "parse", "reject", "restore"),
         "/weaver": ("todays_boards", "log_board", "reject", "restore"),
@@ -355,7 +361,7 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     for path in ("/ribbit_admin/board", "/circuits_admin/board", "/typeshift_admin/board",
                  "/4x3_admin/board", "/4x6_admin/board", "/firsts_admin/board", "/cube_clear_admin/board",
                  "/connections_admin/board", "/strands_admin/board", "/waffle_admin/board",
-                 "/weaver_admin/board"):
+                 "/weaver_admin/board", "/spelltower_admin/board"):
         assert client.get(path, headers=auth).status_code == 200, path
     board = {"action": "shared_board", "played_on": "2026-10-27", "first_solve": True}
     assert client.post("/ribbit_admin/board", json=board, headers=auth).status_code == 200
@@ -375,6 +381,8 @@ def test_admin_copies_never_log(client, monkeypatch, tiny, no_db):
     assert client.post("/firsts_admin/board", json=firsts, headers=auth).status_code == 200
     cube_clear = dict(SOLVES["/cube_clear"][1], first_solve=True)
     assert client.post("/cube_clear_admin/board", json=cube_clear, headers=auth).status_code == 200
+    spelltower = dict(SOLVES["/spelltower"][1], first_solve=True)
+    assert client.post("/spelltower_admin/board", json=spelltower, headers=auth).status_code == 200
     waffle = dict(SOLVES["/waffle"][1], first_solve=True)
     assert client.post("/waffle_admin/board", json=waffle, headers=auth).status_code == 200
     weaver = dict(SOLVES["/weaver"][1], first_solve=True)

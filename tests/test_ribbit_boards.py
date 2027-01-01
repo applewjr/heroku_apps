@@ -74,6 +74,9 @@ class MemoryBoards:
         self.sites[(letters, day)] = site
         return 1
 
+    def board_sites(self, day):
+        return {letters: site for (letters, on), site in self.sites.items() if on == day}
+
     def read_approvals(self):
         """routes.ribbit.approvals: each approval with its site after it."""
         return [row + (self.sites.get((row[0], row[5])),) for row in self.approvals()], True
@@ -114,6 +117,11 @@ def boards(monkeypatch):
     monkeypatch.setattr(ribbit, "set_site", memory.set_site)
     monkeypatch.setattr(ribbit, "_pacific_today", lambda: DAY)
     monkeypatch.setattr(ribbit, "SHARED_BOARDS_LIVE", True)
+    monkeypatch.setattr(ribbit, "board_sites", memory.board_sites)
+    # The boards are read on every lookup; the memo has a test of its own.
+    monkeypatch.setattr(ribbit._offers, "fresh", 0)
+    # A word LETTERS can trace, so hints never read the corrections or the whole list.
+    monkeypatch.setattr(ribbit, "get_ribbit_words", lambda: {"trib"})
     return memory
 
 
@@ -854,7 +862,7 @@ def test_board_entry_is_the_ribbit_editor_with_an_approve_bar(client, boards, mo
     assert "Solved straight away" not in html and "Not the board in your game?" not in html
     assert "then approve it, or ↩ Not my board if it doesn't." in html
     for gone in ("Frequently Asked Questions", "💬 Give Feedback",
-                 "Ribbit Solver &amp; Answers"):
+                 "Ribbit Solver: Today's Answers", "usually in by 9 AM Eastern. You", 'id="rb-hints"'):
         assert gone not in html, f"the board entry shows {gone!r}"
     assert "<title>Approve your Ribbit board</title>" in html
 
@@ -1031,7 +1039,7 @@ def test_approving_a_repeat_serves_it_as_approved_then(client, boards, monkeypat
     resp = _approve_repeat(client, monkeypatch, LETTERS)
     assert resp.status_code == 302
     assert f"success=Approved+the+{_ago(_lag()):%m-%d}+board+for+Yahoo+on+10-17" in resp.headers["Location"]
-    assert _todays(client) == [_as_board(letters, links)]
+    assert _todays(client) == [dict(_as_board(letters, links), site="yahoo")]
     html = _admin_html(client, monkeypatch)
     assert "Likely Yahoo board for 10-17" not in html              # only one comes back a day
     assert f"Approved {_ago(_lag()):%m-%d}, {_lag()} days before" in html
@@ -1649,3 +1657,137 @@ def test_a_partway_board_is_never_offered_when_its_whole_board_has_another_date(
     _log_frog(client, 2, PART_LETTERS, PART_LINKS)
     _log(client, 3, played_on=DAY + timedelta(days=1))
     assert _todays(client) == []
+
+
+# ---------------------------------------------------------------------------
+# Today's boards in the page itself, named, with hints (2026-12-31)
+# ---------------------------------------------------------------------------
+
+def _page(client):
+    return client.get("/ribbit").get_data(as_text=True)
+
+
+def _drawn(html):
+    """The boards in the HTML before any script runs: [(letters, game)]."""
+    picks = re.findall(r'<button type="button" class="rb-shared-pick".*?</button>', html, re.S)
+    return [("".join(re.findall(r"<span>(\w)</span>", pick)),
+             (re.findall(r'rb-shared-game">(\w+)<', pick) or [None])[0]) for pick in picks]
+
+
+def _hidden(html, element_id):
+    return " hidden" in re.search(rf'<[^>]* id="{element_id}"[^>]*>', html).group(0)
+
+
+def test_todays_boards_are_in_the_html_with_their_games(client, boards, monkeypatch):
+    # Search engines and the first paint get them without a script or a fetch.
+    _typed(client, monkeypatch, site="puzzmo")
+    _typed(client, monkeypatch, cells=OTHER, site="yahoo")
+    html = _page(client)
+    assert _drawn(html) == [(LETTERS, "Puzzmo"), (OTHER, "Yahoo")]
+    assert not _hidden(html, "rb-shared") and not _hidden(html, "rb-shared-many")
+    assert _hidden(html, "rb-shared-one") and _hidden(html, "rb-soon")
+    # Above everything for typing one in.
+    assert html.index('id="rb-shared"') < html.index('id="rb-phase"') < html.index('id="rb-board-wrap"')
+    # The page's own lookup gives the same names.
+    assert [b["site"] for b in _todays(client)] == ["puzzmo", "yahoo"]
+
+
+def test_a_board_no_one_named_is_offered_without_a_name(client, boards):
+    _log(client, 1)
+    _log(client, 2)
+    assert _drawn(_page(client)) == [(LETTERS, None)]
+    assert _todays(client) == [_as_board(LETTERS, LINKS)]
+
+
+def test_a_game_is_named_only_on_its_own_day(client, boards, monkeypatch):
+    # Yahoo has served Puzzmo's old boards: another day's name could be wrong.
+    _typed(client, monkeypatch, site="puzzmo", played_on=_ago(3).isoformat())
+    _log(client, 1)
+    _log(client, 2)
+    assert _todays(client) == [_as_board(LETTERS, LINKS)]
+
+
+def test_with_no_board_in_the_page_says_when(client, boards):
+    html = _page(client)
+    assert _drawn(html) == [] and _hidden(html, "rb-shared") and _hidden(html, "rb-hints")
+    assert not _hidden(html, "rb-soon")
+    assert "Today's boards are usually in by 9 AM Eastern. You can type yours in now.</p>" in html
+
+
+def test_the_names_failing_never_costs_the_boards(client, boards, monkeypatch, capsys):
+    import routes.ribbit as ribbit
+    from monitoring import alerts
+
+    def broken(day):
+        raise RuntimeError("no names")
+
+    _typed(client, monkeypatch, site="puzzmo")
+    monkeypatch.setattr(ribbit, "board_sites", broken)
+    alerts.reset_throttle()
+    assert _todays(client) == [_as_board(LETTERS, LINKS)]
+    assert "check=ribbit_board_read_failed" in capsys.readouterr().out
+
+
+def test_the_game_names_sql(board_db):
+    import routes.ribbit as ribbit
+    db = board_db(rows={"SELECT letters, site": [("abc", "yahoo")]})
+    assert ribbit.board_sites(DAY) == {"abc": "yahoo"}
+    [(sql, params)] = db.executed
+    assert "played_on = %s" in sql and "site IS NOT NULL" in sql and params == ("admin", DAY)
+
+
+def test_hints_are_dated_and_never_give_the_word_away(client, boards, monkeypatch):
+    _typed(client, monkeypatch, site="puzzmo")
+    html = _page(client)
+    assert "Today's Ribbit hints - Saturday, October 17" in html.replace("&#39;", "'")
+    box = re.search(r'<details class="rb-hints".*?</div>\s*</details>', html, re.S).group(0)
+    assert "<h3>Puzzmo</h3>" in box and box.count('<details class="rb-hint">') == 3
+    hints = client.post("/ribbit", json={"action": "shared_board", "played_on": DAY.isoformat()}).get_json()["hints"]
+    [board] = hints["boards"]
+    assert board["site"] == "puzzmo" and len(board["steps"]) == 3
+    assert all(step in box for step in board["steps"])
+    assert "trib" not in " ".join(board["steps"]).lower()
+
+
+def test_ribbit_hints_pick_a_word_the_game_should_know():
+    from functions.all_words import ribbit_hints
+
+    def word(w, pop):
+        return {"word": w, "len": len(w), "pop": pop}
+
+    # A longer word hardly anyone uses is passed over; of two as long, the
+    # more common one. The page's rare-word mark (2) is no bar.
+    assert ribbit_hints([word("platens", 1.3), word("plan", 5.0)])[2] == "PL_____ (7)"
+    assert ribbit_hints([word("zyzzyvas", 0.4), word("planets", 3.9), word("platens", 2.1), word("plan", 5.0)]) == [
+        "The longest word to look for has 7 letters.", "It starts with P.", "PL_____ (7)"]
+    assert ribbit_hints([word("zyzzyvas", 0.4)])[2] == "ZY______ (8)"     # nothing else to go on
+    assert ribbit_hints([]) == []
+
+
+def test_boards_are_read_once_a_minute_and_an_approval_shows_at_once(client, boards, monkeypatch):
+    import routes.ribbit as ribbit
+    monkeypatch.setattr(ribbit._offers, "fresh", 60)
+    reads = []
+    real = ribbit.rows_logged_between
+    monkeypatch.setattr(ribbit, "rows_logged_between", lambda *days: reads.append(days) or real(*days))
+    assert _drawn(_page(client)) == [] and _todays(client) == []
+    assert len(reads) == 1
+    _typed(client, monkeypatch, site="puzzmo")
+    assert _drawn(_page(client)) == [(LETTERS, "Puzzmo")]
+    _set_site(client, monkeypatch, "yahoo")
+    assert _drawn(_page(client)) == [(LETTERS, "Yahoo")]
+    client.post("/ribbit_admin/unapprove_board", headers=_admin_headers(monkeypatch),
+                data={"letters": ribbit.canonical(LETTERS)[0], "played_on": DAY.isoformat(), "tab": "boards"})
+    assert _drawn(_page(client)) == []
+
+
+def test_a_failed_read_keeps_the_last_boards(client, boards, monkeypatch):
+    import routes.ribbit as ribbit
+    _typed(client, monkeypatch, site="puzzmo")
+    assert _drawn(_page(client)) == [(LETTERS, "Puzzmo")]
+
+    def down(first, last):
+        raise RuntimeError("outage")
+
+    monkeypatch.setattr(ribbit, "rows_logged_between", down)
+    assert _drawn(_page(client)) == [(LETTERS, "Puzzmo")]

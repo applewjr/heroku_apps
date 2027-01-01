@@ -50,6 +50,7 @@ INSERT INTO dash_pages (page_name, page, url_segment, kind, family) VALUES
 ,('four_by_six.html',       'four_by_six',   '4x6',              'solver',   'Hank Green')
 ,('firsts.html',            'firsts',        'firsts',           'solver',   NULL)
 ,('cube_clear.html',        'cube_clear',    'cube_clear',       'solver',   'Puzzmo')
+,('spelltower.html',        'spelltower',    'spelltower',       'solver',   'Puzzmo')
 ,('semantle.html',          'semantle',      'semantle',         'solver',   NULL)
 ,('connections.html',       'connections',   'connections',      'solver',   'NYT')
 ,('strands.html',           'strands',       'strands',          'solver',   'NYT')

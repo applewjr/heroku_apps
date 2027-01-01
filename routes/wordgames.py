@@ -412,11 +412,15 @@ def run_ribbit():
 
     schema_data = make_schema_data(
         "Ribbit Solver - Today's Answers for Puzzmo & Yahoo Ribbit",
-        "Solve Puzzmo's Ribbit in seconds - recreate the board, then see every word you can trace, longest first, with rare words flagged. Free solver for the daily frog word game.",
+        ribbit.DESCRIPTION,
         "https://www.jamesapplewhite.com/ribbit"
     )
     log_page_visit('ribbit.html')
-    return render_template("ribbit.html", schema_data=schema_data,
+    # Today's boards and hints go in the HTML itself: search engines read
+    # them there, and the page doesn't jump when they arrive.
+    offers, todays = ribbit.page_offers()
+    return render_template("ribbit.html", schema_data=schema_data, description=ribbit.DESCRIPTION,
+                           offers=offers, todays=todays, site_names=ribbit.SITE_NAMES,
                            shared_boards=ribbit.SHARED_BOARDS_LIVE, post_url='/ribbit')
 
 
@@ -432,7 +436,9 @@ def ribbit_dev():
         if 'action' in data:
             return ribbit.handle_action(data, dev=True)
         return _ribbit_solve(data, dev=True)
-    return render_template("ribbit.html", schema_data=None,
+    offers, todays = ribbit.page_offers()
+    return render_template("ribbit.html", schema_data=None, description=ribbit.DESCRIPTION,
+                           offers=offers, todays=todays, site_names=ribbit.SITE_NAMES,
                            shared_boards=ribbit.SHARED_BOARDS_LIVE, post_url='/ribbit_dev',
                            frenzy_dev=True)
 

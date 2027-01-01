@@ -112,6 +112,13 @@ cube_clear:
     expect: 'id="cbc-data-ok"'
     sev: warn
 
+# SpellTower's page: the marker renders once the word list is there.
+spelltower:
+    path: "/spelltower"
+    max_ms: 4000
+    expect: 'id="spt-data-ok"'
+    sev: warn
+
 # Semantle's page: the marker renders once the word data loads (a local
 # file, memory-mapped).
 semantle:

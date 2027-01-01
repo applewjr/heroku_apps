@@ -158,6 +158,8 @@ ENGINE_PROBES = [
                                  'clues': [['A pet', '3']] + [['', '']] * 9},
      'answer': 'clues.0.items'},
     {'path': '/cube_clear', 'json': {'board': ['......'] * 5 + ['cat...']}, 'answer': 'plan.route'},
+    # A made-up board: CAT on the bottom row, nothing above it.
+    {'path': '/spelltower', 'json': {'board': ['.........'] * 12 + ['CAT......']}, 'answer': 'plan.route'},
     {'path': '/semantle', 'json': {'rows': [{'word': 'house', 'score': '5.00'}]}, 'answer': 'left'},
     # A made-up guess far from #1: words to try, nothing logged.
     {'path': '/contexto', 'json': {'rows': [{'word': 'house', 'position': '1234'}]}, 'answer': 'try'},
