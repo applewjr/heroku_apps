@@ -1,5 +1,6 @@
 """The pours off the espresso scale: who may send one (/espresso/pour in
-routes/espresso.py), and which shot each is given (functions/espresso_pours.py).
+routes/espresso.py), which shot each is given (functions/espresso_pours.py),
+and what the pages show of them.
 
 On test_espresso.py's tables, in SQLite. Nothing reaches a real database.
 """
@@ -14,7 +15,7 @@ import config
 import routes.espresso as route
 from functions import espresso_pours
 from helpers import PACIFIC
-from test_espresso import FORM, admin, db, log      # noqa: F401 (fixtures)
+from test_espresso import FORM, _page, admin, db, log, sam      # noqa: F401 (fixtures)
 
 KEY = 'the-key-of-the-scale'
 TYPED = {'total_s': '', 'flow_s': ''}        # a shot typed in later
@@ -368,3 +369,171 @@ def test_a_pour_is_kept_when_finding_its_shot_fails(log, send, save, monkeypatch
     log.fail = None
     send(_pour('10:00:00'))
     assert _given(log) == [(40.5, 2), (40.5, None)]
+
+
+##### filled in on Score #####
+
+def _asked(admin, off):
+    """What the page is told of a shot whose machine went off then."""
+    ago = (datetime.now(PACIFIC).replace(tzinfo=None) - off).total_seconds()
+    resp = admin.get(f'/espresso/from_scale?ago={ago}')
+    assert resp.status_code == 200
+    return resp.json
+
+
+def test_the_shot_being_scored_gets_its_grams_and_first_drip(admin, log, send, save):       # noqa: F811
+    off = route._now()
+    assert _asked(admin, off) == {}
+    # The scale saw the first drip 2 seconds after it could have been tapped,
+    # and the last drops a second after Machine off. Nothing else is said: not
+    # how it flowed, nor that it's a pour with a gap.
+    assert send(_pour(off + timedelta(seconds=1), 36.2, seconds=24, gap_over_1s=True)) == 200
+    assert _asked(admin, off) == {'out_g': 36.2, 'flow_s': 25}
+    save(off.isoformat(), out_g='36.2')
+    assert _given(log) == [(36.2, 2)]
+    assert _asked(admin, off) == {}         # it has its shot
+
+
+@pytest.mark.parametrize('ended', [(-60,), (40,), (1, 15)])     # another shot's, or two it could be
+def test_the_shot_being_scored_gets_nothing_that_isnt_surely_its_own(admin, log, send, ended):       # noqa: F811
+    off = route._now() - timedelta(minutes=5)
+    for seconds in ended:
+        assert send(_pour(off + timedelta(seconds=seconds), seconds=10)) == 200
+    assert _asked(admin, off) == {}
+
+
+@pytest.mark.parametrize('ago', ['', '-1', '1e9'])
+def test_a_time_that_cant_be_right_finds_nothing(admin, log, ago):      # noqa: F811
+    assert admin.get(f'/espresso/from_scale?ago={ago}').json == {}
+    assert admin.get('/espresso/from_scale?ago=x').status_code == 400
+
+
+##### drawn on History #####
+
+def _weights(grams_at, seconds, cup=0):
+    """Readings 9 times a second, as the scale sends them."""
+    times = [i / 9 for i in range(-45, int((seconds + 5) * 9))]
+    return [[round(t, 2), round(cup + grams_at(min(max(t, 0), seconds)), 1)] for t in times]
+
+
+def test_the_flow_is_how_fast_the_weight_rises():
+    # 1 gram a second for 10 seconds, then 2. The cup doesn't count.
+    found = dict(espresso_pours.flow(_weights(lambda t: t if t < 10 else 10 + 2 * (t - 10), 20, cup=62), 20))
+    assert list(found) == [i / 2 for i in range(41)]
+    assert all(found[t] == pytest.approx(1, abs=0.1) for t in found if t <= 9)
+    assert all(found[t] == pytest.approx(2, abs=0.1) for t in found if t >= 11)
+
+
+def test_the_flow_leaves_out_a_gap_and_never_runs_backwards():
+    readings = [[t, g] for t, g in _weights(lambda t: 2 * t, 20) if not 8 < t < 12]
+    readings = [[t, 3.0 - t] if t < 1.5 else [t, g] for t, g in readings]       # a cup still settling
+    found = dict(espresso_pours.flow(readings, 20))
+    assert found[0] == 0 and 10 not in found and found[7] == found[13] == pytest.approx(2, abs=0.1)
+    assert espresso_pours.flow([[0, 0], [25, 40]], 25) == []
+
+
+def test_a_saved_shots_pour_is_set_against_its_taps(admin, log, send, save):        # noqa: F811
+    send(_pour('08:30:23', 40, seconds=24, readings=_weights(lambda t: t * 40 / 24, 24)))
+    shot = save('08:30:22', total_s='34')
+    pour = admin.get(f'/espresso/shot_pour?shot={shot}').json
+    # The last drops are 35 seconds in, a second after Machine off.
+    assert (pour['out_g'], pour['seconds'], pour['starts']) == (40, 24, 11)
+    assert pour['flow'][10] == [5, pytest.approx(1.67, abs=0.1)]
+    for none in ('1', '99', ''):
+        assert admin.get(f'/espresso/shot_pour?shot={none}').json == {}
+
+
+@pytest.mark.parametrize('total', ['', '20'])       # none, or shorter than the pour
+def test_a_pour_whose_shot_has_no_total_that_fits_starts_at_its_first_drip(admin, log, send, save, total):      # noqa: F811
+    send(_pour('08:30:23', seconds=24))
+    shot = save('08:30:22', total_s='34')
+    log.conn.execute('UPDATE espresso_shots SET total_s = ? WHERE id = ?', (total or None, shot))
+    assert admin.get(f'/espresso/shot_pour?shot={shot}').json['starts'] is None
+
+
+def test_only_shots_with_a_pour_open(admin, log, send, save):       # noqa: F811
+    opens = 'class="esp-opens"'
+    assert opens not in _page(admin, '/espresso/history') and 'without a shot' not in _page(admin, '/espresso/history')
+    send(_pour('08:30:23'))
+    save('08:30:22')
+    page = _page(admin, '/espresso/history')
+    assert page.count(opens) == 1 and 'without a shot' not in page
+    assert opens not in _page(admin, '/espresso')       # the Log page is for pulling the next one
+
+
+##### a pour that found no shot #####
+
+def _lost(admin, **form):       # noqa: F811
+    return admin.post('/espresso/lost_pour', data={'from': 'history', 'taster': 'James', **form})
+
+
+def test_a_pour_without_a_shot_is_listed_with_the_nearest_shot(admin, sam, send, save):     # noqa: F811
+    send(_pour('08:30:23'))
+    save('08:30:22')
+    near = save('10:00', **TYPED, out_g='33')
+    save('06:30', **TYPED, out_g='34')
+    send(_pour('09:00:00', 38.4))
+    page = _page(admin, '/espresso/history')
+    assert '1 pour without a shot' in page and '9:00 AM, 38.4 g' in page
+    assert f'name="shot" value="{near}"' in page and '10:00 AM, 33.0 g' in page
+    # It's on everyone's page, and says whose shot it would be.
+    sam.conn.execute("UPDATE espresso_shots SET pulled_at = '2026-12-31 09:10:00' WHERE id = 2")
+    assert 'Roaster Beans, Sam, Dec 31' in _page(admin, '/espresso/history')
+    assert 'Roaster Beans, Dec 31' in _page(admin, '/espresso/history?who=Sam')
+
+
+def test_a_pour_with_no_shot_near_it_can_only_be_dropped(admin, log, send):     # noqa: F811
+    send(_pour('09:00:00'))
+    page = _page(admin, '/espresso/history')
+    assert '1 pour without a shot' in page and 'name="shot"' not in page and 'name="drop"' in page
+
+
+def test_a_pour_just_poured_isnt_listed_while_its_shot_is_scored(admin, log, send):     # noqa: F811
+    send(_pour(route._now() - timedelta(minutes=29)))
+    assert 'without a shot' not in _page(admin, '/espresso/history')
+
+
+def test_this_shot_gives_it_the_pour_and_can_settle_another(admin, log, send, save):        # noqa: F811
+    # Two pours the typed shots could each have, by grams that don't agree.
+    shot, other = save('08:20', **TYPED, out_g='30'), save('08:40', **TYPED, out_g='40')
+    send(_pour('08:15:00', 36))
+    send(_pour('08:35:00', 40.4))
+    assert _given(log) == [(36, None), (40.4, None)]
+    for _ in range(2):      # a double tap
+        resp = _lost(admin, id=1, shot=shot)
+        assert resp.status_code == 302 and resp.location.endswith('/espresso/history?saved=Saved.#shots')
+        assert _given(log) == [(36, shot), (40.4, other)]
+
+
+def test_not_a_shot_deletes_the_pour_and_never_one_with_a_shot(admin, log, send, save):     # noqa: F811
+    send(_pour('08:30:23'))
+    shot = save('08:30:22')
+    send(_pour('09:00:00', 90))
+    for pour in (2, 2, 1):
+        assert _lost(admin, id=pour, drop=1).status_code == 302
+    assert _given(log) == [(40.5, shot)]
+
+
+def test_a_shot_keeps_the_pour_it_has(admin, log, send, save):      # noqa: F811
+    send(_pour('08:30:23'))
+    shot = save('08:30:22')
+    send(_pour('09:00:00', 90))
+    assert _lost(admin, id=2, shot=shot).status_code == _lost(admin, id=2, shot=99).status_code == _lost(admin, id=2).status_code == 400
+    assert _given(log) == [(40.5, shot), (90, None)]
+
+
+def test_two_pours_given_one_shot_at_once_is_one_and_a_plain_no(admin, log, send, save, monkeypatch):      # noqa: F811
+    for at in ('09:00:00', '10:00:00'):
+        send(_pour(at, 90))
+    shot, rows = save('08:30:22'), route._rows
+
+    def checked(cursor, sql, params=()):
+        """The other request gets in just after this one has looked."""
+        found = rows(cursor, sql, params)
+        if 'WHERE shot_id = %s' in sql:
+            cursor.execute('UPDATE espresso_pours SET shot_id = %s WHERE id = 1', (shot,))
+        return found
+    monkeypatch.setattr(route, '_rows', checked)
+    resp = _lost(admin, id=2, shot=shot)
+    assert resp.status_code == 400 and 'has a pour already' in resp.get_data(as_text=True)
+    assert log.rows('SELECT shot_id FROM espresso_pours WHERE id = 2') == [{'shot_id': None}]

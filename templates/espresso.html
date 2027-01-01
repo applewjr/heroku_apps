@@ -361,8 +361,9 @@
                 </div>
             </div>
 
-            {# Never filled in for you: the target left in the box would be
-               saved as what the scale said. #}
+            {# Never filled in with the target: left in the box, it would be
+               saved as what the scale said. The scale's own number may be
+               (ask, in the script). #}
             <div>
                 <div class="esp-lead">
                     <label for="esp-out_g">Grams out <small id="esp-ratio">as the scale says</small></label>
@@ -579,6 +580,7 @@
     // Grams out: typed, or two taps. "35" is half of it, waiting for its
     // tenth; "35.0" is all of it, and so is anything typed.
     let tenth = null;   // tapped before the whole grams were
+    let scale = {};     // what the scale filled in, as it stands in the boxes: {out_g, flow_s}
     form.addEventListener('click', function (e) {
         const { whole, tenth: tenths } = e.target.closest('.esp-rule > button')?.dataset || {};
         const [grams, after = tenth] = out.value.split('.');
@@ -599,7 +601,7 @@
         const shape = el('esp-shape'), fell = total.value && flow.value ? Math.max(0, total.value - flow.value + ranOn) : '';
         Object.assign(shape.dataset, { t: total.value, span: total.value, w: fell });
         el('esp-took').textContent = total.value + ' s';
-        el('esp-fell').textContent = fell === '' ? 'First drip not caught' : `First drip at ${fell} s`;
+        el('esp-fell').textContent = fell === '' ? 'First drip not caught' : `First drip at ${fell} s${flow.value === scale.flow_s ? ', from the scale' : ''}`;
     }
     function fix(open) {
         el('esp-times').hidden = !open;
@@ -646,7 +648,8 @@
         form.querySelectorAll('[data-whole]').forEach(b => b.setAttribute('aria-pressed', b.dataset.whole === grams));
         form.querySelectorAll('[data-tenth]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tenth === after));
         const dose = +form.elements.dose_g.value;
-        el('esp-ratio').textContent = out.value.includes('.') && dose ? `1 to ${(out.value / dose).toFixed(1)}` : 'as the scale says';
+        const ratio = out.value.includes('.') && dose && `1 to ${(out.value / dose).toFixed(1)}`, weighed = out.value && out.value === scale.out_g;
+        el('esp-ratio').textContent = [ratio, weighed && 'from the scale'].filter(Boolean).join(', ') || 'as the scale says';
 
         axes.disabled = untasted.checked;
         axes.classList.toggle('untasted', untasted.checked);
@@ -705,7 +708,7 @@
         const fields = [...new FormData(form)].filter(([name]) => !SKIP.includes(name) || (held && (name === 'form_id' || (name === 'suggestions' && !moved))));
         const pick = form.querySelector('[data-pick][aria-pressed=true]'), profile = picked('profile_id');
         const prep = [...form.querySelectorAll('.esp-tiles :checked')].map(b => [b.value, b.nextElementSibling.textContent]);
-        return { at: Date.now(), for: whose, home: at, waiting: held, fields, prep, timer, part: part(), told: told(),
+        return { at: Date.now(), for: whose, home: at, waiting: held, fields, prep, timer, scale, part: part(), told: told(),
                  pick: pick && !moved ? pick.dataset.pick : '', profile: profile ? [profile.value, profile.nextElementSibling.textContent] : null };
     }
     function saveDraft() { if (home) keep(drafted()); }
@@ -742,6 +745,30 @@
         form.querySelectorAll('[data-part]').forEach(p => { p.hidden = p.dataset.part !== now; });
         stand();
         scrollTo(0, 0);
+        clearTimeout(asking);
+        if (now === 'score' && home) ask(true);
+    }
+
+    // The scale's grams, and the first drip if its tap was missed, for a shot
+    // timed here. The pour gets to the site about 10 seconds after Machine
+    // off, so it's asked for twice, and never again. Only an empty box is
+    // filled in, and once: nothing typed or tapped is replaced. With no pour
+    // the page says nothing of it.
+    let asking = null;
+    function ask(twice) {
+        const at = form.elements.stopped_at.value, free = box => !box.value && document.activeElement !== box;
+        const lacking = () => part() === 'score' && form.elements.stopped_at.value === at && !when.value
+            && ((!out.value && !scale.out_g) || (!flow.value && !scale.flow_s));
+        if (!at || !lacking()) return;
+        if (twice) asking = setTimeout(ask, 15 * 1000);
+        fetch(`/espresso/from_scale?ago=${((Date.now() - at) / 1000).toFixed(1)}`).then(r => r.json()).then(function (says) {
+            if (!lacking()) return;
+            if (says.out_g && says.out_g <= out.max && free(out) && tenth === null && !scale.out_g) out.value = scale.out_g = says.out_g.toFixed(1);
+            if (says.flow_s && says.flow_s <= total.value && free(flow) && !scale.flow_s) flow.value = scale.flow_s = String(says.flow_s);
+            timed();
+            stand();
+            saveDraft();
+        }).catch(() => {});
     }
 
     // The timer: start, first drip, machine off.
@@ -787,6 +814,7 @@
     // some, and its When wouldn't even show.
     function blank() {
         tenth = null;
+        scale = {};
         form.querySelectorAll('[data-part=score] input').forEach(function (field) {
             if (field.type === 'radio' || field.type === 'checkbox') field.checked = field.defaultChecked;
             else field.value = field.defaultValue;
@@ -872,6 +900,7 @@
                 form.querySelectorAll('input[type=checkbox]').forEach(b => { if (!PREP.test(b.name)) b.checked = had.has(b.name); });
                 draft.fields.forEach(([name, value]) => { if (!PREP.test(name)) put(name, value); });
                 if (draft.pick && told()) choose(draft.pick);
+                scale = draft.scale || {};
                 if (total.value) { timed(); fix(false); }
                 if (running) run(draft.timer);
                 history.replaceState(null, '', '#' + draft.part);
