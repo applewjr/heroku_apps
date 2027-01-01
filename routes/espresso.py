@@ -5,6 +5,7 @@
 /espresso/history  how taste is going, and what it goes with
 /espresso/setup    bags (and the freezer), upkeep, puck prep and pressure profiles, and
                    now and then a profile to try
+/espresso/pour     not a page: where the PC that reads the scale sends each pour
 
 Every page is behind the admin password (James, 2026-10-11): it's a personal
 tool. Everything logged is in MySQL (mysql_tables/espresso_log.sql);
@@ -29,12 +30,15 @@ from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, redirect, render_template, request, url_for
+from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
-from extensions import auth, db_cursor, transaction
+import config
+from extensions import _same, auth, db_cursor, limiter, named_lock, transaction
 from functions import espresso as esp
-from helpers import (PACIFIC, ValidationError, fit_text, pacific_today, parse_choice, parse_float,
+from functions import espresso_pours
+from helpers import (PACIFIC, ValidationError, fit_text, json_object, pacific_today, parse_choice, parse_float,
                      parse_int, parse_iso_day)
+from monitoring import alerts
 
 bp = Blueprint('espresso', __name__)
 
@@ -622,6 +626,8 @@ def espresso_save():
         shot['taster'] = parse_choice(request.form.get('taster'), 'Taster', tasters, default=JAMES)
         if shot_id:
             shot.update(_changed(cursor, was, shot))
+            if shot['pulled_at'] != was['pulled_at']:
+                _free_pour(cursor, shot_id)
             cursor.execute(f"UPDATE espresso_shots SET {', '.join(f'{k} = %s' for k in shot)} WHERE id = %s",
                            (*shot.values(), shot_id))
         elif was:
@@ -642,6 +648,7 @@ def espresso_save():
             cursor.execute(f"INSERT INTO espresso_shots ({', '.join(shot)}) "
                            f"VALUES ({', '.join(['%s'] * len(shot))})", tuple(shot.values()))
             new_id = cursor.lastrowid
+    _find_pours()
     # A changed shot may be from a bag long finished: back to the one in use.
     if shot_id:
         return _shot_done(saved, shot['taster'])
@@ -662,7 +669,147 @@ def _shot_done(saved, taster, **log):
 def espresso_delete():
     with _writing() as cursor:
         cursor.execute('DELETE FROM espresso_shots WHERE id = %s', (_id(),))
+    _find_pours()
     return _shot_done('Deleted.', _text('taster', 20))
+
+
+##### /espresso/pour: the pours off the scale #####
+
+# The PC sends one pour at a time, and everything it has saved when it first
+# can, or when they've been found again.
+POUR_LIMITS = '60 per minute; 1000 per day'
+POUR_SECONDS = (5, 200)               # from the first drip to the last drops
+POUR_GRAMS = (20, 150)
+POUR_READINGS = 2000                  # at about 9 a second, over 3 minutes
+POURS_SINCE = datetime(2026, 12, 30)  # the first the scale ever sent
+POUR_WAIT = 5                         # seconds, for the one before it to be saved
+_NO_SUCH_TABLE = 1146
+
+FREE_POURS_SQL = """
+SELECT id, ended_at, out_g
+FROM espresso_pours
+WHERE shot_id IS NULL
+ORDER BY ended_at, id
+"""
+
+NO_POUR_SQL = """
+SELECT s.id, s.pulled_at, s.total_s, s.out_g
+FROM espresso_shots s
+LEFT JOIN espresso_pours p ON p.shot_id = s.id
+WHERE p.id IS NULL
+    AND s.pulled_at >= %s
+ORDER BY s.pulled_at, s.id
+"""
+
+
+def _free_pour(cursor, shot_id):
+    """A shot moved to another time may have another pour, so it lets go of the
+    one it has. With the move, not after it: if that failed, nothing would say
+    later that the old pour isn't its own. The table not being there yet is no
+    reason to lose the change, and MySQL carries on after it."""
+    try:
+        cursor.execute('UPDATE espresso_pours SET shot_id = NULL WHERE shot_id = %s', (shot_id,))
+    except Exception as e:
+        if getattr(e, 'errno', None) != _NO_SUCH_TABLE:
+            raise
+
+
+def _find_pours():
+    """Give each pour without a shot its shot, where that's clear
+    (espresso_pours.match). Called after a pour comes in and after a shot is
+    saved, since either can be first. It looks at every one still waiting: a
+    shot can settle an earlier one too. A deleted shot's pour is free again.
+
+    What was saved is saved already, so a failure here (the table isn't there
+    yet) is only reported."""
+    try:
+        with _writing() as cursor:
+            cursor.execute('UPDATE espresso_pours SET shot_id = NULL WHERE shot_id NOT IN (SELECT id FROM espresso_shots)')
+            free = _rows(cursor, FREE_POURS_SQL)
+            if free:
+                shots = _rows(cursor, NO_POUR_SQL, (free[0]['ended_at'] - espresso_pours.MINUTE,))
+                for pour_id, shot_id in espresso_pours.match(free, shots):
+                    cursor.execute('UPDATE espresso_pours SET shot_id = %s WHERE id = %s', (shot_id, pour_id))
+    except Exception as e:
+        alerts.alert_throttled('espresso_pours_failed', exc=type(e).__name__, msg=e)
+
+
+def _within(value, limits):
+    """Is it a number (from JSON) inside these limits? NaN never is."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and limits[0] <= value <= limits[1]
+
+
+def _moment(value, name):
+    """A time sent as 2026-12-31T13:23:59.991Z, in Pacific and to the tenth of
+    a second, as the table keeps it."""
+    try:
+        at = datetime.fromisoformat(value)
+        if at.tzinfo is None:
+            raise ValueError
+        at = (at + timedelta(microseconds=50_000)).astimezone(PACIFIC).replace(tzinfo=None)
+    except (TypeError, ValueError, OverflowError):
+        raise ValidationError(f'{name} must be a time with its zone')
+    # A minute, in case the two clocks don't quite agree.
+    if not POURS_SINCE <= at <= _now() + timedelta(minutes=1):
+        raise ValidationError(f"{name} can't be right")
+    return at.replace(microsecond=at.microsecond // 100_000 * 100_000)
+
+
+def _pour_sent():
+    """The pour in the request, as its row. It's sent the way the PC keeps it
+    (record in groundskeeper's scale/pours.py). Anything out of range is
+    refused, not clamped."""
+    sent = json_object(silent=True)
+    dripped_at, ended_at = _moment(sent.get('first_drip'), 'first_drip'), _moment(sent.get('end'), 'end')
+    if not _within((ended_at - dripped_at).total_seconds(), POUR_SECONDS):
+        raise ValidationError('A pour takes {} to {} seconds'.format(*POUR_SECONDS))
+    if not _within(sent.get('grams'), POUR_GRAMS):
+        raise ValidationError('grams must be {} to {}'.format(*POUR_GRAMS))
+    if not isinstance(sent.get('gap_over_1s'), bool):
+        raise ValidationError('gap_over_1s must be true or false')
+    readings = sent.get('readings')
+    if not isinstance(readings, list) or not 1 <= len(readings) <= POUR_READINGS:
+        raise ValidationError(f'readings must be a list of 1 to {POUR_READINGS}')
+    # The scale itself stops at 2 kg, and shows less than nothing once a tared
+    # cup is lifted off.
+    if not all(isinstance(r, list) and len(r) == 2 and _within(r[0], (-60, 300)) and _within(r[1], (-3000, 3000))
+               for r in readings):
+        raise ValidationError('Each reading must be [seconds, grams]')
+    return {'dripped_at': dripped_at, 'ended_at': ended_at, 'out_g': round(sent['grams'], 1), 'gap': int(sent['gap_over_1s']),
+            'readings': json.dumps([[round(t, 2), round(g, 2)] for t, g in readings], separators=(',', ':'))}
+
+
+@bp.route('/espresso/pour', methods=['POST'])
+@limiter.limit(POUR_LIMITS)
+def espresso_pour():
+    """Save a pour off the scale. The PC that sends them has a key of its own,
+    in the X-Scale-Key header. It can add pours and correct them, and nothing
+    else: it's never the admin password, which opens everything.
+
+    One that overlaps a pour that's saved already is the same pour: sent
+    again, or found again in the scale's messages with better rules. Its
+    numbers are replaced and it keeps its shot (James, 2027-01-01). So the PC
+    can always send a pour again."""
+    if not _same(request.headers.get('X-Scale-Key'), config.SCALE_KEY):
+        return jsonify(error='Not the right key'), 401
+    pour = _pour_sent()
+    # One at a time: two sent at once wouldn't see each other's row, and the
+    # same pour would be there twice.
+    with db_cursor() as (conn, cursor), named_lock(cursor, 'espresso_pours', POUR_WAIT), transaction(conn, cursor):
+        # Two, if what was cut in two is one pour now: the one with a shot
+        # stays. The other goes first, or both could have one first drip.
+        there = [row['id'] for row in _rows(cursor, 'SELECT id FROM espresso_pours WHERE dripped_at <= %s AND ended_at >= %s '
+                                                    'ORDER BY shot_id IS NULL, ended_at DESC', (pour['ended_at'], pour['dripped_at']))]
+        for other in there[1:]:
+            cursor.execute('DELETE FROM espresso_pours WHERE id = %s', (other,))
+        if there:
+            cursor.execute(f"UPDATE espresso_pours SET {', '.join(f'{k} = %s' for k in pour)} WHERE id = %s",
+                           (*pour.values(), there[0]))
+        else:
+            cursor.execute(f"INSERT INTO espresso_pours ({', '.join(pour)}) "
+                           f"VALUES ({', '.join(['%s'] * len(pour))})", tuple(pour.values()))
+    _find_pours()
+    return jsonify(saved=True)
 
 
 ##### /espresso/history #####

@@ -130,6 +130,10 @@ def test_every_private_looking_route_needs_the_password(client, flask_app):
             # It only sends you on to round 1, which asks for the password.
             assert client.get('/etl_dash').headers['Location'].endswith('/etl_dash/1')
             continue
+        if rule.rule == '/espresso/pour':
+            # A program sends these, with a key of its own (tests/test_espresso_pours.py).
+            assert client.post('/espresso/pour').status_code == 401
+            continue
         private.add(rule.rule)
         assert _needs_password(flask_app.view_functions[rule.endpoint]), f'{rule.rule} works without the password'
     # The walk has to keep finding them.
