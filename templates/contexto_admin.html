@@ -105,7 +105,7 @@ button.tab-button {
             <details class="admin-help"><summary>How the word is served</summary>
                 <p class="crowd-note">The day is each player's own: Contexto's game #N is the player's local date, N days after 2022-09-18, so a new game comes at their midnight, and players ahead of Pacific are already on tomorrow's. A word is logged when a player types it with position 1; a word loaded from the offer never counts. It's served for that date once {{ serve_networks }} players reach the same word, and more players reached it than any other word. Players on one network count as one. Each logged word keeps that game's guesses and positions, for tuning the solver.</p>
                 <p class="crowd-note">Not served without your approval: a past game's word (one {{ serve_networks }}+ players reached on an earlier date, such as a previous game), or a tie.</p>
-                <p class="crowd-note">Approve: pick your game's date below and type its word, or press Approve on a players' word. The date can be a day ahead of Pacific's, for a word you got early: only players whose date it is are offered it. One word a day: approving another replaces it. Undo takes that day's approval back and leaves the players' answers alone. Remove deletes that day's entries of the word, approvals too. Players never see the word until they ask for it.</p>
+                <p class="crowd-note">Approve: type your game's word below, or press Approve on a players' word. The date starts on tomorrow's (Pacific), since you enter the next day's word; change it for another day. Only players whose date it is are offered the word. One word a day: approving another replaces it. Undo takes that day's approval back and leaves the players' answers alone. Remove deletes that day's entries of the word, approvals too. Players never see the word until they ask for it.</p>
             </details>
         </div>
         {% if load_error %}
@@ -117,9 +117,9 @@ button.tab-button {
         <form method="POST" action="/contexto_admin/approve_word" class="approve-entry" id="approve-entry"
               onsubmit="showApproveGame(); return confirm('Serve ' + this.word.value.trim().toUpperCase() + ' as the word for ' + approveGame.textContent + '?')">
             <strong>Approve your game's word:</strong>
-            <input type="date" name="played_on" id="approve-day" value="{{ game_today.isoformat() }}" required
+            <input type="date" name="played_on" id="approve-day" value="{{ approve_day }}" required
                    min="{{ approve_days[0].day }}" max="{{ approve_days[-1].day }}" aria-label="The game's date">
-            <span class="approve-game" id="approve-game" aria-live="polite">{{ approve_days|selectattr('day', 'equalto', game_today.isoformat())|map(attribute='label')|first }}</span>
+            <span class="approve-game" id="approve-game" aria-live="polite">{{ approve_days|selectattr('day', 'equalto', approve_day)|map(attribute='label')|first }}</span>
             <input type="text" name="word" class="word-input" required maxlength="20" autocomplete="off"
                    placeholder="the secret word" aria-label="That game's secret word" style="text-transform: lowercase;">
             {{ keep_view() }}

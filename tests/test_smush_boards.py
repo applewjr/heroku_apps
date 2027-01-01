@@ -432,6 +432,13 @@ def test_smush_is_a_page_visit_and_loads_adsense(client, boards):
 # /smush_admin's Today's Board tab
 # ---------------------------------------------------------------------------
 
+def test_the_approve_form_starts_on_tomorrow(client, boards, monkeypatch):
+    # James enters the next day's board, as of Pacific (2026-12-31).
+    html = client.get("/smush_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    form = html[html.index('id="approve-form"'):]
+    assert re.search(r'name="played_on"[^>]* value="([^"]*)"', form).group(1) == "2026-10-24"
+
+
 def test_admin_shows_each_board(client, boards, monkeypatch):
     for n, spicy in ((1, "s"), (2, "s"), (3, "t"), (4, "")):
         _log(client, n, spicy=spicy)

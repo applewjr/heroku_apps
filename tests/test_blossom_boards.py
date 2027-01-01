@@ -375,6 +375,13 @@ def test_typed_and_edited_boards_have_no_not_my_board(client, boards):
         assert 'id="bl-fresh-note"' not in _results(client, source=source)
 
 
+def test_the_approve_form_starts_on_tomorrow(client, boards, monkeypatch):
+    # James enters the next day's board, as of Pacific (2026-12-31).
+    html = client.get("/blossom_admin", headers=_admin_headers(monkeypatch)).get_data(as_text=True)
+    form = html[html.index('id="approve-form"'):]
+    assert re.search(r'name="played_on"[^>]* value="([^"]*)"', form).group(1) == "2026-10-24"
+
+
 def test_the_admin_tab_says_where_the_bonus_starts(client, boards, monkeypatch):
     for n in range(1, 6):
         _log(client, n)

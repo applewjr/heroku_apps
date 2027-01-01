@@ -213,8 +213,7 @@ def test_the_about_page_names_its_author_and_never_hints_at_vote_counts(client):
     about = next(json.loads(block) for block in blocks if '"AboutPage"' in block)
     person = about["mainEntity"]
     assert person["@type"] == "Person" and person["name"] == "James Applewhite"
-    assert set(person["sameAs"]) == {"https://www.linkedin.com/in/j-applewhite/",
-                                     "https://github.com/applewjr"}
+    assert person["sameAs"] == ["https://www.linkedin.com/in/j-applewhite/"]
     # In the page's own text: the menu links both on every page anyway.
     prose = html.split('<div class="jj-prose">', 1)[1]
     for path in ("/privacy-policy", "/feedback"):
