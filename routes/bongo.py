@@ -135,7 +135,7 @@ def page_context():
     never touches the database."""
     return {'data_ok': bool(words), 'size': bg.SIZE, 'min_word': bg.MIN_WORD, 'tray': bg.TILES,
             'max_value': bg.MAX_VALUE, 'min_line': bg.MIN_LINE, 'percent': bg.COMMON_PERCENT,
-            'yesterday_hours': YESTERDAY_HOURS}
+            'yesterday_hours': YESTERDAY_HOURS, 'max_exclude': MAX_EXCLUDE, 'max_marks': MAX_MARKS}
 
 
 ##### the page's requests #####

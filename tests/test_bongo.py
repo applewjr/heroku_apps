@@ -82,8 +82,11 @@ def test_the_wild_stands_for_any_letter_and_scores_nothing():
     # Worth nothing even on the x3, so the word goes anywhere with C and A.
     assert plan['points'] == 35 and ''.join(plan['grid']).strip('.') == 'CAt'
     _check(board, plan)
-    # Only one wild.
-    assert _plan(_board({'C': (1, 30)}), ['cat'])['status'] == 'no_words'
+    # Only one wild, and with no word at all every tile is left over.
+    plan = _plan(_board({'T': (2, 9), 'C': (1, 30)}), ['cat', 'act'])
+    assert (plan['status'], plan['left']) == ('best', 'T')
+    plan = _plan(_board({'Z': (2, 9), 'C': (1, 30)}), ['cat'])
+    assert (plan['status'], plan['left']) == ('no_words', 'CZZ*')
 
 
 def test_the_bonus_word_scores_on_top_loose_tiles_and_all():

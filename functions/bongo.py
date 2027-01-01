@@ -672,8 +672,9 @@ def plan(board, lexicon, popularity=None, exclude=frozenset(), marks=None, secon
         _plain(problem, best)
     proven = _search(problem, weighed, best, deadline)
     if best.points <= 0:
+        left = ''.join(chr(65 + c) * int(n) for c, n in enumerate(board.counts)) + '*'
         return {'status': 'no_words', 'points': 0, 'limit': 0, 'rows': [None] * SIZE, 'bonus': None,
-                'grid': ['.' * SIZE] * SIZE, 'left': ''}
+                'grid': ['.' * SIZE] * SIZE, 'left': left}
     out = {'status': 'best' if proven else 'found', 'points': best.points,
            'limit': best.points if proven else int(weighed[0] + ROUNDING)}
     out.update(_answer(problem, best, popularity or {}))

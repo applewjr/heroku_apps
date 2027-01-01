@@ -7,6 +7,7 @@ table.
 """
 
 from datetime import datetime, timedelta
+from itertools import islice, product
 
 import pytest
 
@@ -169,6 +170,73 @@ def test_telling_it_what_bongo_did_with_a_word(phone, boards):          # noqa: 
     page.locator('#bgo-missing button').click()
     page.locator('.bgo-toast', has_text="can't be spelled").wait_for()
     phone.settle()
+
+
+def test_hidden_and_marked_words_stop_at_what_the_server_takes(phone, boards):     # noqa: F811
+    # One more and every solve would be refused.
+    _offer(boards)
+    phone.open('/bongo')
+    page = phone.page
+    page.locator('.bgo-shared-pick').click()
+    page.locator('#bgo-modes [data-mode="solve"]').click()
+    full = [''.join(w) for w in islice(product('qxz', repeat=5), rt.MAX_EXCLUDE)]
+    page.evaluate("""full => {
+        const state = JSON.parse(localStorage.getItem('bongoSolverState_v1'));
+        state.hidden = full;
+        state.marks = Object.fromEntries(full.map(w => [w, true]));
+        localStorage.setItem('bongoSolverState_v1', JSON.stringify(state));
+    }""", full)
+    with page.expect_response(_is_solve('/bongo')) as reply:
+        page.reload()
+    assert reply.value.status == 200
+    cross = page.locator('#bgo-results:not(.stale) [data-act="reject"]').first
+    for answer, taken, back in (('.confirm-refused', 'exclude', 'restore'), ('.confirm-mark', 'marks', 'unmark')):
+        cross.click()
+        page.locator('.reject-confirm ' + answer).click()
+        page.locator('.bgo-toast.warn', has_text='the most we can take').wait_for()
+        # Taking one back is still a tap, and sends one fewer.
+        with page.expect_response(_is_solve('/bongo')) as reply:
+            page.locator('#bgo-results [data-act="%s"]' % back).first.click()
+        assert reply.value.status == 200 and len(reply.value.request.post_data_json[taken]) == len(full) - 1
+    phone.settle()
+    phone.assert_clean()
+
+
+def test_a_word_typed_while_the_last_report_is_on_its_way_stays(phone, boards):    # noqa: F811
+    _offer(boards)
+    phone.open('/bongo')
+    page = phone.page
+    with page.expect_response(_is_solve('/bongo')) as reply:
+        page.locator('.bgo-shared-pick').click()
+    word = _words(reply.value.json()['plan'])[0]
+    held = []
+    page.route('**/bongo', lambda route: held.append(route) if 'suggest_missing' in (route.request.post_data or '')
+               else route.continue_())
+    box, send = page.locator('#bgo-missing-word'), page.locator('#bgo-missing button')
+    for typed, kept in (('other', 'other'), (word, '')):
+        box.fill(word)
+        with page.expect_request(lambda r: 'suggest_missing' in (r.post_data or '')):
+            send.click()
+        box.fill(typed)
+        with page.expect_response(lambda r: 'suggest_missing' in (r.request.post_data or '')):
+            held.pop().continue_()
+        page.locator('.bgo-toast', has_text='in our list already').wait_for()
+        assert box.input_value() == kept
+        page.locator('.bgo-toast').wait_for(state='detached')
+    phone.settle()
+    phone.assert_clean()
+
+
+def test_how_to_use_opens_from_the_keyboard(phone):
+    phone.open('/bongo')
+    page = phone.page
+    toggle, body = page.locator('#instructions-toggle'), page.locator('.instructions-body')
+    for key, is_open in (('Enter', True), ('Space', False), ('Enter', True)):
+        toggle.press(key)
+        assert (toggle.get_attribute('aria-expanded'), body.is_visible()) == (str(is_open).lower(), is_open)
+    page.reload()
+    assert toggle.get_attribute('aria-expanded') == 'true' and body.is_visible()
+    phone.assert_clean(fits=True)
 
 
 def test_not_my_board_brings_the_offer_back(phone, boards):             # noqa: F811

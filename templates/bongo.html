@@ -309,7 +309,11 @@
     background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; width: calc(100% - 24px);
     box-sizing: border-box; max-width: 600px; font-size: 14px; border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
 }
-.instructions-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 15px; cursor: pointer; user-select: none; }
+.instructions-header {
+    display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin: 0;
+    padding: 10px 15px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none;
+}
+.instructions-header:focus-visible { outline: 3px solid #ffd700; outline-offset: -3px; }
 .instructions-header:hover { background-color: #e9ecef; }
 .instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
 .instructions-body { padding: 0 15px 15px 15px; text-align: left; }
@@ -351,11 +355,11 @@
 
 {# Hidden, not left out, on the approve page: the script below wires it. #}
 <div class="instructions collapsed" id="instructions-panel"{% if approve %} style="display: none;"{% endif %}>
-    <div class="instructions-header" id="instructions-toggle">
+    <button type="button" class="instructions-header" id="instructions-toggle" aria-expanded="false" aria-controls="instructions-body">
         <strong>How to use</strong>
-        <span class="instructions-toggle-icon">&#9660;</span>
-    </div>
-    <div class="instructions-body">
+        <span class="instructions-toggle-icon" aria-hidden="true">&#9660;</span>
+    </button>
+    <div class="instructions-body" id="instructions-body">
         <strong>1. Enter the board.</strong> Tap the letters on your tiles, twice for a letter you have two of, and
         type the points each letter is worth. Then tap the x2, x3 and bonus line squares on the grid. The wild tile is
         always counted.{% if boards_on %} Once other players have entered today's board, you can skip all this: tap it
@@ -567,6 +571,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const SIZE = {{ size }}, CELLS = SIZE * SIZE, MIN_WORD = {{ min_word }};
     const TRAY = {{ tray }}, MAX_VALUE = {{ max_value }}, MIN_LINE = {{ min_line }}, PERCENT = {{ percent }};
+    // The server refuses a solve that carries more hidden or marked words.
+    const MAX_HIDDEN = {{ max_exclude }}, MAX_MARKS = {{ max_marks }};
     // Letters that were worth the same on every board seen: filled in as
     // they're typed, for the player to check.
     const USUAL = {A: 5, E: 5, S: 5, O: 7, R: 7};
@@ -1165,7 +1171,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (answer.classList.contains('confirm-refused')) markRejected(word);
             else if (answer.classList.contains('confirm-mark')) {
                 if (word in marks) delete marks[word];
-                else marks[word] = !w.common;
+                else if (Object.keys(marks).length >= MAX_MARKS) {
+                    toast(MAX_MARKS + ' words are marked already, the most we can take. Take one back first.', true);
+                    return;
+                } else marks[word] = !w.common;
                 toast('Noted. Working out your board again...');
                 planAgain();
             }
@@ -1176,6 +1185,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // tell the server, which fixes the word list once enough players agree.
     function markRejected(word) {
         if (hidden.includes(word)) return;
+        if (hidden.length >= MAX_HIDDEN) {
+            toast(MAX_HIDDEN + ' words are hidden already, the most we can take. Bring one back first.', true);
+            return;
+        }
         hidden.push(word);
         toast(word.toUpperCase() + ' hidden. Thanks for the report. Finding another board...');
         postVote({action: 'reject', word: word}).catch(() => {});
@@ -1197,7 +1210,8 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         postVote({action: 'suggest_missing', word: word}).then(data => {
-            box.value = '';
+            // Not a word typed while this one was on its way.
+            if (box.value.trim().toLowerCase() === word) box.value = '';
             toast(data && data.result === 'already_listed'
                 ? word.toUpperCase() + " is in our list already. It just isn't on the board above."
                 : "Thanks! We'll take your word into account.");
@@ -1534,10 +1548,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (Array.isArray(s.line) && s.line.length === SIZE) line = s.line.map(c => (whole(c, -1, SIZE - 1) ? c : -1));
         tool = ['2', '3', 'line'].includes(s.tool) ? s.tool : '2';
         editing = s.editing !== false || !ready();
-        hidden = Array.isArray(s.hidden) ? s.hidden.filter(isWord).slice(0, 200) : [];
+        hidden = Array.isArray(s.hidden) ? s.hidden.filter(isWord).slice(0, MAX_HIDDEN) : [];
         marks = {};
         if (s.marks && typeof s.marks === 'object') {
-            Object.keys(s.marks).filter(w => isWord(w) && typeof s.marks[w] === 'boolean').slice(0, 200).forEach(w => { marks[w] = s.marks[w]; });
+            Object.keys(s.marks).filter(w => isWord(w) && typeof s.marks[w] === 'boolean').slice(0, MAX_MARKS).forEach(w => { marks[w] = s.marks[w]; });
         }
         if (Array.isArray(s.hintSteps) && s.hintSteps.length === SIZE + 1) hintSteps = s.hintSteps.map(n => (whole(n, 0, 3) ? n : 0));
         boardSource = ['typed', 'shared', 'edited'].includes(s.boardSource) ? s.boardSource : 'typed';
@@ -1587,12 +1601,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------- instructions toggle ---------- */
     const instructionsPanel = document.getElementById('instructions-panel');
-    document.getElementById('instructions-toggle').addEventListener('click', () => {
-        instructionsPanel.classList.toggle('collapsed');
-        try { localStorage.setItem('bongoInstructionsCollapsed', instructionsPanel.classList.contains('collapsed')); } catch (_) {}
+    const instructionsBtn = document.getElementById('instructions-toggle');
+    function setInstructions(collapsed) {
+        instructionsPanel.classList.toggle('collapsed', collapsed);
+        instructionsBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    instructionsBtn.addEventListener('click', () => {
+        const collapsed = !instructionsPanel.classList.contains('collapsed');
+        setInstructions(collapsed);
+        try { localStorage.setItem('bongoInstructionsCollapsed', collapsed); } catch (_) {}
     });
     try {
-        if (localStorage.getItem('bongoInstructionsCollapsed') === 'false') instructionsPanel.classList.remove('collapsed');
+        if (localStorage.getItem('bongoInstructionsCollapsed') === 'false') setInstructions(false);
     } catch (_) {}
 
     /* ---------- the Play link ---------- */
