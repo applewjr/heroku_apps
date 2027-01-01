@@ -663,6 +663,8 @@ def contexto_admin():
                            crowd_error=crowd_error, days=days, load_error=load_error,
                            words_live=CONTEXTO_WORDS_LIVE, game_today=today, game_number=number_of(today),
                            approve_days=_approve_days(today),
+                           # James enters the next day's word, not the current one (2026-12-31).
+                           approve_day=(today + timedelta(days=1)).isoformat(),
                            serve_networks=SERVE_NETWORKS, data_ok=get_data() is not None)
 
 

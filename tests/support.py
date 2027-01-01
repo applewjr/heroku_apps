@@ -175,6 +175,7 @@ GET_OK = [
     "/4x6",
     "/firsts",
     "/cube_clear",
+    "/spelltower",
     "/semantle",
     "/connections",
     "/strands",

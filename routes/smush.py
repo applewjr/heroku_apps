@@ -230,6 +230,7 @@ def smush_admin():
         view = SMUSH_CROWD.empty_view(ADMIN, args['tab'] if args['tab'] in ADMIN_TABS else 'board')
         crowd_error = f'{type(e).__name__}: {e}'
     days, load_error = _admin_days()
+    today = _pacific_today()
     served = _served_view(args)
     try:
         from routes import smush_ice      # here: smush_ice imports this module
@@ -245,7 +246,7 @@ def smush_admin():
                                board_live=SMUSH_BOARD_LIVE,
                                serve_crowd=SERVE_CROWD,
                                pangram_remove_votes=crowd.CROWD_REMOVE_VOTES,
-                               pacific_today=_pacific_today())
+                               pacific_today=today, tomorrow=today + timedelta(days=1))
     except Exception as e:
         print(f"Error loading smush admin: {e}")
         return render_template('error.html', return_type='Admin Error'), 500

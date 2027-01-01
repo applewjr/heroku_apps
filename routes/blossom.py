@@ -276,6 +276,7 @@ def blossom_admin():
         recent_feedback = []
 
     days, load_error = _admin_days()
+    today = _pacific_today()
     served = _served_view(args)
     try:
         return render_template('blossom_admin.html',
@@ -286,7 +287,7 @@ def blossom_admin():
                              board_live=TODAYS_BOARD_LIVE,
                              serve_crowd=SERVE_CROWD,
                              pangram_remove_votes=crowd.CROWD_REMOVE_VOTES,
-                             pacific_today=_pacific_today())
+                             pacific_today=today, tomorrow=today + timedelta(days=1))
 
     except Exception as e:
         print(f"Error loading blossom admin: {e}")

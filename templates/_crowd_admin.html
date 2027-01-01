@@ -581,6 +581,29 @@
 {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}"{% if k == 'tab' %} class="keep-tab"{% endif %}>{% endfor %}
 {% endmacro %}
 
+{# The date on an approve form, starting on tomorrow (Pacific): James enters
+   the next day's board, not the current one (2026-12-31). A tab left open
+   overnight still holds the day it was loaded for, which by then is the board
+   being served, so an untouched date moves on when he comes back to the form.
+   Once any letter is in, the date stays: it's that board's. #}
+{% macro approve_date(tomorrow) %}
+<label>Date <input type="date" name="played_on" id="approve-day" value="{{ tomorrow.isoformat() }}" autocomplete="off" required></label>
+<script>
+(function() {
+    var box = document.getElementById('approve-day');
+    box.form.addEventListener('focusin', function() {
+        if (box.value !== box.defaultValue) return;     // a date he picked
+        if ([].some.call(box.form.querySelectorAll('input[type=text]'), function(i) { return i.value.trim(); })) return;
+        var p = {};
+        new Intl.DateTimeFormat('en-US', {timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit'})
+            .formatToParts(new Date()).forEach(function(x) { p[x.type] = x.value; });
+        var today = Date.parse(p.year + '-' + p.month + '-' + p.day);
+        box.defaultValue = box.value = new Date(today + 86400000).toISOString().slice(0, 10);
+    });
+})();
+</script>
+{% endmacro %}
+
 {# The success or error message an admin action came back with. #}
 {% macro flash() %}
     {% if request.args.get('success') %}

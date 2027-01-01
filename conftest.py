@@ -238,6 +238,26 @@ def no_board_reads(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_ribbit_db(monkeypatch):
+    """Keep /ribbit off the database, for every test.
+
+    Its GET reads today's boards from ribbit_boards (routes/ribbit.py
+    page_offers): ``secret_pass.py`` points at the production JawsDB. Every
+    cursor in routes/ribbit.py fails here, as in an outage (the page fails
+    safe), and its memos start empty. tests/test_ribbit_boards.py puts a
+    table of its own in place.
+    """
+    import routes.ribbit as ribbit
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(ribbit, "db_cursor", down)
+    ribbit._offers.forget()
+    ribbit._hints.forget()
+
+
+@pytest.fixture(autouse=True)
 def no_circuits_db(monkeypatch):
     """Keep /circuits off the database, for every test.
 
@@ -464,6 +484,38 @@ def no_cube_clear_db(monkeypatch, cube_clear_lexicon):
     monkeypatch.setattr(cube_clear, "_lexicon", {"value": cube_clear_lexicon, "expires": float("inf")})
     monkeypatch.setattr(cube_clear, "SOLVE_SECONDS", 0.5)
     monkeypatch.setattr(cube_clear, "ADMIN_SOLVE_SECONDS", 0.5)
+
+
+@pytest.fixture(scope="session")
+def spelltower_lexicon():
+    """/spelltower's word list (the plain one), built once a session."""
+    from data import word_pop, words
+    from functions import spelltower as st
+    return st.Lexicon.build(words, word_pop)
+
+
+@pytest.fixture(autouse=True)
+def no_spelltower_db(monkeypatch, spelltower_lexicon):
+    """Keep /spelltower off the database, for every test, as no_cube_clear_db
+    does for /cube_clear: every cursor in routes/spelltower.py fails here, the
+    word list is the plain one with no corrections to read, and its memos
+    start empty. Solves search for a short time only.
+    tests/test_spelltower_boards.py puts tables of its own in place of these.
+    """
+    from collections import OrderedDict
+
+    import routes.spelltower as spelltower
+
+    def down():
+        raise RuntimeError("no database in tests")
+
+    monkeypatch.setattr(spelltower, "db_cursor", down)
+    spelltower._boards.forget()
+    monkeypatch.setattr(spelltower, "_plans", OrderedDict())
+    monkeypatch.setattr(spelltower, "_known", OrderedDict())
+    monkeypatch.setattr(spelltower, "_lexicon", {"value": spelltower_lexicon, "expires": float("inf")})
+    monkeypatch.setattr(spelltower, "SOLVE_SECONDS", 0.2)
+    monkeypatch.setattr(spelltower, "ADMIN_SOLVE_SECONDS", 0.2)
 
 
 @pytest.fixture(scope="session")

@@ -1,0 +1,1830 @@
+{% extends 'base.html' %}
+{% from '_paste_board.html' import paste_styles, paste_box, paste_script %}
+
+{# The questions, once: the page's FAQ and its JSON-LD both loop over these. #}
+{% set faq = [
+    ('What is SpellTower?',
+     "SpellTower is a daily word game on Puzzmo, and on Yahoo Games with a different board each day. You start with a full tower of 117 tiles, 9 across and 13 high. Trace a word through tiles that touch, in any direction, and its tiles disappear while the tiles above fall down. The goal is the most points before you run out of words."),
+    ('How does the scoring work?',
+     "Each letter has a value, from 1 for the common ones up to 12 for Q. A word scores the values of every tile it clears, times the number of letters in it. A star tile in the word doubles that, two triple it, and so on. When you finish, no column higher than 2 tiles is worth another 1,000 points, and an empty tower 1,000 more on top of that."),
+    ('What clears more than the word itself?',
+     "Any word also clears the blank grey tiles right next to its letters: above, below, left and right, but not diagonally. A word of 5 or more letters clears every tile next to it that way. J, Q, X and Z are row tiles: use one in a word and its whole row goes too. Everything goes at once, then the tiles above fall straight down."),
+    ('How does this solver help without spoiling the puzzle?',
+     "Pick Hints and nothing is shown until you ask: first the tile the next word starts on, then more of its path, then the word. Pick Answers to see every word of the route in order, with its points, and to step through them on the board. The page remembers which one you like."),
+    ('Is its route the best possible score?',
+     "Usually not, and it never claims to be. A full tower has thousands of words and each one leaves a different board, so no solver can try them all. This one follows the most promising boards after each word for a couple of seconds, and shows the best route it found. That scores far more than playing the biggest word every time."),
+] %}
+{% set faq_boards = [
+    ('Do I have to type the board in?',
+     "Often not. Players enter their boards into this solver as they play, so once other players have entered today's board, it's offered above the empty grid: tap it and it fills in and solves. Puzzmo and Yahoo have different boards, so tap the one that matches your game. If it doesn't match, tap Not my board."),
+] if boards_on else [] %}
+{% set faq_more = [
+    ("I'm partway through a game. Can I still use it?",
+     "Yes. Tap Played on the words you play, or tap the tiles of a word of your own on the board here and then Play, and the solver plans from where you are. You can also type the board as it is now, with Empty for the squares that have cleared."),
+    ('When does a new SpellTower come out?',
+     "At midnight US Central time, for every player wherever they are, on Puzzmo and on Yahoo: 10pm Pacific, 11pm Mountain and 1am Eastern."),
+    ("Why is a word missing, or listed when the game won't take it?",
+     "The solver uses its own English word list, not the game's, so a few words differ, mostly rare ones, which are marked with a warning sign. If SpellTower refuses a word, tap the cross next to it and choose that SpellTower refused it: the solver finds another route without it, and your report helps fix the list. If the game takes a word you traced that the list lacks, tap Yes, add it when the page asks."),
+    ('Does it work for older puzzles?',
+     "Yes. The solver only needs the board you type, so it works for today's puzzle and for past ones alike."),
+    ('About this tool',
+     "This is an unofficial helper for SpellTower, provided for assistance and entertainment purposes only. It is not affiliated with, endorsed by or sponsored by Puzzmo or Yahoo. It never connects to either game: its words come from the public-domain ENABLE word list, ranked by how common each word is in English."),
+] %}
+{% set questions = faq + faq_boards + faq_more %}
+
+{% block title %}{% if approve %}Approve your SpellTower board{% else %}SpellTower Answers & Hints Today - Puzzmo & Yahoo SpellTower Solver{% endif %}{% endblock %}
+
+{% block meta %}
+<meta name="description" content="Stuck on SpellTower from Puzzmo or Yahoo Games? Load or enter today's tower for hints, or a high-scoring route word by word.">
+<link rel="canonical" href="https://www.jamesapplewhite.com/spelltower">
+<meta name="keywords" content="spelltower answers, spelltower solver, spelltower hints, spelltower today, puzzmo spelltower, yahoo spelltower, spelltower high score">
+<meta property="og:title" content="SpellTower Answers & Hints Today - Puzzmo & Yahoo SpellTower Solver">
+<meta property="og:description" content="Load or enter today's SpellTower board and get spoiler-free hints, or a high-scoring route word by word.">
+<meta property="og:url" content="https://www.jamesapplewhite.com/spelltower">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="JJ Apps">
+
+{% if schema_data %}
+<script type="application/ld+json">{{ schema_data | tojson }}</script>
+{% endif %}
+
+{% if not approve %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {% for q, a in questions %}
+    {"@type": "Question", "name": {{ q | tojson }}, "acceptedAnswer": {"@type": "Answer", "text": {{ a | tojson }}}}{% if not loop.last %},{% endif %}
+
+    {% endfor %}
+  ]
+}
+</script>
+{% endif %}
+{% endblock %}
+
+{% block head %}
+<style>
+/* ---------- intro ---------- */
+.spt-sub { font-size: 14px; color: #6b7280; margin: 4px auto 0; max-width: 560px; line-height: 1.5; padding: 0 12px; }
+.spt-unofficial { font-size: 12px; color: #6b7280; margin: 6px auto 0; padding: 0 12px; }
+.spt-notice {
+    max-width: 560px; margin: 14px auto 0; padding: 10px 14px; border-radius: 8px;
+    background-color: #fbf0f0; border: 1px solid #ecd3d3; color: #a55; font-size: 14px;
+}
+.spt-h1 { text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2; }
+.spt-h1 .jj-beta-tag { font-size: 0.4em; vertical-align: 0.6em; }
+
+/* ---------- mode pills (as on /typeshift) ---------- */
+.spt-modes { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; margin: 14px auto 0; padding: 0 12px; }
+.spt-modes[hidden] { display: none; }
+.spt-modes-label { font-size: 13px; color: #6b7280; margin-right: 2px; }
+.spt-mode {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 999px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 7px 16px; min-height: 40px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.spt-mode.active { background-color: #02484d; border-color: #02484d; color: #fff; }
+
+/* ---------- today's boards ---------- */
+.spt-shared {
+    box-sizing: border-box; width: min(92vw, 440px); margin: 12px auto 0; padding: 12px 14px;
+    background-color: #fffbe6; border: 1px solid #f0d97a; border-radius: 10px; text-align: center;
+}
+.spt-shared[hidden] { display: none; }
+.spt-shared-text { font-size: 14px; font-weight: 600; color: #02484d; line-height: 1.4; margin: 0 0 10px; }
+.spt-shared-text[hidden] { display: none; }
+.spt-shared-picks { display: flex; flex-direction: column; gap: 10px; }
+.spt-shared-pick {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; box-sizing: border-box; padding: 8px; background-color: #fff;
+    border: 2px solid #02484d; border-radius: 10px; font-family: inherit; cursor: pointer;
+}
+.spt-shared-pick:hover, .spt-shared-pick:focus-visible { border-color: #ffd700; box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.45); outline: none; }
+.spt-mini { display: grid; grid-template-columns: repeat(9, 13px); gap: 2px; }
+.spt-mini span {
+    display: flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 3px;
+    background-color: #02484d; color: #fff; font-size: 9px; font-weight: 700; line-height: 1;
+}
+.spt-mini span.grey { background-color: #b3c6c6; }
+.spt-mini span.star { color: #ffd700; }
+.spt-shared-side { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.spt-shared-btn {
+    background-color: #02484d; border-radius: 8px; color: #fff; font-size: 15px; font-weight: 600;
+    padding: 10px 9px; min-height: 44px; box-sizing: border-box; display: flex; align-items: center;
+}
+.spt-shared-note { font-size: 12px; font-weight: 600; color: #6b7280; }
+
+/* ---------- the board ---------- */
+.spt-wrap { box-sizing: border-box; width: min(94vw, 440px); margin: 14px auto 0; }
+/* Tapping the same key or tile twice quickly (EE) types, never zooms. */
+.spt-wrap button { touch-action: manipulation; }
+/* A line (two on a phone), then the buttons in one row, so the board stays
+   put when Undo comes. */
+.spt-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 0 0 8px; }
+.spt-head-text { flex: 1 1 100%; min-height: 36px; font-size: 13px; color: #374151; margin: 0; line-height: 18px; text-align: center; }
+.spt-head .spt-btn { flex: 0 0 auto; font-size: 13px; padding: 8px 10px; }
+.spt-board {
+    display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px;
+    box-sizing: border-box; width: 100%; padding: 6px;
+    background-color: #f4f8f8; border: 2px solid #cfe0e0; border-radius: 12px;
+}
+.spt-tile {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    aspect-ratio: 1 / 1; width: 100%; min-width: 0; box-sizing: border-box; margin: 0; padding: 0;
+    border: 1.5px solid #02484d; border-radius: 6px; background-color: #fff; color: #02484d;
+    font-family: inherit; font-size: clamp(15px, 4.6vw, 22px); font-weight: 700; line-height: 1;
+    cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); -webkit-tap-highlight-color: transparent;
+}
+/* Lower tiles while typing, so the 13 rows and the keyboard fit a phone's
+   screen together. */
+.spt-wrap.editing .spt-tile { aspect-ratio: 5 / 4; }
+@media (max-height: 680px) { .spt-wrap.editing .spt-tile { aspect-ratio: 3 / 2; } }
+.spt-tile:focus-visible { outline: 3px solid #ffd700; outline-offset: 1px; }
+/* Not typed yet, an emptied square, and the game's blank tile. */
+.spt-tile.todo { border-style: dashed; border-color: #9cc3c1; background-color: #f9fbfb; box-shadow: none; }
+.spt-tile.empty { border: 1px dashed #cfe0e0; background-color: transparent; box-shadow: none; }
+.spt-tile.grey { border-color: #8ba5a5; background-color: #b3c6c6; }
+.spt-tile.cursor { box-shadow: 0 0 0 3px #ffd700; border-color: #02484d; border-style: solid; z-index: 1; }
+.spt-tile.float { border-color: #e55555; color: #e55555; }
+/* J, Q, X and Z clear their row: a band across the tile. */
+.spt-tile.row { background-image: linear-gradient(to bottom, transparent 36%, #b9dcd8 36%, #b9dcd8 64%, transparent 64%); }
+.spt-star { position: absolute; left: 2px; bottom: 1px; font-size: 11px; line-height: 1; color: #c58a00; pointer-events: none; }
+/* A word's path, the start tile alone, and what else it clears. */
+.spt-tile.path { background-color: #ffd700; border-color: #e0a800; color: #02484d; }
+.spt-tile.path .spt-star { color: #02484d; }
+.spt-tile.start { box-shadow: 0 0 0 4px #ffd700; z-index: 1; }
+.spt-tile.clears { background-color: #fff4c2; border-style: dashed; border-color: #e0a800; }
+.spt-tile.grey.clears { background-color: #d9d3a6; }
+.spt-tile.trace { background-color: #02484d; border-color: #02484d; color: #fff; }
+.spt-tile.trace .spt-star { color: #ffd700; }
+.spt-num {
+    position: absolute; top: -5px; right: -4px; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 3px;
+    border-radius: 999px; background-color: #02484d; color: #fff; font-size: 10px; font-weight: 700;
+    line-height: 16px; text-align: center; pointer-events: none; z-index: 2;
+}
+.spt-tile.trace .spt-num { background-color: #e0a800; color: #02484d; }
+.spt-hint { font-size: 13px; color: #6b7280; margin: 8px auto 0; min-height: 18px; line-height: 1.5; text-align: center; }
+.spt-hint.warn { color: #a55; }
+
+/* Stepping through the route on the board (Answers). The buttons stay in one
+   place: the line whose length changes is under them, two lines tall. */
+.spt-walk { margin: 10px 0 0; }
+.spt-walk[hidden] { display: none; }
+.spt-walk-row { display: flex; gap: 8px; }
+.spt-walk-row .spt-btn { flex: 1 1 0; }
+.spt-walk-text { font-size: 14px; color: #374151; margin: 6px 0 0; min-height: 40px; line-height: 20px; text-align: center; }
+.spt-walk-text strong { color: #02484d; letter-spacing: 1px; }
+
+/* While typing the board: the keyboard and the paste box. */
+.spt-keys { margin: 10px 0 0; user-select: none; }
+.spt-keys[hidden] { display: none; }
+.spt-key-row { display: flex; justify-content: center; gap: 4px; margin: 0 0 4px; }
+.spt-key {
+    flex: 1 1 0; max-width: 38px; min-height: 44px; padding: 0; border: 1px solid #cdd8d7; border-radius: 6px;
+    background-color: #f4f8f8; color: #02484d; font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.spt-key.wide { max-width: 92px; font-size: 13px; }
+.spt-key:active { background-color: #ffd700; }
+.spt-done { width: 100%; margin: 4px 0 0; }
+.spt-paste { display: flex; gap: 6px; margin: 6px 0 0; }
+/* Two classes, to beat base.html's input[type=text] padding. */
+.spt-keys .spt-paste-input {
+    flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: 40px; margin: 0; padding: 6px 10px;
+    border: 1px solid #cdd8d7; border-radius: 8px; background-color: #fff; color: #1f2937;
+    font-family: inherit; font-size: 16px;
+}
+
+/* Tracing a word of the player's own. */
+.spt-trace {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; padding: 8px 10px;
+    border: 1px solid #9cc3c1; border-radius: 8px; background-color: #eef4f4; text-align: left;
+}
+.spt-trace[hidden] { display: none; }
+.spt-trace-word {
+    flex: 1 1 120px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 17px; font-weight: 700; letter-spacing: 2px; color: #02484d;
+}
+
+/* ---------- buttons ---------- */
+.spt-btn {
+    background-color: #fff; border: 1px solid #cdd8d7; border-radius: 8px; color: #02484d;
+    font-family: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 44px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 0.15s ease;
+}
+.spt-btn:hover { background-color: #eef4f4; }
+.spt-btn.primary { background-color: #02484d; border-color: #02484d; color: #fff; }
+.spt-btn.primary:hover { background-color: #03595f; }
+.spt-btn[hidden] { display: none; }
+.spt-btn:disabled, .spt-btn:disabled:hover { background-color: #e5e7eb; color: #9ca3af; border-color: #e5e7eb; cursor: not-allowed; }
+
+/* ---------- results ---------- */
+.spt-results { max-width: 600px; margin: 6px auto 0; text-align: left; }
+.spt-results[hidden] { display: none; }
+.spt-results.stale { opacity: 0.55; }
+.spt-summary { font-size: 15px; font-weight: 600; color: #02484d; margin: 10px 12px 0; line-height: 1.5; text-align: center; }
+.spt-note { font-size: 13px; color: #374151; margin: 8px 12px 0; line-height: 1.5; text-align: center; }
+.spt-note.warn { color: #a55; }
+.spt-card { margin: 12px 12px; padding: 12px 14px; border: 1px solid #f0d97a; border-radius: 8px; background-color: #fffdf3; }
+.spt-card-title { font-size: 15px; font-weight: 700; color: #02484d; margin: 0; }
+.spt-card-text { font-size: 14px; color: #374151; margin: 6px 0 0; line-height: 1.5; }
+.spt-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.spt-section { font-size: 14px; font-weight: 700; color: #02484d; margin: 16px 12px 6px; }
+.spt-section .spt-legend { font-weight: 400; color: #6b7280; font-size: 12px; }
+.spt-steps { margin: 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.spt-step {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px;
+    padding: 6px 8px; border: 1px solid #e9ecef; border-radius: 8px; background-color: #f8f9fa;
+}
+.spt-step.on { border-color: #e0a800; background-color: #fffbe6; }
+.spt-step-n {
+    flex: 0 0 auto; width: 24px; height: 24px; border-radius: 50%; background-color: #02484d; color: #fff;
+    font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+.spt-word {
+    margin: 0; padding: 4px 2px; border: none; background: none; cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 17px; font-weight: 700; letter-spacing: 2px; color: #02484d; -webkit-tap-highlight-color: transparent;
+}
+.spt-word:hover { text-decoration: underline; text-underline-offset: 3px; }
+.spt-worth { font-size: 13px; color: #374151; }
+.spt-worth strong { color: #02484d; }
+.spt-clears { font-size: 12px; color: #6b7280; }
+.spt-rare {
+    min-height: 30px; padding: 2px 8px; border: 1px solid #ecd3d3; border-radius: 999px; background-color: #fbf0f0;
+    color: #a55; font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.spt-row-end { margin-left: auto; display: flex; gap: 6px; }
+.spt-icon-btn {
+    min-width: 40px; min-height: 36px; margin: 0; padding: 0 10px; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.spt-icon-btn:hover { background-color: #eef4f4; }
+.spt-icon-btn.reject { color: #a55; }
+.reject-confirm {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+    padding: 8px; border: 1px dashed #e55555; border-radius: 8px; background-color: #fff;
+}
+.reject-confirm-q { width: 100%; font-size: 13px; font-weight: 600; color: #374151; }
+.reject-confirm button {
+    min-height: 36px; padding: 4px 10px; border: 1px solid #cdd8d7; border-radius: 8px;
+    background-color: #fff; color: #02484d; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.reject-confirm .confirm-refused { color: #a55; border-color: #ecd3d3; }
+.spt-hidden-pile { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 12px; }
+.spt-hidden-pile button {
+    min-height: 34px; padding: 4px 10px; border: 1px dashed #cdd8d7; border-radius: 999px; background-color: #fff;
+    color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px;
+    font-weight: 700; letter-spacing: 1px; text-decoration: line-through; cursor: pointer;
+}
+.spt-played { margin: 10px 12px 0; font-size: 13px; color: #374151; text-align: center; line-height: 1.6; }
+.spt-played strong { color: #02484d; letter-spacing: 1px; }
+
+{% if approve %}
+/* ---------- James's board entry ---------- */
+.spt-dev-note {
+    box-sizing: border-box; width: calc(100% - 24px); max-width: 460px; margin: 8px auto 0;
+    padding: 8px 12px; font-size: 13px; line-height: 1.4; color: #02484d;
+    background-color: #eef4f4; border: 1px dashed #4f9a97; border-radius: 8px;
+}
+.spt-load-error { color: #a55; background-color: #fbf0f0; border: 1px solid #ecd3d3; }
+.spt-approve {
+    box-sizing: border-box; width: calc(100% - 24px); max-width: 460px; margin: 14px auto 0;
+    padding: 12px; background-color: #eef4f4; border: 1px solid #4f9a97; border-radius: 8px; text-align: left;
+}
+.spt-approve label { font-size: 14px; font-weight: 600; color: #02484d; }
+.spt-approve input[type=date] { font-family: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #cdd8d7; border-radius: 6px; }
+.spt-approve-sites { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.spt-approve-status { margin: 8px 0 0; font-size: 13px; color: #6b7280; }
+{% endif %}
+
+/* ---------- shared bits ---------- */
+.spt-play-row { margin: 20px 0; text-align: center; min-height: 51px; }
+.spt-clear-btn {
+    background-color: #f8f9fa; color: #495057; border: 1px solid #e9ecef; padding: 12px 20px;
+    border-radius: 8px; display: inline-block; margin: 4px; font-family: inherit; font-size: 14px;
+    white-space: nowrap; cursor: pointer; transition: all 0.2s ease;
+}
+.spt-clear-btn:hover { background-color: #e9ecef; }
+/* A side gutter on phones, like the rest of the page. */
+.instructions {
+    background-color: #f8f9fa; border-radius: 8px; margin: 20px auto; width: calc(100% - 24px);
+    box-sizing: border-box; max-width: 600px; font-size: 14px; border: 1px solid #e9ecef; overflow: hidden; line-height: 1.6;
+}
+.instructions-header {
+    display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin: 0;
+    padding: 10px 15px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none;
+}
+.instructions-header:focus-visible { outline: 3px solid #ffd700; outline-offset: -3px; }
+.instructions-header:hover { background-color: #e9ecef; }
+.instructions-toggle-icon { font-size: 11px; color: #6b7280; transition: transform 0.2s ease; }
+.instructions-body { padding: 0 15px 15px 15px; text-align: left; }
+.instructions.collapsed .instructions-body { display: none; }
+.instructions.collapsed .instructions-toggle-icon { transform: rotate(-90deg); }
+.spt-toast {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background-color: #333; color: white;
+    padding: 12px 20px; border-radius: 6px; font-weight: bold; box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+    z-index: 2001; font-size: 14px; max-width: 90vw; text-align: center;
+}
+.spt-toast.warn { background-color: #ff6b6b; border: 2px solid #e55555; }
+
+@media (max-width: 480px) {
+    .spt-card { margin: 12px 8px; padding: 12px; }
+    .spt-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
+}
+</style>
+{% if approve %}{{ paste_styles() }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<center>
+<br>
+<h1 class="spt-h1">{% if approve %}Approve your game's board{% else %}SpellTower Answers &amp; Hints{% if is_new('/spelltower') %} <span class="jj-new-tag">NEW</span>{% elif is_beta('/spelltower') %} <span class="jj-beta-tag">Beta</span>{% endif %}{% endif %}</h1>
+{% if approve %}
+<p class="spt-dev-note">Enter your game's board: paste it below and tap Fill the board, or type the 117 tiles row by row. Approve for Puzzmo or Yahoo serves it to every player on the date you pick, first of the day's boards, and works out its route. Nothing here counts as a player. <a href="/spelltower_admin">Back to SpellTower admin</a></p>
+{% if load_error %}<p class="spt-dev-note spt-load-error" role="alert">{{ load_error }}.</p>{% endif %}
+{{ paste_box('spt', 'spt-btn primary', ['The date: ' ~ approve_day.strftime('%Y-%m-%d'),
+    'Then the 13 rows, top row first, 9 tiles each: one row a line, or split by /',
+    'A blank grey tile is _',
+    'Put * before the letter of a star tile'], rows=14) }}
+{% endif %}
+{% if data_ok %}
+<p class="spt-sub" id="spt-data-ok">Help with SpellTower on Puzzmo and Yahoo: hints for the next word, or a high-scoring route through the whole tower.</p>
+{% else %}
+<div class="spt-notice" role="alert">The solver is unavailable right now. Please try again in a few minutes.</div>
+{% endif %}
+<p class="spt-unofficial">Unofficial helper. Not affiliated with or endorsed by Puzzmo or Yahoo.</p>
+
+{# Hidden, not left out, on the approve page: the script below wires it. #}
+<div class="instructions collapsed" id="instructions-panel"{% if approve %} style="display: none;"{% endif %}>
+    <button type="button" class="instructions-header" id="instructions-toggle" aria-expanded="false" aria-controls="instructions-body">
+        <strong>How to use</strong>
+        <span class="instructions-toggle-icon" aria-hidden="true">&#9660;</span>
+    </button>
+    <div class="instructions-body" id="instructions-body">
+        <strong>1. Enter the board.</strong>{% if boards_on %} Once other players have entered today's board, you can
+        skip this: tap it above the grid and it fills in.{% endif %} To type it, tap a square and enter the tiles row by
+        row, left to right, from the top. Tap <strong>Star</strong> right after the letter of a star tile, or tap the tile
+        first and then Star. <strong>Blank</strong> is a grey tile with no letter. J, Q, X and Z show a band: they clear
+        their row. A pasted board works too, with _ for a blank tile and * before a star tile's letter.
+        <br><br>
+        <strong>2. Hints or Answers.</strong> Pick one above the results. <strong>Hints</strong> give the next word one
+        step at a time: the tile it starts on, then more of its path, then the word. <strong>Answers</strong> show
+        every word of the route in order. Tap a word, or use Next, to see its path and the other tiles it clears on the
+        board.
+        <br><br>
+        <strong>3. Keep up with your game.</strong> Tap <strong>&#10003; Played</strong> on a word you played, and the
+        board here moves on. Played something else? Tap its tiles on the board in order, then <strong>Play</strong>.
+        If SpellTower refuses a word, tap &#10007; next to it and the solver finds another route.
+    </div>
+</div>
+
+{% if boards_on %}
+<div class="spt-shared" id="spt-shared" hidden>
+    <p class="spt-shared-text" id="spt-shared-one">Other players already entered today's board for you. Tap it to load it.</p>
+    <p class="spt-shared-text" id="spt-shared-many" hidden>Puzzmo and Yahoo have different boards. Tap the one that matches your game.</p>
+    <div class="spt-shared-picks" id="spt-shared-picks"></div>
+</div>
+<script>
+/* The offer of today's boards (and yesterday's, early in the day), drawn
+   here while the page is still arriving, from what the server last looked
+   up (routes/spelltower.py first_paint_reply), so it's in the first paint:
+   drawn later, it would push the board down, a layout shift. The main
+   script draws the offer with this same function, and still asks for the
+   newest. `picks` is [{b, day, yesterday}], b.rows 13 strings; each shows
+   its top OFFER_ROWS rows, enough to tell two boards apart. */
+function sptShowOffer(picks) {
+    const OFFER_ROWS = 4;
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const shortDay = day => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || '');
+        return m ? MONTHS[Number(m[2]) - 1] + ' ' + Number(m[3]) : '';
+    };
+    const one = document.getElementById('spt-shared-one');
+    const picksEl = document.getElementById('spt-shared-picks');
+    if (one.dataset.text === undefined) one.dataset.text = one.textContent;
+    one.hidden = picks.length > 1;
+    document.getElementById('spt-shared-many').hidden = !one.hidden;
+    one.textContent = picks.length === 1 && picks[0].yesterday
+        ? "Still on yesterday's puzzle? Other players entered its board. Tap it to load it."
+        : one.dataset.text;
+    picksEl.replaceChildren(...picks.map((p, k) => {
+        const top = p.b.rows.slice(0, OFFER_ROWS);
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = 'spt-shared-pick';
+        pick.dataset.pick = String(k);
+        pick.setAttribute('aria-label', 'Load ' + (p.b.site ? p.b.site + "'s board" : 'the board') +
+            (p.yesterday ? ' from yesterday' : '') + ' with the top rows ' + top.join(', ').replace(/_/g, ' blank ').toUpperCase());
+        const mini = document.createElement('span');
+        mini.className = 'spt-mini';
+        mini.setAttribute('aria-hidden', 'true');
+        top.forEach(row => [...row].forEach(ch => {
+            const s = document.createElement('span');
+            if (ch === '_') s.className = 'grey';
+            else {
+                s.textContent = ch.toUpperCase();
+                if (ch !== ch.toUpperCase()) s.className = 'star';
+            }
+            mini.appendChild(s);
+        }));
+        const side = document.createElement('span');
+        side.className = 'spt-shared-side';
+        const label = document.createElement('span');
+        label.className = 'spt-shared-btn';
+        label.textContent = p.b.site ? p.b.site + "'s board" : 'Load this board';
+        side.appendChild(label);
+        const note = document.createElement('span');
+        note.className = 'spt-shared-note';
+        note.textContent = p.yesterday ? "Yesterday's puzzle, " + shortDay(p.day) : 'Its top ' + OFFER_ROWS + ' rows';
+        side.appendChild(note);
+        pick.append(mini, side);
+        return pick;
+    }));
+    picksEl._picks = picks;
+    document.getElementById('spt-shared').hidden = false;
+}
+(function () {
+    const reply = {{ first_reply | default(none) | tojson }};
+    if (!reply) return;
+    const picks = reply.boards.map(b => ({b, day: reply.day, yesterday: false}))
+        .concat(reply.yesterday.map(b => ({b, day: reply.yesterday_day, yesterday: true})));
+    if (!picks.length) return;
+    // A saved board of the player's own comes back instead (restore). One
+    // from an earlier day is cleared there, and the offer then comes late.
+    try {
+        const s = JSON.parse(localStorage.getItem('spellTowerSolverState_v1'));
+        if (s && Array.isArray(s.tiles) && s.tiles.some(t => t)) return;
+    } catch (_) {}
+    sptShowOffer(picks);
+})();
+</script>
+{% endif %}
+
+<div class="spt-wrap editing" id="spt-wrap">
+    <div class="spt-head">
+        <p class="spt-head-text" id="spt-head-text">Tap a square and type the tiles, row by row from the top.</p>
+        <button type="button" class="spt-btn" id="spt-undo" hidden>&#8630; Undo word</button>
+        <button type="button" class="spt-btn" id="spt-not-mine" hidden>&#8617; Not my board</button>
+        <button type="button" class="spt-btn" id="spt-edit" hidden>Edit board</button>
+    </div>
+    {# The 117 squares are in the page, empty, so the grid is in the first
+       paint; the script fills them. #}
+    <div class="spt-board" id="spt-board" role="grid" aria-label="Your board">
+        {% for i in range(width * height) %}<button type="button" class="spt-tile todo" data-i="{{ i }}" aria-label="Row {{ i // width + 1 }}, column {{ i % width + 1 }}"></button>{% endfor %}
+    </div>
+    <div class="spt-trace" id="spt-trace" hidden>
+        <span class="spt-trace-word" id="spt-trace-word"></span>
+        <button type="button" class="spt-btn primary" id="spt-trace-play" disabled>Play</button>
+        <button type="button" class="spt-btn" id="spt-trace-cancel">Cancel</button>
+    </div>
+    <div class="spt-walk" id="spt-walk" hidden>
+        <div class="spt-walk-row">
+            <button type="button" class="spt-btn" id="spt-walk-back">&#8249; Back</button>
+            <button type="button" class="spt-btn primary" id="spt-walk-next">Next &#8250;</button>
+        </div>
+        <p class="spt-walk-text" id="spt-walk-text"></p>
+    </div>
+    <div class="spt-keys" id="spt-keys" role="group" aria-label="Keyboard">
+        {% for row in ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'] %}<div class="spt-key-row">{% for k in row %}<button type="button" class="spt-key" data-key="{{ k }}">{{ k }}</button>{% endfor %}</div>{% endfor %}
+        <div class="spt-key-row">
+            <button type="button" class="spt-key wide" data-key="*" aria-label="Star: marks the letter just typed as a star tile">&#9733; Star</button>
+            <button type="button" class="spt-key wide" data-key="_" aria-label="Blank grey tile">Blank</button>
+            <button type="button" class="spt-key wide" data-key="." aria-label="Empty square">Empty</button>
+            <button type="button" class="spt-key wide" data-key="back" aria-label="Delete">&#9003;</button>
+        </div>
+        <button type="button" class="spt-btn primary spt-done" id="spt-done" hidden>Done</button>
+        <div class="spt-paste">
+            <input type="text" class="spt-paste-input" id="spt-paste" autocomplete="off" autocorrect="off" autocapitalize="characters"
+                   spellcheck="false" maxlength="400" placeholder="Or paste the tiles here"
+                   aria-label="Paste the board's tiles, row by row: an underscore for a blank tile, a star before a star tile's letter">
+        </div>
+    </div>
+    <p class="spt-hint" id="spt-hint" aria-live="polite"></p>
+</div>
+<script>
+/* A finished board saved from last time comes back without the keyboard
+   (restore), so it's hidden now, before the first paint, not after. */
+(function () {
+    try {
+        const s = JSON.parse(localStorage.getItem({{ ('spellTowerApproveState_v1' if approve else 'spellTowerSolverState_v1') | tojson }}));
+        if (s && Array.isArray(s.tiles) && s.tiles.length === {{ width * height }} && s.tiles.every(t => t) && s.editing === false) {
+            document.getElementById('spt-keys').hidden = true;
+            document.getElementById('spt-wrap').classList.remove('editing');
+        }
+    } catch (_) {}
+})();
+</script>
+
+{% if approve %}
+{# The board goes in `board` when an Approve button is pressed (see the
+   approve section of the script); routes/spelltower.py checks it all again.
+   One button per game, so saying which game it's from takes no extra tap. #}
+<form method="POST" action="/spelltower_admin/approve_typed_board" class="spt-approve" id="spt-approve">
+    <label>Date <input type="date" name="played_on" id="spt-approve-date" value="{{ approve_day.strftime('%Y-%m-%d') }}" required></label>
+    <input type="hidden" name="board" id="spt-approve-board">
+    <input type="hidden" name="tab" value="boards">
+    <div class="spt-approve-sites">
+        {% for site, name in sites.items() %}
+        <button type="submit" name="site" value="{{ site }}" data-site="{{ name }}" class="spt-btn primary spt-approve-btn" disabled>Approve for {{ name }}</button>
+        {% endfor %}
+    </div>
+    <p class="spt-approve-status" id="spt-approve-status" aria-live="polite"></p>
+</form>
+{% endif %}
+
+{# Hints or Answers, right above what it changes: hidden until the board can
+   be solved (renderResults). #}
+<div class="spt-modes" id="spt-modes" role="group" aria-label="Show me" hidden>
+    <span class="spt-modes-label">Show me:</span>
+    <button type="button" class="spt-mode" data-mode="help">Hints</button>
+    <button type="button" class="spt-mode" data-mode="solve">Answers</button>
+</div>
+
+<div class="spt-results" id="spt-results" aria-live="polite" hidden></div>
+
+<br>
+<div class="spt-play-row">
+    {% if not approve %}
+    <a href="https://www.puzzmo.com/play/spelltower" class="action-btn puzzmo-spelltower-link" target="_blank" rel="noopener noreferrer">&#128508; Play SpellTower</a>
+    <a href="https://www.yahoo.com/games/play/spelltower/" class="action-btn" target="_blank" rel="noopener noreferrer">Play it on Yahoo</a>
+    <a href="/feedback" class="action-btn">&#128172; Give Feedback</a>
+    {% endif %}
+    <button type="button" class="spt-clear-btn" id="spt-clear">&#128260; Clear board</button>
+</div>
+
+{% if not approve %}
+{% with current='/spelltower' %}{% include '_related_solvers.html' %}{% endwith %}
+
+<section style="max-width: 700px; margin: 30px auto 10px; padding: 0 20px; text-align: left;">
+  <h2 style="font-size: 18px; color: #333; margin-bottom: 16px; text-align: center;">Frequently Asked Questions</h2>
+  <div style="border-top: 1px solid #e9ecef;">
+    {% for q, a in questions %}
+    <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
+      <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">{{ q }}</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">{{ a }}</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+<br>
+<br>
+</center>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+
+    const W = {{ width }}, H = {{ height }}, CELLS = W * H, MIN_WORD = {{ min_word }};
+    const ROW_LETTERS = {{ row_letters | tojson }};
+    // No column higher than this at the end earns a bonus.
+    const LOW_ROWS = {{ low_rows }};
+    // Yesterday's board stays on offer, and saved, this many hours into
+    // Puzzmo's new day (routes/spelltower.py YESTERDAY_HOURS).
+    const YESTERDAY_HOURS = {{ yesterday_hours }};
+    // Where this copy posts, and whether it offers today's boards.
+    const POST_URL = {{ post_url | tojson }};
+    const BOARDS_ON = {{ 'true' if boards_on else 'false' }};
+    const APPROVE = {{ 'true' if approve else 'false' }};
+    {# James's board entry keeps a board of its own, so it never touches his
+       game on the public page, and it never logs a board or a vote. Jinja
+       comments here keep that page's address out of the public page. #}
+    const STORAGE_KEY = {{ ('spellTowerApproveState_v1' if approve else 'spellTowerSolverState_v1') | tojson }};
+    const LOG_BOARDS = !APPROVE;
+    const VOTES = !APPROVE;
+    const MODE_KEY = 'spellTowerMode_v1';
+    // A board the player has looked at this long, untouched, counts as used
+    // and is logged (once per version).
+    const LOG_AFTER_MS = 4000;
+    // A quick plan (the solver was busy) is asked for again after this long.
+    const RETRY_QUICK_MS = 4000;
+
+    /* ---------- state ---------- */
+    let tiles = Array(CELLS).fill('');   // reading order: '' not typed yet, '.' empty square, '_' blank tile, a capital letter, or a small one for a star tile
+    let cursor = 0;                      // the square typing goes to
+    let lastTyped = -1;                  // the letter just typed, which Star marks (-1: the cursor's)
+    let editing = true;                  // typing the board (the keyboard shows)
+    let played = [];                     // words played on this board: each a path of [row, column], on the board as it stood
+    let hidden = [];                     // words hidden with ✗ (SpellTower refused them)
+    let boardSource = 'typed';           // 'typed' | 'shared' (a board on offer, untouched) | 'edited' (shared, then changed)
+    let boardDay = '';                   // Puzzmo's date when this board was started
+    let loggedSig = '';                  // the board as last logged
+    let offerClear = false;              // a board from the offer is loaded: show Not my board
+    let mode = 'help';
+    let last = null, lastSig = '';       // the solver's reply, and what it answers
+    let undoStack = [];                  // replies from before each word played here, for Undo without a request
+    let hintStep = 0;                    // Hints: 0 nothing shown, 1 start tile, 2 half the path, 3 the word
+    let view = null;                     // Answers: the word drawn on the board, {list: 'route' or 'top', k}, or null
+    let tracing = null;                  // the player's own word, as [row, column] cells, while tracing
+    let askAdd = null;                   // {word, at}: a word they played that our list lacks
+    let solveTimer = null, solveSeq = 0, logTimer = null, retryTimer = null;
+    let retriedSig = '';
+    let retrying = false;                // a quick answer's second ask is waiting or on its way
+    let firstSolve = true;
+    let sharedBoards = [], sharedYesterday = [], sharedDay = '', sharedYesterdayDay = '';
+    let sharedFetchedOn = '';
+
+    const wrapEl = document.getElementById('spt-wrap');
+    const boardEl = document.getElementById('spt-board');
+    const tileEls = [...boardEl.querySelectorAll('.spt-tile')];
+    const keysEl = document.getElementById('spt-keys');
+    const pasteEl = document.getElementById('spt-paste');
+    const hintEl = document.getElementById('spt-hint');
+    const headText = document.getElementById('spt-head-text');
+    const undoBtn = document.getElementById('spt-undo');
+    const notMineBtn = document.getElementById('spt-not-mine');
+    const editBtn = document.getElementById('spt-edit');
+    const doneBtn = document.getElementById('spt-done');
+    const traceEl = document.getElementById('spt-trace');
+    const traceWord = document.getElementById('spt-trace-word');
+    const tracePlay = document.getElementById('spt-trace-play');
+    const walkEl = document.getElementById('spt-walk');
+    const walkBack = document.getElementById('spt-walk-back');
+    const walkNext = document.getElementById('spt-walk-next');
+    const walkText = document.getElementById('spt-walk-text');
+    const resultsEl = document.getElementById('spt-results');
+    const modesEl = document.getElementById('spt-modes');
+    const sharedEl = document.getElementById('spt-shared');
+    const sharedPicks = document.getElementById('spt-shared-picks');
+
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+    const ROW_RE = new RegExp('^[A-Za-z_.]{' + W + '}$');
+    // One square's letter ('' for a blank tile, an empty square or none yet),
+    // and whether it's a star tile.
+    const letterOf = t => (/^[A-Za-z]$/.test(t || '') ? t.toUpperCase() : '');
+    const isStar = t => /^[a-z]$/.test(t || '');
+
+    /* ---------- Puzzmo's calendar ---------- */
+    // The date in America/Chicago, for every player, as YYYY-MM-DD built from
+    // its parts, as on /typeshift.
+    function chicagoParts() {
+        const p = {};
+        try {
+            new Intl.DateTimeFormat('en-US', {timeZone: 'America/Chicago', year: 'numeric', month: '2-digit',
+                                              day: '2-digit', hour: 'numeric', hourCycle: 'h23'})
+                .formatToParts(new Date()).forEach(x => { p[x.type] = x.value; });
+        } catch (_) {}
+        return p;
+    }
+    function gameDay() {
+        const p = chicagoParts();
+        if (/^\d{4}$/.test(p.year) && /^\d{2}$/.test(p.month) && /^\d{2}$/.test(p.day)) {
+            return p.year + '-' + p.month + '-' + p.day;
+        }
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function gameHour() {
+        const h = Number(chicagoParts().hour);
+        return Number.isInteger(h) ? h : 12;
+    }
+    function dayBefore(day) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || '');
+        if (!m) return '';
+        return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1)).toISOString().slice(0, 10);
+    }
+
+    /* ---------- the board as typed ---------- */
+    const complete = () => tiles.every(t => t);
+    // Squares with a tile over an empty square: a typo, since tiles fall.
+    function floating() {
+        const out = [];
+        for (let c = 0; c < W; c++) {
+            let seenEmpty = false;
+            for (let r = H - 1; r >= 0; r--) {
+                const t = tiles[r * W + c];
+                if (t === '.') seenEmpty = true;
+                else if (t && seenEmpty) out.push(r * W + c);
+            }
+        }
+        return out;
+    }
+    const ready = () => complete() && !floating().length && tiles.some(t => t !== '.');
+    const isStart = () => tiles.every(t => t && t !== '.');
+    const starsAndBlanks = () => plural(tiles.filter(isStar).length, 'star', 'stars') + ' and ' +
+        plural(tiles.filter(t => t === '_').length, 'blank tile', 'blank tiles');
+    // The board as the server takes it: rows top first, '.' for empty.
+    function startRows() {
+        const rows = [];
+        for (let r = 0; r < H; r++) rows.push(tiles.slice(r * W, r * W + W).map(t => t || '.').join(''));
+        return rows;
+    }
+    const sigOf = () => JSON.stringify([startRows(), played, hidden.slice().sort()]);
+    const fresh = () => last && lastSig === sigOf();
+
+    /* ---------- the route ---------- */
+    const route = () => (last && last.plan && Array.isArray(last.plan.route) ? last.plan.route : []);
+    // The board now, as rows: after the words played here. With none played
+    // it's the board as typed, whatever the last reply was for: after Undo
+    // that can still be the board with the word gone.
+    function rowsNow() {
+        if (played.length && last && Array.isArray(last.board) && last.board.length === H && last.board.every(r => ROW_RE.test(r))) return last.board;
+        return startRows();
+    }
+    // The board before step k of the route.
+    function rowsBefore(k) {
+        const r = route();
+        return k > 0 && r[k - 1] ? r[k - 1].after : rowsNow();
+    }
+    const cellKey = rc => rc[0] * W + rc[1];
+
+    /* ---------- drawing the board ---------- */
+    function renderBoard() {
+        const marks = {};       // square -> {path: n, start, clears, trace: n}
+        let rows = null;
+        if (!editing) {
+            rows = rowsNow();
+            const viewed = view && listed(view.list)[view.k];
+            if (tracing) {
+                tracing.forEach((rc, n) => { marks[cellKey(rc)] = {trace: n + 1}; });
+            } else if (fresh() && mode === 'solve' && viewed) {
+                if (view.list === 'route') rows = rowsBefore(view.k);
+                viewed.path.forEach((rc, n) => { marks[cellKey(rc)] = {path: n + 1}; });
+                viewed.clears.forEach(rc => { marks[cellKey(rc)] = {clears: true}; });
+            } else if (fresh() && mode === 'help' && hintStep > 0 && route()[0]) {
+                const step = route()[0];
+                if (hintStep === 1) marks[cellKey(step.path[0])] = {start: true};
+                else {
+                    const n = hintStep === 2 ? Math.ceil(step.path.length / 2) : step.path.length;
+                    step.path.slice(0, n).forEach((rc, k) => { marks[cellKey(rc)] = {path: k + 1}; });
+                    if (hintStep === 3) step.clears.forEach(rc => { marks[cellKey(rc)] = {clears: true}; });
+                }
+            }
+        }
+        const floats = new Set(editing ? floating() : []);
+        tileEls.forEach((el, i) => {
+            const r = Math.floor(i / W), c = i % W;
+            const t = editing ? tiles[i] : rows[r][c];
+            const ch = letterOf(t), star = isStar(t);
+            const m = marks[i] || {};
+            el.className = 'spt-tile';
+            if (!t) el.classList.add('todo');
+            else if (t === '.') el.classList.add('empty');
+            else if (t === '_') el.classList.add('grey');
+            else if (ROW_LETTERS.includes(ch)) el.classList.add('row');
+            if (editing && i === cursor) el.classList.add('cursor');
+            if (floats.has(i)) el.classList.add('float');
+            if (m.path) el.classList.add('path');
+            if (m.start) el.classList.add('start');
+            if (m.clears) el.classList.add('clears');
+            if (m.trace) el.classList.add('trace');
+            const num = m.path || m.trace;
+            el.innerHTML = ch + (star ? '<span class="spt-star">&#9733;</span>' : '') + (num ? '<span class="spt-num">' + num + '</span>' : '');
+            el.setAttribute('aria-label', 'Row ' + (r + 1) + ', column ' + (c + 1) + ': ' +
+                (!t ? 'not typed yet' : t === '.' ? 'empty' : t === '_' ? 'blank tile' : ch + (star ? ', star tile' : '')) +
+                (num ? ', letter ' + num + ' of the word' : ''));
+        });
+        renderHead();
+        renderWalk();
+    }
+
+    function renderHead() {
+        wrapEl.classList.toggle('editing', editing);
+        keysEl.hidden = !editing;
+        doneBtn.hidden = !editing || !ready();
+        editBtn.hidden = editing;
+        undoBtn.hidden = editing || !played.length;
+        notMineBtn.hidden = editing || !offerClear;
+        traceEl.hidden = !tracing;
+        if (tracing) {
+            const rows = rowsNow();
+            traceWord.textContent = tracing.map(rc => letterOf(rows[rc[0]][rc[1]])).join('') || '...';
+            tracePlay.disabled = tracing.length < MIN_WORD;
+        }
+        headText.textContent = editing
+            ? 'Tap a square and type the tiles, row by row from the top. Star marks the letter you just typed. Empty is a square already cleared.'
+            : tracing ? 'Tap the tiles of your word in order. Tap the last one again to take it back.'
+            : played.length ? 'The board after your ' + plural(played.length, 'word', 'words') + '. Played something else? Tap its tiles.'
+            : 'Played a word of your own? Tap its tiles in order, then Play.';
+    }
+
+    /* ---------- stepping through the route on the board (Answers) ---------- */
+    function renderWalk() {
+        const r = route();
+        const show = !editing && !tracing && mode === 'solve' && r.length > 0;
+        walkEl.hidden = !show;
+        if (!show) return;
+        const at = view && view.list === 'route' ? view.k : -1;
+        const step = view && listed(view.list)[view.k];
+        walkBack.disabled = !fresh() || at < 0;
+        walkNext.disabled = !fresh() || at >= r.length - 1;
+        walkText.innerHTML = !step ? 'Tap Next to see each word of the route on the board.'
+            : (view.list === 'route' ? 'Word ' + (at + 1) + ' of ' + r.length + ': ' : '') + '<strong>' + esc(step.word.toUpperCase()) + '</strong>, ' +
+              fmt(step.points) + ' points';
+    }
+    function walkTo(k) {
+        view = k < 0 ? null : {list: 'route', k: Math.min(k, route().length - 1)};
+        renderBoard();
+        renderResults();
+    }
+    walkNext.addEventListener('click', () => walkTo(view && view.list === 'route' ? view.k + 1 : 0));
+    walkBack.addEventListener('click', () => walkTo(view && view.list === 'route' ? view.k - 1 : -1));
+    // The board can be off the screen above a long list of words.
+    function showBoard() {
+        if (boardEl.getBoundingClientRect().top < 0) boardEl.scrollIntoView({block: 'start', behavior: 'smooth'});
+    }
+
+    function renderHint(msg, warn) {
+        if (msg !== undefined) {
+            hintEl.textContent = msg;
+            hintEl.classList.toggle('warn', !!warn);
+            return;
+        }
+        let text = '', isWarn = false;
+        const fl = floating();
+        if (editing && fl.length) {
+            const i = fl[0];
+            text = 'Row ' + (Math.floor(i / W) + 1) + ', column ' + (i % W + 1) + ' has an empty square under it. Tiles fall in SpellTower, so empty squares are only at the top.';
+            isWarn = true;
+        } else if (editing && !complete()) {
+            const n = tiles.filter(t => t).length;
+            text = n ? plural(CELLS - n, 'square', 'squares') + ' to go.' : '';
+        } else if (editing) {
+            text = 'All ' + CELLS + ' squares are in, with ' + starsAndBlanks() + '. Check them against your game, then tap Done.';
+        }
+        hintEl.textContent = text;
+        hintEl.classList.toggle('warn', isWarn);
+    }
+
+    /* ---------- typing the board ---------- */
+    function type(k) {
+        if (!editing) return;
+        if (k === '*') { toggleStar(); return; }
+        if (k === 'back') {
+            if (!tiles[cursor] && cursor > 0) cursor--;
+            tiles[cursor] = '';
+            lastTyped = -1;
+        } else {
+            tiles[cursor] = k;
+            lastTyped = cursor;
+            if (cursor < CELLS - 1) cursor++;
+        }
+        boardChanged();
+    }
+
+    // Star marks the letter just typed, or else the ringed one; again takes
+    // it off.
+    function toggleStar() {
+        const i = lastTyped >= 0 ? lastTyped : cursor;
+        const ch = letterOf(tiles[i]);
+        if (!ch) { renderHint('Type the letter first, then tap Star.', true); return; }
+        if (ROW_LETTERS.includes(ch)) { renderHint('J, Q, X and Z never carry a star in SpellTower.', true); return; }
+        tiles[i] = isStar(tiles[i]) ? ch : ch.toLowerCase();
+        boardChanged();
+    }
+
+    function moveCursor(to) {
+        cursor = Math.max(0, Math.min(CELLS - 1, to));
+        lastTyped = -1;
+        renderBoard();
+    }
+
+    // The tiles typed changed: played words and results are for another
+    // board now.
+    function boardChanged() {
+        if (boardSource === 'shared') boardSource = 'edited';
+        if (!tiles.some(t => t)) { boardSource = 'typed'; boardDay = ''; offerClear = false; }
+        else if (!boardDay) boardDay = gameDay();
+        played = []; undoStack = []; hintStep = 0; view = null; tracing = null; askAdd = null;
+        renderBoard();
+        renderHint();
+        renderShared();
+        renderResults();
+        renderApprove();
+        persist();
+    }
+
+    function finishEditing() {
+        if (!ready()) { renderHint(); return; }
+        editing = false;
+        lastTyped = -1;
+        renderBoard();
+        renderHint('');
+        persist();
+        scheduleSolve(0);
+    }
+
+    keysEl.addEventListener('click', e => {
+        const k = e.target.closest('[data-key]');
+        if (k) type(k.dataset.key);
+    });
+    document.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (!editing) {
+            if (tracing && e.key === 'Escape') { tracing = null; renderBoard(); }
+            return;
+        }
+        // Enter and Space on a button or link away from the board and its
+        // keys press it, as anywhere else (Load this board, Clear board).
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.closest
+            && e.target.closest('a, button, summary, [role="button"]') && !e.target.closest('#spt-board, #spt-keys')) return;
+        const moves = {ArrowRight: 1, ArrowLeft: -1, ArrowDown: W, ArrowUp: -W};
+        if (/^[a-z]$/i.test(e.key)) type(e.key.toUpperCase());
+        else if (e.key === '*' || e.key === '.') type(e.key);
+        else if (e.key === '_' || e.key === '-' || e.key === ' ') type('_');
+        else if (e.key === 'Backspace') type('back');
+        else if (moves[e.key]) moveCursor(cursor + moves[e.key]);
+        else if (e.key === 'Enter') finishEditing();
+        else return;
+        e.preventDefault();
+    });
+
+    // Tiles from pasted text, a row for each line or piece between slashes:
+    // [{text, tiles, bad: the first thing in it that isn't a tile}]. A blank
+    // tile is _ (or -), an empty square a dot. A star tile is marked with *
+    // before its letter, or by a small letter among capitals; text all in one
+    // case marks none that way.
+    function readTiles(text) {
+        const mixed = /[a-z]/.test(text) && /[A-Z]/.test(text);
+        return text.split(/[\/\n]+/).map(s => s.replace(/\s+/g, '')).filter(Boolean).map(row => {
+            const out = [];
+            let bad = '';
+            for (const m of row.matchAll(/(\*?)([A-Za-z])|[\s\S]/g)) {
+                if (m[2]) {
+                    const ch = m[2].toUpperCase();
+                    const star = (m[1] || (mixed && m[2] !== ch)) && !ROW_LETTERS.includes(ch);
+                    out.push(star ? ch.toLowerCase() : ch);
+                } else if (m[0] === '_' || m[0] === '-') out.push('_');
+                else if (m[0] === '.') out.push('.');
+                else bad = bad || m[0];
+            }
+            return {text: row, tiles: out, bad: bad};
+        });
+    }
+    // A pasted board fills the squares from the ringed one, or from the top
+    // when it's a whole one.
+    pasteEl.addEventListener('input', () => {
+        const got = [].concat(...readTiles(pasteEl.value || '').map(row => row.tiles));
+        if (!got.length) return;
+        const from = got.length >= CELLS ? 0 : cursor;
+        got.slice(0, CELLS - from).forEach((t, k) => { tiles[from + k] = t; });
+        cursor = Math.min(CELLS - 1, from + got.length);
+        lastTyped = -1;
+        pasteEl.value = '';
+        pasteEl.blur();
+        boardChanged();
+        // No star in it: more likely left out than a board without any, so
+        // it stays open for them.
+        if (ready() && tiles.some(isStar)) finishEditing();
+    });
+    doneBtn.addEventListener('click', finishEditing);
+    editBtn.addEventListener('click', () => {
+        if (played.length && !confirm('Editing the board takes back the words you played here. Go ahead?')) return;
+        editing = true;
+        tracing = null;
+        cursor = Math.max(0, tiles.findIndex(t => !t));
+        lastTyped = -1;
+        played = []; undoStack = []; last = null; lastSig = ''; hintStep = 0; view = null;
+        renderBoard();
+        renderHint();
+        renderResults();
+        persist();
+    });
+
+    /* ---------- tapping the board ---------- */
+    const touching = (a, b) => Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1 && (a[0] !== b[0] || a[1] !== b[1]);
+    boardEl.addEventListener('click', e => {
+        const el = e.target.closest('.spt-tile');
+        if (!el) return;
+        const i = Number(el.dataset.i);
+        if (editing) {
+            moveCursor(i);
+            return;
+        }
+        // Tracing a word of the player's own, on the board as it is now.
+        if (!tracing && played.length && !fresh()) {
+            // The board after their last word comes with the solver's reply:
+            // until then the board drawn is the one before it.
+            toast('Working out the board after your last word. Tap your tiles once it shows.');
+            return;
+        }
+        if (!tracing && view && view.list === 'route' && view.k > 0 && fresh() && mode === 'solve') {
+            // A later step's board is drawn, so the tile tapped isn't the one
+            // there now: back to the board as it is, and the next tap traces.
+            view = null;
+            renderBoard();
+            renderResults();
+            toast("Back to the board as it is now. Tap your word's tiles.");
+            return;
+        }
+        const rows = rowsNow();
+        const rc = [Math.floor(i / W), i % W];
+        const t = rows[rc[0]][rc[1]];
+        if (t === '.') return;
+        if (t === '_') {
+            toast("A blank tile can't be part of a word.", true);
+            return;
+        }
+        if (!tracing) {
+            // A word of their own is traced on the board as it is now, not
+            // on a later step's board.
+            tracing = [];
+            view = null;
+        }
+        const at = tracing.findIndex(x => x[0] === rc[0] && x[1] === rc[1]);
+        if (at === tracing.length - 1 && at >= 0) tracing.pop();
+        else if (at >= 0) return;
+        else if (!tracing.length || touching(tracing[tracing.length - 1], rc)) tracing.push(rc);
+        else {
+            toast('Each tile must touch the one before it.', true);
+            return;
+        }
+        if (!tracing.length) tracing = null;
+        renderBoard();
+    });
+    document.getElementById('spt-trace-cancel').addEventListener('click', () => { tracing = null; renderBoard(); });
+    tracePlay.addEventListener('click', () => {
+        if (!tracing || tracing.length < MIN_WORD) return;
+        const path = tracing;
+        tracing = null;
+        playPath(path, null);
+    });
+
+    /* ---------- playing words ---------- */
+    // A word played on the board here: the route's next word (`step`, whose
+    // board after it and biggest words there are known, so no request), or
+    // any other.
+    function playPath(path, step) {
+        undoStack.push({last, lastSig});
+        played.push(path);
+        const rest = route().slice(1);
+        const stepping = view && view.list === 'route' && view.k === 0;
+        // A word half traced was on the board before this one.
+        hintStep = 0; view = null; askAdd = null; tracing = null;
+        // A route that stops with words still on the board (its search ran
+        // out of time there) has no next word to show: that needs a solve.
+        if (step && last && last.plan && (rest.length || !(step.top || []).length)) {
+            const p = last.plan;
+            const plan = Object.assign({}, p, {
+                route: rest, points: p.points - step.points, top: step.top || [],
+                status: rest.length ? 'route' : p.left ? 'no_words' : 'cleared'
+            });
+            last = {board: step.after, played: (last.played || []).concat([{word: step.word, points: step.points, listed: true}]), plan: plan};
+            lastSig = sigOf();
+            if (stepping && rest.length) view = {list: 'route', k: 0};
+            toast(step.word.toUpperCase() + ' played.');
+            persist();
+            renderBoard();
+            renderResults();
+            return;
+        }
+        persist();
+        renderBoard();
+        renderResults();
+        scheduleSolve(0);
+    }
+
+    undoBtn.addEventListener('click', () => {
+        if (!played.length) return;
+        played.pop();
+        const back = undoStack.pop();
+        hintStep = 0; view = null; askAdd = null; tracing = null;
+        if (back && back.last && back.lastSig === sigOf()) {
+            last = back.last;
+            lastSig = back.lastSig;
+            persist();
+            renderBoard();
+            renderResults();
+        } else {
+            undoStack = [];
+            persist();
+            renderBoard();
+            renderResults();
+            scheduleSolve(0);
+        }
+    });
+
+    /* ---------- solving ---------- */
+    function scheduleSolve(delay) {
+        clearTimeout(solveTimer);
+        if (editing || !ready()) {
+            renderResults();
+            return;
+        }
+        if (fresh()) { renderResults(); return; }
+        solveTimer = setTimeout(solve, delay);
+    }
+
+    async function solve() {
+        if (editing || !ready()) return;
+        const seq = ++solveSeq;
+        const sig = sigOf();
+        const body = {board: startRows(), played: played, exclude: hidden, first_solve: firstSolve};
+        firstSolve = false;
+        renderResults(true);
+        try {
+            const resp = await fetch(POST_URL, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body)
+            });
+            const data = await resp.json();
+            if (seq !== solveSeq || sig !== sigOf()) return;
+            if (!resp.ok) {
+                // A word played here that no longer fits (saved from an older
+                // visit): keep the words before it, and drop it and the rest.
+                const bad = /^played word (\d+)/.exec(data.error || '');
+                if (played.length && bad) {
+                    const keep = Math.max(0, Math.min(played.length, Number(bad[1]) - 1));
+                    played = played.slice(0, keep); undoStack = undoStack.slice(0, keep);
+                    retrying = false;
+                    persist();
+                    renderBoard();
+                    scheduleSolve(0);
+                    return;
+                }
+                retrying = false;
+                renderHint((data.error || 'Something went wrong.') + ' Tap Hints or Answers to try again.', true);
+                renderResults();
+                return;
+            }
+            const keepAsk = askAdd && askAdd.sending ? askAdd : null;
+            last = data;
+            lastSig = sig;
+            undoStack = undoStack.filter(u => u.last);
+            // A word of their own that our list lacks: ask whether the game
+            // took it (it did, or they wouldn't have played it, but players
+            // try words out). A Yes still on its way stays.
+            const mine = Array.isArray(data.played) ? data.played[data.played.length - 1] : null;
+            if (keepAsk) askAdd = keepAsk;
+            else if (mine && !mine.listed && VOTES) askAdd = {word: mine.word, at: played.length - 1};
+            // The solver was busy and sent a quick answer: ask once more,
+            // keeping the quick one until the better one comes.
+            clearTimeout(retryTimer);
+            retrying = false;
+            if (data.plan && data.plan.quick && retriedSig !== sig) {
+                retriedSig = sig;
+                retrying = true;
+                retryTimer = setTimeout(() => {
+                    if (sig === sigOf()) solve();
+                    else { retrying = false; renderResults(); }
+                }, RETRY_QUICK_MS);
+            }
+            renderHint('');
+            renderBoard();
+            renderResults();
+            gaOnce(mode === 'help' ? 'spelltower_help' : 'spelltower_solve');
+            clearTimeout(logTimer);
+            logTimer = setTimeout(maybeLog, LOG_AFTER_MS);
+        } catch (_) {
+            if (seq === solveSeq) {
+                retrying = false;
+                toast('Could not reach the solver. Check your connection, then tap Hints or Answers.', true);
+                renderResults();
+            }
+        }
+    }
+
+    /* ---------- results ---------- */
+    const fmt = n => Number(n || 0).toLocaleString('en-US');
+    const scoreNow = () => (last && Array.isArray(last.played) ? last.played : []).reduce((n, w) => n + (w.points || 0), 0);
+
+    function summaryText(p) {
+        const have = scoreNow();
+        if (p.status === 'cleared') return played.length ? 'The tower is clear: ' + fmt(have + p.bonus) + ' points in all.' : 'There are no tiles on this board.';
+        if (p.status === 'no_words') {
+            return played.length ? 'No word in our list fits the tiles left. You finish on ' + fmt(have + p.bonus) + ' points.'
+                : 'No word in our list fits this board. Check the tiles match your game.';
+        }
+        const total = fmt(have + p.points + p.bonus), n = p.route.length;
+        return played.length ? 'You have ' + fmt(have) + '. Best route found from here: ' + total + ' points in all, ' + plural(n, 'more word', 'more words') + '.'
+            : 'Best route found: ' + total + ' points in ' + plural(n, 'word', 'words') + '.';
+    }
+
+    function bonusText(p) {
+        if (p.status === 'cleared' || (p.status === 'no_words' && !played.length)) return '';
+        if (p.left === 0) return 'It clears the whole tower: the bonus for that is ' + fmt(p.bonus) + ' of those points.';
+        const left = (p.status === 'no_words' ? 'There are ' : 'It leaves ') + plural(p.left, 'tile', 'tiles');
+        return p.bonus ? left + ', none above the bottom ' + LOW_ROWS + ' rows: the bonus for that is ' + fmt(p.bonus) + ' of those points.' : left + '.';
+    }
+
+    function renderResults(waiting) {
+        modesEl.hidden = editing || !ready();
+        if (editing || !ready()) {
+            resultsEl.hidden = true;
+            resultsEl.innerHTML = '';
+            return;
+        }
+        if (!last) {
+            resultsEl.hidden = false;
+            resultsEl.innerHTML = waiting ? '<p class="spt-summary">Looking for the best route...</p>' : '';
+            return;
+        }
+        const p = last.plan || {};
+        resultsEl.hidden = false;
+        resultsEl.classList.toggle('stale', !fresh());
+        let html = '<p class="spt-summary">' + esc(summaryText(p)) + '</p>';
+        const bonus = bonusText(p);
+        if (bonus) html += '<p class="spt-note">' + esc(bonus) + '</p>';
+        if (p.quick) html += '<p class="spt-note">The solver was busy, so this is a quick answer.' + (retrying ? ' A better one is on its way.' : '') + '</p>';
+        html += playedHtml();
+        if (askAdd) {
+            const off = askAdd.sending ? ' disabled' : '';
+            html += '<div class="spt-card"><p class="spt-card-title">' + esc(askAdd.word.toUpperCase()) + " isn't in our word list.</p>" +
+                '<p class="spt-card-text">Did SpellTower take it?</p><div class="spt-actions">' +
+                '<button type="button" class="spt-btn primary" data-act="add-yes"' + off + '>' + (askAdd.sending ? 'Sending...' : 'Yes, add it') + '</button>' +
+                '<button type="button" class="spt-btn" data-act="add-no"' + off + '>No, take it back</button></div></div>';
+        }
+        if (route().length) html += mode === 'help' ? helpHtml() : answersHtml();
+        html += hiddenHtml();
+        resultsEl.innerHTML = html;
+    }
+
+    function playedHtml() {
+        const words = last && Array.isArray(last.played) ? last.played : [];
+        if (!words.length) return '';
+        return '<p class="spt-played">Played: ' + words.map(w => '<strong>' + esc(w.word.toUpperCase()) + '</strong> ' + fmt(w.points)).join(', ') + '</p>';
+    }
+
+    const rareBtn = '<button type="button" class="spt-rare" data-act="rare" aria-label="Rare word, SpellTower may refuse it">&#9888; rare</button>';
+
+    // A word of the route or of the biggest-words list, by where it's shown.
+    const listed = list => list === 'top' ? ((last && last.plan && last.plan.top) || []) : route();
+    const playable = (list, k) => list === 'top' || k === 0;
+
+    function wordActions(step, list, k) {
+        return '<span class="spt-row-end">' +
+            (playable(list, k) ? '<button type="button" class="spt-icon-btn" data-act="played" data-list="' + list + '" data-k="' + k + '" aria-label="I played ' + esc(step.word.toUpperCase()) + '">&#10003; Played</button>' : '') +
+            (VOTES ? '<button type="button" class="spt-icon-btn reject" data-act="reject" data-word="' + esc(step.word) + '" aria-label="' + esc(step.word.toUpperCase()) + ' was refused" title="SpellTower refused it">&#10007;</button>' : '') +
+            '</span>';
+    }
+
+    const worth = step => '<span class="spt-worth"><strong>' + fmt(step.points) + '</strong> points</span>' +
+        '<span class="spt-clears">clears ' + (step.path.length + step.clears.length) +
+        (step.stars ? ', ' + plural(step.stars, 'star', 'stars') : '') + '</span>';
+
+    function helpHtml() {
+        const r = route();
+        const step = r[0];
+        const left = r.length;
+        let html = '<div class="spt-card"><p class="spt-card-title">The next word' + (left > 1 ? ' (1 of ' + left + ' left)' : ', the last one') + '</p>';
+        if (hintStep === 0) {
+            html += '<p class="spt-card-text">Nothing shown yet. Take it one step at a time.</p>';
+        } else if (hintStep === 1) {
+            html += '<p class="spt-card-text">It starts on the ' + esc(step.word[0].toUpperCase()) + ' ringed in gold: row ' + (step.path[0][0] + 1) +
+                ' from the top, column ' + (step.path[0][1] + 1) + '. It has ' + plural(step.word.length, 'letter', 'letters') +
+                (step.stars ? ', uses ' + plural(step.stars, 'star', 'stars') : '') + ' and scores ' + fmt(step.points) + '.</p>';
+        } else if (hintStep === 2) {
+            html += '<p class="spt-card-text">Its first ' + Math.ceil(step.path.length / 2) + ' letters are numbered on the board.</p>';
+        } else {
+            html += '<div class="spt-step on" style="margin-top: 8px;" data-list="route" data-row="0"><button type="button" class="spt-word" data-act="none">' + esc(step.word.toUpperCase()) + '</button>' +
+                (step.rare ? rareBtn : '') + worth(step) + wordActions(step, 'route', 0) + '</div>';
+            if (step.clears.length) html += '<p class="spt-card-text">The dashed tiles go too.</p>';
+        }
+        if (hintStep < 3) {
+            html += '<div class="spt-actions">' +
+                '<button type="button" class="spt-btn primary" data-act="hint">' + (['Start tile', 'More of the path', 'Show the word'][hintStep]) + '</button>' +
+                (hintStep === 1 ? '<button type="button" class="spt-btn" data-act="hint-word">Show the word</button>' : '') + '</div>';
+        }
+        return html + '</div>';
+    }
+
+    function stepRow(step, list, k) {
+        const on = view && view.list === list && view.k === k;
+        return '<div class="spt-step' + (on ? ' on' : '') + '" data-list="' + list + '" data-row="' + k + '">' +
+            (list === 'route' ? '<span class="spt-step-n">' + (k + 1) + '</span>' : '') +
+            '<button type="button" class="spt-word" data-act="view" data-list="' + list + '" data-k="' + k + '" aria-label="Show ' + esc(step.word.toUpperCase()) + ' on the board">' + esc(step.word.toUpperCase()) + '</button>' +
+            (step.rare ? rareBtn : '') + worth(step) + wordActions(step, list, k) + '</div>';
+    }
+
+    function answersHtml() {
+        const top = listed('top');
+        let html = '<p class="spt-section">The route <span class="spt-legend">(tap a word to see it on the board)</span></p>' +
+            '<div class="spt-steps">' + route().map((s, k) => stepRow(s, 'route', k)).join('') + '</div>';
+        if (top.length) {
+            html += '<p class="spt-section">Biggest words on the board now <span class="spt-legend">(play any of these instead and the route is worked out again)</span></p>' +
+                '<div class="spt-steps">' + top.map((s, k) => stepRow(s, 'top', k)).join('') + '</div>';
+        }
+        return html;
+    }
+
+    function hiddenHtml() {
+        if (!hidden.length) return '';
+        return '<p class="spt-section">Hidden <span class="spt-legend">(SpellTower refused them; tap one to bring it back)</span></p>' +
+            '<div class="spt-hidden-pile">' + hidden.map(w =>
+                '<button type="button" data-act="restore" data-word="' + esc(w) + '">' + esc(w.toUpperCase()) + '</button>').join('') +
+            '</div>';
+    }
+
+    resultsEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        const act = btn.dataset.act;
+        if (act === 'add-yes' || act === 'add-no') return answerAdd(act === 'add-yes');
+        if (act === 'restore') return restoreRejected(btn.dataset.word);
+        // Results for an older board stay in view, faded, until the new
+        // ones come; their buttons wait for those.
+        if (!fresh()) return;
+        if (act === 'hint') {
+            hintStep = Math.min(3, hintStep + 1);
+        } else if (act === 'hint-word') {
+            hintStep = 3;
+        } else if (act === 'view') {
+            const list = btn.dataset.list, k = Number(btn.dataset.k);
+            view = view && view.list === list && view.k === k ? null : {list, k};
+        } else if (act === 'played') {
+            playListed(btn.dataset.list, Number(btn.dataset.k));
+            return;
+        } else if (act === 'reject') {
+            askRejected(btn, btn.dataset.word);
+            return;
+        } else if (act === 'rare') {
+            toast('A rare word: SpellTower may not take it. If it refuses it, tap the cross for another route.');
+            return;
+        } else {
+            return;
+        }
+        persist();
+        renderBoard();
+        renderResults();
+        if (act === 'view' && view) showBoard();
+    });
+
+    // A word shown in the results, played: the route's next word needs no
+    // request, any other is worked out from (playPath).
+    function playListed(list, k) {
+        const step = listed(list)[k];
+        if (!step || !playable(list, k)) return;
+        const next = route()[0];
+        const same = next && next.word === step.word && JSON.stringify(next.path) === JSON.stringify(step.path);
+        playPath(step.path, same ? next : null);
+    }
+
+    /* ---------- refused and missing words ---------- */
+    /* ✗ asks before it reports, as on /typeshift: some players would ✗ words
+       they played. Taking a ✗ back, from the hidden list, stays one tap. */
+    function askRejected(btn, word) {
+        const open = resultsEl.querySelector('.reject-confirm');
+        if (open) {
+            open.remove();
+            if (open.dataset.word === word) return;
+        }
+        const row = btn.closest('.spt-step');
+        if (!row) return;
+        const upper = esc(word.toUpperCase());
+        const list = row.dataset.list, k = Number(row.dataset.row || 0);
+        row.insertAdjacentHTML('afterend',
+            '<div class="reject-confirm" data-word="' + esc(word) + '" role="group" aria-label="Did SpellTower refuse ' + upper + '?">' +
+            '<span class="reject-confirm-q">Did SpellTower refuse ' + upper + '?</span>' +
+            '<button type="button" class="confirm-refused">&#10007; SpellTower refused it</button>' +
+            (playable(list, k) ? '<button type="button" class="confirm-played">&#10003; I played it</button>' : '') +
+            '<button type="button" class="confirm-cancel">Cancel</button>' +
+            '</div>');
+        const strip = row.nextElementSibling;
+        strip.addEventListener('click', e => {
+            e.stopPropagation();
+            const answer = e.target.closest('button');
+            if (!answer) return;
+            strip.remove();
+            if (answer.classList.contains('confirm-refused')) markRejected(word);
+            else if (answer.classList.contains('confirm-played')) playListed(list, k);
+        });
+    }
+
+    // The game refused this word: hide it and plan again without it, and
+    // tell the server, which fixes the word list once enough players agree.
+    function markRejected(word) {
+        if (hidden.includes(word)) return;
+        hidden.push(word);
+        hintStep = 0; view = null;
+        toast(word.toUpperCase() + ' hidden. Thanks for the report. Finding another route...');
+        postVote({action: 'reject', word: word}).catch(() => {});
+        persist();
+        renderBoard();
+        renderResults();
+        scheduleSolve(0);
+    }
+
+    function restoreRejected(word) {
+        hidden = hidden.filter(w => w !== word);
+        postVote({action: 'restore', word: word}).catch(() => {});
+        hintStep = 0; view = null;
+        persist();
+        renderBoard();
+        renderResults();
+        scheduleSolve(0);
+    }
+
+    function answerAdd(yes) {
+        const ask = askAdd;
+        if (!ask || ask.sending) return;
+        if (yes) {
+            // The question stays, its buttons off, until the server answers:
+            // gone once it's sent, back to tap again if it wasn't (unless the
+            // board has moved on, which drops it).
+            const path = played[ask.at];
+            const sending = askAdd = Object.assign({}, ask, {sending: true});
+            const settle = sent => {
+                if (askAdd !== sending || played[ask.at] !== path) return;
+                askAdd = sent ? null : ask;
+                renderResults();
+            };
+            postVote({action: 'suggest_missing', played: played.slice(0, ask.at), path: path})
+                .then(() => { settle(true); toast("Thanks! We'll take your word into account."); })
+                .catch(() => { settle(false); toast('Could not send that. Please try again.', true); });
+            renderResults();
+            return;
+        }
+        askAdd = null;
+        if (ask.at === played.length - 1) {
+            undoBtn.click();
+        } else {
+            renderResults();
+        }
+    }
+
+    /* Players are never told how many reports a change takes, or when theirs
+       tipped a word over: the server doesn't say. */
+    function postVote(payload) {
+        if (!VOTES) return Promise.resolve(null);
+        return fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(Object.assign(payload, {board: startRows(), mode: mode}))
+        }).then(r => {
+            if (!r.ok) throw new Error('vote failed: ' + r.status);
+            return r.json();
+        });
+    }
+
+    /* ---------- modes ---------- */
+    function setMode(m) {
+        mode = m;
+        modesEl.querySelectorAll('.spt-mode').forEach(btn => {
+            const on = btn.dataset.mode === m;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        if (!APPROVE) { try { localStorage.setItem(MODE_KEY, m); } catch (_) {} }
+        renderBoard();
+        renderResults();
+        if (fresh()) gaOnce(m === 'help' ? 'spelltower_help' : 'spelltower_solve');
+    }
+    modesEl.addEventListener('click', e => {
+        const btn = e.target.closest('.spt-mode');
+        if (!btn) return;
+        setMode(btn.dataset.mode);
+        // No reply for the board as it is (a solve failed): this asks again.
+        if (!fresh()) scheduleSolve(0);
+    });
+
+    /* ---------- today's boards ---------- */
+    function postJSON(payload) {
+        return fetch(POST_URL, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        }).then(r => {
+            if (!r.ok) throw new Error('request failed: ' + r.status);
+            return r.json();
+        });
+    }
+
+    const isBoard = b => b && Array.isArray(b.rows) && b.rows.length === H
+        && b.rows.every(r => typeof r === 'string' && /^[A-Za-z_]+$/.test(r) && r.length === W);
+
+    function takeReply(data) {
+        sharedBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isBoard);
+        sharedYesterday = (data && Array.isArray(data.yesterday) ? data.yesterday : []).filter(isBoard);
+        sharedDay = data && typeof data.day === 'string' ? data.day : gameDay();
+        sharedYesterdayDay = data && typeof data.yesterday_day === 'string' ? data.yesterday_day : dayBefore(sharedDay);
+    }
+    const FIRST_REPLY = {{ first_reply | default(none) | tojson }};
+    if (FIRST_REPLY) {
+        takeReply(FIRST_REPLY);
+        sharedFetchedOn = sharedDay;
+    }
+
+    // Only the newest ask's reply is drawn (an older one may be from before
+    // Puzzmo's day changed), and sharedFetchedOn is the day of the reply
+    // drawn, so a failed ask leaves it as it was.
+    let sharedSeq = 0;
+    function fetchShared() {
+        if (!BOARDS_ON) return;
+        const seq = ++sharedSeq, asked = gameDay();
+        postJSON({action: 'todays_boards'})
+            .then(data => {
+                if (seq !== sharedSeq) return;
+                takeReply(data);
+                sharedFetchedOn = asked;
+                renderShared();
+            })
+            .catch(() => {});
+    }
+
+    function renderShared() {
+        if (!sharedEl) return;
+        const picks = sharedBoards.map(b => ({b, day: sharedDay, yesterday: false}))
+            .concat(sharedYesterday.map(b => ({b, day: sharedYesterdayDay, yesterday: true})));
+        if (picks.length > 0 && !tiles.some(t => t)) sptShowOffer(picks);
+        else sharedEl.hidden = true;
+    }
+
+    if (sharedPicks) sharedPicks.addEventListener('click', e => {
+        const el = e.target.closest('[data-pick]');
+        const p = el && sharedPicks._picks && sharedPicks._picks[Number(el.dataset.pick)];
+        if (!p) return;
+        // Puzzmo's day has changed since this list came: ask for the new
+        // day's first.
+        if (sharedFetchedOn && sharedFetchedOn !== gameDay()) {
+            sharedBoards = [];
+            sharedYesterday = [];
+            renderShared();
+            fetchShared();
+            renderHint("Puzzmo's day changed at midnight Central. The list now shows the new day's boards, and yesterday's for a few hours.");
+            return;
+        }
+        // Yesterday's boards are on offer only in the first hours of the day.
+        if (p.yesterday && gameHour() >= YESTERDAY_HOURS) {
+            sharedYesterday = [];
+            const todays = sharedPicks._picks.filter(x => !x.yesterday);
+            if (todays.length) sptShowOffer(todays);
+            else sharedEl.hidden = true;
+            renderHint("Yesterday's boards are off the list now: today's puzzle started at midnight Central.");
+            return;
+        }
+        loadBoard(p.b.rows, 'shared', p.day);
+        offerClear = !APPROVE;
+        persist();
+        renderBoard();
+        gaOnce('spelltower_board_loaded');
+        renderHint('Loaded ' + (p.b.site ? p.b.site + "'s board" : 'the board') + ' for ' + (p.yesterday ? 'yesterday' : 'today') +
+            ', entered by other players. Check it matches your game.');
+    });
+
+    // A board from the offer (or the admin page): it fills in and solves.
+    function loadBoard(rows, source, day) {
+        tiles = [];
+        rows.forEach(row => tiles.push(...row));
+        cursor = 0; lastTyped = -1;
+        played = []; hidden = []; undoStack = []; hintStep = 0; view = null; tracing = null; askAdd = null;
+        last = null; lastSig = '';
+        boardSource = source;
+        boardDay = day || gameDay();
+        offerClear = false;
+        sharedBoards = []; sharedYesterday = [];
+        editing = !ready();
+        renderBoard();
+        renderShared();
+        renderResults();
+        renderApprove();
+        persist();
+        scheduleSolve(0);
+    }
+
+    // Not my board: back to an empty grid, with the offer back up.
+    notMineBtn.addEventListener('click', () => {
+        const offered = sharedPicks && sharedPicks._picks ? sharedPicks._picks : [];
+        clearBoard(false);
+        if (offered.length) sptShowOffer(offered);
+    });
+
+    /* ---------- logging ---------- */
+    // A full starting board the player uses (a solve, then a few seconds of
+    // looking) is logged once per version. A board loaded from today's
+    // boards and left as it is is never sent (routes/spelltower.py), so it
+    // can't confirm itself. Nothing in here may stop the page.
+    let logPending = '';
+    function maybeLog() {
+        try {
+            if (!LOG_BOARDS || editing || !isStart() || !last) return;
+            if (boardSource === 'shared') return;
+            const rows = startRows();
+            const sig = (boardDay || gameDay()) + '|' + rows.join('/') + '|' + boardSource;
+            if (sig === loggedSig || sig === logPending) return;
+            logPending = sig;
+            fetch(POST_URL, {
+                method: 'POST',
+                keepalive: true,
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'log_board', board: rows, source: boardSource, day: boardDay || gameDay()})
+            }).then(r => {
+                if (r.ok) {
+                    loggedSig = sig;
+                    persist();
+                }
+            }).catch(() => {}).finally(() => { if (logPending === sig) logPending = ''; });
+        } catch (_) {}
+    }
+
+    // Players switch to the game and back: log on the way out, and ask for
+    // today's boards again on the way back (more may be in by then).
+    let sharedAt = 0;
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') maybeLog();
+        else if (Date.now() - sharedAt > 60000 && !tiles.some(t => t)) { sharedAt = Date.now(); fetchShared(); }
+    });
+
+    /* ---------- GA4 ---------- */
+    // spelltower_help / spelltower_solve when results first show in that
+    // mode, spelltower_board_loaded the first time a board on offer is
+    // loaded: each at most once per page load.
+    const gaSent = new Set();
+    function gaOnce(name) {
+        if (APPROVE || gaSent.has(name) || typeof gtag !== 'function') return;
+        gaSent.add(name);
+        if (document.readyState === 'complete') gtag('event', name);
+        else window.addEventListener('load', () => gtag('event', name));
+    }
+
+    {% if approve %}
+    /* ---------- approve ---------- */
+    // Approve is ready once the board is a full starting board.
+    const approveForm = document.getElementById('spt-approve');
+    const approveBtns = [...approveForm.querySelectorAll('.spt-approve-btn')];
+    const approveStatus = document.getElementById('spt-approve-status');
+    const PRELOAD = {{ preload | tojson }};
+    // Set when Approve is pressed; the admin page drops the draft once the
+    // approval worked (templates/spelltower_admin.html), and keeps it if not.
+    const APPROVE_PENDING = 'spellTowerApprovePending_v1';
+
+    function renderApprove() {
+        const ok = isStart();
+        const n = tiles.filter(t => t && t !== '.').length;
+        approveStatus.textContent = ok ? 'Ready: ' + CELLS + ' tiles, with ' + starsAndBlanks() + '.'
+            : tiles.includes('.') ? 'A starting board has no empty squares.' : plural(n, 'tile', 'tiles') + ' of ' + CELLS + ' so far.';
+        approveBtns.forEach(b => { b.disabled = !ok; });
+    }
+    approveForm.addEventListener('submit', e => {
+        const day = document.getElementById('spt-approve-date').value;
+        const site = e.submitter && e.submitter.dataset.site;
+        if (!site || !isStart() || !confirm('Serve this board for ' + site + ' on ' + day + '? Working out its route takes up to half a minute.')) {
+            e.preventDefault();
+            return;
+        }
+        document.getElementById('spt-approve-board').value = startRows().join('/');
+        // Off a moment later: a button that's off now would leave its site
+        // out of the form.
+        setTimeout(() => approveBtns.forEach(b => { b.disabled = true; }), 0);
+        approveStatus.textContent = 'Approving and working out the route...';
+        persist();
+        try { sessionStorage.setItem(APPROVE_PENDING, '1'); } catch (_) {}
+    });
+
+    // A board clicked on the admin page: it replaces the draft, to check and
+    // approve.
+    function preloaded() {
+        if (!PRELOAD || !isBoard({rows: PRELOAD})) return false;
+        loadBoard(PRELOAD, 'shared', gameDay());
+        renderHint('Loaded from the admin page. Check it against your game, then approve it.');
+        try {
+            const url = new URL(location.href);
+            url.searchParams.delete('board');
+            history.replaceState(null, '', url.pathname + url.search);
+        } catch (_) {}
+        return true;
+    }
+{{ paste_script() }}
+    // The date, then the 13 rows (readTiles), top row first.
+    function boardFromText(text) {
+        const lines = pasteLines(text);
+        const day = pasteDay(lines[0], gameDay());
+        if (day.error) return day;
+        const rows = readTiles(lines.slice(1).join('\n'));
+        if (rows.length !== H) {
+            return {error: 'A board is the date, then ' + H + ' rows, one a line or split by /. Found ' + plural(rows.length, 'row', 'rows') + '.'};
+        }
+        for (let r = 0; r < H; r++) {
+            const name = 'Row ' + (r + 1) + ' (' + rows[r].text.slice(0, 24) + ')';
+            if (rows[r].bad) return {error: name + ': "' + rows[r].bad + '" isn\'t a tile. Use letters, _ for a blank tile and * before a star tile\'s letter.'};
+            if (rows[r].tiles.includes('.')) return {error: name + ': a starting board has no empty squares. A blank tile is _.'};
+            if (rows[r].tiles.length !== W) return {error: name + ' has ' + plural(rows[r].tiles.length, 'tile', 'tiles') + '. Each row has ' + W + '.'};
+        }
+        return {day: day.day, rows: rows.map(row => row.tiles.join(''))};
+    }
+    wirePaste('spt', boardFromText, got => {
+        loadBoard(got.rows, 'typed', gameDay());
+        pasteKeepDay(document.getElementById('spt-approve-date'), got.day, ['board']);
+        const said = 'Filled ' + got.day + ': ' + CELLS + ' tiles, with ' + starsAndBlanks() + ', top row ' + got.rows[0].toUpperCase() + '. ';
+        return tiles.some(isStar) ? said + 'Check it against your game, then approve it.'
+            : {text: said + 'No star tiles: tap Edit board, then each star tile and Star, or paste it again with * before their letters.', warn: true};
+    });
+    {% else %}
+    function renderApprove() {}
+    function preloaded() { return false; }
+    {% endif %}
+
+    /* ---------- saving ---------- */
+    function persist() {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                tiles, cursor, editing, played, hidden, boardSource, loggedSig, boardDay, offerClear, hintStep, savedAt: Date.now()
+            }));
+        } catch (_) {}
+    }
+
+    const isCell = rc => Array.isArray(rc) && rc.length === 2 && Number.isInteger(rc[0]) && Number.isInteger(rc[1])
+        && rc[0] >= 0 && rc[0] < H && rc[1] >= 0 && rc[1] < W;
+
+    // A board saved on an earlier Puzzmo day is a finished puzzle: start
+    // fresh, except yesterday's in the first hours of the new day. James's
+    // approval draft never runs out.
+    function restore() {
+        let s = null;
+        try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (_) {}
+        if (!s || !Array.isArray(s.tiles) || s.tiles.length !== CELLS) return false;
+        const today = gameDay();
+        const yesterdays = !APPROVE && s.boardDay === dayBefore(today) && gameHour() < YESTERDAY_HOURS;
+        if (!APPROVE && s.boardDay && s.boardDay !== today && !yesterdays) {
+            try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+            if (s.tiles.some(t => t)) toast("Cleared yesterday's board - enter today's");
+            return false;
+        }
+        // Anything stored is checked before use: a bad value would stick.
+        tiles = s.tiles.map(t => (typeof t === 'string' && /^[A-Za-z_.]?$/.test(t) ? t : ''));
+        cursor = Number.isInteger(s.cursor) && s.cursor >= 0 && s.cursor < CELLS ? s.cursor : 0;
+        editing = s.editing !== false || !ready();
+        played = Array.isArray(s.played) ? s.played.filter(p => Array.isArray(p) && p.length >= MIN_WORD && p.length <= CELLS && p.every(isCell)).slice(0, {{ (width * height) // min_word }}) : [];
+        hidden = Array.isArray(s.hidden) ? s.hidden.filter(w => typeof w === 'string' && /^[a-z]{3,117}$/.test(w)).slice(0, 200) : [];
+        boardSource = ['typed', 'shared', 'edited'].includes(s.boardSource) ? s.boardSource : 'typed';
+        loggedSig = typeof s.loggedSig === 'string' ? s.loggedSig.slice(0, 400) : '';
+        boardDay = typeof s.boardDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.boardDay) ? s.boardDay : '';
+        offerClear = s.offerClear === true && !APPROVE;
+        hintStep = Number.isInteger(s.hintStep) && s.hintStep >= 0 && s.hintStep <= 3 ? s.hintStep : 0;
+        if (yesterdays && tiles.some(t => t)) {
+            renderHint("This board is from yesterday's puzzle. Today's started at midnight Central: tap Clear board for it.");
+        }
+        return true;
+    }
+
+    function clearBoard(ask) {
+        if (ask && tiles.some(t => t) && !confirm('Clear the whole board and start over?')) return;
+        tiles = Array(CELLS).fill('');
+        cursor = 0; lastTyped = -1; editing = true;
+        played = []; hidden = []; undoStack = []; hintStep = 0; view = null; tracing = null; askAdd = null;
+        boardSource = 'typed'; loggedSig = ''; boardDay = ''; offerClear = false;
+        last = null; lastSig = '';
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        renderBoard();
+        renderResults();
+        renderHint('');
+        renderApprove();
+        fetchShared();
+    }
+    document.getElementById('spt-clear').addEventListener('click', () => clearBoard(true));
+
+    /* ---------- toast ---------- */
+    let toastEl = null, toastTimer = null;
+    function toast(msg, warn) {
+        if (toastEl) toastEl.remove();
+        clearTimeout(toastTimer);
+        toastEl = document.createElement('div');
+        toastEl.className = 'spt-toast' + (warn ? ' warn' : '');
+        toastEl.setAttribute('role', 'status');
+        toastEl.textContent = msg;
+        document.body.appendChild(toastEl);
+        const el = toastEl;
+        toastTimer = setTimeout(() => {
+            el.style.transition = 'opacity 0.5s ease';
+            el.style.opacity = '0';
+            setTimeout(() => { el.remove(); if (toastEl === el) toastEl = null; }, 500);
+        }, 2600);
+    }
+
+    /* ---------- instructions toggle ---------- */
+    const instructionsPanel = document.getElementById('instructions-panel');
+    const instructionsBtn = document.getElementById('instructions-toggle');
+    function setInstructions(collapsed) {
+        instructionsPanel.classList.toggle('collapsed', collapsed);
+        instructionsBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    instructionsBtn.addEventListener('click', () => {
+        const collapsed = !instructionsPanel.classList.contains('collapsed');
+        setInstructions(collapsed);
+        try { localStorage.setItem('spellTowerInstructionsCollapsed', collapsed); } catch (_) {}
+    });
+    try {
+        if (localStorage.getItem('spellTowerInstructionsCollapsed') === 'false') setInstructions(false);
+    } catch (_) {}
+
+    /* ---------- the Play link ---------- */
+    // Today's puzzle in Puzzmo's own calendar, as /typeshift dates its link.
+    document.querySelectorAll('.puzzmo-spelltower-link').forEach(a => {
+        a.href = 'https://www.puzzmo.com/puzzle/' + gameDay() + '/spelltower';
+    });
+
+    /* ---------- boot ---------- */
+    if (APPROVE) {
+        mode = 'solve';
+    } else {
+        try { const m = localStorage.getItem(MODE_KEY); if (m === 'solve' || m === 'help') mode = m; } catch (_) {}
+    }
+    if (!preloaded()) {
+        restore();
+        renderBoard();
+        if (!hintEl.textContent) renderHint();
+        renderApprove();
+        scheduleSolve(0);
+    }
+    setMode(mode);
+    if (!tiles.some(t => t)) { sharedAt = Date.now(); fetchShared(); }
+});
+</script>
+
+{% endblock %}

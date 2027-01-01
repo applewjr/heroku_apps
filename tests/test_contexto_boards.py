@@ -376,7 +376,8 @@ def test_the_approve_form_offers_the_days_the_server_takes(client, answers, monk
     assert offered == [d for d in near if rt._admin_day(d.isoformat())]
     html = client.get('/contexto_admin', headers=_admin_headers(monkeypatch)).get_data(as_text=True)
     picker = re.search(r'<input type="date" name="played_on"[^>]*>', html).group(0)
-    assert f'value="{DAY}"' in picker and f'min="{offered[0]}"' in picker and f'max="{offered[-1]}"' in picker
+    # It starts on the next day's game: that is the one James enters.
+    assert f'value="{DAY + timedelta(days=1)}"' in picker and f'min="{offered[0]}"' in picker and f'max="{offered[-1]}"' in picker
 
 
 def test_admin_removes_a_days_entries(client, answers, monkeypatch):

@@ -48,8 +48,8 @@ pin_malloc_thresholds()
 from extensions import (NOT_FOUND_LIMITS, cache, keep_admin_out_of_frames, limiter, log_page_visit,
                         show_ads)
 from routes import (blossom, chainle, circuits, connections, contexto, cube_clear, dashboards, doghorse,
-                    espresso, firsts, four_by_six, four_by_three, guess_the_phrase, misc, pulse, ribbit, semantle, smush, strands,
-                    typeshift, waffle, weaver, wordgames, wordiply)
+                    espresso, firsts, four_by_six, four_by_three, guess_the_phrase, misc, pulse, ribbit, semantle, smush,
+                    spelltower, strands, typeshift, waffle, weaver, wordgames, wordiply)
 
 class JJFlask(Flask):
     def get_send_file_max_age(self, filename):
@@ -158,6 +158,7 @@ app.register_blueprint(four_by_three.bp)
 app.register_blueprint(four_by_six.bp)
 app.register_blueprint(firsts.bp)
 app.register_blueprint(cube_clear.bp)
+app.register_blueprint(spelltower.bp)
 app.register_blueprint(semantle.bp)
 app.register_blueprint(connections.bp)
 app.register_blueprint(strands.bp)

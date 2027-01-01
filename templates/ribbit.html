@@ -4,11 +4,11 @@
 {% block title %}{% if approve %}Approve your Ribbit board{% elif frenzy_dev %}Ribbit Dev: Frog Frenzy{% else %}Ribbit Solver - Today's Answers for Puzzmo & Yahoo Ribbit{% endif %}{% endblock %}
 
 {% block meta %}
-<meta name="description" content="Today's Ribbit answers for Puzzmo or Yahoo: type the 4x4 board, draw the connections, and see every word you can trace, longest first.">
+<meta name="description" content="{{ description }}">
 <link rel="canonical" href="https://www.jamesapplewhite.com/ribbit">
 <meta name="keywords" content="ribbit solver, ribbit puzzmo, ribbit word game, puzzmo ribbit answers, ribbit help, ribbit word finder, frog word game solver, ribbit today">
 <meta property="og:title" content="Ribbit Solver - Today's Answers for Puzzmo & Yahoo Ribbit">
-<meta property="og:description" content="Type Puzzmo's 4x4 Ribbit board, draw the connections, and instantly see every word you can trace, ranked longest first, with rare words flagged. Mark words found or refused and clear tiles as they turn into frogs.">
+<meta property="og:description" content="{{ description }}">
 <meta property="og:url" content="https://www.jamesapplewhite.com/ribbit">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="JJ Apps">
@@ -27,7 +27,7 @@
       "name": "What is Ribbit?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Ribbit is Puzzmo's daily word game. You are given a 4x4 board of letter tiles joined by drawn connections, and you make words by tracing a path from one connected tile to the next. Every word must be at least four letters long. As you find the words that use a tile, it clears from the board and turns into a frog. The goal is to clear every tile."
+        "text": "Ribbit is Puzzmo's daily word game. Yahoo Games has it too, with a different board each day. You are given a 4x4 board of letter tiles joined by drawn connections, and you make words by tracing a path from one connected tile to the next. Every word must be at least four letters long. As you find the words that use a tile, it clears from the board and turns into a frog. The goal is to clear every tile."
       }
     },
     {
@@ -51,7 +51,7 @@
       "name": "Do I have to type the board in?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Often not. Players enter their boards into this solver as they play, so once other players have entered today's board, it's offered above the empty board: tap it and its letters and links fill in, with the words listed under it - they did the work. Some days players enter more than one board; tap the one that matches your game. Tapped the wrong one? Tap Not my board to go back to the list. Playing an older puzzle from the archive? Type its letters: if other players have entered that board, its links fill in by themselves. Either way, check the board matches your game before you play the words."
+        "text": "Often not. Players enter their boards into this solver as they play, so once other players have entered today's board, it's offered at the top of the page, usually by 9 AM Eastern: tap it and its letters and links fill in, with the words listed under it. Puzzmo and Yahoo have different boards, so tap the one that matches your game. Tapped the wrong one? Tap Not my board to go back to the list. Playing an older puzzle from the archive? Type its letters: if other players have entered that board, its links fill in by themselves. Either way, check the board matches your game before you play the words."
       }
     },{% endif %}
     {
@@ -91,7 +91,7 @@
       "name": "About this tool",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "This is an unofficial solver for the Ribbit word game, provided for assistance and entertainment purposes only. Not affiliated with or endorsed by Puzzmo. You can play the real game at puzzmo.com."
+        "text": "This is an unofficial solver for the Ribbit word game, provided for assistance and entertainment purposes only. Not affiliated with or endorsed by Puzzmo or Yahoo. You can play the real game at puzzmo.com."
       }
     }
   ]
@@ -151,9 +151,10 @@
 }
 
 /* ---------- shared board ---------- */
-/* Offered on an empty board once other players have entered today's. More
-   than one board can be real on a day, so each is a small grid of its
-   letters: the player taps the one that matches their game. */
+/* Offered on an empty board once other players have entered today's, above
+   everything for typing one in. More than one board can be real on a day
+   (Puzzmo's and Yahoo's differ), so each is a small grid of its letters, with
+   its game's name when we know it: the player taps the one that matches. */
 .rb-shared {
     display: flex;
     flex-wrap: wrap;
@@ -228,6 +229,68 @@
     align-items: center;
 }
 .rb-shared-pick:hover .rb-shared-btn { background-color: #03595f; }
+.rb-shared-side { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.rb-shared-game { font-size: 17px; font-weight: 700; color: #02484d; line-height: 1.2; }
+/* In place of the boards while none is in. */
+.rb-soon {
+    width: min(92vw, 440px);
+    box-sizing: border-box;
+    margin: 12px auto 0;
+    padding: 10px 14px;
+    background-color: #fffbe6;
+    border: 1px solid #f0d97a;
+    border-radius: 10px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: #02484d;
+    text-align: center;
+}
+/* Today's hints: one closed row under the boards, as on /smush. */
+.rb-hints {
+    width: min(92vw, 440px);
+    box-sizing: border-box;
+    margin: 8px auto 0;
+    background-color: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    text-align: left;
+}
+.rb-soon[hidden], .rb-hints[hidden] { display: none; }
+.rb-hints-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 14px;
+    cursor: pointer;
+    list-style: none;
+}
+.rb-hints-head::-webkit-details-marker { display: none; }
+.rb-hints-head::before {
+    content: '';
+    flex: none;
+    width: 0;
+    height: 0;
+    border-left: 6px solid #02484d;
+    border-top: 5px solid transparent;
+    border-bottom: 5px solid transparent;
+    transition: transform 0.15s ease;
+}
+.rb-hints[open] > .rb-hints-head::before { transform: rotate(90deg); }
+.rb-hints-title { margin: 0; font-size: 15px; font-weight: 600; color: #02484d; line-height: 1.3; }
+.rb-hints-boards { padding: 0 14px 6px; }
+.rb-hints-board h3 { margin: 10px 0 4px; font-size: 14px; font-weight: 700; color: #02484d; }
+.rb-hint { border-top: 1px solid #e9ecef; }
+.rb-hint > summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+    font-weight: 600;
+    color: #02484d;
+    cursor: pointer;
+}
+.rb-hint > p { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #374151; overflow-wrap: anywhere; }
 
 /* The approve page's note on what it does. */
 .rb-dev-note {
@@ -420,6 +483,7 @@
 .rb-board-controls {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: center;
     gap: 8px;
     margin: 8px auto 0;
@@ -427,13 +491,12 @@
 .rb-ctrl { font-size: 13px; padding: 8px 14px; min-height: 40px; }
 
 /* ---------- status chips ---------- */
+/* On Rotate's line, so the words start sooner. */
 .rb-status {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
-    margin: 16px auto 4px;
-    max-width: 560px;
 }
 .status-chip {
     background-color: #f8f9fa;
@@ -573,14 +636,13 @@
 
 .word-result {
     background-color: #f8f9fa;
-    padding: 10px 14px;
-    margin: 8px 0;
+    padding: 4px 14px;
+    margin: 5px 0;
     border-radius: 8px;
     border: 1px solid #e9ecef;
     display: flex;
     align-items: center;
     gap: 10px;
-    min-height: 52px;
     cursor: pointer;
     position: relative;
     transition: all 0.2s ease;
@@ -647,7 +709,9 @@
 .played-btn:hover { background-color: #6aaa64; border-color: #6aaa64; color: #fff; }
 .reject-btn { border: 1px solid #e0d5d5; color: #a55; }
 .reject-btn:hover { background-color: #e55555; border-color: #e55555; color: #fff; }
-.define-link { border: 1px solid #cdd8d7; color: #02484d; text-decoration: none; }
+/* A link, unlike a button, adds its padding to min-height by default: 58px,
+   and every row as tall. */
+.define-link { box-sizing: border-box; display: flex; align-items: center; border: 1px solid #cdd8d7; color: #02484d; text-decoration: none; }
 .define-link:hover { background-color: #02484d; color: #fff; border-color: #02484d; }
 
 /* The question a ✗ asks before it reports (askRejected), tucked under its row.
@@ -657,7 +721,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin: -4px 0 8px;
+    margin: -1px 0 5px;
     padding: 8px 10px;
     background-color: #fbf0f0;
     border: 1px solid #ecd3d3;
@@ -820,10 +884,18 @@
 .rb-toast.warn { background-color: #ff6b6b; border: 2px solid #e55555; }
 
 @media (max-width: 480px) {
-    .word-result { padding: 6px 10px; margin: 5px 0; min-height: 0; gap: 3px 7px; flex-wrap: wrap; }
-    .word-text { font-size: 15px; letter-spacing: 0.5px; }
-    .word-meta { order: 1; flex: 0 0 100%; }
-    .reject-confirm { margin: -2px 0 5px; padding: 6px 8px; gap: 6px; }
+    /* The length sits under the word, beside the buttons, so a long word
+       keeps to one line and the row is no taller than its buttons. */
+    .word-result { display: grid; grid-template-columns: 1fr auto auto auto; gap: 0 7px; padding: 4px 10px; }
+    .word-text { font-size: 15px; letter-spacing: 0.5px; align-self: end; }
+    .word-meta { grid-area: 2 / 1; align-self: start; }
+    .len-badge { font-size: 11px; padding: 0 7px; line-height: 16px; }
+    .next-badge { padding: 0 7px; line-height: 16px; }
+    /* Small to look at, with room around it for a thumb. */
+    .rare-flag { position: relative; font-size: 13px; line-height: 16px; padding: 0 4px; }
+    .rare-flag::after { content: ''; position: absolute; inset: -6px -8px -10px; }
+    .played-btn, .reject-btn, .define-link { grid-row: 1 / 3; }
+    .reject-confirm { padding: 6px 8px; gap: 6px; }
     .confirm-refused, .confirm-found, .confirm-cancel { font-size: 11px; padding: 7px 8px; }
     .results-container { padding: 10px 8px 20px; }
     .rb-toast { top: 15px; font-size: 12px; padding: 8px 12px; }
@@ -836,7 +908,7 @@
 
 <center>
 <br>
-<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2;">{% if approve %}Approve your game's board{% elif frenzy_dev %}Ribbit Dev: Frog Frenzy{% else %}Ribbit Solver &amp; Answers{% endif %}</h1>
+<h1 style="text-align: center; font-size: clamp(1.5rem, 4vw, 2.5rem); line-height: 1.2; text-wrap: balance;">{% if approve %}Approve your game's board{% elif frenzy_dev %}Ribbit Dev: Frog Frenzy{% else %}Ribbit Solver: Today's Answers &amp; Hints{% endif %}</h1>
 {% if frenzy_dev %}
 <p class="rb-dev-note">/ribbit plus Frog Frenzy, password-only until it's ready for players: the <strong>🐸 Frenzy order</strong> sort above the words, and the Frog Frenzy helper under the board. Your boards log and your ✗ votes count as on /ribbit; this page keeps its own saved game. <a href="/ribbit_admin">Ribbit admin</a></p>
 {% endif %}
@@ -860,8 +932,8 @@
         letter - it hops to the next square automatically, so you can type the board left to right,
         top to bottom. If the game starts a square as a frog, with no letter, type a space there, or
         tap <strong>🐸 Frog</strong> and then that square.{% if shared_boards %} Once other players have entered today's board, you can
-        skip this: tap it above the board and its letters, links and words fill in for you. If more
-        than one board is offered, pick the one that matches your game. Picked the wrong one? Tap
+        skip this: tap it at the top of the page and its letters, links and words fill in for you.
+        Puzzmo and Yahoo have different boards, so pick your game's. Picked the wrong one? Tap
         <strong>↩ Not my board</strong> to go back.{% endif %}
         <br><br>
         <strong>2. Draw the connections.</strong> Drag a line across the tiles the game connects.
@@ -894,7 +966,133 @@
     </div>
 </div>
 
-<div class="rb-phase" role="group" aria-label="Mode">
+<script>
+// {day, boards, hints}: today's boards as last known for the player's own
+// date (rbSetOffer below); null until then.
+let rbOffer = null;
+function rbISO(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+// A save from a previous day is a finished puzzle; start fresh unless the
+// game straddled midnight (< 6h old).
+function rbIsStale(s) {
+    if (!s.savedAt) return true;
+    const ageHours = (Date.now() - s.savedAt) / 36e5;
+    return new Date(s.savedAt).toDateString() !== new Date().toDateString() && ageHours > 6;
+}
+</script>
+{% if shared_boards %}
+{# Today's boards (routes/ribbit.py page_offers), above everything that's for
+   typing a board in. The Pacific date's are in the HTML as it comes from the
+   server; the script under them swaps in the player's own date's, or hides
+   them, before anything is painted. #}
+{% set todays_boards = todays.boards if todays else [] %}
+{% set hints = todays.hints if todays else none %}
+<div class="rb-shared" id="rb-shared"{% if not todays_boards %} hidden{% endif %}>
+    <span class="rb-shared-text" id="rb-shared-one"{% if todays_boards | length > 1 %} hidden{% endif %}>🐸 Other players already entered today's board for you. Tap it to load it.</span>
+    <span class="rb-shared-text" id="rb-shared-many"{% if todays_boards | length <= 1 %} hidden{% endif %}>🐸 Players entered more than one board today. Tap the one that matches your game.</span>
+    <div class="rb-shared-picks" id="rb-shared-picks">{% for b in todays_boards %}<button type="button" class="rb-shared-pick" data-pick="{{ loop.index0 }}" aria-label="Load {% if b.site %}the {{ site_names[b.site] }}{% else %}the{% endif %} board {{ b.letters | join | upper }}"><span class="rb-mini" aria-hidden="true">{% for ch in b.letters %}<span{% if ch == '*' %} class="frog"{% endif %}>{{ '🐸' if ch == '*' else ch }}</span>{% endfor %}</span><span class="rb-shared-side">{% if b.site %}<span class="rb-shared-game">{{ site_names[b.site] }}</span>{% endif %}<span class="rb-shared-btn">Load this board</span></span></button>{% endfor %}</div>
+</div>
+{% if not approve %}
+<p class="rb-soon" id="rb-soon"{% if todays_boards %} hidden{% endif %}>Today's boards are usually in by 9 AM Eastern. You can type yours in now.</p>
+<details class="rb-hints" id="rb-hints"{% if not hints %} hidden{% endif %}>
+    <summary class="rb-hints-head"><h2 class="rb-hints-title" id="rb-hints-title">{{ hints.heading if hints else '' }}</h2></summary>
+    <div class="rb-hints-boards" id="rb-hints-boards">{% if hints %}{% for b in hints.boards %}<div class="rb-hints-board"><h3>{{ b.name }}</h3>{% for step in b.steps %}<details class="rb-hint"><summary>Hint {{ loop.index }}</summary><p>{{ step }}</p></details>{% endfor %}</div>{% endfor %}{% endif %}</div>
+</details>
+{% endif %}
+<script>
+/* Today's boards, drawn here while the page is still arriving, so they're in
+   the first paint: drawn later, they'd push the board down. The main script
+   draws them with these same functions once it has asked for the newest. */
+const RB_GAMES = {{ site_names | tojson }};
+// The game whose board this player loaded last ('puzzmo' or 'yahoo'), kept in
+// their own browser and never sent to the server. Read once, so the boards
+// keep their order for as long as the page is open.
+const RB_GAME_KEY = 'ribbitGame_v1';
+let rbMine = null;
+try { rbMine = localStorage.getItem(RB_GAME_KEY); } catch (_) {}
+// The boards, or their hints, with the player's usual game first.
+function rbInOrder(list) {
+    return rbMine ? list.slice().sort((a, b) => (b.site === rbMine) - (a.site === rbMine)) : list;
+}
+function rbSetOffer(day, boards, hints) {
+    rbOffer = {day: day, boards: rbInOrder(boards), hints: hints && Object.assign({}, hints, {boards: rbInOrder(hints.boards)})};
+}
+function rbEl(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text) el.textContent = text;
+    return el;
+}
+/* Fill in the boards and hints of rbOffer; showing them is the caller's. More
+   than one board can be real on a day (Puzzmo's and Yahoo's differ), so each
+   is a small grid of its letters: the player picks theirs. */
+function rbDrawOffer() {
+    const one = document.getElementById('rb-shared-one');
+    one.hidden = rbOffer.boards.length > 1;
+    document.getElementById('rb-shared-many').hidden = !one.hidden;
+    document.getElementById('rb-shared-picks').replaceChildren(...rbOffer.boards.map((b, i) => {
+        const game = RB_GAMES[b.site], pick = rbEl('button', 'rb-shared-pick');
+        pick.type = 'button';
+        pick.dataset.pick = String(i);
+        pick.setAttribute('aria-label', 'Load the ' + (game ? game + ' ' : '') + 'board ' + b.letters.join('').toUpperCase());
+        const mini = rbEl('span', 'rb-mini');
+        mini.setAttribute('aria-hidden', 'true');
+        b.letters.forEach(ch => mini.appendChild(ch === '*' ? rbEl('span', 'frog', '🐸') : rbEl('span', '', ch)));
+        const side = rbEl('span', 'rb-shared-side');
+        if (game) side.appendChild(rbEl('span', 'rb-shared-game', game));
+        side.appendChild(rbEl('span', 'rb-shared-btn', 'Load this board'));
+        pick.append(mini, side);
+        return pick;
+    }));
+    const boxes = document.getElementById('rb-hints-boards'), hints = rbOffer.hints;
+    if (!boxes || !hints) return;
+    document.getElementById('rb-hints-title').textContent = hints.heading;
+    boxes.replaceChildren(...hints.boards.map(b => {
+        const box = rbEl('div', 'rb-hints-board');
+        box.appendChild(rbEl('h3', '', b.name));
+        b.steps.forEach((step, i) => {
+            const hint = rbEl('details', 'rb-hint');
+            hint.append(rbEl('summary', '', 'Hint ' + (i + 1)), rbEl('p', '', step));
+            box.appendChild(hint);
+        });
+        return box;
+    }));
+}
+// With no board in: when to expect one, or past 9 AM Eastern on the player's
+// date, only that there's none yet.
+function rbSoonText(day) {
+    let late = false;
+    try {
+        const p = {};
+        new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', year: 'numeric', month: '2-digit',
+            day: '2-digit', hour: '2-digit', hourCycle: 'h23'}).formatToParts(new Date()).forEach(x => { p[x.type] = x.value; });
+        late = p.year + '-' + p.month + '-' + p.day + 'T' + p.hour >= day + 'T09';
+    } catch (_) {}
+    return (late ? "Today's boards aren't in yet." : "Today's boards are usually in by 9 AM Eastern.") + ' You can type yours in now.';
+}
+{% if not approve %}
+(function () {
+    const day = rbISO(new Date()), offer = ({{ offers | tojson }})[day];
+    let saved = false;
+    // A board of the player's own from today comes back instead (restore).
+    try {
+        const s = JSON.parse(localStorage.getItem({% if frenzy_dev %}'ribbitDevState_v1'{% else %}'ribbitSolverState_v2'{% endif %}));
+        saved = Boolean(s && Array.isArray(s.cells) && s.cells.some(c => c) && !rbIsStale(s));
+    } catch (_) {}
+    rbSetOffer(day, offer ? offer.boards : [], offer ? offer.hints : null);
+    rbDrawOffer();
+    const soon = document.getElementById('rb-soon');
+    soon.textContent = rbSoonText(day);
+    soon.hidden = saved || rbOffer.boards.length > 0;
+    document.getElementById('rb-shared').hidden = saved || !rbOffer.boards.length;
+    document.getElementById('rb-hints').hidden = saved || !rbOffer.hints;
+})();
+{% endif %}
+</script>
+{% endif %}
+
+<div class="rb-phase" id="rb-phase" role="group" aria-label="Mode">
     {# The approve page only edits: no Solve, so no Edit to come back to. #}
     <button type="button" class="rb-phase-btn active" id="phase-edit"{% if approve %} hidden{% endif %}>✏️ Edit board</button>
     <button type="button" class="rb-phase-btn" id="phase-solve"{% if approve %} hidden{% endif %}>▶ Solve</button>
@@ -910,14 +1108,6 @@
 
 <div class="rb-hint" id="rb-hint"></div>
 
-{% if shared_boards %}
-<div class="rb-shared" id="rb-shared" hidden>
-    <span class="rb-shared-text" id="rb-shared-one">🐸 Other players already entered today's board for you. Tap it to load it.</span>
-    <span class="rb-shared-text" id="rb-shared-many" hidden>🐸 Players entered more than one board today. Tap the one that matches your game.</span>
-    <div class="rb-shared-picks" id="rb-shared-picks"></div>
-</div>
-{% endif %}
-
 <div class="rb-board-wrap" id="rb-board-wrap">
     {% if frenzy_dev %}<div class="rb-side-band" id="rb-side-band" hidden></div>{% endif %}
     <svg class="rb-edges" id="rb-edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -926,6 +1116,10 @@
 
 <div class="rb-board-controls">
     <button type="button" class="rb-ctrl" id="rotate-btn">↻ Rotate</button>
+    <span class="rb-status" id="rb-status" style="display: none;">
+        <span class="status-chip">Found: <b id="chip-found">0</b></span>
+        <span class="status-chip">Cleared: <b id="chip-cleared">0</b>/<b id="chip-total">0</b></span>
+    </span>
 </div>
 
 {% if frenzy_dev %}
@@ -965,12 +1159,6 @@
     <p class="rb-approve-status" id="rb-approve-status" aria-live="polite"></p>
 </form>
 {% endif %}
-
-<div class="rb-status" id="rb-status" style="display: none;">
-    <span class="status-chip">Words found: <b id="chip-found">0</b></span>
-    <span class="status-chip">Suggestions: <b id="chip-suggestions">0</b></span>
-    <span class="status-chip">Tiles cleared: <b id="chip-cleared">0</b>/<b id="chip-total">0</b></span>
-</div>
 
 <div class="played-section" id="played-section">
     <div class="played-title">Words you've found (tap to put one back)</div>
@@ -1016,7 +1204,7 @@
   <div style="border-top: 1px solid #e9ecef;">
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">What is Ribbit?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Ribbit is Puzzmo's daily word game. You get a 4x4 board of letter tiles joined by drawn connections, and you make words by tracing a path from one connected tile to the next. Every word must be at least four letters long. As you find the words that use a tile, it clears from the board and turns into a frog, and the goal is to clear every tile.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Ribbit is Puzzmo's daily word game. Yahoo Games has it too, with a different board each day. You get a 4x4 board of letter tiles joined by drawn connections, and you make words by tracing a path from one connected tile to the next. Every word must be at least four letters long. As you find the words that use a tile, it clears from the board and turns into a frog, and the goal is to clear every tile.</p>
     </div>
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">How does this Ribbit solver work?</p>
@@ -1029,7 +1217,7 @@
     {% if shared_boards %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">Do I have to type the board in?</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Often not. Players enter their boards into this solver as they play, so once other players have entered today's board, it's offered above the empty board: tap it and its letters and links fill in, with the words listed under it - they did the work. Some days players enter more than one board; tap the one that matches your game. Tapped the wrong one? Tap Not my board to go back to the list. Playing an older puzzle from the archive? Type its letters: if other players have entered that board, its links fill in by themselves. Either way, check the board matches your game before you play the words.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">Often not. Players enter their boards into this solver as they play, so once other players have entered today's board, it's offered at the top of the page, usually by 9 AM Eastern: tap it and its letters and links fill in, with the words listed under it. Puzzmo and Yahoo have different boards, so tap the one that matches your game. Tapped the wrong one? Tap Not my board to go back to the list. Playing an older puzzle from the archive? Type its letters: if other players have entered that board, its links fill in by themselves. Either way, check the board matches your game before you play the words.</p>
     </div>
     {% endif %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
@@ -1052,7 +1240,7 @@
     {% endif %}
     <div style="padding: 14px 0; border-bottom: 1px solid #e9ecef;">
       <p style="font-weight: 600; font-size: 14px; color: #333; margin: 0 0 6px;">About this tool</p>
-      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">This is an unofficial solver for the Ribbit word game, provided for assistance and entertainment purposes only. The word list comes from an <a href="https://github.com/MagicOctopusUrn/wordListsByLength" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">open-source GitHub repository</a> and may not always align with the official game. Not affiliated with or endorsed by Puzzmo. Play the real game at <a href="https://www.puzzmo.com/puzzle/ribbit" class="puzzmo-ribbit-link" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">puzzmo.com</a>.</p>
+      <p style="font-size: 14px; color: #555; margin: 0; line-height: 1.6;">This is an unofficial solver for the Ribbit word game, provided for assistance and entertainment purposes only. The word list comes from an <a href="https://github.com/MagicOctopusUrn/wordListsByLength" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">open-source GitHub repository</a> and may not always align with the official game. Not affiliated with or endorsed by Puzzmo or Yahoo. Play the real game at <a href="https://www.puzzmo.com/puzzle/ribbit" class="puzzmo-ribbit-link" target="_blank" rel="noopener noreferrer" style="color: #02484d; text-decoration: underline;">puzzmo.com</a>.</p>
     </div>
   </div>
 </section>
@@ -1090,8 +1278,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let rejected = [];            // words Ribbit refused  [word]
     let boardSource = 'typed';    // 'typed' | 'shared' (from other players) | 'edited' (shared, then changed)
     let loggedSig = '';           // the board as last sent to the shared-board log
-    let sharedBoards = [];        // today's boards from other players, once they've settled them
-    let offeredBoards = [];       // the boards the player picked from, for ↩ Not my board
+    let sharedBoards = [];        // today's boards to pick from (rbOffer's), once players have settled them
+    let noBoards = false;         // asked, and none is in yet
+    let showWords = false;        // a board was just picked: bring its words into view when they land
     let offerClear = false;       // a picked board the player hasn't started playing yet
 
     let lastResults = [];
@@ -1131,8 +1320,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const toolsBar = document.getElementById('rb-tools');
     const resultsContainer = document.getElementById('results-container');
     const sharedBanner = document.getElementById('rb-shared');
-    const sharedOne = document.getElementById('rb-shared-one');
-    const sharedMany = document.getElementById('rb-shared-many');
+    const soonNote = document.getElementById('rb-soon');       // not on the approve page
+    const hintsBox = document.getElementById('rb-hints');      // nor this
     const sharedPicks = document.getElementById('rb-shared-picks');
     const phaseClear = document.getElementById('phase-clear');
 
@@ -1166,11 +1355,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return j;
     }
     // The player's own date: Puzzmo dates each daily puzzle by it.
-    const localISO = () => {
-        const d = new Date();
-        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
-               String(d.getDate()).padStart(2, '0');
-    };
+    const localISO = () => rbISO(new Date());
 
     /* ---------- build the 16 fixed tiles once ---------- */
     const cellEls = [];
@@ -1645,21 +1830,23 @@ document.addEventListener('DOMContentLoaded', () => {
         setPhase('edit');
         try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
         fetchShared();
-        // The bottom button sits under the results: take them back to the board.
-        if (focus) focusCell(0);
+        // The bottom button sits under the results: take them back to today's
+        // boards, for the other game's, or to the empty one.
+        if (focus && sharedBoards.length) sharedBanner.scrollIntoView({block: 'start'});
+        else if (focus) focusCell(0);
         return true;
     }
 
     document.getElementById('clear-btn').addEventListener('click', () => clearBoard(true));
     // A board just loaded from other players, untouched, is nothing of the
     // player's to lose (Load brings it back), so only a changed one asks.
-    // The boards they picked from come straight back (fetchShared refreshes
-    // them), and no square is focused, so a phone keyboard doesn't cover them.
+    // The boards they picked from come straight back (fetchShared), and no
+    // square is focused, so a phone keyboard doesn't cover them.
+    // Nor is that game theirs, so it's not remembered as theirs.
     if (phaseClear) phaseClear.addEventListener('click', () => {
-        if (!clearBoard(boardSource !== 'shared', false) || !offeredBoards.length) return;
-        sharedBoards = offeredBoards;
-        renderSharedPicks();
-        renderShared();
+        if (!clearBoard(boardSource !== 'shared', false)) return;
+        try { localStorage.removeItem(RB_GAME_KEY); } catch (_) {}
+        if (sharedBoards.length) sharedBanner.scrollIntoView({block: 'nearest'});
     });
 
     /* ---------- solving ---------- */
@@ -1723,12 +1910,31 @@ document.addEventListener('DOMContentLoaded', () => {
             renderStatus();
             renderCells();
             renderResults();
+            if (showWords) bringWordsIntoView();
         })
         .catch(() => {
             if (seq !== fetchSeq) return;
             resultsContainer.innerHTML = '<div class="no-results">Error loading results - try again</div>';
         });
     }
+
+    // After a board is picked, its words can start below the screen. Scroll
+    // only as far as shows the first three, and never past the top row of
+    // buttons: the board and ↩ Not my board stay in view. Not at all once the
+    // player has moved the page themselves.
+    function bringWordsIntoView() {
+        showWords = false;
+        const rows = resultsContainer.querySelectorAll('.word-result');
+        if (!rows.length) return;
+        const height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        const below = rows[Math.min(2, rows.length - 1)].getBoundingClientRect().bottom + 8 - height;
+        const top = document.getElementById('rb-phase').getBoundingClientRect().top - 8;
+        const by = Math.min(Math.max(below, 0), top);
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (Math.abs(by) > 1) window.scrollBy({top: by, behavior: reduce ? 'auto' : 'smooth'});
+    }
+    ['wheel', 'touchmove', 'keydown'].forEach(type =>
+        window.addEventListener(type, () => { showWords = false; }, {passive: true}));
 
     // Per-tile coverage: how many suggested words can still route through each
     // tile, the count on it. Nothing more: Ribbit takes every word it knows,
@@ -1743,7 +1949,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderStatus() {
         document.getElementById('chip-found').textContent = played.length;
-        document.getElementById('chip-suggestions').textContent = totalPlayable;
         document.getElementById('chip-cleared').textContent =
             [...disabled].filter(i => isLetter(cells[i])).length;
         document.getElementById('chip-total').textContent = cells.filter(isLetter).length;
@@ -2085,52 +2290,48 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!sharedBanner) return;
         sharedBanner.hidden = !(sharedBoards.length && phase === 'edit' && !cells.some(c => c));
         phaseClear.hidden = !offerClear;
-    }
-
-    // More than one board can be real on a day (routes/ribbit.py), so each
-    // is offered as a small grid of its letters: the player picks theirs.
-    function renderSharedPicks() {
-        if (!sharedBanner) return;
-        sharedOne.hidden = sharedBoards.length > 1;
-        sharedMany.hidden = !sharedOne.hidden;
-        sharedPicks.replaceChildren(...sharedBoards.map((b, i) => {
-            const pick = document.createElement('button');
-            pick.type = 'button';
-            pick.className = 'rb-shared-pick';
-            pick.dataset.pick = String(i);
-            pick.setAttribute('aria-label', 'Load the board ' + b.letters.join('').toUpperCase());
-            const mini = document.createElement('span');
-            mini.className = 'rb-mini';
-            mini.setAttribute('aria-hidden', 'true');
-            b.letters.forEach(ch => {
-                const tile = document.createElement('span');
-                tile.textContent = ch === FROG ? '🐸' : ch;
-                if (ch === FROG) tile.className = 'frog';
-                mini.appendChild(tile);
-            });
-            const label = document.createElement('span');
-            label.className = 'rb-shared-btn';
-            label.textContent = 'Load this board';
-            pick.append(mini, label);
-            return pick;
-        }));
+        if (hintsBox) hintsBox.hidden = sharedBanner.hidden || !rbOffer.hints;
+        // Stays while they type, so the board doesn't jump at the first letter.
+        if (soonNote) soonNote.hidden = !(noBoards && phase === 'edit');
     }
 
     const isSharedBoard = b => b && Array.isArray(b.letters) && b.letters.length === N * N
         && b.letters.every(ch => typeof ch === 'string' && /^[a-z*]$/i.test(ch));
 
+    // Today's boards: what the page already knows at once, then the newest.
+    // Redrawn only if they changed, so nothing moves under a finger.
     function fetchShared() {
         if (!SHARED_BOARDS) return;
-        sharedBoards = [];
+        const day = localISO();
+        if (rbOffer && rbOffer.day !== day) rbOffer = null;    // left open past midnight
+        sharedBoards = rbOffer ? rbOffer.boards : [];
+        noBoards = Boolean(rbOffer) && !sharedBoards.length;
         renderShared();
-        postBoard({action: 'shared_board', played_on: localISO()})
+        postBoard({action: 'shared_board', played_on: day})
             .then(data => {
-                sharedBoards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isSharedBoard);
-                renderSharedPicks();
+                const was = JSON.stringify(rbOffer);
+                const boards = (data && Array.isArray(data.boards) ? data.boards : []).filter(isSharedBoard);
+                rbSetOffer(day, boards, boards.length && data.hints && Array.isArray(data.hints.boards) ? data.hints : null);
+                sharedBoards = rbOffer.boards;
+                noBoards = !sharedBoards.length;
+                if (soonNote) soonNote.textContent = rbSoonText(day);
+                if (JSON.stringify(rbOffer) !== was) rbDrawOffer();
                 renderShared();
             })
             .catch(() => {});
     }
+{% if not approve and not frenzy_dev %}
+    /* ---------- GA4 ---------- */
+    // ribbit_puzzmo_loaded / ribbit_yahoo_loaded: which game's board a player
+    // picked, each at most once per page load.
+    const gaSent = new Set();
+    function gaOnce(name) {
+        if (gaSent.has(name) || typeof gtag !== 'function') return;
+        gaSent.add(name);
+        if (document.readyState === 'complete') gtag('event', name);
+        else window.addEventListener('load', () => gtag('event', name));
+    }
+{% endif %}
 
     if (sharedBanner) sharedPicks.addEventListener('click', e => {
         const pick = e.target.closest('[data-pick]');
@@ -2143,16 +2344,21 @@ document.addEventListener('DOMContentLoaded', () => {
         edges = toEdges(b.edges);
         disabled = new Set(); activeWord = null;
         boardSource = 'shared'; loggedSig = boardSig();
-        offeredBoards = sharedBoards;
         sharedBoards = []; offerClear = true;
         {% if approve %}
         renderAll(); renderShared(); persist();
         hint.textContent = "Loaded today's board, entered by other players. Check it matches your game, then approve it, or ↩ Not my board if it doesn't.";
         {% else %}
+        // Their game's board comes first next time (rbInOrder).
+        if (RB_GAMES[b.site]) {
+            try { localStorage.setItem(RB_GAME_KEY, b.site); } catch (_) {}
+            {% if not frenzy_dev %}gaOnce('ribbit_' + b.site + '_loaded');{% endif %}
+        }
         // Solved straight away, as if they'd hit ▶ Solve: renders, saves and
         // fetches the words.
         setPhase('solve');
-        hint.textContent = "Loaded today's board from other players. Not the board in your game? Tap ↩ Not my board.";
+        showWords = true;
+        hint.textContent = "Not the board in your game? Tap ↩ Not my board.";
         {% endif %}
     });
 
@@ -2454,20 +2660,11 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
     }
 
-    // A save from a previous day is a finished puzzle; start fresh unless the
-    // game straddled midnight (< 6h old).
-    const STALE_FLOOR_HOURS = 6;
-    function isStale(s) {
-        if (!s.savedAt) return true;
-        const ageHours = (Date.now() - s.savedAt) / 36e5;
-        return new Date(s.savedAt).toDateString() !== new Date().toDateString() && ageHours > STALE_FLOOR_HOURS;
-    }
-
     function restore() {
         let s = null;
         try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (_) {}
         if (!s || !Array.isArray(s.cells) || s.cells.length !== N * N) return false;
-        if (isStale(s)) {
+        if (rbIsStale(s)) {
             try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
             toast("Cleared yesterday's board - build today's 🐸");
             return false;
@@ -2542,7 +2739,9 @@ document.addEventListener('DOMContentLoaded', () => {
     /* ---------- boot ---------- */
     if (!preloaded() && !restore()) {
         setPhase('edit');
-        focusCell(0);
+        // With boards to pick from, the first square can be below the screen,
+        // and focus would scroll the page down to it, past them.
+        if (!(rbOffer && rbOffer.boards.length)) focusCell(0);
     }
     if (!cells.some(c => c)) fetchShared();
 });

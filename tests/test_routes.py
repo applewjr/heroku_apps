@@ -180,7 +180,8 @@ def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
             "/blossom_admin", "/chainle_admin", "/guess_the_phrase_admin", "/circuits_admin",
             "/typeshift_admin", "/typeshift_admin/board", "/4x3_admin", "/4x3_admin/board",
             "/4x6_admin", "/4x6_admin/board", "/firsts_admin", "/firsts_admin/board",
-            "/cube_clear_admin", "/cube_clear_admin/board", "/semantle_admin",
+            "/cube_clear_admin", "/cube_clear_admin/board", "/spelltower_admin", "/spelltower_admin/board",
+            "/semantle_admin",
             "/connections_admin", "/connections_admin/board", "/strands_admin", "/strands_admin/board",
             "/waffle_admin", "/waffle_admin/board", "/contexto_admin", "/weaver_admin", "/weaver_admin/board",
             "/etl_dash/1", "/espresso", "/espresso/history", "/espresso/setup"} <= pages
@@ -212,8 +213,7 @@ def test_the_about_page_names_its_author_and_never_hints_at_vote_counts(client):
     about = next(json.loads(block) for block in blocks if '"AboutPage"' in block)
     person = about["mainEntity"]
     assert person["@type"] == "Person" and person["name"] == "James Applewhite"
-    assert set(person["sameAs"]) == {"https://www.linkedin.com/in/j-applewhite/",
-                                     "https://github.com/applewjr"}
+    assert person["sameAs"] == ["https://www.linkedin.com/in/j-applewhite/"]
     # In the page's own text: the menu links both on every page anyway.
     prose = html.split('<div class="jj-prose">', 1)[1]
     for path in ("/privacy-policy", "/feedback"):

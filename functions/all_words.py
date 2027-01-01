@@ -871,3 +871,29 @@ def pangram_hints(words, letters, day, game):
             {'summary': f'Show the {what}', 'text': ', '.join(w.upper() for w in shown)},
         ],
     }
+
+
+# A Ribbit hint is about a word the game should know: one at least this common
+# (Zipf). Well under the page's rare-word mark (2): the long word a board is
+# built around is often that rare, and the game takes it. Of 121 approved
+# boards (2026-12-31), 2 skipped the longest word on 20, and players had
+# refused none of those; 1 skips it on one.
+RIBBIT_HINT_ZIPF = 1.0
+
+
+def ribbit_hints(results):
+    """Three spoiler-free hints for one Ribbit board, each saying a little
+    more: how long its longest word is, its first letter, its first two. Never
+    the word itself: loading the board shows that.
+
+    results -- ribbit_solver's words for the whole board. The hints are about
+    the longest one of at least RIBBIT_HINT_ZIPF (then the most common), or
+    the longest of all if none is. An empty list if there are no words.
+    """
+    known = [r for r in results if r['pop'] >= RIBBIT_HINT_ZIPF] or results
+    if not known:
+        return []
+    word = min(known, key=lambda r: (-r['len'], -r['pop'], r['word']))['word']
+    return [f"The longest word to look for has {len(word)} letters.",
+            f"It starts with {word[0].upper()}.",
+            f"{_hint_pattern(word)}"]

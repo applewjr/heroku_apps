@@ -281,6 +281,10 @@ def gather_weaver_crowd(cursor):
     return gather_crowd(cursor, 'weaver')
 
 
+def gather_spelltower_crowd(cursor):
+    return gather_crowd(cursor, 'spelltower')
+
+
 ##### rendering #####
 
 CSS = """
@@ -330,7 +334,7 @@ def render(now, health, latency, storage, feedback, blossom=((), (), None),
            smush=((), (), None), gtp=((), (), None), ribbit=((), (), None),
            chainle=((), (), None), typeshift=((), (), None), wordiply=((), (), None),
            cube_clear=((), (), None), semantle=((), (), None), contexto=((), (), None),
-           weaver=((), (), None)):
+           weaver=((), (), None), spelltower=((), (), None)):
     total_mb, tables = storage
     ok = sum(1 for r in health if r[1] == 'ok')
     bad = sum(1 for r in health if r[1] == 'FAIL')
@@ -402,6 +406,7 @@ def render(now, health, latency, storage, feedback, blossom=((), (), None),
             ('Semantle word', '/semantle_admin', semantle),
             ('Contexto word', '/contexto_admin', contexto),
             ('Weaver word', '/weaver_admin', weaver),
+            ('SpellTower word', '/spelltower_admin', spelltower),
             ('Guess The Phrase phrase', '/guess_the_phrase_admin', gtp)):
         h.append('<h2>{} fixes by players, last 24 hours ({})</h2>'.format(title, len(cr_rows)))
         h.append('<p class="sub">Applied on their own once enough different players '
@@ -454,6 +459,7 @@ def build(now):
         semantle = gather_semantle_crowd(cursor)
         contexto = gather_contexto_crowd(cursor)
         weaver = gather_weaver_crowd(cursor)
+        spelltower = gather_spelltower_crowd(cursor)
     finally:
         cursor.close()
         conn.close()
@@ -464,7 +470,7 @@ def build(now):
 
     html, ok, bad, total_mb = render(now, health, latency, storage, feedback,
                                      blossom, smush, gtp, ribbit, chainle, typeshift, wordiply, cube_clear,
-                                     semantle, contexto, weaver)
+                                     semantle, contexto, weaver, spelltower)
     # The summary goes in the subject so the phone notification is the report.
     # Most days that is the only part read, and it should be enough.
     subject = 'JJ daily {} - {} ok, {} alert{}, {} MB'.format(
