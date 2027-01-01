@@ -169,6 +169,8 @@ def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
             continue
         if not _needs_password(flask_app.view_functions[rule.endpoint]):
             continue
+        if rule.rule in ("/espresso/from_scale", "/espresso/shot_pour"):
+            continue        # not pages: what the espresso pages' scripts ask for
         if rule.arguments == {"round"}:
             pages |= {rule.rule.replace("<int:round>", str(r)) for r in rounds}
         else:

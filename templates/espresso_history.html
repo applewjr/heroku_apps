@@ -17,6 +17,8 @@
 
 {% macro line(c) %}<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><polyline points="{{ c.line }}" class="line" vector-effect="non-scaling-stroke"/></svg>{% endmacro %}
 
+{% macro moment(at) %}{{ at|espresso_day }}, {{ at.strftime('%I:%M %p').lstrip('0') }}{% endmacro %}
+
 {% macro ends(c) %}<div class="esp-ends">{% for x in c.xs %}<span>{{ x }}</span>{% endfor %}</div>{% endmacro %}
 
 {# Taste shot by shot. #}
@@ -188,9 +190,46 @@
 .esp-found { flex: none; text-align: right; }
 .esp-found b { font-size: 16px; color: var(--ink); }
 
+/* A shot with a pour: its drawing is the button that opens it, under the row. */
+.esp .esp-opens {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 1px 7px;
+    min-height: 44px;
+    padding: 4px 8px;
+    font-size: inherit;
+    line-height: 1.2;
+    color: var(--teal);
+    background: white;
+    border: 1px solid var(--teal);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.esp-opens.untimed .esp-shape { display: none; }
+.esp-opens.untimed::before { content: 'Pour'; font-size: 13px; font-weight: 600; }
+.esp .esp-opens:hover { background: #eef4f4; }
+.esp .esp-opens[aria-expanded=true] { background: var(--mint); }
+.esp-opens::after { content: ''; width: 7px; height: 7px; margin-top: -3px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.esp-opens[aria-expanded=true]::after { margin-top: 3px; transform: rotate(225deg); }
+.esp .esp-shots .esp-pour > td { padding: 4px 0 14px; background: none; }
+.esp-pour > td > div { max-width: 760px; min-height: 240px; }
+.esp .esp-pour .esp-key { margin-bottom: 8px; }
+.esp-pour .esp-plot { height: 170px; margin-bottom: 24px; }
+.esp .esp-pour .esp-tip { min-height: 1.5em; margin-top: 0; }
+.esp .ran { fill: var(--teal); opacity: 0.16; }
+.esp .here { stroke: var(--soft); stroke-width: 1; }
+
+.esp-lost > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; }
+
 /* The shot picked on the taste chart: as in the list on a phone, a column of
    its own beside the chart on a PC. */
 @media (max-width: 899px) {
+    .esp .esp-shots tr.esp-pour { display: block; }
+    .esp .esp-opens { width: 100%; padding: 4px 3px; }
+    .esp .esp-opens .esp-shape { width: 100%; }
     .esp-hero .esp-picked { border-top: 1px solid var(--line); }
     .esp .many .dot { r: 2.2px; stroke-width: 1.2; }
     .esp .esp-best, .esp .esp-best tbody { display: block; }
@@ -209,6 +248,7 @@
 
 /* A narrower phone: the columns draw in, so no number touches the next one's dots. */
 @media (max-width: 399px) {
+    .esp .esp-opens { column-gap: 3px; padding: 4px 2px; }
     .esp-tiles > div { padding: 10px 7px; }
     .esp-columns .esp-plot .dot { cx: calc(var(--x) * 0.8px); }
     .esp-columns .left { transform: translateX(-13px); }
@@ -217,6 +257,7 @@
 }
 
 @media (min-width: 900px) {
+    .esp .esp-opens { flex-wrap: nowrap; min-height: 38px; }
     .esp-tiles { gap: 14px; }
     .esp-tiles > div { padding: 12px 16px; }
     .esp-tile-value { font-size: 32px; }
@@ -432,10 +473,32 @@
                 <p class="esp-note esp-found" id="esp-found" aria-live="polite">{{ count(shots|length, 'shot') }}</p>
             </div>
             <div class="esp-in" id="esp-every">
-                {{ shot_rows(shots, who, history=True) }}
+                {{ shot_rows(shots, who, history=True, poured=poured) }}
                 <p style="padding-top: 10px" hidden><button type="button" class="esp-chip" id="esp-all"></button></p>
             </div>
         </div>
+        {% if lost %}
+        <details class="esp-fold">
+            <summary>{{ count(lost|length, 'pour') }} without a shot</summary>
+            <ul class="esp-list esp-in esp-lost">
+                {% for p in lost %}
+                <li>
+                    <div>
+                        <b>{{ moment(p.ended_at) }}, {{ '%.1f'|format(p.out_g) }} g</b>
+                        <p class="esp-note">{% if p.shot %}Nearest shot with no pour: {{ p.shot.title }}{{ ', ' ~ p.shot.taster if p.shot.taster != who }}, {{ moment(p.shot.pulled_at) }}, {{ '%.1f'|format(p.shot.out_g) }} g{% else %}No shot near it still needs a pour.{% endif %}</p>
+                    </div>
+                    <form method="post" action="/espresso/lost_pour" class="esp-row">
+                        <input type="hidden" name="id" value="{{ p.id }}">
+                        <input type="hidden" name="from" value="history">
+                        <input type="hidden" name="taster" value="{{ who }}">
+                        {% if p.shot %}<button type="submit" name="shot" value="{{ p.shot.id }}" class="esp-chip">This shot</button>{% endif %}
+                        <button type="submit" name="drop" value="1" class="esp-chip danger" onclick="return confirm('Delete this pour?')">Not a shot</button>
+                    </form>
+                </li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endif %}
         <script>
         // The list, newest first: the first of them, or every one, and only
         // those that say what's typed. Kept with the page, so the way back
@@ -449,7 +512,10 @@
             function show() {
                 const wanted = find.value.trim().toLowerCase().replace(/\s+/g, ' ');
                 const hits = rows.filter((row, i) => words[i].includes(wanted)), shown = new Set(every ? hits : hits.slice(0, first));
-                rows.forEach(row => { row.hidden = !shown.has(row); });
+                rows.forEach(row => {
+                    row.hidden = !shown.has(row);
+                    if (row.nextElementSibling?.matches('.esp-pour')) row.nextElementSibling.hidden = row.hidden;
+                });
                 months.forEach(month => {
                     let row = month.nextElementSibling;
                     while (row && !row.matches('[data-month]') && row.hidden) row = row.nextElementSibling;
@@ -495,6 +561,8 @@
         const row = document.getElementById('shot-' + id).cloneNode(true);
         row.removeAttribute('id');
         row.hidden = false;
+        const opens = row.querySelector('.esp-opens');      // its pour opens in the list
+        if (opens) opens.replaceWith(...opens.childNodes);
         const shape = row.querySelector('.esp-shape'), wide = matchMedia('(min-width: 900px)').matches;
         if (wide) {
             shape.setAttribute('viewBox', '0 0 280 92');
@@ -529,6 +597,67 @@
     });
     const dots = document.querySelectorAll('#esp-taste [data-shot]');
     if (picked && dots.length) pick(dots[dots.length - 1].dataset.shot);
+})();
+
+// A shot opened to its pour: grams a second, with the pressure behind it. The
+// shot's times are its taps, and the pour is set against them by its end.
+(function () {
+    const TOP = 2.5;        // grams a second at the top, so shots compare; one that ran faster raises its own
+    function draw(panel, pour, { p, t }) {
+        const timed = pour.starts !== null, starts = timed ? pour.starts : 0, ran = timed && espDraw.run(p, +t);
+        const end = Math.max(timed ? +t : 0, starts + pour.seconds), points = pour.flow.map(([s, g]) => [s + starts, g]);
+        const fastest = points.reduce((a, b) => b[1] > a[1] ? b : a), top = Math.max(TOP, fastest[1]);
+        const x = s => s / end * 100, y = g => 100 - g / top * 100, ticks = (to, by) => Array.from({ length: Math.floor(to / by) + 1 }, (_, i) => i * by);
+        const line = points.map(([s, g], i) => `${i && s - points[i - 1][0] < 1 ? 'L' : 'M'}${x(s).toFixed(2)},${y(g).toFixed(2)}`).join('');
+        const said = `The scale said ${pour.out_g.toFixed(1)} g. Fastest at ${Math.round(fastest[0])} s: ${fastest[1].toFixed(1)} g a second.${timed ? '' : ' The seconds are since the first drip.'}`;
+        panel.innerHTML = `
+            <p class="esp-key"><span><svg viewBox="0 0 16 12"><line x1="0" x2="16" y1="6" y2="6" class="line"/></svg>Grams a second</span>${ran ? '<span><svg viewBox="0 0 16 12"><rect width="16" height="12" class="ran"/></svg>Pressure, up to ' + Math.max(...ran.map(([, bar]) => bar)) + ' bar</span>' : ''}</p>
+            <div class="esp-plot"><svg role="img" aria-label="${said}">
+                <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">${ran ? `<path class="ran" d="${espDraw.area(ran, 0, +t, x, bar => 100 - bar / espDraw.TOP * 100)}"/>` : ''}</svg>
+                ${ticks(top, 1).map(g => `<line x1="-6" x2="100%" y1="${y(g)}%" y2="${y(g)}%" class="grid"/><text x="-11" y="${y(g)}%" dy="4" text-anchor="end">${g}</text>`).join('')}
+                ${ticks(end, 10).map(s => `<text x="${x(s)}%" y="100%" dy="18" text-anchor="middle">${s} s</text>`).join('')}
+                <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><path class="line" d="${line}" vector-effect="non-scaling-stroke"/></svg>
+                <g hidden><line y1="0" y2="100%" class="here"/><circle r="5" class="band"/></g>
+            </svg></div>
+            <p class="esp-tip" aria-live="polite">${said}</p>`;
+        const plot = panel.querySelector('.esp-plot'), here = plot.querySelector('g'), tip = panel.querySelector('.esp-tip');
+        function point(e) {
+            const box = plot.getBoundingClientRect(), at = (e.clientX - box.left) / box.width * end;
+            const [s, g] = points.reduce((a, b) => Math.abs(b[0] - at) < Math.abs(a[0] - at) ? b : a);
+            here.removeAttribute('hidden');
+            here.firstChild.setAttribute('x1', `${x(s)}%`);
+            here.firstChild.setAttribute('x2', `${x(s)}%`);
+            here.lastChild.setAttribute('cx', `${x(s)}%`);
+            here.lastChild.setAttribute('cy', `${y(g)}%`);
+            tip.textContent = `At ${s.toFixed(1)} s: ${g.toFixed(1)} g a second${ran && s <= +t ? `, ${+espDraw.barAt(ran, s).toFixed(1)} bar` : ''}.`;
+        }
+        plot.addEventListener('pointermove', point);
+        plot.addEventListener('pointerdown', point);
+    }
+    document.querySelectorAll('#esp-every .esp-opens').forEach(function (button) {
+        const row = button.closest('tr');
+        let under = null;       // the row it opens in, kept once it's drawn
+        let asking = false;     // one request at a time, or an old one that failed could wipe a chart drawn since
+        button.addEventListener('click', function () {
+            const open = button.getAttribute('aria-expanded') !== 'true';
+            button.setAttribute('aria-expanded', open);
+            if (!open) { under.remove(); return; }
+            if (!under) {
+                under = document.createElement('tr');
+                under.className = 'esp-pour';
+                under.innerHTML = `<td colspan="${row.cells.length - 1}"><div></div></td>`;
+            }
+            row.after(under);
+            const panel = under.querySelector('div');
+            if (asking || panel.querySelector('.esp-plot')) return;
+            asking = true;
+            panel.textContent = '';
+            fetch(`/espresso/shot_pour?shot=${row.id.slice(5)}`).then(r => r.json())
+                .then(pour => draw(panel, pour, button.querySelector('.esp-shape').dataset))
+                .catch(() => { panel.textContent = "Couldn't get this pour. Close it and try again."; })
+                .finally(() => { asking = false; });
+        });
+    });
 })();
 
 // The Best coffee buttons switch in place, and the one last open comes back.

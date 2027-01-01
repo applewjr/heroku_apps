@@ -122,8 +122,9 @@
 .bgo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; min-height: 44px; }
 .bgo-head-text { flex: 1 1 160px; font-size: 13px; color: #374151; margin: 0; line-height: 1.4; text-align: left; }
 .bgo-head .bgo-btn { flex: 0 0 auto; }
-/* Two buttons: the text above them, on a line of its own. */
-.bgo-head.two .bgo-head-text { flex-basis: 100%; }
+/* Two buttons: the text above them, on a line of its own, all centered over the grid. */
+.bgo-head.two { justify-content: center; }
+.bgo-head.two .bgo-head-text { flex-basis: 100%; text-align: center; }
 .bgo-keys { margin: 0; user-select: none; }
 .bgo-keys[hidden], .bgo-tools[hidden], .bgo-done-row[hidden], .bgo-missing[hidden] { display: none; }
 .bgo-key-row { display: flex; justify-content: center; gap: 4px; margin: 0 0 4px; }

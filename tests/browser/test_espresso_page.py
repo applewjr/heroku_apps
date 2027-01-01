@@ -468,3 +468,201 @@ def test_a_shot_is_timed_scored_and_saved_by_tapping(espresso, log):
     # And the form is ready for the next one.
     assert page.inner_text('#esp-start') == 'Start timer' and page.input_value('[name=total_s]') == ''
     v.assert_clean(fits=True)
+
+
+##### the pours off the scale #####
+
+def _pour_lands(log, ended, grams=36.2, seconds=24, shot=None):
+    """A pour that starts slow and speeds up, as the scale sends it."""
+    times = [i / 9 for i in range(-45, (seconds + 5) * 9)]
+    poured = [min(max(t, 0), seconds) / seconds for t in times]
+    readings = [[round(t, 2), round(grams * (0.4 * p + 0.6 * p * p) + 0.1 * (i % 2), 1)] for i, (t, p) in enumerate(zip(times, poured))]
+    log.conn.execute('INSERT INTO espresso_pours (shot_id, dripped_at, ended_at, out_g, readings) VALUES (?, ?, ?, ?, ?)',
+                     (shot, str(ended - timedelta(seconds=seconds)), str(ended), grams, json.dumps(readings)))
+
+
+def _score_opens(espresso, pull=None):
+    """(the Visit, its page on Score with a shot just timed, what it asks the scale)."""
+    v = espresso()
+    page, asked = v.page, []
+    page.set_viewport_size({'width': 402, 'height': 874})       # James's iPhone
+    page.on('request', lambda r: asked.append(r.url) if 'from_scale' in r.url else None)
+    page.clock.install()
+    v.open('/espresso')
+    with page.expect_response('**/from_scale*'):
+        (pull or _pull_a_shot)(page)
+    page.clock.run_for(1000)                    # taps right after the timer's are ignored
+    return v, page, asked
+
+
+def _later(page, seconds, asks=False):
+    """That many seconds on, with its answer if the page should ask again."""
+    if asks:
+        with page.expect_response('**/from_scale*'):
+            page.clock.run_for(seconds * 1000)
+    else:
+        page.clock.run_for(seconds * 1000)
+    page.wait_for_timeout(200)
+
+
+def _missed_drip(page):
+    page.click('#esp-start')
+    page.clock.run_for(33000)
+    page.click('#esp-missed')
+    page.wait_for_selector('#esp-save')
+
+
+def _says(page):
+    return page.input_value('[name=out_g]'), page.inner_text('#esp-ratio'), page.inner_text('#esp-fell')
+
+
+def test_the_scales_grams_are_there_when_score_opens(espresso, log):
+    _pour_lands(log, pages.route._now() + timedelta(seconds=1))
+    v, page, asked = _score_opens(espresso)
+    page.wait_for_function("document.getElementById('esp-out_g').value")
+    assert _says(page) == ('36.2', '1 to 2.0, from the scale', 'First drip at 9 s')      # the tap stays
+    assert page.get_attribute('[data-whole="36"]', 'aria-pressed') == page.get_attribute('[data-tenth="2"]', 'aria-pressed') == 'true'
+    _later(page, 60)
+    assert len(asked) == 1
+    # They're still the scale's after a reload, and his own once changed.
+    page.reload()
+    assert _says(page)[:2] == ('36.2', '1 to 2.0, from the scale')
+    page.click('[data-tenth="4"]')
+    assert _says(page)[:2] == ('36.4', '1 to 2.0')
+    for name, value in (('taste', 7), ('sour', 0), ('bitter', 0)):
+        _pick(page, name, value)
+    page.click('#esp-save')
+    page.wait_for_selector('.esp-saved')
+    shot = log.shots()[-1]
+    assert (shot['out_g'], shot['total_s'], shot['flow_s']) == (36.4, 33, 24)
+    v.assert_clean(fits=True)
+
+
+def test_a_pour_that_comes_ten_seconds_late_is_still_filled_in(espresso, log):
+    v, page, asked = _score_opens(espresso, _missed_drip)
+    before = _says(page)
+    assert before == ('', 'as the scale says', 'First drip not caught')
+    tall = page.evaluate('document.documentElement.scrollHeight')
+    _later(page, 9)
+    _pour_lands(log, pages.route._now() - timedelta(seconds=14))        # the page's clock runs ahead of the server's
+    _later(page, 6, asks=True)
+    grams, ratio, fell = _says(page)
+    assert (grams, ratio) == ('36.2', '1 to 2.0, from the scale')
+    assert fell in [f'First drip at {s} s, from the scale' for s in (7, 8, 9)]
+    assert page.evaluate('document.documentElement.scrollHeight') == tall       # nothing moved under his thumb
+    _later(page, 60)
+    assert len(asked) == 2
+    v.assert_clean(fits=True)
+
+
+@pytest.mark.parametrize('pull', [_pull_a_shot, _missed_drip])
+@pytest.mark.parametrize('enter, there', [
+    (lambda page: page.fill('[name=out_g]', '37.5'), '37.5'),
+    (lambda page: page.click('[data-whole="37"]'), '37'),           # half of it
+    (lambda page: page.click('[data-tenth="5"]'), ''),              # the other half
+    (lambda page: page.focus('[name=out_g]'), '')])                 # about to type
+def test_what_he_enters_is_never_replaced(espresso, log, pull, enter, there):
+    v, page, asked = _score_opens(espresso, pull)
+    enter(page)
+    _pour_lands(log, pages.route._now() - timedelta(seconds=14))
+    _later(page, 15, asks=pull is _missed_drip or not there)
+    grams, ratio, fell = _says(page)
+    assert grams == there and ('scale says' in ratio or ratio == '1 to 2.1')
+    assert ('from the scale' in fell) == (pull is _missed_drip)
+    v.assert_clean(fits=True)
+
+
+def test_the_scales_grams_rubbed_out_dont_come_back(espresso, log):
+    _pour_lands(log, pages.route._now() + timedelta(seconds=1))
+    v, page, asked = _score_opens(espresso, _missed_drip)
+    page.fill('[name=out_g]', '')
+    page.evaluate("location.hash = 'set'")
+    page.evaluate("location.hash = 'score'")
+    _later(page, 60)
+    assert _says(page)[0] == '' and len(asked) == 1
+
+
+def test_with_no_scale_score_looks_as_it_always_did(espresso, log):
+    v, page, asked = _score_opens(espresso)
+    before = page.inner_text('[data-part=score]')
+    _later(page, 15, asks=True)
+    _later(page, 120)
+    assert len(asked) == 2 and page.inner_text('[data-part=score]') == before
+    # Nor is it a worry if the site can't be reached.
+    page.route('**/espresso/from_scale*', lambda sent: sent.fulfill(status=500, body='no'))
+    page.evaluate("location.hash = 'set'")
+    with page.expect_response('**/from_scale*'):
+        page.evaluate("location.hash = 'score'")
+    page.wait_for_timeout(200)
+    assert page.inner_text('[data-part=score]') == before
+
+
+@pytest.mark.parametrize('phone', [True, False])
+def test_a_shot_opens_to_its_pour(espresso, log, phone):
+    log.conn.execute("""INSERT INTO espresso_shots (id, pulled_at, bag_id, profile_id, grind, grind_era, dose_g, out_g, temp_f, total_s, flow_s, taste)
+                        VALUES (2, '2026-12-31 08:30:22', 1, 3, 13, 2, 18, 36.2, 200, 33, 24, 7)""")
+    _pour_lands(log, pages.route.datetime(2026, 12, 31, 8, 30, 23), shot=2)
+    v = espresso(phone)
+    v.open('/espresso/history#shots')
+    page = v.page
+    assert page.locator('#esp-every .esp-opens').count() == 1 and page.locator('.esp-pour').count() == 0
+    page.click('#shot-2 .esp-opens')
+    page.wait_for_selector('.esp-pour .esp-plot')
+    assert page.inner_text('.esp-pour .esp-tip').startswith('The scale said 36.2 g. Fastest at 34 s: 2.')
+    # Pointing at it says what it was then, and the pressure.
+    box = page.locator('.esp-pour .esp-plot').bounding_box()
+    page.mouse.move(box['x'] + box['width'] * 20 / 34, box['y'] + 50)
+    assert page.inner_text('.esp-pour .esp-tip').startswith('At 20.') and page.inner_text('.esp-pour .esp-tip').endswith(', 6 bar.')
+    v.assert_clean(fits=True)
+    # It goes wherever its shot goes, and shut it's gone.
+    page.fill('#esp-find', 'nothing like it')
+    assert not page.is_visible('.esp-pour') and not page.is_visible('.esp-month')
+    page.fill('#esp-find', '')
+    assert page.is_visible('.esp-pour')
+    page.click('#shot-2 .esp-opens')
+    assert page.locator('.esp-pour').count() == 0
+    # The Taste chart's copy of the row is only a picture.
+    page.click('.esp-parts a[href="#taste"]')
+    assert page.locator('#esp-picked .esp-shape').count() == 1 and page.locator('#esp-picked .esp-opens').count() == 0
+
+
+def test_a_shot_shut_and_opened_while_its_pour_loads_asks_once(espresso, log):
+    # Two at once, and the first one failing late would wipe the chart.
+    _pour_lands(log, pages.route.datetime(2026, 12, 2, 8, 0, 1), shot=1)
+    v = espresso()
+    page, sent = v.page, []
+    page.route('**/shot_pour*', lambda request: sent.append(request))
+    v.open('/espresso/history#shots')
+    for _ in range(3):      # open, shut, open
+        page.click('#shot-1 .esp-opens')
+    page.wait_for_timeout(200)
+    assert len(sent) == 1
+    sent[0].abort()
+    page.wait_for_selector("text=Couldn't get this pour")
+    # And it can be tried again.
+    page.unroute('**/shot_pour*')
+    for _ in range(2):
+        page.click('#shot-1 .esp-opens')
+    page.wait_for_selector('.esp-pour .esp-plot')
+    assert not page.is_visible("text=Couldn't get this pour")
+
+
+def test_a_pour_without_a_shot_is_sorted_out_on_history(espresso, log):
+    day = pages.route.datetime(2026, 12, 31, 9)
+    log.conn.execute("UPDATE espresso_shots SET pulled_at = '2026-12-31 08:00:00'")
+    _pour_lands(log, day, 31)
+    _pour_lands(log, day + timedelta(hours=1), 90)
+    v = espresso()
+    page = v.page
+    page.on('dialog', lambda d: d.accept())
+    v.open('/espresso/history#shots')
+    assert not page.is_visible('.esp-lost')
+    page.click('text=2 pours without a shot')
+    v.assert_clean(fits=True)
+    page.click('.esp-lost li:last-child >> text=Not a shot')
+    page.click('text=1 pour without a shot')
+    page.click('text=This shot')
+    page.wait_for_selector('#shot-1 .esp-opens')
+    assert page.locator('.esp-lost').count() == 0
+    assert log.rows('SELECT shot_id, out_g FROM espresso_pours') == [{'shot_id': 1, 'out_g': 31}]
+    v.assert_clean(fits=True)

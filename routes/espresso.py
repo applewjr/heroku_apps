@@ -5,7 +5,9 @@
 /espresso/history  how taste is going, and what it goes with
 /espresso/setup    bags (and the freezer), upkeep, puck prep and pressure profiles, and
                    now and then a profile to try
-/espresso/pour     not a page: where the PC that reads the scale sends each pour
+/espresso/pour     not a page: where the PC that reads the scale sends each pour.
+                   The Log page fills in the grams from it (/espresso/from_scale)
+                   and History draws it (/espresso/shot_pour)
 
 Every page is behind the admin password (James, 2026-10-11): it's a personal
 tool. Everything logged is in MySQL (mysql_tables/espresso_log.sql);
@@ -46,6 +48,7 @@ BAG_SHOTS = 12                        # of the bag in use, listed beside the for
 JAMES = 'James'                       # whose shot it is, unless the form says
 SHOWN_MAX = 500                       # espresso_shots.shown's width
 NOT_TASTED = 'none'                   # the taste answer for a shot nobody tasted
+WAITS = 8 * 24 * 3600                 # seconds a shot can wait for its score: the page keeps one for a week
 
 FORM_NAMES = {'grind': 'Grind', 'dose_g': 'Dose', 'out_g': 'Grams out', 'temp_f': 'Water temp',
               'total_s': 'Total seconds', 'flow_s': 'Flow seconds'}
@@ -544,13 +547,13 @@ def _check_links(listed, used, new):
 def _stopped_at():
     """When the page's timer was stopped (it says how many seconds ago), or
     None. A shot scored later was still pulled then: its grind number is in
-    the era of that time. The page keeps one waiting for a week. A number that
-    can't be right isn't worth losing the shot over."""
+    the era of that time. A number that can't be right isn't worth losing the
+    shot over."""
     try:
         ago = int(request.form.get('stopped_ago') or '')
     except ValueError:
         return None
-    return _now() - timedelta(seconds=ago) if 0 <= ago <= 8 * 24 * 3600 else None
+    return _now() - timedelta(seconds=ago) if 0 <= ago <= WAITS else None
 
 
 def _pulled_at():
@@ -683,10 +686,12 @@ POUR_GRAMS = (20, 150)
 POUR_READINGS = 2000                  # at about 9 a second, over 3 minutes
 POURS_SINCE = datetime(2026, 12, 30)  # the first the scale ever sent
 POUR_WAIT = 5                         # seconds, for the one before it to be saved
-_NO_SUCH_TABLE = 1146
+_NO_SUCH_TABLE, _DUPLICATE = 1146, 1062
+
+POUR_SETTLES = timedelta(minutes=30)  # before History lists a pour without a shot: its shot may still be being scored
 
 FREE_POURS_SQL = """
-SELECT id, ended_at, out_g
+SELECT id, dripped_at, ended_at, out_g
 FROM espresso_pours
 WHERE shot_id IS NULL
 ORDER BY ended_at, id
@@ -699,6 +704,13 @@ LEFT JOIN espresso_pours p ON p.shot_id = s.id
 WHERE p.id IS NULL
     AND s.pulled_at >= %s
 ORDER BY s.pulled_at, s.id
+"""
+
+SHOT_POUR_SQL = """
+SELECT p.dripped_at, p.ended_at, p.out_g, p.readings, s.total_s
+FROM espresso_pours p
+INNER JOIN espresso_shots s ON s.id = p.shot_id
+WHERE p.shot_id = %s
 """
 
 
@@ -810,6 +822,72 @@ def espresso_pour():
                            f"VALUES ({', '.join(['%s'] * len(pour))})", tuple(pour.values()))
     _find_pours()
     return jsonify(saved=True)
+
+
+@bp.route('/espresso/from_scale')
+@auth.login_required
+def espresso_from_scale():
+    """What the scale says of the shot being scored, whose timer stopped ?ago=
+    seconds ago: its grams, and how long it flowed, for a first drip that
+    wasn't tapped. Nothing if no pour fits, or it isn't here yet.
+
+    Nothing else about the pour, not even that one came in odd: James would
+    score that and not the cup (2026-12-30)."""
+    ago = parse_float(request.args.get('ago'), 'ago', default=None)
+    if ago is None or not 0 <= ago <= WAITS:
+        return jsonify({})
+    off = datetime.now(PACIFIC).replace(tzinfo=None) - timedelta(seconds=ago)
+    with db_cursor() as (_conn, cursor):
+        pour = espresso_pours.just_ended(_rows(cursor, FREE_POURS_SQL), off)
+    if not pour:
+        return jsonify({})
+    return jsonify(out_g=pour['out_g'], flow_s=espresso_pours.tapped_flow(pour, off))
+
+
+@bp.route('/espresso/shot_pour')
+@auth.login_required
+def espresso_shot_pour():
+    """A saved shot's pour, for History to draw when it's opened."""
+    with db_cursor() as (_conn, cursor):
+        pour = next(iter(_rows(cursor, SHOT_POUR_SQL, (parse_int(request.args.get('shot'), 'shot', default=0),))), None)
+    if not pour:
+        return jsonify({})
+    seconds = (pour['ended_at'] - pour['dripped_at']).total_seconds()
+    return jsonify(out_g=pour['out_g'], seconds=seconds, starts=espresso_pours.starts_at(pour, pour['total_s']),
+                   flow=espresso_pours.flow(json.loads(pour['readings']), seconds))
+
+
+def _lost_pours(free, shots, poured):
+    """The pours that found no shot, oldest first, each with the `shot` it's
+    nearest to. `shots` is everyone's, `poured` the ids of those with a pour."""
+    without = [s for s in shots if s['id'] not in poured]
+    return [{**p, 'shot': espresso_pours.nearest(p, without)} for p in free if p['ended_at'] < _now() - POUR_SETTLES]
+
+
+@bp.route('/espresso/lost_pour', methods=['POST'])
+@auth.login_required
+def espresso_lost_pour():
+    """A pour that found no shot: it was this shot's, or it was no shot and goes.
+    Either can settle another that's waiting. Tapped twice is fine."""
+    pour_id = _id()
+    with _writing() as cursor:
+        if request.form.get('drop'):
+            saved = 'Deleted.'
+            cursor.execute('DELETE FROM espresso_pours WHERE id = %s AND shot_id IS NULL', (pour_id,))
+        else:
+            saved, shot_id = 'Saved.', _id('shot')
+            _known(_rows(cursor, 'SELECT id FROM espresso_shots WHERE id = %s', (shot_id,)), shot_id, 'That shot')
+            taken = ValidationError('That shot has a pour already')
+            if any(p['id'] != pour_id for p in _rows(cursor, 'SELECT id FROM espresso_pours WHERE shot_id = %s', (shot_id,))):
+                raise taken
+            try:
+                cursor.execute('UPDATE espresso_pours SET shot_id = %s WHERE id = %s AND shot_id IS NULL', (shot_id, pour_id))
+            except Exception as e:
+                if getattr(e, 'errno', None) != _DUPLICATE:
+                    raise
+                raise taken from e      # it got one since the line above (uq_shot)
+    _find_pours()
+    return _shot_done(saved, _text('taster', 20))
 
 
 ##### /espresso/history #####
@@ -1036,6 +1114,8 @@ def espresso_history():
         bags, profiles, shots = _read(cursor)
         prep = _rows(cursor, PREP_SQL)
         kinds, done = _rows(cursor, KINDS_SQL), _rows(cursor, UPKEEP_SQL)
+        poured = {row['shot_id'] for row in _rows(cursor, 'SELECT shot_id FROM espresso_pours WHERE shot_id IS NOT NULL')}
+        lost = _lost_pours(_rows(cursor, FREE_POURS_SQL), shots, poured)
     tasters = _tasters(shots)
     who = _who(tasters)
     # From everyone's shots, which all say how long one takes.
@@ -1057,6 +1137,7 @@ def espresso_history():
         'espresso_history.html', summary=esp.summary(shots), shots=shots[::-1], scored=len(esp.scored(shots)),
         charts=charts if charts[0] else [], knobs=[(plot[0], _knob_chart(shots, knob)) for knob, plot in esp.PLOTS.items()],
         who=who, tasters=tasters, saved=request.args.get('saved'), due=due, curves=_curves(profiles),
+        poured=poured, lost=lost,
         # A roaster is the same whatever its case, like a bean (_bean).
         by_roaster=_best(shots, by_id, lambda s: s['roaster'].lower()),
         by_coffee=_best(shots, by_id, lambda s: s['bean'], fair and fair['coffees']),

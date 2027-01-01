@@ -1,5 +1,6 @@
-"""Which shot each pour off the espresso scale belongs to. No database or Flask
-in here: routes/espresso.py reads both and saves the pairs.
+"""Which shot each pour off the espresso scale belongs to, and how fast it ran.
+No database or Flask in here: routes/espresso.py reads both and saves the
+pairs.
 
 Nobody has to match anything. Two rules, and where neither is sure the pour
 waits without a shot:
@@ -24,6 +25,15 @@ SOONEST, LATEST = timedelta(seconds=-5), timedelta(seconds=20)
 TYPED_WITHIN = timedelta(minutes=30)
 MINUTE = timedelta(minutes=1)
 GRAMS_AGREE = 1.0
+
+# The taps are a shot's times and the scale is late to both ends, by these many
+# seconds: a drip has to fall before it weighs anything (1.0 to 2.6), and the
+# last ones land after Machine off (as above).
+FIRST_DROP_LATE, LAST_DROPS_LATE = 2, 1
+
+FLOW_OVER = 1.5                     # seconds of weights behind each grams a second
+FLOW_EVERY = 0.5
+NEAR_ENOUGH = timedelta(days=1)     # for a shot to be offered to a pour without one
 
 
 def _ends_with(pour, shot):
@@ -81,3 +91,51 @@ def match(pours, shots):
                 for p, s in both):
             pairs += both
     return [(pour['id'], shot['id']) for pour, shot in pairs]
+
+
+def just_ended(pours, off):
+    """The pour of a shot that isn't saved yet, whose machine went off then, or
+    None. It's rule 1's pour: saved now, that shot would get this one."""
+    near = [p for p in pours if SOONEST <= p['ended_at'] - off <= LATEST]
+    return near[0] if len(near) == 1 else None
+
+
+def tapped_flow(pour, off):
+    """First drip to off in seconds, as if the first drip had been tapped."""
+    return round((off - pour['dripped_at']).total_seconds() + FIRST_DROP_LATE)
+
+
+def nearest(pour, shots):
+    """The shot nearest in time to this pour, or None with none within a day."""
+    def away(shot):
+        return abs(shot['pulled_at'] - pour['ended_at'])
+    shot = min(shots, key=away, default=None)
+    return shot if shot and away(shot) <= NEAR_ENOUGH else None
+
+
+def starts_at(pour, total_s):
+    """Seconds from pump on to the first drip the scale saw, or None if the
+    shot's total is missing or shorter than its own pour. It goes by the end:
+    the time of a shot typed in later is only rough."""
+    if total_s is None:
+        return None
+    at = total_s + LAST_DROPS_LATE - (pour['ended_at'] - pour['dripped_at']).total_seconds()
+    return round(at, 1) if at >= 0 else None
+
+
+def flow(readings, seconds):
+    """[[seconds since the first drip, grams a second]], every FLOW_EVERY to the
+    last drops: the slope of the straight line that best fits the weights
+    around that moment. One weight against the next would be mostly the
+    scale's own jitter. Moments with too few weights, in a gap, are left out."""
+    rows, out = [(t, g) for t, g in readings if 0 <= t <= seconds], []
+    for i in range(int(seconds / FLOW_EVERY) + 1):
+        at = i * FLOW_EVERY
+        near = [(t, g) for t, g in rows if abs(t - at) <= FLOW_OVER / 2]
+        if len(near) < 4 or near[-1][0] - near[0][0] < FLOW_OVER / 3:
+            continue
+        mid_t, mid_g = (sum(column) / len(near) for column in zip(*near))
+        slope = (sum((t - mid_t) * (g - mid_g) for t, g in near)
+                 / sum((t - mid_t) ** 2 for t, _ in near))
+        out.append([at, max(0.0, round(slope, 2))])     # a cup that's still settling can show less than before
+    return out

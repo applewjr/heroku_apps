@@ -429,8 +429,9 @@
 
 {# Shots, newest first, on the Log page (one bag's) and on History, where each
    says its coffee and whether it was a suggestion, and Edit comes back there.
-   `who`: whose page it is, so anyone else's shot says so. #}
-{% macro shot_rows(shots, who, history=False, first=0) %}
+   `who`: whose page it is, so anyone else's shot says so. `poured`: the ids
+   of shots whose drawing opens their pour. #}
+{% macro shot_rows(shots, who, history=False, first=0, poured=()) %}
 <table class="esp-table esp-shots">
     <thead><tr><th>Taste</th><th>Day</th>{% if history %}<th>Coffee</th>{% endif %}<th class="num">Grind</th><th class="num">Dose</th><th class="num">Out</th>{% if history %}<th class="num" data-l="Water">Water</th>{% endif %}<th>Profile</th><th>The shot</th><th class="num">Time</th><th class="num" data-l="Flowing">Flowing</th>{% if history %}<th data-l="Picked">Picked</th>{% endif %}<th>Tasted</th><th></th></tr></thead>
     <tbody>
@@ -448,7 +449,7 @@
         <td class="pc num" data-l="Grams out">{{ '%.1f'|format(s.out_g) }}</td>
         {% if history %}<td class="pc num" data-l="Water">{{ '%.1f'|format(s.temp_f) }}</td>{% endif %}
         <td class="pc" data-l="Profile">{{ s.version }}</td>
-        <td class="esp-took"><svg class="esp-shape" viewBox="0 0 76 30" data-p="{{ s.profile_id }}" data-t="{{ s.total_s or '' }}" data-w="{{ s.drip if s.drip is not none }}" aria-hidden="true"></svg><span class="phone">{% if s.total_s %}{{ s.total_s }} s{% endif %}</span></td>
+        <td class="esp-took">{% if s.id in poured %}<button type="button" class="esp-opens{{ ' untimed' if not s.total_s }}" aria-expanded="false" aria-label="The pour of this shot">{% endif %}<svg class="esp-shape" viewBox="0 0 76 30" data-p="{{ s.profile_id }}" data-t="{{ s.total_s or '' }}" data-w="{{ s.drip if s.drip is not none }}" aria-hidden="true"></svg><span class="phone">{% if s.total_s %}{{ s.total_s }} s{% endif %}</span>{% if s.id in poured %}</button>{% endif %}</td>
         <td class="pc num" data-l="Time">{% if s.total_s %}{{ s.total_s }} s{% endif %}</td>
         <td class="pc num" data-l="Flowing">{% if s.flow_s %}{{ s.flow_s }} s{% endif %}</td>
         {% if history %}<td class="pc" data-l="Picked">{{ picked or '' }}</td>{% endif %}
@@ -513,7 +514,8 @@ const espDraw = (function () {
     }
     document.querySelectorAll('.esp-shape').forEach(shape);
     document.querySelectorAll('.esp-curve[data-p]').forEach(svg => curve(svg));
-    return { shape, curve };
+    const run = (p, total) => curves[p] && line(curves[p], total);
+    return { shape, curve, run, barAt, area, TOP };
 })();
 </script>
 {% endmacro %}

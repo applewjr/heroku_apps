@@ -729,6 +729,10 @@ class _Tables:
                     if 'no such table' in str(e):
                         raise mysql.connector.ProgrammingError(str(e), errno=1146) from e
                     raise
+                except sqlite3.IntegrityError as e:
+                    if 'UNIQUE' in str(e):
+                        raise mysql.connector.IntegrityError(str(e), errno=1062) from e
+                    raise
 
         yield self.conn, Cursor()
 
@@ -778,12 +782,13 @@ FORM = {'form_id': 'abcd1234abcd1234', 'bag_id': '1', 'profile_id': '2', 'grind'
 GETS = ['/espresso', '/espresso/history', '/espresso/setup']
 POSTS = ['/espresso/log', '/espresso/delete', '/espresso/bag', '/espresso/bag_finish', '/espresso/bag_thaw',
          '/espresso/upkeep', '/espresso/upkeep_kind', '/espresso/prep', '/espresso/prep_link', '/espresso/prep_order',
-         '/espresso/profile', '/espresso/profile_active']
+         '/espresso/profile', '/espresso/profile_active', '/espresso/lost_pour']
+DATA = ['/espresso/from_scale?ago=5', '/espresso/shot_pour?shot=1']     # what the pages' scripts ask for
 
 
 def test_nothing_opens_without_the_password(client):
     # conftest.py's fixture fails any of them that reaches the database first.
-    for path in GETS:
+    for path in GETS + DATA:
         assert client.get(path).status_code == 401, path
     for path in POSTS:
         assert client.post(path, data=FORM).status_code == 401, path
