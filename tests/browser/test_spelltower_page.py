@@ -5,6 +5,7 @@ The boards are tests/test_spelltower_boards.py's made-up ones, in its
 in-memory table.
 """
 
+import threading
 from datetime import datetime, timedelta
 
 import pytest
@@ -135,8 +136,51 @@ def test_a_pasted_board_approved_for_yahoo(phone, boards, monkeypatch):     # no
     with page.expect_navigation():
         page.locator('.spt-approve-btn', has_text='Yahoo').click()
     assert 'Approved the Yahoo board' in page.locator('body').inner_text()
-    row = boards.rows[(BOARD, 'admin', today)]
+    row = boards.rows[(BOARD, 'admin:yahoo', today)]
     assert row[rt.SITE] == 'yahoo' and row[rt.ROUTE]
     # Approved, so the next board starts empty.
     assert page.evaluate("localStorage.getItem('spellTowerApproveState_v1')") is None
+    phone.assert_clean()
+
+
+def test_undo_after_a_reload_taps_tiles_on_the_board_without_the_word(phone, boards, monkeypatch):      # noqa: F811
+    _offer(boards)
+    phone.open('/spelltower')
+    page = phone.page
+    page.locator('.spt-shared-pick').first.click()
+    page.locator('#spt-results [data-act="hint"]').wait_for()
+    page.locator('#spt-modes [data-mode="solve"]').click()
+    page.locator('#spt-results [data-act="played"][data-list="route"]').click()
+    page.reload()
+    page.locator('#spt-results .spt-played').wait_for()
+    empty = page.locator('.spt-tile.empty')
+    gone = int(empty.first.get_attribute('data-i'))
+    # The solver's answer for the board without the word is held back.
+    answer, solve = threading.Event(), rt.solve_request
+    monkeypatch.setattr(rt, 'solve_request', lambda data: answer.wait(20) and solve(data))
+    page.locator('#spt-undo').click()
+    assert empty.count() == 0
+    page.locator('.spt-tile[data-i="%d"]' % gone).click()
+    letter = ROWS[gone // 9][gone % 9].upper()
+    assert letter != '_' and page.locator('#spt-trace-word').inner_text() == letter
+    answer.set()
+    phone.settle()
+    phone.assert_clean()
+
+
+def test_how_to_use_and_the_admin_tabs_work_from_the_keyboard(phone, boards, monkeypatch):      # noqa: F811
+    page = phone.page
+    page.set_extra_http_headers(_admin_headers(monkeypatch))
+    phone.open('/spelltower')
+    toggle, body = page.locator('#instructions-toggle'), page.locator('.instructions-body')
+    for key, is_open in (('Enter', True), ('Space', False), ('Enter', True)):
+        toggle.press(key)
+        assert (toggle.get_attribute('aria-expanded'), body.is_visible()) == (str(is_open).lower(), is_open)
+    page.reload()
+    assert toggle.get_attribute('aria-expanded') == 'true' and body.is_visible()
+    phone.open('/spelltower_admin')
+    for name, tab in (('Player Reports', 'reports'), ('Removed Words', 'invalid'), ('Added Words', 'added'),
+                      ("Today's Boards", 'boards')):
+        page.get_by_role('button', name=name, exact=True).press('Enter')
+        assert page.locator('.tab-content:visible').evaluate_all('els => els.map(e => e.id)') == [tab + '-tab']
     phone.assert_clean()

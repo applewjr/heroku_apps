@@ -35,7 +35,8 @@ starts from the best route known (_known).
 
 Memory: the packed word list sits in a file (Lexicon.on_disk), a plan is kept
 as text, and one full search runs at a time. Measured on Linux 2026-12-31:
-about 3 MB kept, and 1 to 4 MB more while a search runs.
+about 3 MB kept, and 1 to 4 MB more while a search runs. A junk board of a few
+repeated letters takes up to 20 (st.MAX_PATHS sees to that).
 
 Word reports work as on /cube_clear (crowd.py): a ✗ on a word SpellTower
 refused, and "add it" for a word a player traced that the list lacks. The
@@ -238,7 +239,7 @@ _plans_lock = threading.Lock()
 # and the site runs one worker (Procfile).
 _search_lock = threading.Lock()
 _quick_lock = threading.Lock()
-# board text -> {'saved': route, 'found': (total, route)}: the best routes
+# board text -> {'saved': route, 'found': (rank, route)}: the best routes
 # known from a starting board, each a list of words as [row, column] cells.
 # 'saved' came with James's approval (its `route` column), 'found' is the
 # best a solve here has met. Every search starts from them, so a plan never
@@ -247,13 +248,20 @@ _known = OrderedDict()
 
 
 def _forget_plans():
+    """After a change to the word list. The routes found go with the plans:
+    one with a word that's gone would outrank every route still good."""
     with _plans_lock:
         _plans.clear()
+        for entry in _known.values():
+            entry.pop('found', None)
+
+
+def _played_text(played):
+    return json.dumps(played, separators=(',', ':'))
 
 
 def _plan_key(board, played, exclude, lexicon):
-    return (st.board_text(board), json.dumps(played, separators=(',', ':')),
-            tuple(sorted(exclude)), getattr(lexicon, 'serial', 0))
+    return (st.board_text(board), _played_text(played), tuple(sorted(exclude)), getattr(lexicon, 'serial', 0))
 
 
 def _remembered(key):
@@ -287,30 +295,43 @@ def _known_from(text, played):
 
 def _learn(text, saved=None, found=None):
     """Remember a route from a starting board: the approval's, or one a solve
-    found, as (total, route), if it beats the last."""
+    found, as (rank, route), if it beats the last. The plans kept for the
+    boards along a new route go, as they were worked out without it: a player
+    following it could be told a lower score after a word than before it."""
+    new = []
     with _plans_lock:
         entry = _known.setdefault(text, {})
         _known.move_to_end(text)
-        if saved is not None:
+        if saved is not None and saved != entry.get('saved'):
             entry['saved'] = saved
+            if saved != entry.get('found', (0, None))[1]:
+                new = saved
         if found is not None and found[0] > entry.get('found', (-1,))[0]:
             entry['found'] = found
+            new = found[1]
+        if new:
+            along = {_played_text(new[:n]) for n in range(len(new) + 1)}
+            for key in [k for k in _plans if k[0] == text and k[1] in along]:
+                del _plans[key]
         while len(_known) > KNOWN_BOARDS:
             _known.popitem(last=False)
 
 
-def plan_for(start, played, exclude, seconds=None, deeper=False, lexicon=None):
+def plan_for(start, played, exclude, seconds=None, deeper=False, lexicon=None, known=()):
     """The plan for the board after the played words: (plan, the played words
     as (word, points), the board now). From the memo, else worked out under
     the search lock (SOLVE_SECONDS, unless `seconds`); a request that can't
     get the lock within WAIT_SECONDS gets a quick plan, not kept. `deeper`
     (James's approval) searches again whatever the memo holds, and waits its
-    turn."""
+    turn. `known` is more routes from that board to start from."""
     seconds = SOLVE_SECONDS if seconds is None else seconds
     lexicon = get_lexicon() if lexicon is None else lexicon
     board, done = _after_played(start, played)
     text = st.board_text(start)
     key = _plan_key(start, played, exclude, lexicon)
+
+    def routes():
+        return _known_from(text, played) + list(known)
 
     plan = None if deeper else _remembered(key)
     if plan is not None:
@@ -319,17 +340,19 @@ def plan_for(start, played, exclude, seconds=None, deeper=False, lexicon=None):
         try:
             plan = None if deeper else _remembered(key)
             if plan is None:
-                plan = st.plan(board, lexicon, word_pop, exclude, seconds, _known_from(text, played))
-                _remember(key, plan)
+                plan = st.plan(board, lexicon, word_pop, exclude, seconds, routes())
                 if all(word in lexicon for word, _points in done):
-                    _learn(text, found=(sum(p for _w, p in done) + plan['points'] + plan['bonus'],
+                    words_played = done + [(step['word'], step['points']) for step in plan['route']]
+                    _learn(text, found=(st.rank(words_played, plan['bonus'], word_pop),
                                         played + [step['path'] for step in plan['route']]))
+                # After _learn, which drops the older plans along the route.
+                _remember(key, plan)
         finally:
             _search_lock.release()
             release_memory()
     else:
         with _quick_lock:
-            plan = st.plan(board, lexicon, word_pop, exclude, 0, _known_from(text, played), st.PASSES[:1])
+            plan = st.plan(board, lexicon, word_pop, exclude, 0, routes(), st.PASSES[:1])
         plan['quick'] = True
     return plan, done, board
 
@@ -374,9 +397,11 @@ BOARD_SOURCES = ('typed', 'edited')
 # Live on /spelltower from launch. False keeps logging boards but offers none
 # (except on /spelltower_admin/board).
 SPELLTOWER_BOARDS_LIVE = True
-# James's approval: a row of its own, with this as its source and its voter
-# hash (a real one is 32 hex characters). One a day for each site. Never a
-# player.
+# James's approval: a row of its own, with this as its source, and this and
+# its site as its voter hash (a real one is 32 hex characters), so one board
+# can be both sites' on a day. One a day for each site. Never a player. The
+# first two approvals (2026-12-31) have no site in the hash, so an approval is
+# always looked up by its source and site.
 APPROVAL = 'admin'
 # How long a day's boards are reused before they're read again, and how long
 # a failed read waits. One gunicorn worker, so the memo is the only copy.
@@ -454,33 +479,40 @@ def store_approval(day, board, site):
     worked."""
     now = pst_now_str()
     with db_cursor() as (conn, cursor), _one_at_a_time(cursor, APPROVAL, day), transaction(conn, cursor):
-        cursor.execute("DELETE FROM spelltower_boards WHERE voter_hash = %s AND played_on = %s "
+        cursor.execute("DELETE FROM spelltower_boards WHERE source = %s AND played_on = %s "
                        "AND site = %s AND board <> %s", (APPROVAL, day, site, board))
         replaced = cursor.rowcount
         cursor.execute(
             """INSERT INTO spelltower_boards (played_on, voter_hash, board, source, site, created_at, updated_at)
                VALUES (%s, %s, %s, %s, %s, %s, %s) AS new
-               ON DUPLICATE KEY UPDATE site = new.site, updated_at = new.updated_at""",
-            (day, APPROVAL, board, APPROVAL, site, now, now))
+               ON DUPLICATE KEY UPDATE updated_at = new.updated_at""",
+            (day, f'{APPROVAL}:{site}', board, APPROVAL, site, now, now))
     return replaced
 
 
 def store_route(day, board, route):
-    """Keep the route the approval's long search found with the approval.
-    Raises."""
+    """Keep the route the approval's long search found with the board's
+    approvals that day. Raises."""
     with db_cursor() as (conn, cursor):
-        cursor.execute("UPDATE spelltower_boards SET route = %s WHERE board = %s AND voter_hash = %s "
+        cursor.execute("UPDATE spelltower_boards SET route = %s WHERE board = %s AND source = %s "
                        "AND played_on = %s", (json.dumps(route, separators=(',', ':')), board, APPROVAL, day))
         conn.commit()
 
 
-def remove_approval(board, day):
-    """Take back James's approval of this board for `day`; players' rows,
-    and his approvals of it on other days, stay. Returns how many rows
-    went."""
+def saved_routes(board):
+    """The routes saved with this board's approvals, on any day. Raises."""
+    rows = _fetch("SELECT route FROM spelltower_boards WHERE board = %s AND source = %s AND route IS NOT NULL",
+                  (board, APPROVAL))
+    return [route for route in (_saved_route(row[0]) for row in rows) if route]
+
+
+def remove_approval(board, day, site):
+    """Take back James's approval of this board for `day` as `site`'s;
+    players' rows, the other site's approval, and his approvals of it on
+    other days, stay. Returns how many rows went."""
     with db_cursor() as (conn, cursor):
-        cursor.execute("DELETE FROM spelltower_boards WHERE board = %s AND voter_hash = %s AND played_on = %s",
-                       (board, APPROVAL, day))
+        cursor.execute("DELETE FROM spelltower_boards WHERE board = %s AND source = %s AND played_on = %s "
+                       "AND site = %s", (board, APPROVAL, day, site))
         removed = cursor.rowcount
         conn.commit()
     return removed
@@ -517,12 +549,14 @@ def _saved_route(text):
 def consensus(rows):
     """What one board's rows from one day add up to: board, rows, players
     (networks), why (None when settled by an approval or SERVE_NETWORKS
-    players), approved, site (by name, None if not said), route (saved with
-    the approval, or None), last_update."""
-    approval = next((row for row in rows if row[SOURCE] == APPROVAL), None)
+    players), approved, sites (the SITE_NAMES keys it's approved for), site
+    (their names, None without one), route (saved with an approval, or None),
+    last_update."""
+    approvals = [row for row in rows if row[SOURCE] == APPROVAL]
+    sites = [site for site in SITE_NAMES if any(row[SITE] == site for row in approvals)]
     players = len(_networks(rows))
     short = SERVE_NETWORKS - players
-    why = None if approval or short <= 0 else f'needs {short} more player{"s" if short != 1 else ""}'
+    why = None if approvals or short <= 0 else f'needs {short} more player{"s" if short != 1 else ""}'
     if _text_board(rows[0][BOARD]) != rows[0][BOARD]:
         # A damaged row (only a hand edit could store one): shown on the
         # admin page to remove, never offered.
@@ -532,9 +566,10 @@ def consensus(rows):
         'rows': _rows(rows[0][BOARD]),
         'players': players,
         'why': why,
-        'approved': approval is not None,
-        'site': SITE_NAMES.get(approval[SITE]) if approval else None,
-        'route': _saved_route(approval[ROUTE]) if approval else None,
+        'approved': bool(approvals),
+        'sites': sites,
+        'site': ' and '.join(SITE_NAMES[site] for site in sites) or None,
+        'route': next(filter(None, (_saved_route(row[ROUTE]) for row in approvals)), None),
         'last_update': max(row[UPDATED] for row in rows),
     }
 
@@ -559,9 +594,9 @@ def todays_boards(rows, day):
     groups.sort(key=lambda g: (-g['players'], g['board']))
 
     ready = [g for g in groups if g['why'] is None]
-    names = list(SITE_NAMES.values())
+    names = list(SITE_NAMES)
     offered = (sorted((g for g in ready if g['approved']),
-                      key=lambda g: names.index(g['site']) if g['site'] in names else len(names))
+                      key=lambda g: names.index(g['sites'][0]) if g['sites'] else len(names))
                + [g for g in ready if not g['approved']])
     boards = crowd.serve_top(offered, TODAYS_BOARDS_MAX,
                              lambda g: {'rows': g['rows'], 'approved': g['approved'], 'site': g['site']})
@@ -857,9 +892,11 @@ def spelltower_admin_board():
 
 def _warm(day, text):
     """Work out an approved board's route with the admin budget, for players
-    to get from the memo, and store it with the approval. Returns the plan."""
+    to get from the memo, and store it with the approval. It starts from the
+    routes saved with this board before, so it never stores a worse one.
+    Returns the plan."""
     plan, _done, _board = plan_for(st.parse_board(_rows(text)), [], frozenset(),
-                                   seconds=ADMIN_SOLVE_SECONDS, deeper=True)
+                                   seconds=ADMIN_SOLVE_SECONDS, deeper=True, known=saved_routes(text))
     if plan['route'] and not plan.get('quick'):
         store_route(day, text, [step['path'] for step in plan['route']])
     return plan
@@ -910,22 +947,23 @@ def spelltower_approve_typed_board():
 @bp.route(ADMIN + '/unapprove_board', methods=['POST'])
 @auth.login_required
 def spelltower_unapprove_board():
-    """Undo James's approval of a board for one day: the players' boards
-    decide again, and none of them is touched."""
+    """Undo James's approval of a board for one day, as one site's: the
+    players' boards decide again, and none of them is touched."""
     board = _text_board(request.form.get('board', ''))
     played_on = request.form.get('played_on', '')
     day = parse_iso_day(played_on) if _DATE.fullmatch(played_on) else None
-    if board is None or day is None:
+    site = _site(request.form.get('site'))
+    if board is None or day is None or site is None:
         return _back(error='Not a board')
     try:
-        removed = remove_approval(board, day)
+        removed = remove_approval(board, day, site)
     except Exception as e:
         print(f"Error undoing spelltower approval: {e}")
         return _back(error='Database error')
     if not removed:
-        return _back(error='That board was not approved that day')
+        return _back(error=f'That board was not approved for {SITE_NAMES[site]} that day')
     _forget_boards()
-    return _back(success="Approval undone: the players' boards decide again")
+    return _back(success=f"{SITE_NAMES[site]} approval undone: the players' boards decide again")
 
 
 @bp.route(ADMIN + '/remove_board', methods=['POST'])

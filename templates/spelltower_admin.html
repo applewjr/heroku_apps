@@ -40,6 +40,14 @@
 
 .mini-grid summary { cursor: pointer; }
 
+/* The tabs are buttons, for the keyboard: the shared tab look, not a
+   button's own font and colour. */
+button.tab-button {
+    font-family: inherit;
+    color: inherit;
+    line-height: inherit;
+}
+
 .approve-sites {
     display: flex;
     flex-direction: column;
@@ -105,10 +113,10 @@
     </div>
 
     <div class="tab-container">
-        <div class="tab-button{% if active_tab == 'boards' %} active{% endif %}" onclick="showTab(event, 'boards')">Today's Boards</div>
-        <div class="tab-button{% if active_tab == 'reports' %} active{% endif %}" onclick="showTab(event, 'reports')">Player Reports</div>
-        <div class="tab-button{% if active_tab == 'invalid' %} active{% endif %}" onclick="showTab(event, 'invalid')">Removed Words</div>
-        <div class="tab-button{% if active_tab == 'added' %} active{% endif %}" onclick="showTab(event, 'added')">Added Words</div>
+        <button type="button" class="tab-button{% if active_tab == 'boards' %} active{% endif %}" onclick="showTab(event, 'boards')">Today's Boards</button>
+        <button type="button" class="tab-button{% if active_tab == 'reports' %} active{% endif %}" onclick="showTab(event, 'reports')">Player Reports</button>
+        <button type="button" class="tab-button{% if active_tab == 'invalid' %} active{% endif %}" onclick="showTab(event, 'invalid')">Removed Words</button>
+        <button type="button" class="tab-button{% if active_tab == 'added' %} active{% endif %}" onclick="showTab(event, 'added')">Added Words</button>
     </div>
 
     <!-- Today's Boards Tab -->
@@ -118,7 +126,7 @@
             <details class="admin-help"><summary>How boards are served</summary>
                 <p class="crowd-note">Puzzmo and Yahoo each have their own board every day. The game day is Puzzmo's: the date in America/Chicago, for every player, so both new boards start at midnight Central (10pm Pacific). A board a player started before midnight and logged after it counts for the day they started it, if that was yesterday.</p>
                 <p class="crowd-note">A full board of 117 tiles is logged once a player solves it; boards from partway through a game never are. It's served once {{ serve_networks }} players enter the same board that day, stars and blank tiles included. Players on one network count as one. A board loaded from today's boards counts only once it's changed. Served are the boards offered that day: your approvals first, then boards the players settled, most players first, at most {{ todays_boards_max }}. For the first {{ yesterday_hours }} hours of a day, yesterday's are offered after them, labelled as yesterday's.</p>
-                <p class="crowd-note">Approve: enter your game's board with Enter your board below, or press Approve for its game on a board here. One board a day for each game: approving another replaces it. Approving also searches longer for the board's route (about {{ admin_seconds }} seconds) and saves it, so players start from the best one found. Undo takes that day's approval back and leaves the players' boards alone. Remove deletes that day's entries of the board, approvals too. Click a board to open it in the board editor.</p>
+                <p class="crowd-note">Approve: enter your game's board with Enter your board below, or press Approve for its game on a board here. One board a day for each game: approving another replaces it. A board can be approved for both. Approving also searches longer for the board's route (about {{ admin_seconds }} seconds) and saves it, so players start from the best one found. Undo takes that game's approval back for that day and leaves the players' boards alone. Remove deletes that day's entries of the board, approvals too. Click a board to open it in the board editor.</p>
                 <p class="crowd-note">On a board, a gold letter is a star tile and a grey square a blank tile. Route shows the solver's answer for the board once it has been worked out in this process (by your approval, or a player's solve); after a restart it shows again with the next solve.</p>
             </details>
         </div>
@@ -168,23 +176,25 @@
                         {{ g.last_update.strftime('%m-%d %H:%M') }}
                     </td>
                     <td>
-                        {% if g.approved %}
-                        <span class="status-served">Approved{% if g.site %} for {{ g.site }}{% endif %}</span><br>
+                        {% for site in g.sites %}
+                        <span class="status-served">Approved for {{ sites[site] }}</span><br>
                         <form method="POST" action="/spelltower_admin/unapprove_board" class="remove-form"
-                              onsubmit="return confirm('Undo your approval of this board for {{ day_text }}?')">
+                              onsubmit="return confirm('Undo your {{ sites[site] }} approval of this board for {{ day_text }}?')">
                             <input type="hidden" name="board" value="{{ g.board }}">
                             <input type="hidden" name="played_on" value="{{ day_text }}">
+                            <input type="hidden" name="site" value="{{ site }}">
                             {{ keep_view() }}
                             <button type="submit" class="btn btn-secondary">Undo</button>
-                        </form>
-                        {% else %}
+                        </form><br>
+                        {% endfor %}
+                        {% if g.sites|length < sites|length %}
                         <form method="POST" action="/spelltower_admin/approve_typed_board" class="remove-form"
                               onsubmit="return confirm('Serve this board to every player on {{ day_text }}? Working out its route takes up to half a minute.')">
                             <input type="hidden" name="board" value="{{ g.board }}">
                             <input type="hidden" name="played_on" value="{{ day_text }}">
                             {{ keep_view() }}
                             <span class="approve-sites">
-                                {% for site, name in sites.items() %}
+                                {% for site, name in sites.items() if site not in g.sites %}
                                 <button type="submit" name="site" value="{{ site }}" class="btn btn-success">Approve for {{ name }}</button>
                                 {% endfor %}
                             </span>

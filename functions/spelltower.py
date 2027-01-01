@@ -86,6 +86,13 @@ LONE_COST = 8.0
 # Boards whose words are found at once. More is a little faster and takes more
 # memory: on Linux (2026-12-31) a solve's own peak is about 2 MB at 2, 3 at 6.
 BATCH = 2
+# The most paths _find_words follows at once. Real-looking towers need up to
+# 6,000 a board and ones of only seven common letters 11,000, so this never
+# touches a real one. A made-up board of a few repeated letters has millions,
+# and took 470 MB before this cap (2026-12-31).
+MAX_PATHS = 24000
+# The first run may go on this long when its time is up sooner.
+FIRST_RUN_SECONDS = 5.0
 # No route is longer than this.
 MAX_WORDS = CELLS // MIN_WORD
 # How many of the biggest single words plan() lists for each board.
@@ -415,12 +422,14 @@ def _count(pair, bits, at):
 
 def _find_words(boards, lexicon, banned=None):
     """Every way to trace every word on these boards (N x CELLS), as a list of
-    one dict per word length: `at` (which board), `path` (tile numbers), `low`
+    one dict per word length: `at` (which board), `node` (the word's, in the
+    list), `path` (tile numbers), `low`
     and `high` (the bits of the tiles it clears), `value` (what those are
     worth together), `points`, `stars` (how many it clears) and `rare`.
 
     All the boards' paths grow together, a letter at a time, each step one
-    numpy pass over every path so far."""
+    numpy pass over every path so far. Past MAX_PATHS, an even spread of them
+    goes on, so the words of a board made to have millions aren't all found."""
     n = len(boards)
     codes = boards & 31
     letters = np.zeros((n, CELLS + 1), np.uint8)
@@ -460,6 +469,9 @@ def _find_words(boards, lexicon, banned=None):
         code = code.ravel()[go].astype(np.uint32)
         free = ((low[came] & _BIT[0][tile]) | (high[came] & _BIT[1][tile])) == 0
         came, tile, code = came[free], tile[free], code[free]
+        if len(tile) > MAX_PATHS:
+            some = np.linspace(0, len(tile) - 1, MAX_PATHS).astype(np.int64)
+            came, tile, code = came[some], tile[some], code[some]
         node = lexicon.child(node[came], code)
         at = at[came]
         low, high = low[came] | _BIT[0][tile], high[came] | _BIT[1][tile]
@@ -484,7 +496,7 @@ def _find_words(boards, lexicon, banned=None):
                         for half, used in ((0, low), (1, high)))
         value = sum(_count(cleared, digits[k], on) << k for k in range(4))
         in_word = _count((low[ends], high[ends]), stars, on)
-        found.append({'at': on, 'path': path, 'low': cleared[0], 'high': cleared[1], 'value': value,
+        found.append({'at': on, 'node': node[ends], 'path': path, 'low': cleared[0], 'high': cleared[1], 'value': value,
                       'points': value * length * (1 + in_word), 'stars': _count(cleared, stars, on),
                       'rare': (lexicon.mask[node[ends]] & Lexicon.RARE) > 0})
     return found
@@ -506,9 +518,15 @@ def _path_of(found, i):
 
 ##### the search #####
 
+def rank(scored, bonus, popularity):
+    """What routes are compared by: the points of its words, `scored` as
+    (word, points), a rare one's counted at RARE_KEEP, and the end bonus."""
+    return bonus + sum(points * (RARE_KEEP if popularity.get(word, 0.0) < RARE_ZIPF else 1)
+                       for word, points in scored)
+
+
 class _Best:
-    """The best route so far. `rank` is what routes are compared by: the
-    points, with a rare word's counted at RARE_KEEP, and the end bonus."""
+    """The best route so far, and its rank (see rank())."""
 
     def __init__(self):
         self.rank = -1.0
@@ -518,7 +536,7 @@ class _Best:
 def _beam(board, lexicon, banned, width, per_value, deadline, best):
     """One run of the search from `board`: keeps `width` boards after each
     word and puts the best route it meets in `best`. False if the clock
-    stopped it.
+    stopped it, which it never does before there is a route.
 
     A board is ranked by its route's points, plus `per_value` for each point
     of tile value still on it and STAR_WORTH for each star, less LONE_COST for
@@ -532,7 +550,7 @@ def _beam(board, lexicon, banned, width, per_value, deadline, best):
     for _ in range(MAX_WORDS):
         kept = []
         for start in range(0, len(layer), BATCH):
-            if _clock() > deadline:
+            if best.route and _clock() > deadline:
                 return False
             boards = layer[start:start + BATCH]
             found = _find_words(boards, lexicon, banned)
@@ -634,17 +652,11 @@ def _biggest(board, lexicon, banned, popularity):
     found = _find_words(board[None, :], lexicon, banned)
     if not found:
         return []
-    points = _pick(found, 'points')
-    out, seen = [], set()
-    for i in np.argsort(-points, kind='stable').tolist():
-        path = _path_of(found, i)
-        word = _spell(board, path)
-        if word not in seen:
-            seen.add(word)
-            out.append(_step(board, path, popularity)[0])
-            if len(out) == TOP_WORDS:
-                break
-    return out
+    order = np.argsort(-_pick(found, 'points'), kind='stable')
+    # Where each word comes first in that order.
+    _nodes, first = np.unique(_pick(found, 'node')[order], return_index=True)
+    return [_step(board, _path_of(found, i), popularity)[0]
+            for i in order[np.sort(first)[:TOP_WORDS]].tolist()]
 
 
 def plan(board, lexicon, popularity=None, exclude=frozenset(), seconds=2.0, known=(), passes=PASSES):
@@ -681,11 +693,11 @@ def plan(board, lexicon, popularity=None, exclude=frozenset(), seconds=2.0, know
         fits = _replay(board, paths, lexicon, exclude)
         if fits and fits[1] > best.rank:
             best.route, best.rank = fits
-    # The first run is finished whatever the clock says: without it there is
-    # nothing to show.
+    # The first run has FIRST_RUN_SECONDS even with no time left: without it
+    # there is little to show.
     for i, (width, per_value) in enumerate(passes):
-        if not _beam(board, lexicon, banned, width, per_value,
-                     start + seconds if i or best.route else float('inf'), best):
+        limit = seconds if i or best.route else max(seconds, FIRST_RUN_SECONDS)
+        if not _beam(board, lexicon, banned, width, per_value, start + limit, best):
             break
         if _clock() > start + seconds:
             break

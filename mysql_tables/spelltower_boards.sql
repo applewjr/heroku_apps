@@ -18,11 +18,12 @@ SET SESSION lock_wait_timeout = 5;
 
 -- One row per (board, player, date). A "player" is an HMAC of the visitor's
 -- IP (crowd.player_hash), never the IP itself; an approval is a row of its
--- own with 'admin' in its place, one a date for each site.
+-- own with 'admin:<site>' in its place, one a date for each site, so the key
+-- below lets one board be both sites' on a date.
 CREATE TABLE spelltower_boards (
     id              INT            NOT NULL AUTO_INCREMENT,
     played_on       DATE           NOT NULL,   -- Puzzmo's date (America/Chicago) the board was played
-    voter_hash      VARCHAR(40)    NOT NULL,   -- crowd.player_hash, or 'admin' on an approval
+    voter_hash      VARCHAR(40)    NOT NULL,   -- crowd.player_hash, or 'admin:puzzmo' / 'admin:yahoo' on an approval
     prefix_hash     CHAR(32)       NULL,       -- crowd.prefix_hash (the player's network), NULL on approvals
     -- The 117 starting tiles, 13 rows top first, '/' between rows: the
     -- board's identity. A small letter is a star tile and _ a blank one, so

@@ -584,7 +584,8 @@
 {# The date on an approve form, starting on tomorrow (Pacific): James enters
    the next day's board, not the current one (2026-12-31). A tab left open
    overnight still holds the day it was loaded for, which by then is the board
-   being served, so an untouched date moves on when he comes back to the form. #}
+   being served, so an untouched date moves on when he comes back to the form.
+   Once any letter is in, the date stays: it's that board's. #}
 {% macro approve_date(tomorrow) %}
 <label>Date <input type="date" name="played_on" id="approve-day" value="{{ tomorrow.isoformat() }}" autocomplete="off" required></label>
 <script>
@@ -592,6 +593,7 @@
     var box = document.getElementById('approve-day');
     box.form.addEventListener('focusin', function() {
         if (box.value !== box.defaultValue) return;     // a date he picked
+        if ([].some.call(box.form.querySelectorAll('input[type=text]'), function(i) { return i.value.trim(); })) return;
         var p = {};
         new Intl.DateTimeFormat('en-US', {timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit'})
             .formatToParts(new Date()).forEach(function(x) { p[x.type] = x.value; });

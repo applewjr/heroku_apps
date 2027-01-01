@@ -65,27 +65,31 @@ class MemoryBoards:
         self.rows[(board, voter, day)] = (board, source, voter, day, self.tick(), prefix, None, None)
 
     def approve(self, day, board, site):
-        replaced = [k for k, row in self.rows.items() if k[1] == 'admin' and k[2] == day and row[6] == site and k[0] != board]
-        for k in replaced:
-            del self.rows[k]
-        self.rows[(board, 'admin', day)] = (board, 'admin', 'admin', day, self.tick(), None, site, None)
-        return len(replaced)
+        replaced = self._drop(lambda k, row: row[1] == 'admin' and k[2] == day and row[6] == site and k[0] != board)
+        key = (board, f'admin:{site}', day)
+        route = self.rows[key][7] if key in self.rows else None
+        self.rows[key] = (board, 'admin', key[1], day, self.tick(), None, site, route)
+        return replaced
 
     def route(self, day, board, route):
-        key = (board, 'admin', day)
-        self.rows[key] = self.rows[key][:7] + (json.dumps(route),)
+        for key, row in self.rows.items():
+            if key[0] == board and key[2] == day and row[1] == 'admin':
+                self.rows[key] = row[:7] + (json.dumps(route),)
 
-    def _drop(self, keep):
-        gone = [k for k in self.rows if not keep(k)]
+    def saved_routes(self, board):
+        return [json.loads(row[7]) for key, row in self.rows.items() if key[0] == board and row[7]]
+
+    def _drop(self, which):
+        gone = [k for k, row in self.rows.items() if which(k, row)]
         for k in gone:
             del self.rows[k]
         return len(gone)
 
-    def unapprove(self, board, day):
-        return self._drop(lambda k: not (k[0] == board and k[1] == 'admin' and k[2] == day))
+    def unapprove(self, board, day, site):
+        return self._drop(lambda k, row: k[0] == board and row[1] == 'admin' and k[2] == day and row[6] == site)
 
     def remove(self, board, day):
-        return self._drop(lambda k: not (k[0] == board and k[2] == day))
+        return self._drop(lambda k, row: k[0] == board and k[2] == day)
 
     def logged_between(self, first, last):
         return [row for k, row in self.rows.items() if first <= k[2] <= last]
@@ -99,6 +103,7 @@ def boards(monkeypatch):
     monkeypatch.setattr(rt, 'store_board', memory.store)
     monkeypatch.setattr(rt, 'store_approval', memory.approve)
     monkeypatch.setattr(rt, 'store_route', memory.route)
+    monkeypatch.setattr(rt, 'saved_routes', memory.saved_routes)
     monkeypatch.setattr(rt, 'remove_approval', memory.unapprove)
     monkeypatch.setattr(rt, 'remove_board', memory.remove)
     monkeypatch.setattr(rt, 'rows_logged_between', memory.logged_between)
@@ -495,7 +500,7 @@ def test_the_approvals_route_outlives_a_restart(client, boards, monkeypatch):
 
     import routes.spelltower as rt
     _approve(client, _admin_headers(monkeypatch))
-    saved = json.loads(boards.rows[(BOARD, 'admin', DAY)][7])
+    [saved] = boards.saved_routes(BOARD)
     good = rt.known_plan(st.parse_board(ROWS))
     assert saved == [s['path'] for s in good['route']]
     # A new process, with no time to search: the saved route is still there.
@@ -506,10 +511,74 @@ def test_the_approvals_route_outlives_a_restart(client, boards, monkeypatch):
     assert plan['points'] + plan['bonus'] >= good['points'] + good['bonus']
 
 
+def _searching(monkeypatch, width):
+    """Every search is one narrow run, so a better route can be planted."""
+    import routes.spelltower as rt
+    real = st.plan
+    monkeypatch.setattr(rt.st, 'plan', lambda *args: real(*args[:6], passes=((width, 0.0),)))
+    return real
+
+
+def _rank(plan):
+    from data import word_pop
+    return st.rank([(s['word'], s['points']) for s in plan['route']], plan['bonus'], word_pop)
+
+
+def _restart(monkeypatch):
+    from collections import OrderedDict
+
+    import routes.spelltower as rt
+    monkeypatch.setattr(rt, '_plans', OrderedDict())
+    monkeypatch.setattr(rt, '_known', OrderedDict())
+    rt._forget_boards()
+
+
+def _good_plan(real):
+    from data import word_pop
+    return real(st.parse_board(ROWS), _lexicon(), word_pop, seconds=1)
+
+
+def test_approving_again_keeps_the_better_route(client, boards, monkeypatch):
+    good = _good_plan(_searching(monkeypatch, 1))
+    auth = _admin_headers(monkeypatch)
+    _approve(client, auth)
+    boards.route(DAY, BOARD, [s['path'] for s in good['route']])
+    _restart(monkeypatch)
+    # For another day, and the other game: the route is the board's.
+    for day, site in ((DAY, 'puzzmo'), (DAY + timedelta(days=1), 'yahoo')):
+        _approve(client, auth, day=day, site=site)
+        [row] = [row for key, row in boards.rows.items() if key[2] == day]
+        assert json.loads(row[7]) == [s['path'] for s in good['route']]
+
+
+def test_a_better_route_found_later_replaces_the_plans_along_it(client, boards, monkeypatch):
+    import routes.spelltower as rt
+    good = _good_plan(_searching(monkeypatch, 1))
+    first = good['route'][0]
+    elsewhere = _solve(client, played=[PATH])['plan']
+    # Worked out before the better route was known, by a weak search.
+    weak = _solve(client, played=[first['path']])['plan']
+    rest = dict(good, route=good['route'][1:])
+    assert _rank(weak) < _rank(rest)
+    boards.approve(DAY, BOARD, 'puzzmo')
+    boards.route(DAY, BOARD, [s['path'] for s in good['route']])
+    rt._forget_boards()
+    assert _rank(_solve(client)['plan']) >= _rank(good)
+    assert _rank(_solve(client, played=[first['path']])['plan']) >= _rank(rest)
+    # A board off the route keeps its plan, and nothing is dropped twice.
+    calls = []
+    plan = rt.st.plan
+    monkeypatch.setattr(rt.st, 'plan', lambda *args: calls.append(1) or plan(*args))
+    assert _solve(client, played=[PATH])['plan'] == elsewhere
+    _solve(client), _solve(client, played=[first['path']])
+    assert calls == []
+
+
 @pytest.mark.parametrize('saved', ['not json', '5', '[5]', '[[[0,0],[5,5],[9,9]]]', '{"a":1}'])
 def test_a_damaged_saved_route_costs_nothing(client, boards, monkeypatch, saved):
     boards.approve(DAY, BOARD, 'puzzmo')
-    boards.rows[(BOARD, 'admin', DAY)] = boards.rows[(BOARD, 'admin', DAY)][:7] + (saved,)
+    key = (BOARD, 'admin:puzzmo', DAY)
+    boards.rows[key] = boards.rows[key][:7] + (saved,)
     assert _todays(client) == [_served(site='Puzzmo')]
     _replay(ROWS, _solve(client))
 
@@ -528,14 +597,33 @@ def test_undo_is_for_one_day_and_remove_takes_everything_that_day(client, boards
     _approve(client, auth)
     _approve(client, auth, day=DAY + timedelta(days=1))
     _log(client, 1)
-    form = {'board': BOARD, 'played_on': DAY.isoformat()}
+    form = {'board': BOARD, 'played_on': DAY.isoformat(), 'site': 'puzzmo'}
     resp = client.post('/spelltower_admin/unapprove_board', headers=auth, data=form)
     assert 'success=' in resp.headers['Location']
-    assert {(k[1] == 'admin', k[2]) for k in boards.rows} == {(True, DAY + timedelta(days=1)), (False, DAY)}
+    assert {(row[1], k[2]) for k, row in boards.rows.items()} == {('admin', DAY + timedelta(days=1)), ('typed', DAY)}
     resp = client.post('/spelltower_admin/unapprove_board', headers=auth, data=form)
     assert 'not+approved' in resp.headers['Location']
     resp = client.post('/spelltower_admin/remove_board', headers=auth, data=form)
     assert 'Removed+1+entry' in resp.headers['Location']
+
+
+def test_one_board_can_be_both_games_on_a_day(client, boards, monkeypatch):
+    auth = _admin_headers(monkeypatch)
+    _log(client, 1)
+    _log(client, 1)
+    # As the first approvals were stored, with no site in the voter.
+    boards.rows[(BOARD, 'admin', DAY)] = (BOARD, 'admin', 'admin', DAY, boards.tick(), None, 'puzzmo', None)
+    assert _todays(client) == [_served(site='Puzzmo')]
+    html = client.get('/spelltower_admin', headers=auth).get_data(as_text=True)
+    assert 'Approved for Puzzmo' in html and 'Approve for Yahoo' in html and 'Approve for Puzzmo' not in html
+    _approve(client, auth, site='yahoo')
+    assert _todays(client) == [_served(site='Puzzmo and Yahoo')]
+    form = {'board': BOARD, 'played_on': DAY.isoformat(), 'site': 'puzzmo'}
+    resp = client.post('/spelltower_admin/unapprove_board', headers=auth, data=form)
+    assert 'Puzzmo+approval+undone' in resp.headers['Location']
+    assert _todays(client) == [_served(site='Yahoo')]
+    # The player's own row is still one.
+    assert [row[1] for row in boards.rows.values()].count('typed') == 1
 
 
 def test_the_admin_page_shows_each_day_and_known_routes(client, boards, monkeypatch):
@@ -611,9 +699,9 @@ def test_the_writes_say_what_they_mean(monkeypatch):
     rt.store_approval(DAY, BOARD, 'yahoo')
     # Only that game's other approval that day goes.
     [(sql, params)] = db.statements('DELETE FROM spelltower_boards')
-    assert 'site = %s AND board <> %s' in sql and params == ('admin', DAY, 'yahoo', BOARD)
+    assert 'source = %s' in sql and 'site = %s AND board <> %s' in sql and params == ('admin', DAY, 'yahoo', BOARD)
     sql, params = db.statements('INSERT INTO spelltower_boards')[-1]
-    assert params[:5] == (DAY, 'admin', BOARD, 'admin', 'yahoo') and sql.count('%s') == len(params)
+    assert params[:5] == (DAY, 'admin:yahoo', BOARD, 'admin', 'yahoo') and sql.count('%s') == len(params)
     assert [s.split(' ')[0] for s, _ in db.executed[-5:]] == ['SELECT', 'START', 'DELETE', 'INSERT', 'SELECT']
     failing = _ScriptedDB(answers=dict(FREE), fail='INSERT INTO spelltower_boards')
     monkeypatch.setattr(rt, 'db_cursor', failing)
@@ -623,8 +711,8 @@ def test_the_writes_say_what_they_mean(monkeypatch):
     monkeypatch.setattr(rt, 'db_cursor', db)
     rt.store_route(DAY, BOARD, [PATH])
     assert db.executed[-1][1] == (json.dumps([PATH], separators=(',', ':')), BOARD, 'admin', DAY)
-    assert rt.remove_approval(BOARD, DAY) == 1
-    assert db.executed[-1][1] == (BOARD, 'admin', DAY)
+    assert rt.remove_approval(BOARD, DAY, 'yahoo') == 1
+    assert 'source = %s' in db.executed[-1][0] and db.executed[-1][1] == (BOARD, 'admin', DAY, 'yahoo')
     assert rt.remove_board(BOARD, DAY) == 1
     assert db.executed[-1][1] == (BOARD, DAY)
     rt.rows_logged_between(DAY, DAY)

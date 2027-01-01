@@ -5,6 +5,7 @@ made up, and the words are a short list of plain dictionary words, never a
 real puzzle's."""
 
 import random
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -316,10 +317,25 @@ def test_a_known_route_is_kept_unless_a_better_one_is_found():
 def test_the_clock_stops_the_search(monkeypatch):
     # A clock that moves a second each time it's read: the plan ends wherever
     # the time runs out, with a route that works.
-    for budget in (1, 5, 60):
+    for budget in (0, 1, 5, 60):
         ticks = iter(range(100_000))
         monkeypatch.setattr(st, '_clock', lambda: next(ticks))
         _check(_full(5), st.plan(_full(5), LEX, COMMON, seconds=budget))
+        assert next(ticks) <= max(budget, st.FIRST_RUN_SECONDS) + 5
+
+
+@pytest.mark.parametrize('rows', [('ATATATATA', 'TATATATAT'), ('NSNSNSNSN', 'ESESESESE', 'SLSLSLSLS', 'EEEEEEEEE')])
+def test_a_board_made_to_have_millions_of_words_stays_small(spelltower_lexicon, rows):
+    # The second took 470 MB before MAX_PATHS, on a dyno of 512.
+    board = st.parse_board([rows[r % len(rows)] for r in range(13)])
+    tracemalloc.start()
+    try:
+        plan = st.plan(board, spelltower_lexicon, seconds=0, passes=st.PASSES[:1])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    _check(board, plan, spelltower_lexicon)
+    assert plan['route'] and peak < 40e6
 
 
 def test_rare_words_are_tagged_and_count_for_less():
