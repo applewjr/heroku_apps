@@ -13,6 +13,9 @@ esprima==4.0.1
 # Drives Chrome for tests/browser (pytest tests/browser --no-cov). It carries
 # its own driver, so no Node install, and uses the Chrome already installed.
 playwright==1.66.0
+# Runs the tests side by side: `-n 4`, as CI does (.github/workflows/tests.yml).
+# A plain `pytest` still runs them one at a time.
+pytest-xdist==3.9.0
 
 # Installed by pytest and pytest-cov (packaging is pinned in requirements.txt).
 coverage==7.17.5
@@ -20,3 +23,5 @@ iniconfig==2.3.1
 pluggy==1.7.0
 # Installed by playwright.
 greenlet==3.5.6
+# Installed by pytest-xdist.
+execnet==2.1.2

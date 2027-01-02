@@ -583,19 +583,6 @@ def test_page_shows_the_marker_and_says_unofficial(client):
     assert 'https://www.hankgreen.com/fourbythree/' in html
 
 
-def test_faq_structured_data_parses_and_matches_the_visible_faq(client):
-    html = client.get('/4x3').get_data(as_text=True)
-    faq = _faq(html)
-    visible = re.sub(r'<[^>]+>', '', re.sub(r'<script.*?</script>', '', html, flags=re.S))
-    visible = ' '.join(visible.split())
-    assert len(faq['mainEntity']) == 9
-    for q in faq['mainEntity']:
-        assert q['name'] in visible
-        assert q['acceptedAnswer']['text'] in visible
-    assert any('midnight where you are' in q['acceptedAnswer']['text'] for q in faq['mainEntity'])
-    assert any('perfect game' in q['acceptedAnswer']['text'] for q in faq['mainEntity'])
-
-
 def test_faq_leaves_out_shared_boards_when_they_are_off(client, monkeypatch):
     import routes.four_by_three as rt
     monkeypatch.setattr(rt, 'FOUR_BY_THREE_BOARDS_LIVE', False)

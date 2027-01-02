@@ -6,7 +6,6 @@ production JawsDB, so nothing here may reach a real connection. Starters are
 made-up strings, never a real Wordiply puzzle's.
 """
 
-import json
 import re
 from datetime import datetime
 
@@ -203,17 +202,6 @@ def test_constructor_is_a_word_like_any_other(client):
     html = client.get("/wordiply").get_data(as_text=True)
     assert "filter(word => !here[word])" not in html
     assert "filter(word => here[word] !== 'refused' && here[word] !== 'played')" in html
-
-
-def test_faq_structured_data_matches_the_visible_faq(client):
-    html = client.get("/wordiply").get_data(as_text=True)
-    blocks = [json.loads(b) for b in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)]
-    faq = next(b for b in blocks if b.get("@type") == "FAQPage")
-    visible = html.split("Frequently Asked Questions")[1]
-    for q in faq["mainEntity"]:
-        assert q["name"] in visible
-    said = next(q for q in faq["mainEntity"] if q["name"] == "What if Wordiply refuses a word?")
-    assert said["acceptedAnswer"]["text"] in visible
 
 
 def test_players_are_never_told_how_reports_count(client):

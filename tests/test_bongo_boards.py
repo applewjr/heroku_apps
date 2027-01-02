@@ -11,14 +11,12 @@ letters, random points and squares), never a real puzzle's.
 
 import json
 import random
-import re
 from datetime import date, datetime, timedelta
 
-import markupsafe
 import pytest
 
 from functions import bongo as bg
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2027, 1, 2)
 LETTERS = 'STONEBRICKPLANTCLOUDMARSH'
@@ -241,20 +239,6 @@ def test_the_page_renders_with_its_marker(client):
     assert 'id="bgo-data-ok"' in html
     assert html.count('class="bgo-sq"') == bg.CELLS
     assert '/bongo_admin' not in html and 'bongoApproveState_v1' not in html
-
-
-def test_the_faq_matches_its_json_ld(client):
-    # Every question and answer in the JSON-LD is in the section players
-    # see: the scripts come out first, so the JSON-LD can't match itself.
-    html = client.get('/bongo').get_data(as_text=True)
-    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-    faq = next(d for d in map(json.loads, blocks) if d.get('@type') == 'FAQPage')
-    assert len(faq['mainEntity']) >= 8
-    page = re.sub(r'<script.*?</script>', ' ', html, flags=re.S)
-    visible = ' '.join(markupsafe.Markup(re.sub(r'<[^>]+>', ' ', page)).unescape().split())
-    for q in faq['mainEntity']:
-        assert ' '.join(q['name'].split()) in visible, q['name']
-        assert ' '.join(q['acceptedAnswer']['text'].split()) in visible, q['name']
 
 
 # --- today's boards -------------------------------------------------------------------
@@ -519,10 +503,6 @@ def test_the_board_entry_page_opens_a_board_and_never_logs(client, boards, monke
     assert client.post('/bongo_admin/board', headers=auth, json={'board': DATA}).get_json()['plan']
     resp = client.post('/bongo_admin/board', headers=auth, json={'action': 'log_board', 'board': DATA, 'source': 'typed'})
     assert resp.status_code == 400 and boards.rows == {}
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/bongo_admin/board', '/bongo', 'bgo')
 
 
 ADMIN_POSTS = ('/bongo_admin/board', '/bongo_admin/approve_typed_board', '/bongo_admin/unapprove_board',

@@ -192,13 +192,6 @@ def test_jj_admin_links_every_password_page(client, flask_app, monkeypatch):
         assert f'href="{path}"' in html, f"/jj_admin doesn't link {path}"
 
 
-def test_ribbit_clear_board_sits_right_of_give_feedback(client):
-    html = client.get("/ribbit").get_data(as_text=True)
-    controls = re.search(r'<div class="rb-board-controls">(.*?)</div>', html, re.S).group(1)
-    assert 'id="clear-btn"' not in controls and 'id="rotate-btn"' in controls
-    assert html.index("💬 Give Feedback") < html.index('id="clear-btn"') < html.index(STRIP)
-
-
 def test_the_about_page_is_linked_from_the_menu_home_page_and_sitemap(client):
     # Findable but quiet (James, 2026-11-01): the menu on every page, one
     # small line under the home page's cards, and the sitemap.

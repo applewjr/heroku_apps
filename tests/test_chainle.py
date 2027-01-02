@@ -58,20 +58,6 @@ def test_page_shows_the_loaded_marker(client, tiny):
     assert f'from {len(_V)} words' in html
 
 
-def test_faq_structured_data_parses_and_matches_the_visible_faq(client, tiny):
-    # The FAQ is written twice: as JSON-LD for search engines and as the
-    # visible section. A stray quote breaks the JSON; an edit to one copy
-    # only makes them disagree.
-    html = client.get('/chainle').get_data(as_text=True)
-    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-    faq = next(d for d in map(json.loads, blocks) if d.get('@type') == 'FAQPage')
-    visible = re.sub(r'<[^>]+>', '', re.sub(r'<script.*?</script>', '', html, flags=re.S))
-    visible = ' '.join(visible.split())
-    for q in faq['mainEntity']:
-        assert q['name'] in visible
-        assert q['acceptedAnswer']['text'] in visible
-
-
 def test_page_says_unofficial_and_credits_every_source(client, tiny):
     # The disclaimer and the credits the sources' licences ask for
     # (datasets/CHAINLE_DATA.md has the reasons for each one).

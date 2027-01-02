@@ -3,7 +3,10 @@ database, mail server or the network fails as in an outage, and the reach is
 recorded so the run fails. Loopback stays open. The network_attempts fixture
 drops what these tests add, so they don't fail the run themselves."""
 
+import os
 import socket
+import subprocess
+import sys
 
 import mysql.connector
 import mysql.connector.pooling
@@ -108,3 +111,19 @@ def test_loopback_stays_open(network_attempts):
     numeric = socket.NI_NUMERICHOST | socket.NI_NUMERICSERV
     assert socket.getnameinfo(('127.0.0.1', 80), numeric) == ('127.0.0.1', '80')
     assert _kinds(network_attempts, start) == []
+
+
+def test_a_reach_from_one_of_several_workers_fails_the_run_too(tmp_path):
+    # CI runs the suite with -n 4. Only the main process's exit code counts
+    # there: without conftest.py's hand-over this run would pass.
+    pytest.importorskip('xdist')
+    (tmp_path / 'pytest.ini').write_text('[pytest]\n')
+    (tmp_path / 'test_reach.py').write_text(
+        "import socket\n\n\ndef test_reach():\n    try:\n"
+        "        socket.create_connection(('192.0.2.1', 80), timeout=1)\n    except OSError:\n        pass\n")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    own = {k: v for k, v in os.environ.items() if not k.startswith(('PYTEST_', 'COV_'))}     # not this run's own settings
+    run = subprocess.run([sys.executable, '-m', 'pytest', '-n', '2', '-p', 'conftest', '-p', 'no:cacheprovider', str(tmp_path)],
+                         cwd=tmp_path, env={**own, 'PYTHONPATH': os.pathsep.join([root, os.environ.get('PYTHONPATH', '')])},
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 1 and '1 passed' in run.stdout and ' in test_reach.py::test_reach' in run.stdout, run.stdout + run.stderr

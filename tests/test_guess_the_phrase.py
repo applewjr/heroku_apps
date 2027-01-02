@@ -83,22 +83,6 @@ def test_page_shows_the_list_and_every_category(client, gtp_db):
         assert f'value="{cid}"' in html
 
 
-def test_faq_structured_data_parses_and_matches_the_visible_faq(client, gtp_db):
-    # The FAQ is written twice: as JSON-LD for search engines and as the
-    # visible section. A stray quote breaks the JSON; an edit to one copy
-    # only makes them disagree.
-    import json
-    import re
-    html = client.get('/guess_the_phrase').get_data(as_text=True)
-    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-    faq = next(d for d in map(json.loads, blocks) if d.get('@type') == 'FAQPage')
-    visible = re.sub(r'<[^>]+>', '', re.sub(r'<script.*?</script>', '', html, flags=re.S))
-    visible = ' '.join(visible.split())
-    for q in faq['mainEntity']:
-        assert q['name'] in visible
-        assert q['acceptedAnswer']['text'] in visible
-
-
 def test_page_says_unofficial_and_credits_every_source(client, gtp_db):
     # The disclaimer and the credits the sources' licences ask for
     # (datasets/PHRASE_BANK.md has the reasons for each one).

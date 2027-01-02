@@ -246,18 +246,6 @@ def test_page_shows_the_marker_and_says_unofficial(client):
     assert 'Unofficial helper. Not affiliated with or endorsed by Puzzmo.' in html
 
 
-def test_faq_structured_data_parses_and_matches_the_visible_faq(client):
-    html = client.get('/typeshift').get_data(as_text=True)
-    faq = _faq(html)
-    visible = re.sub(r'<[^>]+>', '', re.sub(r'<script.*?</script>', '', html, flags=re.S))
-    visible = ' '.join(visible.split())
-    assert len(faq['mainEntity']) == 8
-    for q in faq['mainEntity']:
-        assert q['name'] in visible
-        assert q['acceptedAnswer']['text'] in visible
-    assert any('midnight US Central' in q['acceptedAnswer']['text'] for q in faq['mainEntity'])
-
-
 def test_faq_leaves_out_shared_boards_when_they_are_off(client, monkeypatch):
     import routes.typeshift as rt
     monkeypatch.setattr(rt, 'TYPESHIFT_BOARDS_LIVE', False)

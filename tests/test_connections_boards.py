@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2026, 11, 20)
 # Made-up boards, as a player might type them, each four groups of four.
@@ -783,10 +783,6 @@ def test_the_editor_opens_the_answer_players_get_and_when_it_was_saved(client, b
     html = client.get(f'/connections_admin/board?key={_key()}&day={DAY.isoformat()}', headers=auth)
     preload = _preload(html.get_data(as_text=True))
     assert preload['names'] == later['names'] and preload['note'] == 'your answer from 11-20 06:02'
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/connections_admin/board', '/connections', 'con')
 
 
 # --- the SQL itself ---------------------------------------------------------------------

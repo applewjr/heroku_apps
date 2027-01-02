@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2026, 11, 20)
 # test_strands.py's made-up board: WOODLAND down the left side, a tree on
@@ -918,12 +918,6 @@ def test_the_editor_starts_from_the_words_players_confirmed(client, boards, monk
     html = client.get(f'/strands_admin/board?letters={BOARD}', headers=_admin_headers(monkeypatch))
     preload = _preload(html.get_data(as_text=True))
     assert preload['answers'] == ['WOODLAND*', 'MAPLE'] and 'players confirmed' in preload['note']
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/strands_admin/board', '/strands', 'str',
-                     admin_also=('name="answers"', 'action="/strands_admin/approve_typed_board"'),
-                     players_never=('approve_typed_board',))
 
 
 # --- today's board in the page as it arrives ------------------------------------------

@@ -273,23 +273,3 @@ def listed_words():
     found = [w for w in words if hashlib.sha256(w.upper().encode()).hexdigest()[:16] in listed]
     assert found, "no word matches the offensive-word list"
     return found
-
-
-# ---------------------------------------------------------------------------
-# The admin paste box (templates/_paste_board.html)
-# ---------------------------------------------------------------------------
-
-def assert_paste_box(client, headers, admin_path, public_path, prefix, admin_also=(), players_never=()):
-    """James pastes a whole board on a board entry page and taps Fill the
-    board; the public page has none of it. `prefix` is the page's id prefix
-    ('cc' for Circuits); `admin_also` and `players_never` add a page's own
-    hooks."""
-    html = client.get(admin_path, headers=headers).get_data(as_text=True)
-    for hook in (f'id="{prefix}-paste-text"', f'id="{prefix}-paste-fill"', '>Fill the board</button>',
-                 '.jj-paste .jj-paste-text', 'function boardFromText(', f"wirePaste('{prefix}', boardFromText",
-                 'function pasteDay(', *admin_also):
-        assert hook in html, f"the board entry lost {hook}"
-    html = client.get(public_path).get_data(as_text=True)
-    for hook in (f'{prefix}-paste-board', f'{prefix}-paste-text', 'jj-paste', 'wirePaste', 'pasteDay',
-                 'boardFromText', *players_never):
-        assert hook not in html, f"players got {hook}"

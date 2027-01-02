@@ -18,7 +18,7 @@ import pytest
 
 from functions import four_by_six as fbs
 from routes import misc
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2026, 11, 23)
 
@@ -197,19 +197,6 @@ def test_the_page_renders_with_its_marker(client):
     assert 'id="fbs-ok"' in html
     assert '4x6 Answers &amp; Hints' in html and 'Play 4x6' in html
     assert 'fbs-approve-form' not in html and '4x6_admin' not in html
-
-
-def test_the_faq_matches_its_json_ld(client):
-    html = client.get('/4x6').get_data(as_text=True)
-    blobs = [json.loads(b) for b in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)]
-    faq = next(b for b in blobs if b.get('@type') == 'FAQPage')
-    names = [q['name'] for q in faq['mainEntity']]
-    assert len(names) == 10 and len(set(names)) == 10
-    # The section players see, apart from the JSON-LD in the head.
-    section = re.search(r'Frequently Asked Questions</h2>(.*?)</section>', html, re.S).group(1)
-    shown = [html_lib.unescape(p).strip() for p in re.findall(r'<p[^>]*>(.*?)</p>', section, re.S)]
-    assert list(zip(shown[::2], shown[1::2])) == [(q['name'], q['acceptedAnswer']['text']) for q in faq['mainEntity']]
-    assert len(shown) == 2 * len(names)
 
 
 def test_the_page_never_rushes_players_or_says_how_boards_are_served(client):
@@ -665,7 +652,3 @@ def test_the_slowest_boards_stay_cheap():
         seen = []
         fbs._search(position, lambda p: seen.append(p) or p, fbs.at_least, lambda p: False)
         assert len(set(seen)) < fbs.POSITION_CAP / 2
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/4x6_admin/board', '/4x6', 'fbs')

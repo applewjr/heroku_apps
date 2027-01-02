@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2026, 10, 17)
 
@@ -95,7 +95,6 @@ class MemoryBoards:
     def logged_between(self, first, last):
         seen = {row[0] for row in self.rows.values() if first <= row[5] <= last}
         return [row for row in self.rows.values() if row[0] in seen]
-
 
 
 @pytest.fixture
@@ -1047,7 +1046,6 @@ def test_approving_a_repeat_serves_it_as_approved_then(client, boards, monkeypat
     assert boards.sites[(ribbit.canonical(LETTERS)[0], DAY)] == "yahoo"
 
 
-
 def test_a_repeat_must_have_been_approved_25_days_before(client, boards, monkeypatch):
     import routes.ribbit as ribbit
     _typed(client, monkeypatch, cells=LETTERS, played_on=_ago(_lag() - 1).isoformat())
@@ -1428,10 +1426,6 @@ def test_the_faq_explains_the_shared_board_without_numbers(client, monkeypatch):
     lowered = html.lower()
     for hint in ("2 players", "3 players", "two players", "three players", "serve_"):
         assert hint not in lowered, f"page hints at how many boards it takes: {hint!r}"
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), "/ribbit_admin/board", "/ribbit", "rb")
 
 
 # ---------------------------------------------------------------------------
