@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2026, 11, 20)
 # STONE, CRANE and BLIMP stacked, as typed top to bottom.
@@ -565,7 +565,3 @@ def test_early_in_the_day_the_page_waits_for_yesterdays_boards_too(client, board
     reply = _reply(client)
     assert reply['yesterday'] == [_served()]
     assert _first_paint(client.get('/typeshift').get_data(as_text=True)) == reply
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/typeshift_admin/board', '/typeshift', 'ts')

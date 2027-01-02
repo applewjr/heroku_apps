@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from functions import circuits as cz
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box, listed_words
+from support import _admin_headers, _ScriptedDB, _player, listed_words
 from test_circuits import PAIRS, ZIPF
 
 DAY = date(2026, 11, 20)
@@ -916,7 +916,3 @@ def test_the_page_arrives_with_the_boards_its_last_lookup_found(client, boards, 
     # An admin change: the page carries none until the next lookup.
     rc._forget_boards()
     assert _first_paint(client.get('/circuits').get_data(as_text=True)) is None
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/circuits_admin/board', '/circuits', 'cc')

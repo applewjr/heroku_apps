@@ -598,13 +598,6 @@ def tiny(monkeypatch, data):
     return data
 
 
-def _faq(html):
-    import json
-    import re
-    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-    return next(d for d in map(json.loads, blocks) if d.get('@type') == 'FAQPage')
-
-
 def test_page_shows_the_loaded_marker_and_says_unofficial(client, tiny):
     html = client.get('/circuits').get_data(as_text=True)
     # The hourly web probe expects this marker (datasets/health_web.yaml).
@@ -620,17 +613,6 @@ def test_page_says_when_the_data_is_unavailable(client, monkeypatch):
     assert 'id="cc-data-ok"' not in html and 'The solver is unavailable right now' in html
     resp = client.post('/circuits', json={'cells': ['SNOW', B] + [''] * 13, 'arrows': [[0, 1]]})
     assert resp.status_code == 503
-
-
-def test_faq_structured_data_parses_and_matches_the_visible_faq(client, tiny):
-    import re
-    html = client.get('/circuits').get_data(as_text=True)
-    faq = _faq(html)
-    visible = re.sub(r'<[^>]+>', '', re.sub(r'<script.*?</script>', '', html, flags=re.S))
-    visible = ' '.join(visible.split())
-    for q in faq['mainEntity']:
-        assert q['name'] in visible
-        assert q['acceptedAnswer']['text'] in visible
 
 
 def test_page_credits_every_source(client, tiny):

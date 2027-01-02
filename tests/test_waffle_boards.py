@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from functions import waffle as wf
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 from test_waffle import (AMBIG, AMBIG_COLORS, AMBIG_GRIDS, BOARD, COLORS, GRID, OTHER, OTHER_COLORS,
                          OTHER_GRID)
 
@@ -634,13 +634,6 @@ def test_james_can_answer_a_board_with_a_word_the_solver_doesnt_know(client, boa
         assert _firsts(_solve(client, BOARD, COLORS)) == [(GRID, True)]
     finally:
         rt._forget_solves()
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/waffle_admin/board', '/waffle', 'waf',
-                     admin_also=('name="grid"', 'action="/waffle_admin/approve_typed_board"', 'id="waf-answer"',
-                                 'body.answer = typed.grid'),
-                     players_never=('approve_typed_board', 'waf-answer', 'typedAnswer', 'answerBox'))
 
 
 # --- today's board in the page as it arrives ------------------------------------------

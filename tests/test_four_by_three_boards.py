@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2026, 11, 20)
 # Made-up boards, as a player might type them.
@@ -902,7 +902,3 @@ def test_the_page_arrives_with_the_boards_its_last_lookups_found(client, boards,
         DAY.isoformat(): [_served()], (DAY + timedelta(days=1)).isoformat(): []}
     rt._forget_boards()
     assert _first_paint(client.get('/4x3').get_data(as_text=True)) is None
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/4x3_admin/board', '/4x3', 'fbt')

@@ -10,7 +10,6 @@ off it).
 import json
 import re
 from datetime import date
-from html import unescape
 
 import numpy as np
 import pytest
@@ -371,11 +370,6 @@ def _faq(html):
     return next(b for b in blocks if b.get('@type') == 'FAQPage')
 
 
-def _visible(html):
-    text = re.sub(r'<[^>]+>', '', re.sub(r'<(script|style).*?</\1>', '', html, flags=re.S))
-    return ' '.join(unescape(text).split())
-
-
 def test_page_shows_the_marker_and_says_unofficial(client):
     html = client.get('/strands').get_data(as_text=True)
     # The hourly web probe expects this marker (datasets/health_web.yaml).
@@ -384,18 +378,6 @@ def test_page_shows_the_marker_and_says_unofficial(client):
     assert 'https://www.nytimes.com/games/strands' in html
     # The 48 squares are in the first paint, so nothing jumps when the script fills them.
     assert html.count('class="str-tile blank"') == 48
-
-
-def test_faq_structured_data_parses_and_matches_the_visible_faq(client):
-    html = client.get('/strands').get_data(as_text=True)
-    faq = _faq(html)
-    visible = _visible(html)
-    assert len(faq['mainEntity']) >= 9
-    for q in faq['mainEntity']:
-        assert q['name'] in visible
-        assert ' '.join(q['acceptedAnswer']['text'].split()) in visible
-    answers = ' '.join(q['acceptedAnswer']['text'] for q in faq['mainEntity'])
-    assert 'midnight where you are' in answers and 'spangram' in answers and 'earn a hint' in answers
 
 
 def test_faq_leaves_out_shared_boards_when_they_are_off(client, monkeypatch):

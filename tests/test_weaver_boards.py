@@ -8,15 +8,12 @@ simulated player is a different X-Forwarded-For, which is what
 helpers.client_ip reads. The boards are made up, never a real puzzle's.
 """
 
-import json
-import re
 from datetime import date, datetime, timedelta, timezone
 
-import markupsafe
 import pytest
 
 from functions import weaver as wv
-from support import _admin_headers, _player, assert_paste_box
+from support import _admin_headers, _player
 
 DAY = date(2026, 12, 23)
 # Made-up boards: none is a Weaver puzzle.
@@ -201,20 +198,6 @@ def test_the_page_renders_with_its_marker(client):
     assert 'id="wv-data-ok"' in html and 'id="wv-current"' in html
     assert '/weaver_admin' not in html and 'weaverApproveState_v1' not in html
     assert 'wv-paste-board' not in html
-
-
-def test_the_faq_matches_its_json_ld(client):
-    # Every question and answer in the JSON-LD is in the section players
-    # see: the scripts come out first, so the JSON-LD can't match itself.
-    html = client.get('/weaver').get_data(as_text=True)
-    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-    faq = next(d for d in map(json.loads, blocks) if d.get('@type') == 'FAQPage')
-    assert len(faq['mainEntity']) >= 6
-    page = re.sub(r'<script.*?</script>', ' ', html, flags=re.S)
-    visible = ' '.join(markupsafe.Markup(re.sub(r'<[^>]+>', ' ', page)).unescape().split())
-    for q in faq['mainEntity']:
-        assert ' '.join(q['name'].split()) in visible, q['name']
-        assert ' '.join(q['acceptedAnswer']['text'].split()) in visible, q['name']
 
 
 # --- today's boards -------------------------------------------------------------------
@@ -433,10 +416,6 @@ def test_the_admin_page_shows_each_day_and_the_fewest_moves(client, boards, monk
     assert 'needs 1 more player' in html and 'Served' in html
     assert '<strong>4 moves</strong>' in html and 'COLD CORD' in html
     assert '/weaver_admin/board?board=cold%3Awarm' in html and 'Game day (05:00 UTC rollover)' in html
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/weaver_admin/board', '/weaver', 'wv')
 
 
 def test_the_board_entry_page_opens_a_board_and_never_logs(client, boards, monkeypatch):

@@ -1,6 +1,12 @@
 """Every page loads in Chrome with no JavaScript error, no failed request and,
 on a phone, nothing wider than the screen.
 
+The phone loads use live mode, the way the staging deploy loads pages
+(monitoring/browser_check.py): staging shares prod's database, so a page there
+may send only what reads, and one that starts sending a write on load fails
+here first. On the desktop everything goes through, so a write that fails on
+load is seen there.
+
 The list is support.GET_OK, which the route inventory test keeps complete,
 so a new page is checked here as soon as it has a smoke decision there.
 """
@@ -47,8 +53,8 @@ def test_a_keydown_with_no_key_breaks_nothing_on_blossom(visit):
 
 
 @pytest.mark.parametrize('path', PAGES)
-def test_page_loads_clean_on_a_phone(visit, path):
-    v = visit(phone=True)
+def test_page_loads_clean_on_a_phone_and_sends_only_reads(visit, path):
+    v = visit(phone=True, live=True)
     v.open(path)
     v.assert_clean(fits=True)
 

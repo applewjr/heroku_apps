@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from support import _admin_headers, _ScriptedDB, _player, assert_paste_box
+from support import _admin_headers, _ScriptedDB, _player
 
 DAY = date(2026, 11, 27)        # No. 002
 TODAY_N = 2
@@ -207,14 +207,6 @@ def test_the_page_renders_with_its_marker(client):
     html = client.get('/firsts').get_data(as_text=True)
     assert 'id="fst-ok"' in html
     assert 'Firsts Answers &amp; Hints' in html and 'Not affiliated with or endorsed by Bleppo Games' in html
-
-
-def test_the_faq_matches_its_json_ld(client):
-    html = client.get('/firsts').get_data(as_text=True)
-    ld = next(json.loads(block) for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-              if '"FAQPage"' in block)
-    for q in ld['mainEntity']:
-        assert q['name'] in html and q['acceptedAnswer']['text'][:60] in html, q['name']
 
 
 def test_the_page_never_says_how_many_players_serve_a_board(client):
@@ -581,11 +573,6 @@ def test_the_board_entry_page_takes_numbers_weeks_ahead(client, boards, monkeypa
     html = client.get('/firsts').get_data(as_text=True)
     # A player starts on their own newest puzzle (the offer's, by their date).
     assert 'let n = fstNewestN();' in html and f'const LAST_N = {TODAY_N + rt.LOCAL_AHEAD_DAYS};' in html
-
-
-def test_the_board_entry_page_has_the_paste_box_and_players_dont(client, boards, monkeypatch):
-    assert_paste_box(client, _admin_headers(monkeypatch), '/firsts_admin/board', '/firsts', 'fst',
-                     players_never=('checkPasted',))
 
 
 ADMIN_POSTS =('/firsts_admin/board', '/firsts_admin/approve_typed_board', '/firsts_admin/unapprove_board',

@@ -12,8 +12,16 @@ name: Tests
 #   pytest   the suite. A plain `pytest` leaves tests/browser out (conftest.py).
 #   browser  tests/browser: every page in Chrome against a local copy of the
 #            app, one solve per solver and one move per game.
+#
+# Both run four tests at a time (-n 4, pytest-xdist), one per core of GitHub's
+# machine. To run them the same way on a PC, add -n 4 there too.
 on:
   workflow_call:
+
+env:
+  # One math thread per worker. numpy starts one per core in each of the four,
+  # and they fight over the cores: one espresso test went from 4 s to 139 s.
+  OPENBLAS_NUM_THREADS: "1"
 
 jobs:
   pytest:
@@ -22,6 +30,9 @@ jobs:
     env:
       # secret_pass.py does not exist in CI; config.py falls back to these.
       SESSION_KEY: ci-test-session-key
+      # Coverage's faster way of counting lines (Python 3.12 and up). The usual
+      # one made the solver tests take 70% longer, this one 15%.
+      COVERAGE_CORE: sysmon
 
     steps:
       - uses: actions/checkout@v5
@@ -56,7 +67,7 @@ jobs:
           echo "::warning::MySQL didn't start, so the tests that need it are skipped"
 
       - name: Run tests
-        run: pytest
+        run: pytest -n 4
 
   browser:
     runs-on: ubuntu-latest
@@ -90,4 +101,4 @@ jobs:
           fi
 
       - name: Run browser tests
-        run: pytest tests/browser --no-cov
+        run: pytest tests/browser --no-cov -n 4

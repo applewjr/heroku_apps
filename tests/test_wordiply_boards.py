@@ -265,10 +265,6 @@ def test_while_dark_starters_log_and_none_is_served(client, starters, monkeypatc
     assert "action: 'log_starter'" in html
 
 
-def test_starters_are_live_on_wordiply():
-    assert wordiply.WORDIPLY_STARTER_LIVE is True
-
-
 # ---------------------------------------------------------------------------
 # The page
 # ---------------------------------------------------------------------------

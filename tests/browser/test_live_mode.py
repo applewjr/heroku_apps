@@ -1,27 +1,17 @@
 """monitoring/browser_check.py's live mode, the way the staging deploy loads
 pages, against the local copy of the app. Staging shares prod's database, so
-a page there may send only what reads.
-
-Every page is loaded once in live mode here, so a page that starts sending a
-write on load fails CI, before a staging deploy would block it.
+a page there may send only what reads. test_pages_load.py loads every page
+this way; here, what the mode itself does.
 """
 
 import pytest
 
 import extensions
-from test_pages_load import PAGES
 
 
 def _visit_rows(suffix):
     return [params[1] for sql, params in list(extensions._log_queue.queue)
             if sql == extensions.APP_VISITS_SQL and params[1].endswith(suffix)]
-
-
-@pytest.mark.parametrize('path', PAGES)
-def test_page_sends_only_reads_on_load(visit, path):
-    v = visit(phone=True, live=True)
-    v.open(path)
-    v.assert_clean()
 
 
 @pytest.mark.parametrize('live', [False, True])

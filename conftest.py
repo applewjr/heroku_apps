@@ -169,7 +169,16 @@ def pytest_ignore_collect(collection_path, config):
     return None if named else True
 
 
+@pytest.hookimpl(optionalhook=True)      # only there with pytest-xdist
+def pytest_testnodedown(node, error):
+    """With -n each worker keeps a record of its own and only the main
+    process's exit code counts, so a worker hands its record over as it ends."""
+    NETWORK_ATTEMPTS.extend(getattr(node, 'workeroutput', {}).get('network_attempts', ()))
+
+
 def pytest_sessionfinish(session, exitstatus):
+    if hasattr(session.config, 'workeroutput'):      # a worker of pytest-xdist
+        session.config.workeroutput['network_attempts'] = NETWORK_ATTEMPTS
     # Only a clean run turns red: an interrupted run, a usage error or no
     # tests collected keep their own exit codes.
     if NETWORK_ATTEMPTS and exitstatus == 0:
