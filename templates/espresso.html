@@ -746,21 +746,27 @@
         stand();
         scrollTo(0, 0);
         clearTimeout(asking);
-        if (now === 'score' && home) ask(true);
+        if (now === 'score' && home) {
+            const wait = Math.max(0, +form.elements.stopped_at.value + POUR_HERE - Date.now());
+            asking = setTimeout(ask, wait, ASK_AGAIN - wait);
+        }
     }
 
     // The scale's grams, and the first drip if its tap was missed, for a shot
-    // timed here. The pour gets to the site about 10 seconds after Machine
-    // off, so it's asked for twice, and never again. Only an empty box is
+    // timed here. The PC waits 5 seconds after the last drops before it sends
+    // a pour, so one is here 5 to 9 seconds after Machine off. It's asked for
+    // then, or at once if Score is opened later, and once more 15 seconds
+    // after Score opened, for a slow one. Never again. Only an empty box is
     // filled in, and once: nothing typed or tapped is replaced. With no pour
     // the page says nothing of it.
-    let asking = null;
-    function ask(twice) {
+    const POUR_HERE = 9 * 1000, ASK_AGAIN = 15 * 1000;
+    let asking = null;      // one timer: the second ask is only set by the first
+    function ask(again) {
         const at = form.elements.stopped_at.value, free = box => !box.value && document.activeElement !== box;
         const lacking = () => part() === 'score' && form.elements.stopped_at.value === at && !when.value
             && ((!out.value && !scale.out_g) || (!flow.value && !scale.flow_s));
         if (!at || !lacking()) return;
-        if (twice) asking = setTimeout(ask, 15 * 1000);
+        if (again) asking = setTimeout(ask, again);
         fetch(`/espresso/from_scale?ago=${((Date.now() - at) / 1000).toFixed(1)}`).then(r => r.json()).then(function (says) {
             if (!lacking()) return;
             if (says.out_g && says.out_g <= out.max && free(out) && tenth === null && !scale.out_g) out.value = scale.out_g = says.out_g.toFixed(1);

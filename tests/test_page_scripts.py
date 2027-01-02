@@ -112,6 +112,21 @@ def test_the_javascript_on_every_page_parses(blossom_client, flask_app, monkeypa
     assert not failures, '\n\n'.join(failures)
 
 
+# ?? and ?. (Chrome 80), and ??=, ||= and &&= (Chrome 85).
+TOO_NEW = re.compile(r'\?\?|\?\.[\w$(\[]|\|\|=|&&=')
+
+
+def test_no_public_page_uses_syntax_older_phones_cant_read(blossom_client):
+    # A browser that can't read one ?? runs none of that script, and players
+    # still come on Samsung Internet 11 (Chrome 75's engine). A missing method
+    # can be added in base.html, syntax can't.
+    scripts = _scripts(_public_pages(blossom_client), JS_TYPES)
+    assert len(scripts) > 100        # the walk has to keep finding them
+    found = [f'{where}: {line.strip()[:120]}' for where, source in scripts
+             for line in source.split('\n') if TOO_NEW.search(line)]
+    assert not found, '\n'.join(found)
+
+
 def test_no_page_script_reaches_the_column_errors_are_dropped_past(blossom_client, flask_app, monkeypatch):
     # An error past JS_ERROR_MAX_COL is dropped as minified code put into the
     # page, so minifying the site's own scripts would silence their errors.

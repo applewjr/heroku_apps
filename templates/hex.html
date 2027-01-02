@@ -562,7 +562,8 @@
             }
             const p = boardPoint(evt.clientX, evt.clientY);
             const found = tileAt(p.x, p.y);
-            if (found?.r !== hoveredTile?.r || found?.c !== hoveredTile?.c) {
+            const same = found && hoveredTile ? found.r === hoveredTile.r && found.c === hoveredTile.c : found === hoveredTile;
+            if (!same) {
                 hoveredTile = found;
                 drawGame();
             }

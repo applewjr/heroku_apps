@@ -688,7 +688,11 @@ POURS_SINCE = datetime(2026, 12, 30)  # the first the scale ever sent
 POUR_WAIT = 5                         # seconds, for the one before it to be saved
 _NO_SUCH_TABLE, _DUPLICATE = 1146, 1062
 
-POUR_SETTLES = timedelta(minutes=30)  # before History lists a pour without a shot: its shot may still be being scored
+# Before History lists a pour without a shot. Its shot may still be on the
+# phone, waiting for its score, and that can be the next morning. Listed
+# sooner, "This shot" could give its pour to another shot, and "Not a shot"
+# deletes it.
+POUR_SETTLES = timedelta(days=1)
 
 FREE_POURS_SQL = """
 SELECT id, dripped_at, ended_at, out_g

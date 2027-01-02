@@ -456,6 +456,10 @@ document.addEventListener('DOMContentLoaded', () => {
     /* ---------- state ---------- */
     let letters = Array(9).fill('');         // board letters, index 4 = center
     let uses = {};                           // outer letter -> remaining uses
+    // What's left of an outer letter: all of them until one is spent. Written
+    // out, not with the newer shorthand: a browser from before Chrome 80 can't
+    // read that, and then runs none of this script.
+    const usesLeft = ch => uses[ch] === undefined || uses[ch] === null ? MAX_USES : uses[ch];
     let spicy = '';                          // current spicy letter ('' = unset)
     let played = [];                         // [{word, pts}]
     let rejected = [];                       // words Smush refused - hidden, cost nothing
@@ -643,7 +647,7 @@ document.addEventListener('DOMContentLoaded', () => {
             toast("The gold center letter can't be spicy - it never runs out");
             return;
         }
-        if ((uses[ch] ?? MAX_USES) === 0) {
+        if (usesLeft(ch) === 0) {
             toast(`${ch.toUpperCase()} is smushed flat - it can't be spicy`, true);
             return;
         }
@@ -677,7 +681,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <span class="tc-label">${ch.toUpperCase()} - gold center letter: unlimited uses, required in every word</span>
                 <button type="button" class="tc-btn" id="tc-edit">✏️ Change letter</button>`;
         } else {
-            const left = uses[ch] ?? MAX_USES;
+            const left = usesLeft(ch);
             const isSpicy = spicy === ch;
             tileControls.innerHTML = `
                 <span class="tc-label">${ch.toUpperCase()} - ${LVAL[ch] || 1} pt${(LVAL[ch] || 1) > 1 ? 's' : ''} · ${left} of ${MAX_USES} uses left${left === 0 ? ' (smushed flat!)' : ''}</span>
@@ -698,7 +702,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function adjustUse(ch, delta) {
-        uses[ch] = Math.min(MAX_USES, Math.max(0, (uses[ch] ?? MAX_USES) + delta));
+        uses[ch] = Math.min(MAX_USES, Math.max(0, usesLeft(ch) + delta));
         if (uses[ch] === 0 && spicy === ch) spicy = '';
         afterStateChange();
     }
@@ -718,7 +722,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const isCenter = i === CENTER;
             tile.className = 'smush-tile' + (isCenter ? ' center-tile' : '');
             if (!isCenter && ch && spicy === ch) tile.classList.add('spicy-tile');
-            if (!isCenter && ch && solveMode && (uses[ch] ?? MAX_USES) === 0) tile.classList.add('dead-tile');
+            if (!isCenter && ch && solveMode && usesLeft(ch) === 0) tile.classList.add('dead-tile');
             if (solveMode && selected === i) tile.classList.add('selected-tile');
             if (i === next) tile.classList.add('next-entry');
 
@@ -728,7 +732,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const pips = tile.querySelector('.tile-pips');
             if (ch && !isCenter) {
-                const left = solveMode ? (uses[ch] ?? MAX_USES) : MAX_USES;
+                const left = solveMode ? usesLeft(ch) : MAX_USES;
                 pips.innerHTML = Array.from({length: MAX_USES}, (_, p) =>
                     `<span class="pip${p < left ? '' : ' spent'}"></span>`).join('');
             } else {
@@ -736,7 +740,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             if (ch) {
-                const left = isCenter ? null : (solveMode ? (uses[ch] ?? MAX_USES) : MAX_USES);
+                const left = isCenter ? null : (solveMode ? usesLeft(ch) : MAX_USES);
                 tile.setAttribute('aria-label', isCenter
                     ? `Center letter ${ch.toUpperCase()}, unlimited uses`
                     : `${ch.toUpperCase()}, ${LVAL[ch] || 1} points, ${left} of ${MAX_USES} uses left`
@@ -800,7 +804,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function fetchResults(seq) {
         const outerUses = {};
-        letters.forEach((ch, i) => { if (ch && i !== CENTER) outerUses[ch] = uses[ch] ?? MAX_USES; });
+        letters.forEach((ch, i) => { if (ch && i !== CENTER) outerUses[ch] = usesLeft(ch); });
         const first = firstSolve;
         firstSolve = false;
         clearTimeout(pollTimer);
@@ -1108,7 +1112,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (p.spice === 'unknown') {
                 html += `<div class="ice-label">Where's the 🌶 now? Tap it, or play that tile's word</div>`;
                 letters.forEach((ch, i) => {
-                    if (!ch || i === CENTER || (uses[ch] ?? MAX_USES) === 0) return;
+                    if (!ch || i === CENTER || usesLeft(ch) === 0) return;
                     const w = (p.by_spice || {})[ch];
                     html += `<div class="spice-row"><span class="spice-tile">${ch.toUpperCase()}</span>`;
                     html += w ? wordRowHtml(w)
@@ -1240,12 +1244,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const hot = !!r.pangram || (!!spicy && (r.cost[spicy] || 0) > 0);
         played.push(hot ? {word: r.word, pts: r.pts, hot: true} : {word: r.word, pts: r.pts});
         for (const [l, n] of Object.entries(r.cost)) {
-            uses[l] = Math.max(0, (uses[l] ?? MAX_USES) - n);
+            uses[l] = Math.max(0, usesLeft(l) - n);
         }
         spicy = '';
         selected = -1;
         if (fixMode) setFixMode(false);   // next tap should place the new 🌶
-        const alive = letters.filter((ch, i) => ch && i !== CENTER && (uses[ch] ?? MAX_USES) > 0);
+        const alive = letters.filter((ch, i) => ch && i !== CENTER && usesLeft(ch) > 0);
         // Under ICE COLD the spicy tile is never spent, so the last tile left
         // is the spicy one: the game's spice is gone and that tile is free.
         const onIce = sortMode === 'ice' && !iceBroken();
@@ -1385,7 +1389,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const cost = {};
         for (const ch of w) { if (ch !== center) cost[ch] = (cost[ch] || 0) + 1; }
         const smushes = Object.entries(cost)
-            .filter(([l, n]) => (uses[l] ?? MAX_USES) > 0 && n === (uses[l] ?? MAX_USES)).length;
+            .filter(([l, n]) => usesLeft(l) > 0 && n === usesLeft(l)).length;
         const spicyUses = spicy ? (cost[spicy] || 0) : 0;
         // Callers reject any letter that isn't on the board first, so hitting
         // nine distinct letters is the same test as the server's set equality.
@@ -1417,8 +1421,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const scored = scoreTyped(w);
         const short = Object.entries(scored.cost)
-            .filter(([l, n]) => n > (uses[l] ?? MAX_USES))
-            .map(([l, n]) => `${l.toUpperCase()} needs ${n}, ${uses[l] ?? MAX_USES} left`);
+            .filter(([l, n]) => n > usesLeft(l))
+            .map(([l, n]) => `${l.toUpperCase()} needs ${n}, ${usesLeft(l)} left`);
         if (short.length) {
             return {word: w, msg: `Not enough uses left - ${short.join('; ')}. `
                                 + `If the board is off, fix it with ✏️ Fix a tile.`};
@@ -1653,7 +1657,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const outer = letters.filter((_, i) => i !== CENTER).sort().join('');
             if (!center || outer.length !== 8) return;
             const fresh = played.length === 0 &&
-                letters.every((ch, i) => i === CENTER || (uses[ch] ?? MAX_USES) === MAX_USES);
+                letters.every((ch, i) => i === CENTER || usesLeft(ch) === MAX_USES);
             const spice = fresh ? spicy : '';
             const day = localISO();
             const sent = day + '|' + center + outer + '|';

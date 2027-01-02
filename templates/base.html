@@ -76,6 +76,20 @@
     })();
     </script>
 
+    {# The solvers draw their offers and boards with replaceChildren, which
+       browsers from before late 2020 don't have (Samsung Internet 11, Chrome
+       before 86, Safari before 14): the script stopped there, and Typeshift
+       and Circuits had no board. They get this one, which does the same.
+       Before every page script. #}
+    <script>
+    if (!Element.prototype.replaceChildren) {
+      Element.prototype.replaceChildren = function () {
+        while (this.lastChild) this.removeChild(this.lastChild);
+        this.append.apply(this, arguments);
+      };
+    }
+    </script>
+
     <script>
     // Global, so a page script can send its own events (Smush's Show more).
     // They queue in dataLayer until gtag.js arrives after load.

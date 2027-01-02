@@ -482,21 +482,22 @@ def _pour_lands(log, ended, grams=36.2, seconds=24, shot=None):
 
 
 def _score_opens(espresso, pull=None):
-    """(the Visit, its page on Score with a shot just timed, what it asks the scale)."""
+    """(the Visit, its page on Score with a shot just timed, what it asks the
+    scale). Nothing yet: the first ask is 9 seconds after Machine off."""
     v = espresso()
     page, asked = v.page, []
     page.set_viewport_size({'width': 402, 'height': 874})       # James's iPhone
     page.on('request', lambda r: asked.append(r.url) if 'from_scale' in r.url else None)
     page.clock.install()
     v.open('/espresso')
-    with page.expect_response('**/from_scale*'):
-        (pull or _pull_a_shot)(page)
+    (pull or _pull_a_shot)(page)
     page.clock.run_for(1000)                    # taps right after the timer's are ignored
+    assert asked == []
     return v, page, asked
 
 
 def _later(page, seconds, asks=False):
-    """That many seconds on, with its answer if the page should ask again."""
+    """That many seconds on, with its answer if the page should ask by then."""
     if asks:
         with page.expect_response('**/from_scale*'):
             page.clock.run_for(seconds * 1000)
@@ -516,10 +517,12 @@ def _says(page):
     return page.input_value('[name=out_g]'), page.inner_text('#esp-ratio'), page.inner_text('#esp-fell')
 
 
-def test_the_scales_grams_are_there_when_score_opens(espresso, log):
-    _pour_lands(log, pages.route._now() + timedelta(seconds=1))
-    v, page, asked = _score_opens(espresso)
-    page.wait_for_function("document.getElementById('esp-out_g').value")
+def test_the_scales_grams_are_there_9_seconds_after_machine_off(espresso, log):
+    v, page, asked = _score_opens(espresso)     # 2 seconds after it
+    _later(page, 5)
+    _pour_lands(log, pages.route._now() - timedelta(seconds=6))         # the page's clock runs ahead of the server's
+    assert asked == [] and _says(page)[0] == ''
+    _later(page, 3, asks=True)
     assert _says(page) == ('36.2', '1 to 2.0, from the scale', 'First drip at 9 s')      # the tap stays
     assert page.get_attribute('[data-whole="36"]', 'aria-pressed') == page.get_attribute('[data-tenth="2"]', 'aria-pressed') == 'true'
     _later(page, 60)
@@ -543,8 +546,9 @@ def test_a_pour_that_comes_ten_seconds_late_is_still_filled_in(espresso, log):
     before = _says(page)
     assert before == ('', 'as the scale says', 'First drip not caught')
     tall = page.evaluate('document.documentElement.scrollHeight')
-    _later(page, 9)
-    _pour_lands(log, pages.route._now() - timedelta(seconds=14))        # the page's clock runs ahead of the server's
+    _later(page, 9, asks=True)
+    assert _says(page) == before
+    _pour_lands(log, pages.route._now() - timedelta(seconds=14))
     _later(page, 6, asks=True)
     grams, ratio, fell = _says(page)
     assert (grams, ratio) == ('36.2', '1 to 2.0, from the scale')
@@ -564,8 +568,9 @@ def test_a_pour_that_comes_ten_seconds_late_is_still_filled_in(espresso, log):
 def test_what_he_enters_is_never_replaced(espresso, log, pull, enter, there):
     v, page, asked = _score_opens(espresso, pull)
     enter(page)
-    _pour_lands(log, pages.route._now() - timedelta(seconds=14))
-    _later(page, 15, asks=pull is _missed_drip or not there)
+    _pour_lands(log, pages.route._now() - timedelta(seconds=8))
+    _later(page, 9, asks=pull is _missed_drip or not there)
+    _later(page, 6)
     grams, ratio, fell = _says(page)
     assert grams == there and ('scale says' in ratio or ratio == '1 to 2.1')
     assert ('from the scale' in fell) == (pull is _missed_drip)
@@ -575,6 +580,8 @@ def test_what_he_enters_is_never_replaced(espresso, log, pull, enter, there):
 def test_the_scales_grams_rubbed_out_dont_come_back(espresso, log):
     _pour_lands(log, pages.route._now() + timedelta(seconds=1))
     v, page, asked = _score_opens(espresso, _missed_drip)
+    _later(page, 9, asks=True)
+    assert _says(page)[0] == '36.2'
     page.fill('[name=out_g]', '')
     page.evaluate("location.hash = 'set'")
     page.evaluate("location.hash = 'score'")
@@ -582,10 +589,25 @@ def test_the_scales_grams_rubbed_out_dont_come_back(espresso, log):
     assert _says(page)[0] == '' and len(asked) == 1
 
 
+def test_score_left_early_doesnt_ask_until_its_back(espresso, log):
+    v, page, asked = _score_opens(espresso)
+    page.evaluate("location.hash = 'set'")
+    _later(page, 60)
+    assert asked == []
+    with page.expect_response('**/from_scale*'):
+        page.evaluate("location.hash = 'score'")        # long after Machine off, so at once
+    _later(page, 14)
+    assert len(asked) == 1
+    _later(page, 2, asks=True)
+    _later(page, 60)
+    assert len(asked) == 2
+
+
 def test_with_no_scale_score_looks_as_it_always_did(espresso, log):
     v, page, asked = _score_opens(espresso)
     before = page.inner_text('[data-part=score]')
-    _later(page, 15, asks=True)
+    _later(page, 8, asks=True)
+    _later(page, 6, asks=True)
     _later(page, 120)
     assert len(asked) == 2 and page.inner_text('[data-part=score]') == before
     # Nor is it a worry if the site can't be reached.

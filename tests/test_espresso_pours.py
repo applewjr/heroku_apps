@@ -488,9 +488,11 @@ def test_a_pour_with_no_shot_near_it_can_only_be_dropped(admin, log, send):     
     assert '1 pour without a shot' in page and 'name="shot"' not in page and 'name="drop"' in page
 
 
-def test_a_pour_just_poured_isnt_listed_while_its_shot_is_scored(admin, log, send):     # noqa: F811
-    send(_pour(route._now() - timedelta(minutes=29)))
+def test_a_pour_isnt_listed_for_a_day_while_its_shot_can_be_scored(admin, log, send):       # noqa: F811
+    send(_pour(route._now() - timedelta(hours=23)))
     assert 'without a shot' not in _page(admin, '/espresso/history')
+    send(_pour(route._now() - timedelta(hours=25)))
+    assert '1 pour without a shot' in _page(admin, '/espresso/history')
 
 
 def test_this_shot_gives_it_the_pour_and_can_settle_another(admin, log, send, save):        # noqa: F811
